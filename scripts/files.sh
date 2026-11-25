@@ -25,6 +25,7 @@ KIT_FILES=(
   method/agent-harness.md
   method/traceability.md
   method/agent-data-handling.md
+  method/week-zero-access.md
 
   "PART: Observability assessment | The observability maturity model, a worked example and the specification set an assessment leaves behind."
   method/maturity-model.md
