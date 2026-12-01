@@ -18,6 +18,11 @@ For contributors; nothing in the kit's text changes.
 - **`scripts/lint.sh`**: shellcheck on every shell script and ruff on the Python tools
   (syntax errors and pyflakes, `ruff.toml`), in CI before the tests. The findings it had are fixed.
 - **A pull request template** with the checks a change needs.
+- **Backlog 20 to 32**: lessons from an engagement run with the agent harness: an environment
+  check at setup, the lead acting as owner marked, review independence recorded, the agent span
+  without waiting time, agent mode per stage, RC09 and the gap form, inputs checked before a stage,
+  owner question batches, a stale summary caught, evidence source per dimension, named card owners,
+  a delivery package from an allowlist, client acceptance separate from stage completion.
 - **Dependabot for Python, and issue templates**: a weekly pull request for `requirements.txt`.
   Bug reports and change requests have templates. A blank issue stays open.
 - **Pull request template**: Markdown under `.github/` is skipped by the build-list check and
