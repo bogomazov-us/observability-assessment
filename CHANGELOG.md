@@ -7,6 +7,9 @@ GitHub are taken from the section of the tagged version.
 
 For contributors; nothing in the kit's text changes.
 
+- **Traceability to Google SRE and DORA**: each dimension of both maturity models is traced to
+  the SRE books and to the DORA metric it actually measures (`method/traceability.md`), and the
+  README says what a score up to level 2 may rest on.
 - **CI supply chain**: the GitHub Actions are pinned to commit SHAs, kept current by Dependabot;
   the pandoc and gitleaks downloads in `scripts/ci-install.sh` are checked against a SHA-256
   before they are installed.

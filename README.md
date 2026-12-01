@@ -84,10 +84,12 @@ The PDF follows the same parts.
 
 The kit does not invent reliability practice. Its SRE model and the SLO, alerting and incident
 parts of its observability model build on Google's site reliability engineering, as the two
-books on sre.google describe it, and its change-safety criteria use the DORA delivery metrics.
-What the kit adds is how a capability is shown: every score rests on evidence read in the tool,
-not scored is not level 1, interviews alone cap a score at level 2, and the result is a profile,
-never an average.
+books on sre.google describe it, and the SRE model's change-safety level that asks for DORA's
+delivery metrics uses those metrics. What the kit adds is how a capability is shown. Above
+level 2, a score rests on evidence read in the tool: an export, a query, a trace, code or
+configuration. Up to level 2, an interview or a document can be the evidence, and that
+confidence is low. A capability nobody looked for is not scored, and it is not level 1. The
+result is a profile, never an average.
 
 The kit names its sources and does not copy their frameworks: dimensions, levels and wording are
 its own. [method/traceability.md](./method/traceability.md) traces each of the 22 dimensions to
