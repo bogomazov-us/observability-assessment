@@ -1,153 +1,210 @@
 # Agent data handling
 
 **What is here:** what happens to the client's data when an assessment runs on the
-[agent route](agent-harness.md), four ways to arrange it, the one recommended by default and a
-checklist for it. **Read it when:** a proposal offers the agent route, before the statement of
-work is signed, and again at kick-off before any access is granted.
+[agent route](agent-harness.md), four ways to arrange it, and the checks that apply
+whichever way is chosen. **Read it when:** a proposal offers the agent route, before the
+statement of work is signed, and again before any access is granted.
 
 ## Why it matters
 
 An agent on read-only access changes nothing in the client's estate, but it reads. Every file,
-export, query result and log line it opens enters the context of a model: traces, logs,
+export, query result and log line it opens can enter a model's context: traces, logs,
 configuration, alert rules, incident timelines, and in them, often, personal data and secrets
 the estate was never meant to hold.
 
-- **Read-only access is not a legal shield.** It limits what the agent can change, not what it
-  can see. Reading personal data is processing it, whoever reads it and however briefly.
-- **The agent route makes the assessment a data processing activity.** The model provider, and
-  anyone it relies on, receives the client's data on the engagement's behalf. That has to be
-  arranged before launch, contractually and technically: in the statement of work
-  ([sow.md](../templates/sow.md), confidentiality and data handling) and the data processing
-  agreement, and at kick-off ([kickoff-note.md](../templates/kickoff-note.md)), before stage 1
-  starts.
-- **The agent's output carries the same data.** Drafts, scratch files, progress logs and copies
-  of evidence can quote what the model read. They fall under the same rules as the inputs.
-- **The prompt is not the control.** The boundary rules in the stage prompts say what the agent
-  must not print; where data goes is set by the arrangement below and by the agent tool's own
-  permissions ([setup.md](../tools/agent/setup.md)).
+- **Read-only access limits what the agent can change, not what it can see.** A read that
+  returns personal data has processed it, whoever reads it and however briefly. Whether that
+  processing has a legal name, such as a controller, a processor or a sub-processor, is for
+  the client's counsel and data-protection officer to decide. This page records the facts they
+  need and the controls that follow. It is not that decision, and it is not legal advice, in
+  the same sense as the [privacy checklist](../templates/privacy-checklist.md).
+- **The model call is not the only path out.** A prompt, a self-hosted model or a contract
+  does not bind the agent tool's own telemetry, its plugins, an MCP server, or a library the
+  tool calls. Those are checked below, for every option.
+- **The agent's output can carry the same data.** Drafts, scratch files, progress logs,
+  session logs and copies of evidence can quote what was read. They fall under the same rules
+  as the inputs.
+- **The prompt is not the control.** The boundary rules say what the agent must not print
+  ([boundaries.md](../tools/agent/rules/boundaries.md)). Where data goes is set by the
+  arrangement below and by the agent tool's own permissions
+  ([setup.md](../tools/agent/setup.md)).
 
-The [privacy checklist](../templates/privacy-checklist.md) covers the data the engagement
-collects; this page covers the model the agent sends it to.
+The privacy checklist covers the data the engagement collects from the estate. This page covers
+where an agent route sends it, and what is kept afterwards.
+
+## Where the decision sits
+
+The choice is a row in the decision register before access is granted. The client's data owner
+agrees it. If the lead writes the row because the client has not answered, the row says the
+lead answered, and it is not the client's agreement. The state file does not warn on that yet
+([backlog](../backlog.md), item 21).
+
+That row is part of what "read-only access granted" means on the agent route. The stage 1 gate
+stays the one in [tools/agent/README.md](../tools/agent/README.md): scope agreed, and read-only
+access granted. `tools/stagegate.py` checks that `scope.access_granted_on` is a date. It does
+not read this decision. The person does not set that date, and does not start stage 1, while
+the row is open. The stage prompt does not yet refuse to start when a required input is empty
+(backlog item 26).
+
+The decision is written into the statement of work's confidentiality and data handling
+([sow.md](../templates/sow.md), section 12), or into a separate agreement the statement of
+work points at, and it is named again at kick-off
+([kickoff-note.md](../templates/kickoff-note.md)). Signing it is not acceptance of the
+assessment. Acceptance is its own state, after the six stages (backlog item 32). The decision
+is not the environment check at setup (backlog item 20: the Python packages, a git identity,
+and `gh` inside the sandbox), and it does not decide whether a stage may run in auto mode
+(backlog item 24).
+
+## Checks on every option
+
+Answered in writing, in the decision register, before access is granted. An open item means
+access is not granted. Options 1, 3 and 4 use this list. Option 2 uses it and adds the
+provider items in its own section.
+
+1. **Which data can enter a model context.**
+   - [ ] An inventory per input class: code, monitoring exports, alert rules, logs, traces,
+         incident and ticket exports, captures, billing.
+   - [ ] For each class, whether it can hold personal data or secrets, and what is done about
+         it. Metric names, labels, alert and dashboard titles and query text are classes too.
+         They are not treated as safe because they are structure rather than raw records.
+   - [ ] Where each class actually lives. Incident and defect history is in the tracker, not
+         the repository (backlog item 29). A class whose source is elsewhere is an owner
+         question, not a search of the repository.
+   - [ ] Minimisation: the agent reads only the paths and systems the stage lists. The stage
+         inputs are cut to what the checks need: a window, a sample, the services in scope.
+   - [ ] Classes that never enter a model context, named. Examples: request bodies, free-text
+         fields, session tokens.
+2. **Every path that can send data out, not only the model call.**
+   - [ ] The model endpoint: where it runs, who operates it, and which region.
+   - [ ] The agent tool: where it runs, what it logs, and what it sends besides model calls,
+         including its own telemetry, usage reports and crash reports.
+   - [ ] Plugins, MCP servers and any other component the tool is configured to call, and
+         what each is allowed to send.
+3. **Who decides the legal arrangement.**
+   - [ ] The facts counsel needs, written down: who determines the purpose, who operates the
+         model, which classes of data, which region, how long prompts and outputs are kept,
+         and who is told of a breach, within what time. The legal role those facts amount to
+         is the client's to name.
+   - [ ] The agreement that records them: the statement of work's data handling section, a
+         separate agreement, or both, and the date it was signed.
+4. **How outputs are stored, and what may leave.**
+   - [ ] Working files stay in the engagement repository and the scratch directory the setup
+         names, in a store the client approved. Access is the same as for the inputs, no wider.
+   - [ ] Outputs record that a value exists, not the value. Query text and windows are kept.
+         Results that hold personal data are not.
+   - [ ] Deletion lists the copies, not only the working directory. A file that was committed
+         is still in git history after it is deleted at the tip. CI artifacts, caches and the
+         agent tool's session logs are copies too. Each is deleted or returned as the contract
+         states, and the deletion is recorded. Deleting the file at the tip does not clear a
+         history that should not have held it.
+   - [ ] What is handed to the client is built from a list of the files that may leave.
+         Scratch, raw exports, session logs and OS metadata are not on that list. That
+         packaging step is backlog item 31, and it is not a tool yet. Until it is, the person
+         checks the hand-over against the list.
 
 ## Four options
 
-They are not exclusive: option 2 combines with 3 or 4, and those combinations are often the best
-fit. Whatever is chosen is a row in the decision register, agreed by the client's data owner,
-before access is granted.
+They are not exclusive. Option 2 combines with 3 or 4, and those combinations are often the
+best fit. None of the four is the default. The choosing table at the end is the choice.
 
 ### 1. Self-hosted model inside the client's perimeter
 
-**How it works.** The model runs on infrastructure the client controls (its own data centre or
-its own cloud account), and the agent tool calls it there. Nothing leaves the client's network.
+**How it works.** The model runs on infrastructure the client controls, its own data centre or
+its own cloud account, and the agent tool is pointed at that endpoint for model calls. A model
+call then stays on the client's network. That does not, by itself, stop the agent tool, a
+plugin, an MCP server or the tool's own telemetry from sending data elsewhere. Those paths are
+the checks above, and they are still answered for this option.
 
 | Pros | Cons |
 |---|---|
-| No third party receives the data; no new sub-processor | The client builds and runs the hosting; it costs time and money before the assessment starts |
-| Simplest legal position: the data stays where it already is | Models that can be self-hosted may draft less well; the harness measures (accepted drafts, reproduced evidence) can drop |
-| Fits a client that bans external AI services outright | The engagement depends on the client's platform team for capacity and uptime |
+| No model provider receives the prompts, when the endpoint really is the client's and the other paths are closed | The client builds and runs the hosting. That costs time and money before the assessment starts |
+| Fits a client that allows no external model | A model the client can host may draft differently. The effect on the harness measures is recorded, not assumed away |
+| The data's location is one the client already operates | The engagement depends on the client's platform team for capacity, for uptime, and for showing that the other paths are closed |
 
-**When to use.** Regulated or classified estates where no external processing is allowed, or a
-client that already runs a model internally and has approved it for this use.
+**When to use.** The client allows no external model, or it already runs a model it has
+approved for this use. Masking (option 3) can sit in front as a second line.
 
-### 2. API provider under a DPA with a no-training, limited-retention commitment
+### 2. Commercial model API, under a contract the client has accepted
 
-> **Recommended** as the default for clients who prioritise data privacy and safety.
-
-**How it works.** The agent calls a commercial model API under a contract: a data processing
-agreement with the provider, a commitment that inputs and outputs are not used to train models,
-and a stated retention period for them (zero retention where the provider offers it). Region and
-sub-processors are fixed in that contract. The engagement, in turn, holds a data processing
-agreement or equivalent clause with the client that names the provider.
+**How it works.** The agent calls a commercial model API. The contract states the region, who
+else processes the data, whether inputs and outputs are used to train models, and how long they
+are kept, including zero where the provider offers it. What that contract is called, and which
+party holds which role, is the legal arrangement in the checks above. It is not assumed here.
 
 | Pros | Cons |
 |---|---|
-| The strongest models, so the harness measures hold as recorded | A third party processes the data; it must be named, approved and contracted |
-| Ready in days if the client already approves the provider | Commitments differ by provider, plan and region; they are read in the contract, not assumed from a web page |
-| The obligations are written down and auditable | The client's legal and security review can take longer than the assessment's first stage |
+| No model to host, and often ready once the client has already accepted the provider | A party outside the client processes the prompts. It has to be named and contracted |
+| The obligations are written down and can be re-read | Commitments differ by provider, plan and region. They are read in the contract, not taken from a web page |
+| | The client's legal and security review can take longer than the assessment's first stage |
 
-**When to use.** Most engagements where the client accepts an approved cloud processor and wants
-the agent route's speed without giving up control of its data.
+**When to use.** The client has already accepted this provider, the contract covers this use,
+and the client would rather not host a model. It is not the choice for a client that wants the
+data to stay inside its own network: that is option 1. It is not a claim that this API drafts
+better than a model the client hosts, or that the harness measures then hold. Those measures
+are defined in [agent-harness.md](agent-harness.md). On the one engagement measured, the share
+of findings with a verdict that were accepted without change of substance was far below the
+70% target.
 
-**Checklist before launch.** Each item is answered in writing and recorded in the decision
-register; an item left open blocks stage 1.
+**Provider checks, as well as the common list.**
 
-1. **Which data enters the model context.**
-   - [ ] An inventory per input class: code, monitoring exports, alert rules, logs, traces,
-         incident and ticket exports, captures, billing.
-   - [ ] For each class, whether it can hold personal data or secrets, and what is done about it.
-   - [ ] Minimisation: the agent reads only the paths and systems the stage lists; the
-         stage inputs are cut to what the checks need (a window, a sample, the services in scope).
-   - [ ] Classes that never go to the model, named (for example request bodies, free-text
-         fields, session tokens).
-2. **Where the model runs.**
-   - [ ] The provider's processing region and data residency, matching the client's
-         requirement.
-   - [ ] The provider's sub-processors, listed and accepted by the client.
-   - [ ] The agent tool itself: where it runs, what it logs, what it sends besides the model
-         calls.
-3. **A DPA with the provider, and with the client.**
-   - [ ] A data processing agreement between the engagement (or the client directly) and the
-         provider, covering this use.
-   - [ ] The client's agreement that names the provider, the purpose, the data classes and the
-         period: the statement of work's data handling section, or a separate DPA.
-   - [ ] Who notifies whom of a breach, and within what time.
-4. **No training, and a retention period.**
-   - [ ] A written commitment that inputs and outputs are not used to train or improve models.
-   - [ ] The retention period for prompts and outputs on the provider's side, and whether it can
-         be zero; any exception (abuse monitoring, legal hold) named.
-   - [ ] The commitment checked on the plan and region actually used, not on a general page.
-5. **How agent outputs are stored and processed.**
-   - [ ] Location: drafts, scratch, progress logs and evidence copies live only in the
-         engagement repository and the scratch directory, in a store the client approved.
-   - [ ] Access: named people only; the same access the inputs have, no wider.
-   - [ ] Content: outputs record that a value exists, not the value; query text and windows
-         are kept, results with personal data are not.
-   - [ ] Retention and deletion: the scratch directory and raw copies are deleted at
-         hand-over, the rest returned or deleted as the contract states, and the deletion
-         recorded.
+- [ ] The provider, the plan and the region actually used, and the date the contract was read.
+- [ ] Who else the provider uses for this plan and region, listed and accepted by the client.
+- [ ] A written commitment that inputs and outputs are not used to train or improve models, on
+      this plan and region, with any exception named, such as abuse monitoring or a legal hold.
+- [ ] How long prompts and outputs are kept, and whether that can be zero.
 
-### 3. Masking and redaction before anything is sent to the model
+### 3. Masking and redaction before anything is sent
 
 **How it works.** A step between the client's sources and the agent masks or removes personal
-data and secrets: names, e-mail addresses, identifiers, tokens, IP addresses, free text.
-The agent sees only the redacted copy.
+data and secrets: names, e-mail addresses, identifiers, tokens, IP addresses, free text. The
+agent sees the redacted copy. This is a control used with option 1 or 2. It is not a complete
+arrangement on its own when data must not leave the client, because redaction misses things.
 
 | Pros | Cons |
 |---|---|
-| Lowers what reaches the model whichever model is used | Redaction misses things: structured fields are caught, values inside free text and payloads often are not |
-| Can be checked: the redacted copy is the evidence of what was sent | Masked values can break the analysis: correlation across services needs a stable pseudonym, not a blank |
-| Reuses rules the privacy checklist already asks for | Building and testing the rules takes engineer days; an untested rule is a false comfort |
+| Lowers what reaches the model, whichever model is used | Redaction misses things. Structured fields are caught more often than values inside free text and payloads |
+| The redacted copy is the evidence of what was sent | Masked values can break the analysis. Correlation across services needs a stable pseudonym, not a blank |
+| Reuses rules the privacy checklist already asks for | Building and testing the rules takes engineer days. An untested rule is a false comfort |
 
-**When to use.** Together with option 2 when the estate holds personal data in telemetry, or
-alone with option 1 as defence in depth. Never as the only control for data that must not leave
-the client.
+**When to use.** With option 2 when telemetry holds personal data, or with option 1 as a second
+line. Not as the only control for data that must not leave the client.
 
-### 4. Hybrid: metadata and aggregates to the model, raw data stays with the client
+### 4. Hybrid: structure to the model, raw records stay in the client's tools
 
-**How it works.** The model receives structure, not content: object inventories, alert and
-dashboard definitions, metric names and labels, counts and rates over a window, error-class
-distributions. Raw logs, traces and records stay in the client's tools. When a check needs a
-fragment, the agent asks for it by name, a person or a client-side tool runs the query, and only
-the fragment needed is passed back, recorded as evidence.
+**How it works.** The model is given structure rather than raw records: object inventories,
+alert and dashboard definitions, metric names and labels, counts and rates over a window,
+error-class distributions. Raw logs, traces and records stay in the client's tools. Structure
+is not assumed to be safe. Names, labels, titles and query text go through the inventory in
+check 1, and a class that holds personal data or a secret is masked or held back.
+
+When a check needs a raw fragment, the agent asks for it by name and by window. A person, or a
+tool that runs on the client's side, runs the query. Before the fragment enters a model context,
+a person checks that it is the fragment asked for: the same window, no wider result, and nothing
+from a class that must not be sent. The decision register records what was passed, the query and
+the window, not the personal data. An unchecked fragment is not sent.
 
 | Pros | Cons |
 |---|---|
-| Most of the inventory, gap and maturity work needs only metadata and aggregates | Slower: each fragment is a request and a wait, which the calendar has to absorb |
-| The data that reaches the model is small and known | Needs a person or a tool on the client side to answer fragment requests |
-| Fits the evidence rule: each fragment is a cited query with a window | Findings that rest on reading code paths or payloads need more fragments, or a person |
+| Much of the inventory, gap and maturity work can be done from structure and aggregates, once those have been checked | Slower. Each fragment is a request and a wait. That wait is person waiting time. It is recorded apart from agent elapsed time once the harness measures split the two (backlog item 23). They do not split it yet |
+| What reaches the model is listed | Needs a person or a client-side tool to run the query, and a person to check the fragment |
+| Each fragment that is sent has a query and a window | Findings that rest on code paths or payloads need more fragments, or a person |
 
-**When to use.** Estates where raw telemetry is sensitive but its structure is not; often with
-option 2 for the model and option 3 on the fragments.
+**When to use.** Raw telemetry is sensitive, and its structure, once checked, is not. Often
+with option 2 for the model and option 3 on the fragments.
 
 ## Choosing
 
 | The client... | Start with |
 |---|---|
-| Accepts an approved cloud processor | 2, with 3 on telemetry that holds personal data |
-| Accepts a processor, but not raw telemetry leaving its tools | 2 with 4 |
-| Allows no external processing | 1, with 3 as defence in depth |
-| Has no answer before the start date | No agent route yet: people run the stages until an option is agreed |
+| Allows no external model | 1, and 3 as a second line when the estate holds personal data in what the model will see |
+| Has accepted a named provider and its contract for this use | 2, and 3 where a class holds personal data |
+| Has accepted a provider, but raw telemetry is not to leave its tools | 2 with 4. Fragments still go through the check in option 4 |
+| Has no answer before access would be granted | No agent route yet. People run the stages until an option is agreed |
 
-Whichever is chosen, the harness measures are read in its light: a weaker self-hosted model or
-heavy redaction can lower the share of drafts accepted, and that is recorded, not hidden
-([agent-harness.md](agent-harness.md), measuring the harness).
+Whichever is chosen, the harness measures are read as
+[agent-harness.md](agent-harness.md) defines them. A different model, or heavy redaction, can
+change the share of drafts accepted. That share is recorded. It is not assumed to hold because
+a commercial API was used, and on the engagement measured so far it did not meet the target.
+A review prepared with an assistant is not an independent check of that share (backlog item
+22; the measure does not split this yet). Until the quality targets hold on two engagements,
+every stage runs as a draft to compare against, and people write the findings.

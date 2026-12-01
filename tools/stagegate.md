@@ -14,8 +14,10 @@ tools/stagegate.py lint engagement-state.yml --since REV # ... and was nothing r
 `check` exits 0 and says the stage may start, or exits 1 with one line per reason it may not:
 the stage before it is not confirmed, or its confirmation lacks who, when or the decision
 reference, or an owner question that blocks it is still open. Stage 1 needs the agreed scope
-(`scope.decision_ref`) and the date read-only access was granted. A state file with errors
-blocks every stage.
+(`scope.decision_ref`) and the date read-only access was granted. On the agent route the person
+does not set `access_granted_on` until the data-handling decision is recorded
+([agent-data-handling.md](../method/agent-data-handling.md)). The check reads the date. It does
+not read that decision. A state file with errors blocks every stage.
 
 `lint` exits 0 when clean (warnings may be printed), 1 on rule violations, one line each as
 `file: where: RULE message`. Exit 2: the file or the revision cannot be read. Needs Python 3.9+

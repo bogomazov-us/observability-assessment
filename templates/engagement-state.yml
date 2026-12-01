@@ -28,7 +28,7 @@
 
 scope:
   decision_ref: "[decision-register id of the agreed scope]"
-  access_granted_on: [YYYY-MM-DD]    # read-only access to the code and the client's tools
+  access_granted_on: [YYYY-MM-DD]    # read-only access to the code and the client's tools; on the agent route, only after the data-handling decision (method/agent-data-handling.md)
 
 stages:
   - number: 1                        # Inventory

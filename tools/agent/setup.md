@@ -37,6 +37,12 @@ upgrade), never a state file, a register, the questions or a progress log. The a
 boundary is set in the agent tool's own permissions as well: the instructions file alone does
 not enforce it. Tests: `tools/tests/test_init_engagement.sh`.
 
+Init does not decide where the client's data may be sent. Before access is granted, and so
+before stage 1, that decision is a row in the decision register
+([agent-data-handling.md](../../method/agent-data-handling.md)). The person does not set
+`scope.access_granted_on` while the row is open. `tools/stagegate.py` checks the date. It does
+not check the row.
+
 ## Artifact paths
 
 Stages read and write at these paths, relative to the working folder (`assessment/`, or

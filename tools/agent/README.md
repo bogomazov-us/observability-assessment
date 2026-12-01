@@ -10,7 +10,7 @@ The prompts name files and tools, never a product or a model.
 
 | Stage | Prompt | Drafts | Gate before it starts (confirmed by the [calendar](../../method/getting-started.md#3-calendar)'s week) |
 |---|---|---|---|
-| 1 Inventory | [stage-1-inventory.md](stage-1-inventory.md) | `inventory.md`: objects with one status each, reconciliation, confirmed blind spots | Scope agreed; read-only access granted |
+| 1 Inventory | [stage-1-inventory.md](stage-1-inventory.md) | `inventory.md`: objects with one status each, reconciliation, confirmed blind spots | Scope agreed; read-only access granted. On the agent route that grant waits on the data-handling decision ([agent-data-handling.md](../../method/agent-data-handling.md)) |
 | 2 Target model | [stage-2-target-model.md](stage-2-target-model.md) | `observability-spec.yml`: journeys, functions, error taxonomy | Stage 1 inventory reconciled and confirmed |
 | 3 Gap | [stage-3-gap.md](stage-3-gap.md) | `stage-3-gap.md`: signal states with evidence, SLIs computable today, the detection matrix, paging readiness | Stage 2 spec confirmed; owner answers recorded |
 | 4 Findings | [stage-4-findings.md](stage-4-findings.md) | Findings in the `finding.md` format, status *assumption* | Stage 3 gap confirmed: a sample of "live" signals and each "proven" detection checked by a person through another path than the agent's query |
