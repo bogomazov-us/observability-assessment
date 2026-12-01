@@ -1,141 +1,247 @@
-# Week-zero access gate
+# Access before the assessment
 
-**What is here:** how read-only production access (a token, a read-only MCP server, exports) is
-arranged before an assessment starts, the options a client chooses between, the fallback when
-neither fits, and what the client's own hours for it should cover. **Read it when:** you scope a
-proposal, write the statement of work, or prepare the kick-off.
+**What is here:** how read-only access is arranged so the assessment's obligations can be met,
+the options a client chooses between, the fallback when neither fits, and which of the client's
+hours belong to that arrangement rather than to the assessment itself. **Read it when:** you
+scope a proposal or fill in the statement of work. The dates in
+[sow.md](../templates/sow.md) stay the dates in that template unless both parties write
+different ones.
 
-## Why a gate before day one
+## What the kit already requires
 
-Every format starts by reading: the code, the monitoring estate, the delivery pipeline, the
-incident history. Without verified read-only access there is nothing to read, and the calendar
-has no slack to absorb the wait.
+Section 4 of the statement of work already sets the assessment's access obligations, and what
+a miss does:
 
-- **The focused format has no buffer for access delays.** In two to three weeks the calendar
-  asks for every data-request item in its first week
-  ([getting-started.md](getting-started.md#3-calendar)); a security review or a token that
-  arrives late eats evidence work the format cannot give back. The estimation model forbids
-  compressing evidence work ([estimation.md](estimation.md), capacity check).
-- **A missed client obligation moves the date, not the price.** This is the kit's existing rule:
-  [sow.md](../templates/sow.md#4-client-obligations), section 4 "Client obligations", and
-  [estimation.md](estimation.md), step 5 of "How to estimate". Access is the first of those
-  obligations.
-- **So access is a gate, not a task.** If access is not verified by the end of week zero, the
-  start date moves. The lead records the miss the day it happens, with the new date, and tells
-  the sponsor, as section 4 of the statement of work says.
-- **Getting access costs the client time.** Security review, legal review and provisioning are
-  hours the client spends before anyone reads anything. The estimation model counts only our
-  days; the proposal states the client's hours as well, so nobody is surprised by them.
+| Obligation | By, in the template |
+|---|---|
+| Read-only access to the monitoring tool, code and ticketing | day 3 |
+| Incident history for the agreed period | day 3 |
 
-"Verified" means a person on our side has used each access path once, read-only, and seen it
-return what the [data request](../templates/data-request.md) needs; a token issued but never
-tried is not access.
+A missed obligation moves the date, and it does not reduce the fee. The lead records the miss
+the day it happens, with the new date, and tells the sponsor. The same rule is step 5 of
+[estimation.md](estimation.md). This page does not replace day 3 with a gate before the start.
+A proposal may fill section 4 with an earlier date, including verified before the assessment
+starts, when both parties agree. That filled-in date is then the obligation. The template's
+day 3 stands when they do not.
+
+The [data request](../templates/data-request.md) goes out on day one of the assessment at the
+latest ([getting-started.md](getting-started.md)). It may go out earlier. Its other rows keep
+the weeks stated in that request. Where section 4 and a "Needed by" week differ, the date written
+into section 4 is the obligation. Time before the start, when the proposal includes it, is for
+the access obligations above. It does not pull every data-request row forward.
+
+Incident history is one of those day-3 obligations, and it lives in the tracker, not in the
+repository ([backlog](../backlog.md), item 29). A search of the repository does not meet
+that obligation.
+
+The focused format has little room once the calendar has started. In two to three weeks every
+data-request item is needed in the first week
+([getting-started.md](getting-started.md#3-calendar)). A security review that slips past the
+section 4 date moves the date. The estimation model does not compress the evidence work to
+absorb it ([estimation.md](estimation.md), capacity check). The stage prompt does not yet
+refuse to start when a required input is empty (backlog item 26). The person does not start
+the evidence work on an empty input, and the statement of work is what moves the date.
+
+**Fee and scope, kept distinct.** The kit does not set a price
+([estimation.md](estimation.md)). Three different things happen to the fee:
+
+- A client obligation missed against the date in section 4 moves the date and does not reduce
+  the fee. It does not, by itself, raise the fee.
+- Our time answering a security or legal review is not in the base phases of the estimation
+  model. If the proposal includes that time, it is its own line, written with the assumptions
+  (estimation, step 6). It is not hidden inside the assessment's base days, and it is not a
+  reason to shorten the evidence work.
+- A change of scope is a change request under section 8. Anything that changes an environment
+  in section 2, including production read-only replaced by a staging environment, states its
+  effect on the date and on the fee, and starts only when both parties sign it.
+
+Agreeing the access, or moving the date because it was late, is not acceptance of the report.
+Acceptance is its own state, after the stages (backlog item 32).
 
 ## Options the client chooses during scoping
 
-Options 1 and 2 are equal choices: the client takes whichever is easier for its organisation,
-and the choice is a row in the decision register and a line in the proposal. Option 3 is the
-fallback when neither fits.
+Options 1 and 2 are equal choices. The client takes whichever fits its organisation. The
+choice is a row in the decision register and a line in the proposal. Option 3 is the fallback
+when neither can be ready for the date in section 4.
 
-### 1. Week zero as its own phase
+The client owner of each access path is named. If the lead writes that name because the client
+has not, the row says the lead wrote it, and it is not the client's answer (backlog item 21).
+The state file does not warn on that yet.
 
-**How it works.** A short phase before day one, in the proposal and the statement of work with
-its own dates. The client runs its usual approvals; we send the
-[data request](../templates/data-request.md) on the first day, answer the security and legal
-questions, and verify each access path as it arrives. The assessment's calendar starts only when
-the gate below passes.
+### 1. A phase before the start
+
+**How it works.** A short phase before the assessment's start date, with its own dates in the
+proposal and the statement of work. The client runs its usual approvals. The data request goes
+out when the phase starts. We answer the security and legal questions, and we verify each
+access path as it arrives. The assessment's calendar is unchanged unless section 4 was filled
+with an earlier date. The [playbook](playbook.md) starts on that calendar, not on the signature
+date and not because this phase exists.
 
 | Pros | Cons |
 |---|---|
-| Works with any client process, however slow; nothing is bypassed | Adds calendar time before the assessment starts |
-| The client's hours are visible in the proposal | Needs a named client owner for each access path, or it stalls |
-| The calendar of the assessment itself stays intact | Long approvals still delay the start; they just stop eating the audit |
+| Works with any client process, however slow. Nothing is bypassed | Adds calendar time before the assessment starts |
+| The client's hours for access are visible in the proposal, apart from the assessment | Needs a named client owner for each access path, or it stalls |
+| The assessment's own calendar stays intact | Long approvals still delay the start. The assessment's weeks stay whole because the start date is not set until the phase ends |
 
-**When to use.** Clients with a formal security review, a vendor-onboarding process or a
-first engagement with us.
+**When to use.** A formal security review, a vendor-onboarding process, or a first engagement,
+where day 3 is not realistic without time before the start.
 
 ### 2. Pre-approved standing access
 
 **How it works.** The client grants access once, through a mechanism it already governs: a
-workload or managed identity, or a pre-approved read-only role in the monitoring tool, the code
-host and the ticketing system, scoped to the services in scope and time-boxed to the engagement.
-Each tool and export then uses that identity, without a fresh approval per system.
+workload or managed identity, or a pre-approved read-only role in the monitoring tool, the
+code host and the ticketing system. The grant is scoped to the services in this assessment and
+time-boxed to this assessment's end date. Each tool and export then uses that identity.
+
+The grant ends with the assessment. It is revoked at hand-over, and the revocation is
+recorded. A Blueprint or an Implementation that follows is a new grant: new scope, new end
+date, new decision. The golden-journey proof and Implementation need write rights (section 4
+of the statement of work). Those rights are not added by widening this read-only role. A role
+left in place after the end date, or reused for a later phase, is a risk the decision names.
+It is not a benefit of the pattern.
 
 | Pros | Cons |
 |---|---|
-| One approval instead of many; fastest when the client already has the pattern | The role must be scoped tightly; a broad read-only role reads more than the scope needs |
-| Easy to revoke at hand-over: one identity, one end date | Not every tool supports it; exports may still need a person |
-| Reusable for a Blueprint or Implementation that follows | Setting it up the first time can take as long as option 1 |
+| One approval instead of many, when the client already has the pattern | The role has to be scoped to this assessment. A broad read-only role reads more than the scope needs |
+| One identity to revoke at hand-over | Not every tool supports it. Exports may still need a person |
+| | The first time the pattern is set up can take as long as option 1. A role that can later be given write rights is the wrong role for this phase |
 
-**When to use.** Clients that already grant contractors access through managed identities or
-standard read-only roles, and repeat clients.
+**When to use.** The client already grants contractors access through managed identities or
+standard read-only roles, and the grant can be end-dated with this assessment.
 
-Either way, the agent route adds its own decision on where the data goes; see the kit's agent
-data-handling page (method/agent-data-handling.md) where it is available.
+### The agent route, and what this page does not decide
 
-### 3. Fallback: start on staging or a read replica
+Either option, the agent route still needs its own decision on where the client's data is
+processed, recorded before access is granted. When the kit contains
+`method/agent-data-handling.md`, that page is where the decision is written. Until that page
+is in the kit, the decision is still a row in the decision register and a clause in section 12
+of the statement of work. This page does not depend on the file.
 
-**How it works.** When neither option can be ready in time, the minimal viable audit starts on
-what can be reached: a staging environment, a read replica, or exports the client sends.
-Production read-only access becomes an optional upgrade, added by change request when it
-arrives.
+Choosing an access option does not turn auto mode on for a stage (backlog item 24). Verifying
+a token is not the environment check at setup, which is the Python packages, a git identity,
+and `gh` inside the sandbox (backlog item 20). Neither of those checks exists in the tools yet.
 
-What it loses:
+### 3. Fallback, only with a signed change
 
-- **Real traffic.** Rates, volumes, error mixes and denominators on staging say little about
-  production; SLIs and thresholds read there are not production facts.
-- **Real alerts.** Paging history, firing, notification routes and actionable share exist only
-  where production alerts fire.
-- **Production-only configuration.** Sampling, retention, alert rules, integrations and
-  dashboards often differ between environments; a staging read does not show production drift.
+**How it works.** When neither option can be ready by the date in section 4, the sponsor may
+accept a narrower read. If that changes an environment in section 2, it is a change request
+under section 8: it states the effect on the date and the fee, and it starts only when both
+parties sign. Production access can be added later by a further change request. It is not an
+extra that leaves the fee and the scope as they were.
 
-How findings are marked: each finding and each maturity score names the environment it was read
-in. A claim read on staging or a replica is bounded to it ("on staging, in the checked
-window"), keeps its status as an assumption for production, and lowers the confidence of any
-score that rests on it. Production-dependent checks are listed as "not scored" with the reason,
-never as level 1 ([maturity-model.md](maturity-model.md#scoring-rules), rules 4 and 6).
+Three sources are not the same evidence. The proposal names which one is in use.
 
-**When to use.** Only when options 1 and 2 cannot be ready, and the sponsor accepts in writing
-what the audit will not be able to say.
+**Staging.** Not production traffic. Rates, volumes, error mixes and denominators say little
+about production, and an SLI read there is not a production fact. Paging history and the
+actionable share exist where production alerts fire. Sampling, retention, alert rules and
+dashboards often differ. A finding read on staging is bounded to staging. For production it
+stays an assumption, or the check is not scored.
 
-## Client hours to put in the proposal
+**A read replica.** Production data, with limits. It can support a claim about the records it
+holds, for example incident rows when those are what is replicated. It cannot support a claim
+about live metrics, traces or alert state it does not hold. It may lag. The record says what
+was replicated, the lag, and the window. A replica is not the monitoring tool opened read-only.
 
-The client's own effort, estimated with the client at scoping and written into the proposal and
-the statement of work as an obligation. The ranges are **starting values**, not measured
-actuals, in the sense of [estimation.md](estimation.md): record the actual hours of each
-engagement next to them and recalibrate.
+**An export the client sends.** Often the strongest of the three for the classes it covers:
+incident history, an alert-rule export, a billing export. An export with a source, a window
+and a date is evidence of what it contains. It is a snapshot the client produced. It does not
+show that we can run the query again, and it does not show that we opened the tool. The claim
+cites the export.
+
+How a score is marked, for all three. Each finding and each maturity score names the source.
+A check that needs production and did not get it is not scored, with the reason, and it is not
+level 1 ([maturity-model.md](maturity-model.md#scoring-rules), rule 4). Interviews or documents
+alone do not carry a score above level 2 (rules 3 and 6). An export or a query against staging
+or a replica is tool evidence of what that source contains, and the score cannot outrun that
+content.
+
+**When to use.** Options 1 and 2 cannot be ready by the section 4 date, and the sponsor has
+signed the change, including what the assessment will not be able to say.
+
+## Client hours
+
+Estimated with the client at scoping and written into the proposal. The ranges below are
+starting values, not measured actuals, in the sense of [estimation.md](estimation.md): record
+the actual hours next to them and recalibrate. They are the client's hours. Our days are the
+estimation model, plus any line the proposal added for time before the start.
+
+### Arranging access
+
+This is the phase before the start, or the run-up to the section 4 date. It is not the
+assessment's own effort.
 
 | Item | Typically done by (client side) | Hours, starting values |
 |---|---|---|
-| Security review of the engagement and its access paths (scope, read-only proof, where data goes) | Security or information-security team | 4–16 |
-| Legal and data-protection review: confidentiality, data processing agreement, the agent route's model provider if used | Legal, data protection officer | 2–12 |
+| Security review of the engagement and its access paths: scope, what the identity can do, where data goes | Security or information-security team | 4–16 |
+| Legal and data-protection review: confidentiality, and the agent route's processing arrangement when that route is offered | Legal, data protection officer | 2–12 |
 | Access provisioning: tokens, roles or a managed identity per system (monitoring tool, code host, ticketing, delivery pipeline, backup console) | Platform team, tool administrators | 2–8 per system |
-| Verification with us: each path tried once, gaps fixed | Tool administrators | 1–2 per system |
-| Exports that cannot be pulled through access (incident history, billing, paging) | Tool owners, finance for billing | 2–6 |
-| Owner time for answers and owner-question batches during the assessment | Technical owners, sponsor | 1–3 per batch |
+| Verification with us: each path tried, the permission shown, gaps fixed | Tool administrators | 1–2 per system |
+| Exports that access cannot pull, when they are part of meeting the day-3 rows (incident history, billing, paging) | Tool owners, finance for billing | 2–6 |
+
+Tokens and raw exports stay in the engagement's store. They are not part of what is later
+handed to the client. That hand-over is built from the list of files that may leave (backlog
+item 31). The packaging step is not a tool yet, so the person checks the hand-over against
+the list.
+
+### During the assessment
+
+These are obligations the statement of work and the [offerings](../offerings.md) already
+state. They are not added to the access hours above, and this page does not replace them.
+
+| Item | Where it is already stated | What this page adds |
+|---|---|---|
+| Interviews | Section 4, and the offerings: 5 to 8 interviews | Nothing. They are not access hours |
+| Owner-question batches | Section 4: each batch answered within 2 working days. The batch size follows the stage (backlog item 27); this page does not set a count | Nothing. The hours are the client's, during the assessment |
+| Stage access and a developer, when the golden-journey proof is in scope | Section 4, in the week of the proof, with write rights | A separate grant. It does not widen the read-only role of option 2 |
 
 **Checklist for the proposal**
 
-- [ ] The option chosen (1, 2 or fallback 3) is written in the proposal and recorded as a
-      decision.
-- [ ] Each row above has a client owner by name or role, and a range agreed with the client.
+- [ ] The option (1, 2 or fallback 3) is in the proposal and in the decision register.
+- [ ] Section 4 dates are filled in. They stay day 3 unless both parties agreed an earlier
+      date. A phase before the start does not rewrite them on its own.
+- [ ] Each row under "Arranging access" has a client owner, and a range agreed with the
+      client. The assessment's own obligations are listed apart, as the statement of work
+      already has them.
 - [ ] The access paths match the [data request](../templates/data-request.md) and the access
       dates in the [kick-off note](../templates/kickoff-note.md).
-- [ ] The statement of work's client obligations ([sow.md](../templates/sow.md#4-client-obligations))
-      list access as verified before day one, and repeat that a miss moves the date.
-- [ ] Inputs from the client in [offerings.md](../offerings.md) are restated with the chosen
-      option and its hours.
-- [ ] The first step of the [playbook](playbook.md) is scheduled from the day the gate passes,
-      not from the signature date.
+- [ ] If fallback 3 changes an environment in section 2, the change request is attached, with
+      its effect on the date and the fee, signed by both parties.
+- [ ] The offerings' inputs are restated with the option and the access hours. Those hours do
+      not replace the assessment's inputs.
+- [ ] The playbook's first step is on the assessment's start date, which is the date in the
+      statement of work.
 
-## The gate
+## What "verified" means
 
-The assessment's day one is the first working day after all of these hold:
+A path is verified when both of these are true, and both are written down. A token that was
+issued and never tried is not access. A read that succeeds does not show that the identity
+cannot write.
 
-1. Each access path in the data request has been used once by our side and returned what the
-   request needs, or has been moved to fallback 3 with the sponsor's written agreement.
-2. Access is read-only, scoped to the services in scope, and has an end date.
-3. The legal and data-protection items are signed.
-4. The verification is recorded, with its date, in the engagement's facts ledger.
+1. A person on our side has used the path, and it returned what the data-request row needs.
+2. The identity's permissions have been shown. Show the role or token policy, or show a write
+   that was denied, and record which one was shown. The scope is the services in this
+   assessment. The grant has an end date.
 
-If the gate has not passed by the end of week zero, the start date moves; the price does not.
+The legal and data-protection review named in the proposal is signed before production access
+is used. On the agent route that review includes the processing decision in section 12.
+
+## The access-readiness record
+
+One row per path, in the facts ledger. Status is confirmed once both checks above hold. A path
+on fallback 3 stays an assumption for production and cites the change request.
+
+| Field | What it holds |
+|---|---|
+| Data-request row | The row this path is meant to satisfy |
+| System | Monitoring tool, code host, ticketing, pipeline, backup console, or the export |
+| Source | Production access, staging, read replica, or a client export |
+| Identity | The role or token name. Not the secret |
+| Client owner | Who granted it. If the lead wrote the name, the row says so |
+| Permissions shown | The policy cited, or a write that was denied, and the date it was shown |
+| Scope and end date | The services, and the date the grant ends |
+| What was read | The query or export, the window, and that it matched the row |
+| Tried by | Who on our side used it, and the date |
+| Fallback | The change-request id, when this path is not the production access named in section 2 |
+
+If a path in section 4 is not verified by its date, the date of the remaining work moves as
+section 4 says. The fee is not reduced because of that miss.
