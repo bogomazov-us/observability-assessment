@@ -7,11 +7,23 @@
 # --skills installs the rule skills always, each type's stage skills only for that type.
 # Paths written are relative to the repository; registers named by flag are the host's, never
 # created or written; the owner-questions copy links into the kit.
+# The environment check is hermetic here: a git identity in this process, a fake gh that
+# succeeds, and no CA-bundle variables. Failure cases override those.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 KIT="$(pwd)"
 INIT=tools/agent/init-engagement.sh
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+unset SSL_CERT_FILE GIT_SSL_CAINFO
+export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --file "$GIT_CONFIG_GLOBAL" user.name "Test Lead"
+git config --file "$GIT_CONFIG_GLOBAL" user.email "lead@t"
+cat > "$T/gh-ok" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$T/gh-ok"
+export OA_GH="$T/gh-ok"
 fail=0
 ok() { echo "✓ $*"; }
 ko() { echo "✗ $*"; fail=1; }
@@ -189,5 +201,60 @@ refused --repo "$R" --code "$T/code-a" --work ../out && ok "refused: path leaves
 mkdir -p "$T/plain"
 refused --repo "$T/plain" --code "$T/code-a" && ok "refused: not a git repository" || ko "accepted: not a git repository"
 refused --repo "$KIT/tools" --code "$T/code-a" && ok "refused: repo inside the kit" || ko "accepted: repo inside the kit"
+
+# Environment check. The happy path above is quiet: a miss exits 1 after the files are written.
+E="$T/env"; mkdir -p "$E" "$T/code-e"; git -C "$E" init -q
+rc=0; err="$(OA_GH="$T/gh-ok" "$INIT" --repo "$E" --code "$T/code-e" 2>&1 >/dev/null)" || rc=$?
+[ "$rc" = 0 ] && [ -z "$err" ] && ok "environment check is quiet when it passes" \
+  || ko "environment check spoke or failed (exit $rc): $err"
+grep -qxF 'Allow: `github.com` `api.github.com` `codeload.github.com` `uploads.github.com` `objects.githubusercontent.com` `raw.githubusercontent.com` `gist.github.com`' "$E/AGENTS.md" \
+  && ok "instructions allow the GitHub domains" || ko "Allow line missing from the instructions"
+
+: > "$T/empty-gitconfig"
+rc=0; out="$(GIT_CONFIG_GLOBAL="$T/empty-gitconfig" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "git has no user.name" <<<"$out" && grep -q "git has no user.email" <<<"$out" \
+  && grep -q "does not set an identity" <<<"$out" && ok "git identity missing: exit 1, init does not set it" \
+  || ko "git identity: exit $rc: $out"
+
+cat > "$T/gh-tls" <<'EOF'
+#!/bin/sh
+echo "tls: failed to verify certificate: x509: certificate signed by unknown authority" >&2
+exit 1
+EOF
+chmod +x "$T/gh-tls"
+rc=0; out="$(OA_GH="$T/gh-tls" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "cannot verify TLS inside the sandbox" <<<"$out" \
+  && grep -q "SSL_CERT_FILE" <<<"$out" && grep -q "Do not run gh outside the sandbox" <<<"$out" \
+  && grep -q "github.com" <<<"$out" && ok "gh TLS failure: CA bundle or the Allow line, not outside the sandbox" \
+  || ko "gh TLS: exit $rc: $out"
+
+cat > "$T/gh-401" <<'EOF'
+#!/bin/sh
+echo "HTTP 401: Requires authentication (https://api.github.com/zen)" >&2
+exit 1
+EOF
+chmod +x "$T/gh-401"
+OA_GH="$T/gh-401" "$INIT" --repo "$E" --code "$T/code-e" >/dev/null \
+  && ok "gh HTTP 401: TLS reached GitHub; signing in is not this check" || ko "gh HTTP 401 failed the check"
+
+rc=0; out="$(OA_GH="$T/no-such-gh" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "gh is not installed" <<<"$out" && ok "gh missing: exit 1" || ko "gh missing: exit $rc: $out"
+
+printf 'NotARealPkg>=1\n' > "$T/reqs.txt"
+rc=0; out="$(OA_REQUIREMENTS="$T/reqs.txt" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "Python package NotARealPkg is not installed" <<<"$out" \
+  && grep -q "pip install -r requirements.txt" <<<"$out" && ok "missing Python package: exit 1" \
+  || ko "missing package: exit $rc: $out"
+
+rc=0; out="$(SSL_CERT_FILE="$T/missing-ca.pem" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "SSL_CERT_FILE is set but not a readable CA bundle" <<<"$out" \
+  && ok "unreadable CA bundle: exit 1" || ko "CA bundle: exit $rc: $out"
+
+printf '# kept, no Allow line\n' > "$E/AGENTS.md"
+rc=0; out="$("$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "do not allow the GitHub domains" <<<"$out" && grep -q "Allow:" <<<"$out" \
+  && ok "instructions kept without the Allow line: exit 1" || ko "Allow line: exit $rc: $out"
+grep -qx '# kept, no Allow line' "$E/AGENTS.md" && ok "a miss still keeps an instructions file that exists" \
+  || ko "the kept instructions file was replaced"
 
 exit $fail

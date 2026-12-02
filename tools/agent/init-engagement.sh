@@ -30,12 +30,21 @@
 # holds for the files of each type. Paths in the files it writes are relative to --repo, so no
 # machine-local path is committed. With the kit in the home folder and the repository outside
 # it, the relative path names the home folder: init warns; keep the repository beside the kit.
+# Environment, checked after the files are written. A miss is reported and init exits 1; the
+# files stay. Checks: the Python packages in requirements.txt (PyYAML for stagegate.py); git
+# user.name and user.email, which init does not set; that gh completes a TLS handshake inside
+# the sandbox. An HTTP status means the handshake worked. A certificate error does not: set
+# SSL_CERT_FILE or GIT_SSL_CAINFO to the sandbox CA bundle, or allow the GitHub domains on the
+# Allow line of the instructions this script writes. Do not run gh outside the sandbox to get
+# past that check.
+# OA_REQUIREMENTS  path of the requirements file (default: the kit's requirements.txt)
+# OA_GH            the gh command (default: gh on PATH)
 set -euo pipefail
 KIT="$(cd "$(dirname "$0")/../.." && pwd)"
 REPO="" WORK="assessment" FACTS="facts.md" DECISIONS="decisions.md" RISKS="risks.md" SCRATCH=""
-NAME="AGENTS.md" SKILLS="" FORCE=0 GIVEN="" MISSING=0
+NAME="AGENTS.md" SKILLS="" FORCE=0 GIVEN="" MISSING=0 ENV_FAIL=0
 CODE=() TYPES=()
-usage() { sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '3,41p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="${2:-}"; shift 2 ;;
@@ -77,6 +86,82 @@ if has sre; then
 fi
 
 say() { echo "$*"; }
+env_fail() { echo "environment: $*" >&2; ENV_FAIL=1; }
+
+import_module() { # distribution name from requirements.txt -> Python module
+  case "$1" in
+    PyYAML|pyyaml) printf '%s\n' yaml ;;
+    *) printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | tr '-' '_' ;;
+  esac
+}
+check_python() {
+  local req="${OA_REQUIREMENTS:-$KIT/requirements.txt}" line spec name mod
+  if [ ! -f "$req" ]; then env_fail "requirements file not found: $req"; return; fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    spec="${line%%#*}"
+    spec="${spec#"${spec%%[![:space:]]*}"}"
+    spec="${spec%"${spec##*[![:space:]]}"}"
+    [ -n "$spec" ] || continue
+    name="${spec%%[<>=!~]*}"
+    name="${name%%[*}"
+    name="${name%"${name##*[![:space:]]}"}"
+    [ -n "$name" ] || continue
+    mod="$(import_module "$name")"
+    if ! python3 -c 'import importlib,sys; importlib.import_module(sys.argv[1])' "$mod" >/dev/null 2>&1; then
+      env_fail "Python package $name is not installed (import $mod; stagegate.py needs PyYAML). Install with: python3 -m pip install -r requirements.txt"
+    fi
+  done < "$req"
+}
+check_git_identity() {
+  local key val
+  for key in user.name user.email; do
+    val="$(git -C "$REPO" config --get "$key" 2>/dev/null || true)"
+    case "$val" in
+      *[![:space:]]*) ;;
+      *) env_fail "git has no $key; set it before the first commit (git config $key). Init does not set an identity." ;;
+    esac
+  done
+}
+allow_line() { sed -n '/^Allow: /{p;q;}' "$KIT/templates/agent-instructions.md"; }
+check_gh() {
+  local gh="${OA_GH:-gh}" line instructions="$REPO/$NAME" bundle="" err rc runner=()
+  line="$(allow_line)"
+  if [ -z "$line" ]; then
+    env_fail "the instructions template has no Allow line of GitHub domains"
+  elif [ ! -f "$instructions" ] || ! grep -qxF "$line" "$instructions"; then
+    env_fail "the instructions ($NAME) do not allow the GitHub domains the sandbox needs. Keep this line: $line — re-run with --force after reviewing the file, or add it. Do not run gh outside the sandbox to get past a TLS check."
+  fi
+  if ! command -v "$gh" >/dev/null 2>&1; then
+    env_fail "gh is not installed ($gh). The agent runs gh inside the sandbox; init cannot check it."
+    return
+  fi
+  if [ -n "${SSL_CERT_FILE:-}" ]; then
+    if [ -r "$SSL_CERT_FILE" ]; then bundle="$SSL_CERT_FILE"
+    else env_fail "SSL_CERT_FILE is set but not a readable CA bundle: $SSL_CERT_FILE"; fi
+  elif [ -n "${GIT_SSL_CAINFO:-}" ]; then
+    if [ -r "$GIT_SSL_CAINFO" ]; then bundle="$GIT_SSL_CAINFO"
+    else env_fail "GIT_SSL_CAINFO is set but not a readable CA bundle: $GIT_SSL_CAINFO"; fi
+  fi
+  command -v timeout >/dev/null 2>&1 && runner=(timeout 20)
+  set +e
+  if [ -n "$bundle" ]; then
+    err="$(SSL_CERT_FILE="$bundle" GIT_SSL_CAINFO="$bundle" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
+      "${runner[@]}" "$gh" api zen --hostname github.com 2>&1)"
+  else
+    err="$(GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 "${runner[@]}" "$gh" api zen --hostname github.com 2>&1)"
+  fi
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] && return
+  if printf '%s\n' "$err" | grep -qiE 'certificate|x509|unknown authority|tls:|SSL'; then
+    env_fail "gh cannot verify TLS inside the sandbox. Set SSL_CERT_FILE or GIT_SSL_CAINFO to the sandbox CA bundle, or allow the GitHub domains on the Allow line of $NAME${line:+: $line}. Do not run gh outside the sandbox to get past the TLS check."
+  elif printf '%s\n' "$err" | grep -qiE 'HTTP 4[0-9][0-9]|Requires authentication|Bad credentials|gh auth login|GH_TOKEN|unauthorized|to authenticate'; then
+    return
+  else
+    env_fail "gh did not reach GitHub inside the sandbox (exit $rc). Allow the GitHub domains on the Allow line of $NAME${line:+: $line}. When the sandbox intercepts TLS, set SSL_CERT_FILE or GIT_SSL_CAINFO to its CA bundle. Do not run gh outside the sandbox."
+  fi
+}
+check_environment() { check_python; check_git_identity; check_gh; }
 register() {  # register FLAG PATH COMMAND...: the kit's file when absent, unless its flag named it
   case " $GIVEN " in
     *" $1 "*) [ -e "$REPO/$2" ] || { say "missing $2 (given by --$1): not created; check the path"; MISSING=1; return; } ;;
@@ -186,4 +271,8 @@ EOF
 python3 -c 'import os,sys; R=os.path.realpath; h=R(os.path.expanduser("~"))+os.sep
 sys.exit(1 if R(sys.argv[1]).startswith(h) and not R(sys.argv[2]).startswith(h) else 0)' "$KIT" "$REPO" \
   || say "warning: the kit is in the home folder and --repo is not, so the paths written name the home folder; keep the repository beside the kit"
-[ "$MISSING" = 0 ] || { echo "A register given by flag is missing (above): fix the path and run init again." >&2; exit 1; }
+check_environment
+if [ "$MISSING" != 0 ]; then
+  echo "A register given by flag is missing (above): fix the path and run init again." >&2
+fi
+if [ "$ENV_FAIL" != 0 ] || [ "$MISSING" != 0 ]; then exit 1; fi

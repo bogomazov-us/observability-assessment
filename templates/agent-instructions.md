@@ -74,3 +74,13 @@ folder, the state file or `prompt.sh N`, use the row of the stage's type.
   go to the kit's backlog only rewritten without the client's names.
 
 The agent's permissions enforce the read-only boundary as well; this file alone does not.
+
+## Sandbox
+
+`gh` runs inside the sandbox. A TLS failure is fixed here, not by running `gh` outside the
+sandbox. Either `SSL_CERT_FILE` or `GIT_SSL_CAINFO` points at the sandbox CA bundle, or the
+agent tool's sandbox allows the GitHub domains on the next line. `tools/agent/init-engagement.sh`
+checks that this line is present and that `gh` completes a TLS handshake. An HTTP status means
+the handshake worked; signing in is a separate step.
+
+Allow: `github.com` `api.github.com` `codeload.github.com` `uploads.github.com` `objects.githubusercontent.com` `raw.githubusercontent.com` `gist.github.com`

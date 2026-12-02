@@ -117,9 +117,13 @@ processed, recorded before access is granted. When the kit contains
 is in the kit, the decision is still a row in the decision register and a clause in section 12
 of the statement of work. This page does not depend on the file.
 
-Choosing an access option does not turn auto mode on for a stage (backlog item 24). Verifying
-a token is not the environment check at setup, which is the Python packages, a git identity,
-and `gh` inside the sandbox (backlog item 20). Neither of those checks exists in the tools yet.
+Choosing an access option does not turn auto mode on for a stage (backlog item 24). That check
+is not in the tools yet. Verifying a token is not the environment check at setup.
+`tools/agent/init-engagement.sh` runs that check: the Python packages in `requirements.txt`,
+a git user name and email, and `gh` inside the sandbox. `gh` passes when a TLS handshake
+succeeds, including an HTTP status. A certificate error is fixed by the sandbox CA bundle
+(`SSL_CERT_FILE` or `GIT_SSL_CAINFO`) or by the GitHub domains on the `Allow` line of the
+instructions init writes, not by running `gh` outside the sandbox.
 
 ### 3. Fallback, only with a signed change
 

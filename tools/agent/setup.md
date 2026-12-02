@@ -30,6 +30,15 @@ init exits 1 once the rest is written. Paths are written relative to the reposit
 repository beside the kit, since with the kit in the home folder and the repository outside it
 the path names the home folder (init warns).
 
+Before it returns, init checks the environment and exits 1 if a check fails. The files are
+still written. It checks that each Python package in `requirements.txt` imports (PyYAML, which
+`stagegate.py` needs), that git has a user name and email — init does not set them — and that
+`gh` completes a TLS handshake. An HTTP status means the handshake worked; signing in to the
+code host is separate. A certificate error is not fixed by running `gh` outside the sandbox.
+Set `SSL_CERT_FILE` or `GIT_SSL_CAINFO` to the sandbox CA bundle, or allow the GitHub domains
+on the `Allow` line of the instructions file init writes (the Sandbox section). Verifying a
+client's access token is not this check.
+
 With `--skills SKILLS_DIR` it also installs the [stage and rule skills](skills/README.md) of
 each type.
 A re-run keeps what exists; `--force` replaces the instructions and the skills (after a kit

@@ -5,8 +5,11 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
-For contributors; nothing in the kit's text changes.
-
+- **Environment check at setup** (`tools/agent/init-engagement.sh`): the Python packages in
+  `requirements.txt`, a git user name and email, and `gh` inside the sandbox. A TLS handshake
+  has to succeed (an HTTP status counts; a certificate error does not). The fix is the sandbox
+  CA bundle or the GitHub domains on the `Allow` line of the instructions init writes, not
+  running `gh` outside the sandbox. Init does not set a git identity.
 - **Traceability to Google SRE and DORA**: each dimension of both maturity models is traced to
   the SRE books and to the DORA metric it actually measures (`method/traceability.md`), and the
   README says what a score up to level 2 may rest on.
