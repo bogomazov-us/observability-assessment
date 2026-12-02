@@ -47,6 +47,10 @@ OWNER_MARK = ("acting_as_owner",)
 LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")
 RECHECK = ("done", "not_done")  # optional: the sample re-check by another path
 ASSESSMENTS = ("observability", "sre")  # absent: observability
+# The report's state after the six stages. Not inferred from a confirmed stage or from
+# scope.access_granted_on. validated and later name a client's decision.
+ACCEPTANCE = ("technically_complete", "validated", "ready_for_delivery", "accepted")
+ACCEPTANCE_CLIENT = ("validated", "ready_for_delivery", "accepted")
 
 
 class Report:
@@ -347,7 +351,47 @@ def lint(doc, rep, decisions=None, conflicts=None):
         for b in blocks if isinstance(blocks, list) else []:
             if b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")):
                 rep.error(where, "G10", f"still open, but stage {b}, which it blocks, is confirmed")
+    lint_acceptance(doc, stages, rep)
     return stages
+
+
+def lint_acceptance(doc, stages, rep):
+    """The report's acceptance is its own state. Six confirmed stages do not set it, and
+    access granted does not either. Absent is allowed until the stages are all confirmed,
+    and then it is a warning (W04), not a closed gate."""
+    if not isinstance(doc, dict) or "acceptance" not in doc or doc.get("acceptance") is None:
+        if all(n in stages and stages[n].get("status") == "confirmed" for n in STAGES):
+            rep.warn("acceptance", "W04",
+                     "six stages are confirmed and acceptance is unset: confirming the stages does not "
+                     "accept the report, and access granted does not either; set acceptance.state")
+        return
+    acc = doc.get("acceptance")
+    if not isinstance(acc, dict):
+        rep.error("acceptance", "G18", "acceptance must record the report's state, after the six stages")
+        return
+    state = acc.get("state")
+    if state not in ACCEPTANCE:
+        rep.error("acceptance", "G18",
+                  f"state must be one of {', '.join(ACCEPTANCE)}, got {state!r}; "
+                  "access granted and a confirmed stage are not this state")
+        return
+    if not all(n in stages and stages[n].get("status") == "confirmed" for n in STAGES):
+        missing = next(n for n in STAGES if stages.get(n, {}).get("status") != "confirmed")
+        got = stages.get(missing, {}).get("status", "missing")
+        rep.error("acceptance", "G18",
+                  f"{state} while stage {missing} is {got}; six confirmed stages are required, "
+                  "and confirming them does not set this state")
+    if state in ACCEPTANCE_CLIENT:
+        missing_fields = [k for k in ("by", "decision_ref") if not is_text(acc.get(k))]
+        if "on" not in acc or acc.get("on") is None:
+            missing_fields.insert(0, "on")
+        elif as_date(acc.get("on")) is None:
+            rep.error("acceptance", "G18", f"on is not a date (YYYY-MM-DD): {acc.get('on')!r}")
+        if missing_fields:
+            rep.error("acceptance", "G18",
+                      f"{state} without {', '.join(missing_fields)}: the date, who set it, and the decision-register id")
+    elif "on" in acc and acc.get("on") is not None and as_date(acc.get("on")) is None:
+        rep.error("acceptance", "G18", f"on is not a date (YYYY-MM-DD): {acc.get('on')!r}")
 
 
 def gate(doc, n, rep, decisions=None, conflicts=None):

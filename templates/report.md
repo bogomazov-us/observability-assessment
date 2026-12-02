@@ -17,6 +17,10 @@ for a decision; once accepted, the hand-over follows it.
   question or confirmed a stage acting as owner (W03), the line below reads "not yet the
   client's". It does not say they were validated. The lead confirming a stage as lead is not
   that warning.
+- **Acceptance state.** The acceptance line names the engagement state's `acceptance.state`:
+  technically complete, validated by the client's owners, ready for delivery, or accepted. It
+  is not the stage status, and it is not access agreed. The summary does not say accepted
+  while the state is an earlier one.
 
 ```markdown
 # [Observability | SRE | Observability and SRE] assessment — summary
@@ -24,6 +28,7 @@ for a decision; once accepted, the hand-over follows it.
 Project: [name] · Version: [commit] · Date: [date] · Stages accepted: [1–N] ·
 Document status: draft | accepted by [name, role] on [YYYY-MM-DD] ([D- id])
 Targets and verdicts: the client's | not yet the client's
+Acceptance: technically complete | validated by the client's owners | ready for delivery | accepted
 
 ## 1. Answer
 [The buyer's question in their words, and the answer, in the format they asked for; the three

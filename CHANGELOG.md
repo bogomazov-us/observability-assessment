@@ -19,6 +19,11 @@ GitHub are taken from the section of the tagged version.
   with `--decisions`, which reads Decided by and does not guess; a placeholder is not an actor.
   `answered_by` then stays with its decision ref, and a new ref is how it is superseded.
   `scope.lead` holds the lead's name when actors are personal names.
+- **Client acceptance separate from stage completion**: `acceptance.state` on the engagement
+  state (technically complete, validated by the client's owners, ready for delivery, accepted),
+  checked by `tools/stagegate.py`. Access being agreed does not set it, and six confirmed
+  stages do not either. When the stages are confirmed and the state is unset, lint warns (W04)
+  and does not shut the gate. The summary and the executive deck name the state.
 - **Traceability to Google SRE and DORA**: each dimension of both maturity models is traced to
   the SRE books and to the DORA metric it actually measures (`method/traceability.md`), and the
   README says what a score up to level 2 may rest on.

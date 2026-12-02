@@ -416,4 +416,58 @@ run "$tool" lint "$T/twice.yml"
 [ $code -eq 1 ] && grep -q "question id Q-01 is listed twice" <<<"$out" \
   && ok "G09 a question id is unique" || ko "duplicate question: exit $code: $out"
 
+# Acceptance is its own state. Six confirmed stages do not set it, and access granted does not.
+python3 - "$fx/ok-stage3.yml" "$T" <<'PY'
+import copy, sys, yaml
+base = yaml.safe_load(open(sys.argv[1])); T = sys.argv[2]
+def dump(name, doc):
+    yaml.safe_dump(doc, open(f"{T}/{name}", "w"), sort_keys=False)
+def confirm_all(doc):
+    for i, s in enumerate(doc["stages"]):
+        s["status"] = "confirmed"
+        s["confirmed_by"] = "lead"
+        s["confirmed_on"] = f"2026-02-{i + 1:02d}"
+        s["decision_ref"] = f"D-{20 + i}"
+    for q in doc.get("questions") or []:
+        q.setdefault("answer_ref", "D-30")
+        q.setdefault("answered_by", "product owner")
+    return doc
+done = confirm_all(copy.deepcopy(base))
+dump("acc-unset.yml", done)
+tech = copy.deepcopy(done)
+tech["acceptance"] = {"state": "technically_complete"}
+dump("acc-tech.yml", tech)
+ok = copy.deepcopy(done)
+ok["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": "sponsor", "decision_ref": "D-40"}
+dump("acc-accepted.yml", ok)
+vald = copy.deepcopy(done)
+vald["acceptance"] = {"state": "validated", "on": "2026-02-20", "by": "product owner"}
+dump("acc-validated.yml", vald)
+bad = copy.deepcopy(done)
+bad["acceptance"] = {"state": "access_granted"}
+dump("acc-access.yml", bad)
+dated = copy.deepcopy(done)
+dated["acceptance"] = {"state": "ready_for_delivery", "on": "March", "by": "lead", "decision_ref": "D-41"}
+dump("acc-date.yml", dated)
+PY
+run "$tool" lint "$T/acc-unset.yml"
+[ $code -eq 0 ] && grep -q "acceptance: W04 six stages are confirmed and acceptance is unset" <<<"$out" \
+  && ! grep -q "accepted the report" <<<"$out" \
+  && ok "W04 six confirmed stages do not accept the report" || ko "W04 unset: exit $code: $out"
+run "$tool" check "$T/acc-unset.yml" 6
+[ $code -eq 0 ] && grep -q "stage 6 (Recommendations) may start" <<<"$out" && grep -q "W04" <<<"$out" \
+  && ok "W04 does not shut the gate" || ko "W04 gate: exit $code: $out"
+run "$tool" lint "$T/acc-tech.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "technically complete, set explicitly, lints clean" || ko "technically complete: exit $code: $out"
+run "$tool" lint "$T/acc-accepted.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "accepted with the client's decision lints clean" || ko "accepted: exit $code: $out"
+run "$tool" lint "$T/acc-validated.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 validated without decision_ref" <<<"$out" \
+  && ok "G18 validated needs the decision" || ko "validated: exit $code: $out"
+run "$tool" lint "$T/acc-access.yml"
+[ $code -eq 1 ] && grep -q "access granted and a confirmed stage are not this state" <<<"$out" \
+  && ok "G18 access granted is not an acceptance state" || ko "access state: exit $code: $out"
+run "$tool" lint "$T/acc-date.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 on is not a date" <<<"$out" && ok "G18 acceptance date" || ko "acceptance date: exit $code: $out"
+
 exit $fail

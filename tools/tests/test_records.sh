@@ -21,6 +21,7 @@ ENFORCED = {
     "Severity": ("speclint.py", "SEVERITIES"),
     "Confidence": ("maturity.py", "CONFIDENCE"),
     "Maturity score": ("maturity.py", "STATUSES"),
+    "Report acceptance": ("stagegate.py", "ACCEPTANCE"),
 }
 
 def constants(tool, raw=False):

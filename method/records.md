@@ -112,6 +112,7 @@ implemented function, and an implemented function is not a proven detection.
 | Document status | draft · accepted | Stage report header | Lead |
 | Review | item: open · closed · accepted as a known limitation; round: approved · approved with changes · rework | [review.md](../templates/review.md) | Reviewer |
 | Acceptance | accepted · accepted with limitations · rejected; for implementation go · go with exceptions · no-go | [acceptance.md](../templates/acceptance.md); readiness outcome: [readiness-review.md](../sre/templates/readiness-review.md) | Sponsor; readiness: the service owner |
+| Report acceptance | `technically_complete` · `validated` · `ready_for_delivery` · `accepted` | `engagement-state.yml` `acceptance.state`; stagegate. Not access agreed, and not a stage's `confirmed` | Lead records the state. `accepted` is the sponsor's decision, a `D-` row |
 
 Two readings, not values: *not in scope (format)* for a row the format excludes; *absent by
 design* for a thing the client chose not to have; each states its reason.

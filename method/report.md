@@ -91,9 +91,15 @@ decision.
    roadmap: the open decisions and their deciders; the decided `W-` items not yet scheduled,
    each with a named owner; what only the client can do, the assessment being read-only. Filing
    the `W-` items as tickets in the client's tracker is offered; the client files them.
-4. **Acceptance.** The sponsor accepts in writing. The lead records it as a `D-` row, sets the
-   summary's document status to accepted with who and when and that row's id, and adds a row to
-   the summary's changes table.
+4. **Acceptance.** The sponsor accepts in writing. The lead records it as a `D-` row, sets
+   `acceptance.state` to `accepted` with who, the date and that row's id, sets the summary's
+   document status to accepted with the same who, when and id, and adds a row to the summary's
+   changes table. The state is set explicitly, and it moves in order through technically complete,
+   validated by the client's owners, ready for delivery, and accepted. Six confirmed stages do
+   not set it, and access agreed does not either. `tools/stagegate.py` checks the value (G18) and
+   warns when the stages are confirmed and the state is still unset (W04). The summary and the
+   executive deck name the state the file holds. Document status becomes accepted only when the
+   state is `accepted`.
 5. **Final build.** Both PDFs are rebuilt with `tools/assessment-pdf.sh` from the merged commit
    that carries the acceptance, the version in their footer. Earlier drafts are removed from
    wherever the client reads the report, so only the accepted pair remains.
