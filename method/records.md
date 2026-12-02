@@ -20,7 +20,11 @@ it; a list repeated elsewhere is identical to the one here.
 | Agent | An agent running a stage prompt | Its own stage `draft` or `handed_over`; everything it writes enters as an assumption or proposed |
 
 "The owner", unqualified, is the owner of the decision at hand. A question for the owner is
-never decided by the lead, a reviewer or an agent.
+never decided by the lead, a reviewer or an agent. If the lead answers one anyway, the state
+file records `answered_by` as the lead and `tools/stagegate.py` warns (W03). The summary then
+states that targets and verdicts are not yet the client's. The warning does not shut a gate.
+The lead confirming a stage is the lead's own role and is not that warning; `acting_as_owner:
+true` on the confirmation is the mark that the lead confirmed in the client's place.
 
 ## Where a decision is recorded
 

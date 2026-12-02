@@ -43,8 +43,10 @@ and PyYAML; `--since` needs git and the file under version control.
 | G14 | `recheck`, when present, is done or not_done; not_done carries `recheck_reason` | a stage confirmed without the sample re-check says so |
 | G15 | `review_hours` on a review and `rework_hours` on a confirmation are a number of hours, 0 or more; `rework_hours` only on a confirmed stage (else G05), and not added or changed after the confirmation (G12) | the harness is measured on person hours recorded as the work happens |
 | G16 | With `--since`: every review file the state file named at REV is unchanged since REV, byte for byte; one deleted, edited, or that git cannot show at REV (not committed with the state) is an error. New rounds and their new files pass. Paths are read beside the state file, or one folder up (`sre/` inside a report). `check` and `lint` without `--since` read no history | a recorded review is part of the record: G11 keeps the list, G16 its content |
+| G17 | An answered question (`answer_ref` set) names who answered (`answered_by`); an open question does not. `acting_as_owner`, when present on a confirmed stage, is `true` | the state records who answered each owner question |
 | W01 | Warning: a stage in draft, handed over or returned while the stage before it is not confirmed | work started before its gate opened |
 | W02 | Warning: the file records hours, but a review lacks `review_hours` or a confirmed stage `rework_hours`; reads "not measured" in [harness-metrics.md](harness-metrics.md) | same |
+| W03 | Warning: `answered_by` is the lead (the role, or the name in `scope.lead`), or a confirmed stage is marked `acting_as_owner`. The gate stays open. The lead confirming a stage as lead is not this warning | the lead acted as owner: targets and verdicts are not yet the client's |
 
 ## In a stage run
 

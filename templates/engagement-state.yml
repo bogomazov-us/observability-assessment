@@ -22,13 +22,21 @@
 #           stage's claims by another path before it was confirmed.
 # questions: owner questions that block a stage, asked in the format of
 #           templates/owner-questions.md. answer_ref is the decision-register id of the
-#           answer; absent while the question is open.
+#           answer; absent while the question is open. answered_by is who answered (role or
+#           name), required with answer_ref and absent while open. When answered_by is the
+#           lead, stagegate warns (W03): the answer is not the client's.
+# lead:     optional, under scope: the engagement lead's name. answered_by equal to it, or the
+#           role "lead", is the lead. A value still in square brackets matches nobody.
+# acting_as_owner: true on a confirmed stage when the lead confirmed in the client's place.
+#           The lead confirming a stage as lead is the lead's role and carries no mark and no
+#           warning. Set with the confirmation; a later edit is a rewrite (G12).
 
 # assessment: observability          # or sre; absent means observability
 
 scope:
   decision_ref: "[decision-register id of the agreed scope]"
   access_granted_on: [YYYY-MM-DD]    # read-only access to the code and the client's tools; on the agent route, only after the data-handling decision (method/agent-data-handling.md)
+  # lead: "[name of the engagement lead]"
 
 stages:
   - number: 1                        # Inventory
@@ -56,6 +64,7 @@ stages:
 #    confirmed_by: "[engagement lead]"
 #    confirmed_on: [YYYY-MM-DD]
 #    decision_ref: "[D-..]"
+#    acting_as_owner: true            # only when the lead confirmed in the client's place
 #    recheck: not_done
 #    recheck_reason: "[why not, e.g. confirmed by the owner in one message]"
 #    reviews:
@@ -67,3 +76,4 @@ questions: []
 #    to: "[owner role]"
 #    blocks: [3]
 #    answer_ref: "[D-..]"            # absent while open
+#    answered_by: "[role or name]"   # with answer_ref; the lead means the answer is not the client's

@@ -14,6 +14,11 @@ the **evidence bundle**.
 | Summary, first | `summary.md`, from [report.md](../templates/report.md) | The lead, rewritten at each accepted stage | The sponsor accepts the report |
 | One per stage, in order | The stage's notes file ([per stage](../templates/stage-report.md#per-stage)) | The agent drafts it at stage N, or the lead writes it from the [skeleton](../templates/stage-report.md) | The lead sets the stage `confirmed` and its document status `accepted` |
 
+When the lead answered an owner question, or confirmed a stage in the client's place,
+`tools/stagegate.py` warns (W03) and the summary states that targets and verdicts are not yet
+the client's. A stage the lead confirms as lead, which is the lead's role, is not that warning.
+The warning does not accept or reject the report.
+
 Sources stay per stage, each fixed at its commit. At each accepted stage the lead adds its lines
 to `manifest.txt` in the working folder, rewrites `summary.md`, and builds both documents with
 `tools/assessment-pdf.sh`; after stage 6 that build is the final report. The manifest then:

@@ -29,6 +29,7 @@ questions:
   to: owner
   blocks: [3]
   answer_ref: D-06
+  answered_by: owner
 - id: Q-02
   question: Is the batch export in scope
   to: owner

@@ -37,6 +37,12 @@ CONFIRMATION = ("confirmed_by", "confirmed_on", "decision_ref")
 # Recorded with a confirmation when known: the lead's hours reworking the stage's output.
 # Absent means not measured, never zero; set once, with the confirmation (G12).
 CONFIRMATION_OPTIONAL = ("rework_hours",)
+# Set with the confirmation when the lead confirmed in the client's place. Part of the
+# confirmation, so G12 treats a later edit as a rewrite. Absent means the lead confirmed
+# as lead, which is the lead's role and is not a warning.
+OWNER_MARK = ("acting_as_owner",)
+# answered_by is the lead when it is one of these roles, or equal to scope.lead.
+LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")
 RECHECK = ("done", "not_done")  # optional: the sample re-check by another path
 ASSESSMENTS = ("observability", "sre")  # absent: observability
 
@@ -56,6 +62,30 @@ class Report:
 
 def is_text(v):
     return isinstance(v, str) and v.strip() != ""
+
+
+def party(v):
+    """A role or a name, compared with case and surrounding space ignored."""
+    if not is_text(v):
+        return ""
+    return " ".join(v.strip().lower().split())
+
+
+def is_lead(v, scope):
+    """True when v is the lead: the role, or the same name as scope.lead.
+
+    A scope.lead still in square brackets is unfilled and matches nobody. The lead
+    confirming a stage as lead is a separate mark (acting_as_owner), not this.
+    """
+    name = party(v)
+    if not name:
+        return False
+    if name in LEAD_ROLES:
+        return True
+    named = party(scope.get("lead") if isinstance(scope, dict) else None)
+    if not named or (named.startswith("[") and named.endswith("]")):
+        return False
+    return name == named
 
 
 def as_date(v):
@@ -153,6 +183,14 @@ def lint(doc, rep):
             rep.error(where, "G14", f"recheck must be done or not_done, got {recheck!r}")
         elif recheck == "not_done" and not is_text(s.get("recheck_reason")):
             rep.error(where, "G14", "recheck not_done without recheck_reason")
+        if "acting_as_owner" in s:
+            if status != "confirmed":
+                rep.error(where, "G05", f"acting_as_owner while {status}; it is set with the confirmation, or not at all")
+            elif s.get("acting_as_owner") is not True:
+                rep.error(where, "G17", f"acting_as_owner must be true, got {s.get('acting_as_owner')!r}")
+            else:
+                rep.warn(where, "W03", "confirmed by the lead acting as owner: not the client's confirmation; "
+                                      "the report states that targets and verdicts are not yet the client's")
         reviews = s.get("reviews", [])
         if not isinstance(reviews, list):
             rep.error(where, "G08", "reviews must be a list")
@@ -177,6 +215,15 @@ def lint(doc, rep):
             rep.error(where, "G09", f"blocks must list stage numbers 1–6, got {blocks!r}")
         if q.get("answer_ref") is not None and not is_text(q.get("answer_ref")):
             rep.error(where, "G09", "answer_ref is the decision-register id, or absent while open")
+        scope = doc.get("scope") if isinstance(doc, dict) else {}
+        if is_text(q.get("answer_ref")):
+            if not is_text(q.get("answered_by")):
+                rep.error(where, "G17", "answered (answer_ref set) without answered_by: record who answered")
+            elif is_lead(q.get("answered_by"), scope):
+                rep.warn(where, "W03", "answered by the lead, acting as owner: not the client's answer; "
+                                      "the report states that targets and verdicts are not yet the client's")
+        elif "answered_by" in q:
+            rep.error(where, "G17", "answered_by set while the question is open; remove it, or record the answer")
         for b in blocks if isinstance(blocks, list) else []:
             if b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")):
                 rep.error(where, "G10", f"still open, but stage {b}, which it blocks, is confirmed")
@@ -232,7 +279,7 @@ def since(doc, path, rev, rep):
         if new_r[:len(old_r)] != old_r:
             rep.error(f"stage {n}", "G11", f"reviews changed since {rev}: a review is appended, never edited or removed")
         if o.get("status") == "confirmed" and s.get("status") == "confirmed":
-            changed = [k for k in CONFIRMATION + CONFIRMATION_OPTIONAL if o.get(k) != s.get(k)]
+            changed = [k for k in CONFIRMATION + CONFIRMATION_OPTIONAL + OWNER_MARK if o.get(k) != s.get(k)]
             if changed:
                 rep.error(f"stage {n}", "G12", f"confirmation rewritten since {rev}: {', '.join(changed)}")
     recorded_reviews(old, d, rev, rep)
