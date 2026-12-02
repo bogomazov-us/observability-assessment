@@ -6,9 +6,9 @@ itself sound. It only reads: a person confirms or returns a stage by editing the
 records the confirmation in the client's decision register first.
 
 ```
-tools/stagegate.py check engagement-state.yml N          # may stage N start?
-tools/stagegate.py lint engagement-state.yml             # is the file sound?
-tools/stagegate.py lint engagement-state.yml --since REV # ... and was nothing rewritten since REV?
+tools/stagegate.py check engagement-state.yml N [--decisions FILE]
+tools/stagegate.py lint engagement-state.yml [--decisions FILE]
+tools/stagegate.py lint engagement-state.yml --since REV [--decisions FILE]
 ```
 
 `check` exits 0 and says the stage may start, or exits 1 with one line per reason it may not:
@@ -38,15 +38,15 @@ and PyYAML; `--since` needs git and the file under version control.
 | G09 | A question has an id and the question; it blocks stages 1–6; its answer is a decision-register id | owner questions |
 | G10 | No stage is confirmed while a question that blocks it is open | open questions that block a stage need answers |
 | G11 | With `--since`: reviews only grow; none edited or removed | a review never rewrites history |
-| G12 | With `--since`: a confirmation is not rewritten; re-opening a stage is a new decision | a decision nobody can find is read as a proposal |
+| G12 | With `--since`: a confirmation is not rewritten; re-opening a stage is a new decision. `answered_by` is not rewritten while `answer_ref` stays the same; supersede it with a new decision ref. The legacy exception is the first `answered_by` on an `answer_ref` that had none: with `--decisions` it must be that row's Decided by | a decision nobody can find is read as a proposal |
 | G13 | `assessment`, when present, is observability or sre; absent means observability | a stage is checked against its own type's file |
 | G14 | `recheck`, when present, is done or not_done; not_done carries `recheck_reason` | a stage confirmed without the sample re-check says so |
 | G15 | `review_hours` on a review and `rework_hours` on a confirmation are a number of hours, 0 or more; `rework_hours` only on a confirmed stage (else G05), and not added or changed after the confirmation (G12) | the harness is measured on person hours recorded as the work happens |
 | G16 | With `--since`: every review file the state file named at REV is unchanged since REV, byte for byte; one deleted, edited, or that git cannot show at REV (not committed with the state) is an error. New rounds and their new files pass. Paths are read beside the state file, or one folder up (`sre/` inside a report). `check` and `lint` without `--since` read no history | a recorded review is part of the record: G11 keeps the list, G16 its content |
-| G17 | An answered question (`answer_ref` set) names who answered (`answered_by`); an open question does not. `acting_as_owner`, when present on a confirmed stage, is `true` | the state records who answered each owner question |
+| G17 | An answered question (`answer_ref` set) names who answered (`answered_by`); a value still in square brackets does not count. An open question does not carry `answered_by`. When `answered_by` is absent, `--decisions` reads that row's Decided by and does not guess; a missing or placeholder cell is reconciled by hand. `acting_as_owner`, when present on a confirmed stage, is `true` | the state records who answered each owner question |
 | W01 | Warning: a stage in draft, handed over or returned while the stage before it is not confirmed | work started before its gate opened |
 | W02 | Warning: the file records hours, but a review lacks `review_hours` or a confirmed stage `rework_hours`; reads "not measured" in [harness-metrics.md](harness-metrics.md) | same |
-| W03 | Warning: `answered_by` is the lead (the role, or the name in `scope.lead`), or a confirmed stage is marked `acting_as_owner`. The gate stays open. The lead confirming a stage as lead is not this warning | the lead acted as owner: targets and verdicts are not yet the client's |
+| W03 | Warning: the actor is the lead (the role, or the name in `scope.lead`), from `answered_by` or from Decided by when `answered_by` is absent, or a confirmed stage is marked `acting_as_owner`. The gate stays open. The lead confirming a stage as lead is not this warning. A personal name is the lead only when `scope.lead` holds that name; an unfilled `scope.lead` matches nobody | the lead acted as owner: targets and verdicts are not yet the client's |
 
 ## In a stage run
 
@@ -59,6 +59,22 @@ with the state file that names them; a later change to a round goes in a new rou
 commit that added the file (`git log --diff-filter=A --format=%h -- engagement-state.yml`), so
 the command is the same at every stage; there is no earlier confirmation to protect. A
 revision at which the file did not exist exits 2 and names that command.
+
+## Resuming an engagement that predates `answered_by`
+
+A question that already has `answer_ref` and no `answered_by` is not given an actor. Resume it
+with `lint` or `check` and `--decisions` pointing at the decision register. The row's Decided by
+is the actor for that run, including a W03 when it is the lead, and the state file may stay as
+it is until the next edit. Copy that cell into `answered_by` then. The first such copy, with
+the same `answer_ref`, is the migration: with `--decisions` it has to match Decided by, and
+without `--decisions` it is the person's own reconciliation. A missing row, an empty Decided by,
+or a cell still in square brackets is not an actor. Reconcile it by hand and set `answered_by`.
+After `answered_by` is recorded, changing it while `answer_ref` stays the same is a rewrite
+(G12). A new decision ref is how a later answer supersedes it.
+
+When people are named rather than recorded as the role `lead`, `scope.lead` holds the lead's
+name. Until it does, a personal name does not warn. An unfilled `scope.lead`, still in square
+brackets, matches nobody and may stay that way. The role `lead` warns without it.
 
 Tests: `tools/tests/test_stagegate.sh` (a sound file passes; one fixture per rule fails; the
 gate opens and stays shut as the state says; `--since` catches edits, to review files too, in both layouts).

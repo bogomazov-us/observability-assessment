@@ -210,8 +210,14 @@ named["questions"][0]["answered_by"] = "Ada"
 dump("who-name.yml", named)
 blank = yaml.safe_load(open(sys.argv[1]))
 blank["scope"]["lead"] = "[name]"
-blank["questions"][0]["answered_by"] = "[name]"
-dump("who-placeholder.yml", blank)
+blank["questions"][0]["answered_by"] = "product owner"
+dump("who-unfilled-lead.yml", blank)
+ph = yaml.safe_load(open(sys.argv[1]))
+ph["questions"][0]["answered_by"] = "[name]"
+dump("who-placeholder.yml", ph)
+unscoped = yaml.safe_load(open(sys.argv[1]))
+unscoped["questions"][0]["answered_by"] = "Ada"
+dump("who-name-unscoped.yml", unscoped)
 ordinary = yaml.safe_load(open(sys.argv[1]))
 for s in ordinary["stages"]:
     if s.get("status") == "confirmed":
@@ -240,8 +246,14 @@ run "$tool" lint "$T/who-role.yml"
 [ $code -eq 0 ] && grep -q "W03" <<<"$out" && ok "W03 role 'Engagement Lead' is the lead" || ko "W03 role: exit $code: $out"
 run "$tool" lint "$T/who-name.yml"
 [ $code -eq 0 ] && grep -q "question Q-01: W03" <<<"$out" && ok "W03 answered_by matches scope.lead" || ko "W03 name: exit $code: $out"
+run "$tool" lint "$T/who-unfilled-lead.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "an unfilled scope.lead matches nobody" || ko "unfilled lead: exit $code: $out"
 run "$tool" lint "$T/who-placeholder.yml"
-[ $code -eq 0 ] && [ -z "$out" ] && ok "an unfilled scope.lead matches nobody" || ko "placeholder lead: exit $code: $out"
+[ $code -eq 1 ] && grep -q "question Q-01: G17 answered_by is still a template placeholder" <<<"$out" \
+  && ok "G17 a placeholder is not who answered" || ko "placeholder answered_by: exit $code: $out"
+run "$tool" lint "$T/who-name-unscoped.yml"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
+  && ok "a personal name without scope.lead is not treated as the lead" || ko "unscoped name: exit $code: $out"
 run "$tool" lint "$T/confirm-as-lead.yml"
 [ $code -eq 0 ] && [ -z "$out" ] && ok "the lead confirming a stage, as lead, does not warn" || ko "confirm as lead: exit $code: $out"
 run "$tool" lint "$T/acting.yml"
@@ -267,5 +279,87 @@ PY
 run "$tool" lint "$R/state.yml" --since HEAD
 grep -q "stage 1: G12 confirmation rewritten since HEAD: acting_as_owner" <<<"$out" \
   && ok "G12 acting_as_owner added after confirmation" || ko "G12 acting_as_owner: exit $code: $out"
+
+# Legacy answers: recover Decided by, never guess. The first answered_by on an unchanged
+# answer_ref is the migration. A later change of actor needs a new decision ref.
+M="$T/migrate"; mkdir -p "$M"; git -C "$M" init -q
+python3 - "$fx/ok-stage3.yml" "$M/state.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["questions"][0].pop("answered_by", None)
+for s in d["stages"]:
+    s["reviews"] = []
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+cat > "$M/decisions.md" <<'EOF'
+# Decision register
+
+| ID | Decision | Decided by | Date | Evidence |
+|---|---|---|---|---|
+| D-06 | Which journeys page at night | product owner | 2026-01-18 | written answer |
+EOF
+git -C "$M" add state.yml decisions.md
+git -C "$M" -c user.name=t -c user.email=t@t commit -q -m state
+run "$tool" lint "$M/state.yml"
+[ $code -eq 1 ] && grep -q "without answered_by" <<<"$out" && grep -q "does not guess" <<<"$out" \
+  && ok "G17 missing answered_by names the resume and does not guess" || ko "G17 resume: exit $code: $out"
+run "$tool" lint "$M/state.yml" --decisions "$M/decisions.md"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
+  && ok "Decided by product owner supplies the missing answered_by" || ko "recover owner: exit $code: $out"
+printf '| D-99 | empty | [role] | 2026-01-01 | x |\n' >> "$M/decisions.md"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answer_ref"] = "D-99"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --decisions "$M/decisions.md"
+[ $code -eq 1 ] && grep -q "no Decided by to recover" <<<"$out" && grep -q "does not guess" <<<"$out" \
+  && ok "a placeholder Decided by is not recovered" || ko "placeholder register: exit $code: $out"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answer_ref"] = "D-06"
+d["questions"][0]["answered_by"] = "product owner"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --since HEAD --decisions "$M/decisions.md"
+[ $code -eq 0 ] && ok "migration: first answered_by matches Decided by, same answer_ref" \
+  || ko "migration match: exit $code: $out"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answered_by"] = "lead"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --since HEAD --decisions "$M/decisions.md"
+[ $code -eq 1 ] && grep -q "does not match Decided by" <<<"$out" \
+  && ok "migration rejects an actor the register does not name" || ko "migration mismatch: exit $code: $out"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answered_by"] = "product owner"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+git -C "$M" add state.yml
+git -C "$M" -c user.name=t -c user.email=t@t commit -q -m migrated
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answered_by"] = "sponsor"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --since HEAD
+[ $code -eq 1 ] && grep -q "answered_by rewritten since HEAD while answer_ref is D-06" <<<"$out" \
+  && ok "G12 answered_by cannot change while answer_ref stays" || ko "G12 actor rewrite: exit $code: $out"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answer_ref"] = "D-31"
+d["questions"][0]["answered_by"] = "sponsor"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --since HEAD
+[ $code -eq 0 ] && ok "a new decision ref may supersede who answered" || ko "supersede: exit $code: $out"
 
 exit $fail

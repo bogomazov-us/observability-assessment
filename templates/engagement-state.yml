@@ -23,10 +23,15 @@
 # questions: owner questions that block a stage, asked in the format of
 #           templates/owner-questions.md. answer_ref is the decision-register id of the
 #           answer; absent while the question is open. answered_by is who answered (role or
-#           name), required with answer_ref and absent while open. When answered_by is the
-#           lead, stagegate warns (W03): the answer is not the client's.
-# lead:     optional, under scope: the engagement lead's name. answered_by equal to it, or the
-#           role "lead", is the lead. A value still in square brackets matches nobody.
+#           name), required with answer_ref and absent while open. A value still in square
+#           brackets is a placeholder and fails. When it is absent, resume with
+#           stagegate.py lint --decisions on the register (tools/stagegate.md); the check
+#           reads Decided by and does not guess. When answered_by is the lead, stagegate
+#           warns (W03): the answer is not the client's. Changing it later, with the same
+#           answer_ref, is a rewrite; a new decision ref supersedes it.
+# lead:     optional, under scope: the engagement lead's name. Set it when answered_by is a
+#           person's name; otherwise that name is not seen as the lead. The role "lead" is
+#           seen without it. A value still in square brackets is unfilled and matches nobody.
 # acting_as_owner: true on a confirmed stage when the lead confirmed in the client's place.
 #           The lead confirming a stage as lead is the lead's role and carries no mark and no
 #           warning. Set with the confirmation; a later edit is a rewrite (G12).

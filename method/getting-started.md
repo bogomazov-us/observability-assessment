@@ -117,7 +117,9 @@ The person, per stage (agent's side: its [rules](../tools/agent/rules/)):
 4. **Hand-over:** receives the draft, what could not be cited and the open owner questions as
    one batch; sends the questions (`templates/owner-questions.md`) and records each answer in
    the decision register with date and who decided, and `answered_by` on that question in
-   `engagement-state.yml`.
+   `engagement-state.yml`. An engagement that already has the decision id and no `answered_by`
+   resumes with `tools/stagegate.py lint --decisions` on the register
+   ([stagegate.md](../tools/stagegate.md)); the check reads Decided by and does not guess.
 5. **Confirm**, in order, before the next stage starts:
    1. Check: what the prompt's last section names, in the tool, by another path than
       the agent's query.

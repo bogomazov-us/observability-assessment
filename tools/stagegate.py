@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check an engagement state file: may a stage start, and is the file itself sound.
 
-    tools/stagegate.py check engagement-state.yml N          may stage N start?
-    tools/stagegate.py lint engagement-state.yml [--since REV]  check the file; with --since,
-                                                              also against its version at a git revision
-                                                              and the review files it named there
+    tools/stagegate.py check engagement-state.yml N [--decisions FILE]
+    tools/stagegate.py lint engagement-state.yml [--since REV] [--decisions FILE]
+                                                              with --since, also against the file at a git
+                                                              revision and the review files it named there.
+                                                              --decisions reads Decided by when answered_by
+                                                              is absent. It never guesses an actor.
 
 Exit: 0 clean (warnings allowed) or stage may start, 1 rule violations or stage blocked,
 2 usage or parse error. Gates: tools/agent/README.md, "Gates"; rule IDs: tools/stagegate.md.
@@ -62,6 +64,14 @@ class Report:
 
 def is_text(v):
     return isinstance(v, str) and v.strip() != ""
+
+
+def is_placeholder(v):
+    """A template placeholder: the whole value is still in square brackets."""
+    if not is_text(v):
+        return False
+    s = v.strip()
+    return len(s) >= 2 and s.startswith("[") and s.endswith("]")
 
 
 def party(v):
@@ -138,7 +148,46 @@ def stages_by_number(doc, rep):
     return out
 
 
-def lint(doc, rep):
+def load_decisions(path):
+    """Map each decision id to its Decided by cell.
+
+    The register is a Markdown table with those headers. A missing row is absent from the map.
+    An empty cell is stored as "". The check does not invent an actor for either.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        print(f"stagegate.py: cannot read decisions {path}: {e}", file=sys.stderr)
+        sys.exit(2)
+    decided = None
+    id_col = 0
+    out = {}
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not cells or set("".join(cells)) <= set("-: "):
+            continue
+        low = [c.lower() for c in cells]
+        if "decided by" in low:
+            decided = low.index("decided by")
+            id_col = low.index("id") if "id" in low else 0
+            continue
+        if decided is None:
+            continue
+        ident = cells[id_col].strip("`") if id_col < len(cells) else ""
+        if not ident or ident.lower() == "id":
+            continue
+        who = cells[decided].strip() if decided < len(cells) else ""
+        out[ident] = who
+    if decided is None:
+        print(f"stagegate.py: {path} has no Decided by column", file=sys.stderr)
+        sys.exit(2)
+    return out
+
+
+def lint(doc, rep, decisions=None):
     kind = doc.get("assessment", "observability") if isinstance(doc, dict) else "observability"
     if kind not in ASSESSMENTS:
         rep.error("assessment", "G13", f"must be one of {', '.join(ASSESSMENTS)}, or absent for observability; got {kind!r}")
@@ -217,9 +266,25 @@ def lint(doc, rep):
             rep.error(where, "G09", "answer_ref is the decision-register id, or absent while open")
         scope = doc.get("scope") if isinstance(doc, dict) else {}
         if is_text(q.get("answer_ref")):
-            if not is_text(q.get("answered_by")):
-                rep.error(where, "G17", "answered (answer_ref set) without answered_by: record who answered")
-            elif is_lead(q.get("answered_by"), scope):
+            actor = q.get("answered_by")
+            if is_text(actor) and is_placeholder(actor):
+                rep.error(where, "G17", "answered_by is still a template placeholder. Record who answered. "
+                                      "An unfilled scope.lead is allowed; an answered question is not.")
+            elif not is_text(actor):
+                ref = q.get("answer_ref")
+                recovered = decisions.get(ref) if isinstance(decisions, dict) else None
+                if decisions is None:
+                    rep.error(where, "G17", "answered (answer_ref set) without answered_by. Resume an existing "
+                                          "engagement with --decisions DECISIONS.md, which reads that row's Decided by, "
+                                          "or reconcile by hand and set answered_by. The check does not guess an actor.")
+                elif recovered is None or not is_text(recovered) or is_placeholder(recovered):
+                    rep.error(where, "G17", f"answered_by is absent and {ref} has no Decided by to recover. "
+                                          "Reconcile by hand and set answered_by. The check does not guess an actor.")
+                elif is_lead(recovered, scope):
+                    rep.warn(where, "W03", "answered by the lead (Decided by on the register; answered_by is not in "
+                                          "the state file yet), acting as owner: not the client's answer; "
+                                          "the report states that targets and verdicts are not yet the client's")
+            elif is_lead(actor, scope):
                 rep.warn(where, "W03", "answered by the lead, acting as owner: not the client's answer; "
                                       "the report states that targets and verdicts are not yet the client's")
         elif "answered_by" in q:
@@ -230,9 +295,9 @@ def lint(doc, rep):
     return stages
 
 
-def gate(doc, n, rep):
+def gate(doc, n, rep, decisions=None):
     """Reasons stage n may not start; empty when it may."""
-    stages = lint(doc, rep)
+    stages = lint(doc, rep, decisions)
     blocked = []
     if n == 1:
         scope = doc.get("scope") or {}
@@ -253,9 +318,47 @@ def gate(doc, n, rep):
     return blocked
 
 
-def since(doc, path, rev, rep):
+def questions_by_id(doc):
+    out = {}
+    for q in doc.get("questions") or [] if isinstance(doc, dict) else []:
+        if isinstance(q, dict) and is_text(q.get("id")):
+            out[q["id"]] = q
+    return out
+
+
+def since_answers(old_doc, new_doc, rev, rep, decisions):
+    """answered_by stays with its answer_ref. A new decision ref is how it is superseded.
+
+    The legacy exception is the first time answered_by is written for an answer_ref that had
+    none. With --decisions that value must be the register's Decided by. Without it, the write
+    is the person's reconciliation and is not checked against a register the command did not get.
+    """
+    for qid, old in questions_by_id(old_doc).items():
+        new = questions_by_id(new_doc).get(qid)
+        if not isinstance(new, dict):
+            continue
+        old_ref, new_ref = old.get("answer_ref"), new.get("answer_ref")
+        if not is_text(old_ref) or old_ref != new_ref:
+            continue
+        old_by, new_by = old.get("answered_by"), new.get("answered_by")
+        where = f"question {qid}"
+        if is_text(old_by):
+            if party(old_by) != party(new_by):
+                rep.error(where, "G12", f"answered_by rewritten since {rev} while answer_ref is {old_ref}. "
+                                      "Supersede it with a new decision ref.")
+        elif is_text(new_by) and isinstance(decisions, dict):
+            recovered = decisions.get(old_ref)
+            if recovered is None or not is_text(recovered) or is_placeholder(recovered):
+                rep.error(where, "G17", f"adding answered_by for {old_ref} cannot be checked: the register has no "
+                                      "Decided by. Reconcile by hand. The check does not guess an actor.")
+            elif party(recovered) != party(new_by):
+                rep.error(where, "G12", f"answered_by added since {rev} does not match Decided by on {old_ref}. "
+                                      "The migration copies that cell. It does not accept a different actor.")
+
+
+def since(doc, path, rev, rep, decisions=None):
     """Compare with the file at a git revision: reviews only grow, confirmations stay as written,
-    recorded review files stay as they were (G16)."""
+    recorded review files stay as they were (G16), and an answer's actor stays with its decision ref."""
     d, name = os.path.split(os.path.abspath(path))
     git = lambda *args: subprocess.run(["git", "-C", d, *args], capture_output=True, text=True)
     try:
@@ -271,7 +374,8 @@ def since(doc, path, rev, rep):
               f"that added it: git log --diff-filter=A --format=%h -- {name}", file=sys.stderr)
         sys.exit(2)
     old_text = shown.stdout
-    old = stages_by_number(yaml.safe_load(old_text) or {}, Report(f"{path}@{rev}"))
+    old_doc = yaml.safe_load(old_text) or {}
+    old = stages_by_number(old_doc, Report(f"{path}@{rev}"))
     new = stages_by_number(doc, Report(path))
     for n, o in sorted(old.items()):
         s = new.get(n, {})
@@ -282,6 +386,7 @@ def since(doc, path, rev, rep):
             changed = [k for k in CONFIRMATION + CONFIRMATION_OPTIONAL + OWNER_MARK if o.get(k) != s.get(k)]
             if changed:
                 rep.error(f"stage {n}", "G12", f"confirmation rewritten since {rev}: {', '.join(changed)}")
+    since_answers(old_doc, doc, rev, rep, decisions)
     recorded_reviews(old, d, rev, rep)
 
 
@@ -336,15 +441,20 @@ def main():
     c = sub.add_parser("check", help="may stage N start?")
     c.add_argument("state")
     c.add_argument("stage", type=int, choices=sorted(STAGES))
+    c.add_argument("--decisions", metavar="FILE",
+                   help="decision register; Decided by supplies a missing answered_by")
     li = sub.add_parser("lint", help="check the state file")
     li.add_argument("state")
     li.add_argument("--since", metavar="REV", help="also compare with the file at this git revision")
+    li.add_argument("--decisions", metavar="FILE",
+                    help="decision register; Decided by supplies a missing answered_by")
     a = ap.parse_args()
 
     doc = load(a.state)
     rep = Report(a.state)
+    decisions = load_decisions(a.decisions) if a.decisions else None
     if a.cmd == "check":
-        blocked = gate(doc, a.stage, rep)
+        blocked = gate(doc, a.stage, rep, decisions)
         for line in rep.errors + rep.warnings:
             print(line, file=sys.stderr)
         if blocked or rep.errors:
@@ -356,9 +466,9 @@ def main():
         print(f"stage {a.stage} ({STAGES[a.stage]}) may start")
         return 0
 
-    lint(doc, rep)
+    lint(doc, rep, decisions)
     if a.since:
-        since(doc, a.state, a.since, rep)
+        since(doc, a.state, a.since, rep, decisions)
     for line in rep.errors + rep.warnings:
         print(line, file=sys.stderr)
     return 1 if rep.errors else 0
