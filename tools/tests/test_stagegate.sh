@@ -362,4 +362,58 @@ PY
 run "$tool" lint "$M/state.yml" --since HEAD
 [ $code -eq 0 ] && ok "a new decision ref may supersede who answered" || ko "supersede: exit $code: $out"
 
+# The register is only its own tables. A repeated id with two actors is not an actor.
+python3 - "$fx/ok-stage3.yml" "$T/no-actor.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["questions"][0].pop("answered_by", None)
+for s in d["stages"]:
+    s["reviews"] = []
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+cat > "$T/dup.md" <<'EOF'
+# Decision register
+
+| ID | Decision | Decided by | Date | Evidence |
+|---|---|---|---|---|
+| D-06 | nights | lead | 2026-01-18 | answer |
+| D-06 | nights again | product owner | 2026-01-19 | other |
+EOF
+run "$tool" lint "$T/no-actor.yml" --decisions "$T/dup.md"
+[ $code -eq 1 ] && grep -q "D-06 is in the register more than once" <<<"$out" && ! grep -q "W03" <<<"$out" \
+  && ok "duplicate decision ids with different actors: no actor is chosen" || ko "duplicate ids: exit $code: $out"
+cat > "$T/later.md" <<'EOF'
+# Decision register
+
+| ID | Decision | Decided by | Date | Evidence |
+|---|---|---|---|---|
+| D-06 | nights | lead | 2026-01-18 | answer |
+
+| ID | Thing | Owner |
+|---|---|---|
+| D-06 | product owner | sponsor |
+EOF
+run "$tool" lint "$T/no-actor.yml" --decisions "$T/later.md"
+[ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead" <<<"$out" \
+  && ok "a later table is not more rows of the decision register" || ko "later table: exit $code: $out"
+cat > "$T/pipe.md" <<'EOF'
+# Decision register
+
+| ID | Decision | Decided by | Date | Evidence |
+|---|---|---|---|---|
+| D-06 | choice a \| b | product owner | 2026-01-18 | answer |
+EOF
+run "$tool" lint "$T/no-actor.yml" --decisions "$T/pipe.md"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" && ok "an escaped pipe stays in the decision, not in Decided by" \
+  || ko "escaped pipe: exit $code: $out"
+python3 - "$T/no-actor.yml" "$T/twice.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["questions"].append(dict(d["questions"][0]))
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+run "$tool" lint "$T/twice.yml"
+[ $code -eq 1 ] && grep -q "question id Q-01 is listed twice" <<<"$out" \
+  && ok "G09 a question id is unique" || ko "duplicate question: exit $code: $out"
+
 exit $fail

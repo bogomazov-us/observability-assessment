@@ -148,11 +148,55 @@ def stages_by_number(doc, rep):
     return out
 
 
-def load_decisions(path):
-    """Map each decision id to its Decided by cell.
+def split_row(line):
+    """Cells of a Markdown table row. A pipe escaped as \\| stays inside its cell."""
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith("\\|"):
+        s = s[:-1]
+    cells, buf, escaped = [], [], False
+    for ch in s:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    if escaped:
+        buf.append("\\")
+    cells.append("".join(buf).strip())
+    return cells
 
-    The register is a Markdown table with those headers. A missing row is absent from the map.
-    An empty cell is stored as "". The check does not invent an actor for either.
+
+def markdown_tables(text):
+    """Each run of table lines. A blank or other line ends the table, so a later table is not more rows of the first."""
+    block = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("|"):
+            block.append(line)
+        elif block:
+            yield block
+            block = []
+    if block:
+        yield block
+
+
+def is_rule(cells):
+    return bool(cells) and set("".join(cells)) <= set("-: ")
+
+
+def load_decisions(path):
+    """Map each decision id to its Decided by cell, and the ids whose actors disagree.
+
+    Only a table whose header has both ID and Decided by is a decision table. A later table
+    with another header is not read as more rows of it. An id with two different actors is a
+    conflict and is left out of the map: the check does not pick one. The same actor twice is
+    one row. An empty cell is stored as "".
     """
     try:
         with open(path, encoding="utf-8") as f:
@@ -160,34 +204,36 @@ def load_decisions(path):
     except OSError as e:
         print(f"stagegate.py: cannot read decisions {path}: {e}", file=sys.stderr)
         sys.exit(2)
-    decided = None
-    id_col = 0
-    out = {}
-    for line in text.splitlines():
-        if not line.startswith("|"):
+    out, conflicts, found = {}, set(), False
+    for table in markdown_tables(text):
+        header = split_row(table[0])
+        low = [c.lower() for c in header]
+        if "id" not in low or "decided by" not in low:
             continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if not cells or set("".join(cells)) <= set("-: "):
-            continue
-        low = [c.lower() for c in cells]
-        if "decided by" in low:
-            decided = low.index("decided by")
-            id_col = low.index("id") if "id" in low else 0
-            continue
-        if decided is None:
-            continue
-        ident = cells[id_col].strip("`") if id_col < len(cells) else ""
-        if not ident or ident.lower() == "id":
-            continue
-        who = cells[decided].strip() if decided < len(cells) else ""
-        out[ident] = who
-    if decided is None:
+        found = True
+        id_col, decided = low.index("id"), low.index("decided by")
+        for line in table[1:]:
+            cells = split_row(line)
+            if is_rule(cells):
+                continue
+            ident = cells[id_col].strip("`") if id_col < len(cells) else ""
+            if not ident or ident.lower() == "id":
+                continue
+            who = cells[decided].strip() if decided < len(cells) else ""
+            if ident in conflicts:
+                continue
+            if ident in out and party(out[ident]) != party(who):
+                conflicts.add(ident)
+                del out[ident]
+                continue
+            out[ident] = who
+    if not found:
         print(f"stagegate.py: {path} has no Decided by column", file=sys.stderr)
         sys.exit(2)
-    return out
+    return out, conflicts
 
 
-def lint(doc, rep, decisions=None):
+def lint(doc, rep, decisions=None, conflicts=None):
     kind = doc.get("assessment", "observability") if isinstance(doc, dict) else "observability"
     if kind not in ASSESSMENTS:
         rep.error("assessment", "G13", f"must be one of {', '.join(ASSESSMENTS)}, or absent for observability; got {kind!r}")
@@ -254,8 +300,14 @@ def lint(doc, rep, decisions=None):
             elif measuring and "review_hours" not in r:
                 rep.warn(f"{where} review {j + 1}", "W02", "no review_hours: review not measured")
 
+    seen_questions = set()
+    conflicts = conflicts or set()
     for i, q in enumerate(doc.get("questions") or [] if isinstance(doc, dict) else []):
         where = f"question {q.get('id', i + 1) if isinstance(q, dict) else i + 1}"
+        if isinstance(q, dict) and is_text(q.get("id")):
+            if q["id"] in seen_questions:
+                rep.error(where, "G09", f"question id {q['id']} is listed twice")
+            seen_questions.add(q["id"])
         if not isinstance(q, dict) or not is_text(q.get("id")) or not is_text(q.get("question")):
             rep.error(where, "G09", "a question needs id and question")
             continue
@@ -273,7 +325,10 @@ def lint(doc, rep, decisions=None):
             elif not is_text(actor):
                 ref = q.get("answer_ref")
                 recovered = decisions.get(ref) if isinstance(decisions, dict) else None
-                if decisions is None:
+                if ref in conflicts:
+                    rep.error(where, "G17", f"{ref} is in the register more than once, with different Decided by "
+                                          "values. Reconcile the register. The check does not pick an actor.")
+                elif decisions is None:
                     rep.error(where, "G17", "answered (answer_ref set) without answered_by. Resume an existing "
                                           "engagement with --decisions DECISIONS.md, which reads that row's Decided by, "
                                           "or reconcile by hand and set answered_by. The check does not guess an actor.")
@@ -295,9 +350,9 @@ def lint(doc, rep, decisions=None):
     return stages
 
 
-def gate(doc, n, rep, decisions=None):
+def gate(doc, n, rep, decisions=None, conflicts=None):
     """Reasons stage n may not start; empty when it may."""
-    stages = lint(doc, rep, decisions)
+    stages = lint(doc, rep, decisions, conflicts)
     blocked = []
     if n == 1:
         scope = doc.get("scope") or {}
@@ -319,9 +374,10 @@ def gate(doc, n, rep, decisions=None):
 
 
 def questions_by_id(doc):
+    """The first question of each id. Lint rejects a repeated id (G09); this does not merge the copies."""
     out = {}
     for q in doc.get("questions") or [] if isinstance(doc, dict) else []:
-        if isinstance(q, dict) and is_text(q.get("id")):
+        if isinstance(q, dict) and is_text(q.get("id")) and q["id"] not in out:
             out[q["id"]] = q
     return out
 
@@ -452,9 +508,9 @@ def main():
 
     doc = load(a.state)
     rep = Report(a.state)
-    decisions = load_decisions(a.decisions) if a.decisions else None
+    decisions, conflicts = load_decisions(a.decisions) if a.decisions else (None, None)
     if a.cmd == "check":
-        blocked = gate(doc, a.stage, rep, decisions)
+        blocked = gate(doc, a.stage, rep, decisions, conflicts)
         for line in rep.errors + rep.warnings:
             print(line, file=sys.stderr)
         if blocked or rep.errors:
@@ -466,7 +522,7 @@ def main():
         print(f"stage {a.stage} ({STAGES[a.stage]}) may start")
         return 0
 
-    lint(doc, rep, decisions)
+    lint(doc, rep, decisions, conflicts)
     if a.since:
         since(doc, a.state, a.since, rep, decisions)
     for line in rep.errors + rep.warnings:
