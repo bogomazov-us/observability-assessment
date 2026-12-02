@@ -35,8 +35,9 @@ rest of what that run found is in the backlog.
   `acting_as_owner`. While an answer given by the lead stands, lint warns and the summary states that targets and
   verdicts are not yet the client's; the gate stays open. A past `acting_as_owner` mark stays in
   the record and does not by itself keep the warning once those answers are superseded. The lead confirming a stage as lead
-  is the lead's role and does not warn. An older state file resumes with `--decisions`, which
-  reads Decided by and does not guess; a placeholder is not an actor, and a new decision ref is
+  is the lead's role and does not warn. An answered question without `answered_by` now fails lint (G17): a state file
+  from 0.16.0 resumes with `--decisions`, which reads Decided by and does not guess, or with
+  `answered_by` added by hand; a placeholder is not an actor, and a new decision ref is
   how an answer is superseded. `scope.lead` holds the lead's name when actors are personal names.
 - **Client acceptance separate from stage completion** (`tools/stagegate.py`, G18, W04):
   `acceptance.state` is technically complete, validated by the client's owners, ready for
@@ -48,11 +49,14 @@ rest of what that run found is in the backlog.
   ready for delivery, not validated or accepted. A combined engagement records acceptance on the
   observability file, after the SRE file's six stages are confirmed and, for a client state,
   after provisional answers on both types are reconciled; neither date is after
-  `acceptance.on`. The summary and the deck name the state, or "not yet technically complete".
+  `acceptance.on`. The tool checks those recorded dates and does not open the SRE file.
+  Entering accepted needs a new decision ref; an unchanged accepted record passes later
+  `--since` checks. The summary and the deck name the state, or "not yet technically complete".
 - **Environment check at setup** (`tools/agent/init-engagement.sh`): on the machine running
   init, the requirements it knows how to import (PyYAML; no guessed names, extras or markers), a
   git user name and email, and an HTTP response from `gh` (any status; a local credentials message
-  is not one). A requirements line is a name, at most one comparator and a version. The `Allow`
+  is not one). A requirements line is a package name, optionally one version constraint, and a comment;
+  the check imports the package and does not compare its version. The `Allow`
   line is the domain list to copy into the agent tool; init does not apply it, does not show that
   `gh` works where the stages run, and does not set a git identity. A failed check exits 1,
   after init has written its files.
@@ -69,8 +73,8 @@ rest of what that run found is in the backlog.
   errors and pyflakes, `ruff.toml`), in CI and in the release workflow before the tests; the
   release runs the tests in the same mode as CI.
 - **CI supply chain**: the GitHub Actions are pinned to commit SHAs and the pandoc and gitleaks
-  downloads are checked against a SHA-256. Dependabot keeps the actions and `requirements.txt`
-  current.
+  downloads are checked against a SHA-256. Dependabot proposes updates to the actions and to
+  `requirements.txt`.
 - **Templates for pull requests and issues**; Markdown under `.github/` needs no entry in
   `scripts/files.sh`.
 
