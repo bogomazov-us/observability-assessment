@@ -20,7 +20,8 @@ deck is slides 1, 2, 5 and 13.
 - **No tool screenshots without a caption** that says what the reader should see in them.
 - **The last slide asks for a decision**, with who decides and by when.
 - **The deck names the acceptance state** the engagement state holds: technically complete,
-  validated by the client's owners, ready for delivery, or accepted. Slide 1 says which. It does
+  validated by the client's owners, ready for delivery, or accepted. When the state is unset,
+  slide 1 says "not yet technically complete". That phrase is not a state in the file. It does
   not say the client accepted the report because the six stages are confirmed, or because access
   was agreed.
 

@@ -44,7 +44,7 @@ and PyYAML; `--since` needs git and the file under version control.
 | G15 | `review_hours` on a review and `rework_hours` on a confirmation are a number of hours, 0 or more; `rework_hours` only on a confirmed stage (else G05), and not added or changed after the confirmation (G12) | the harness is measured on person hours recorded as the work happens |
 | G16 | With `--since`: every review file the state file named at REV is unchanged since REV, byte for byte; one deleted, edited, or that git cannot show at REV (not committed with the state) is an error. New rounds and their new files pass. Paths are read beside the state file, or one folder up (`sre/` inside a report). `check` and `lint` without `--since` read no history | a recorded review is part of the record: G11 keeps the list, G16 its content |
 | G17 | An answered question (`answer_ref` set) names who answered (`answered_by`); a value still in square brackets does not count. An open question does not carry `answered_by`. When `answered_by` is absent, `--decisions` reads Decided by from a table whose header has ID and Decided by, and does not guess. A missing or placeholder cell, or the same id with two different actors, is reconciled by hand and is not an actor. A later table with another header is not more rows. `acting_as_owner`, when present on a confirmed stage, is `true` | the state records who answered each owner question |
-| G18 | `acceptance.state`, when present, is technically_complete, validated, ready_for_delivery or accepted, and only once all six stages are confirmed. validated, ready_for_delivery and accepted also name who set the state, the date and the decision-register id. Access granted is not a value. The state may move; it is not frozen by G12 | six confirmed stages are not acceptance of the report |
+| G18 | `acceptance.state`, when present, is technically_complete, validated, ready_for_delivery or accepted, and only once all six stages are confirmed. validated, ready_for_delivery and accepted also name who set the state, the date and the decision-register id; a square-bracket placeholder does not count. The date is not before stage 6's confirmation. Under `--since` the state moves one step; a new decision ref reopens or corrects it, and the date is not before the previous one. A client state is refused while an owner question is still answered by the lead. A combined engagement records acceptance on the observability file, after the person has linted the other file | six confirmed stages are not acceptance of the report |
 | W01 | Warning: a stage in draft, handed over or returned while the stage before it is not confirmed | work started before its gate opened |
 | W02 | Warning: the file records hours, but a review lacks `review_hours` or a confirmed stage `rework_hours`; reads "not measured" in [harness-metrics.md](harness-metrics.md) | same |
 | W03 | Warning: the actor is the lead (the role, or the name in `scope.lead`), from `answered_by` or from Decided by when `answered_by` is absent, or a confirmed stage is marked `acting_as_owner`. The gate stays open. The lead confirming a stage as lead is not this warning. A personal name is the lead only when `scope.lead` holds that name; an unfilled `scope.lead` matches nobody | the lead acted as owner: targets and verdicts are not yet the client's |
@@ -77,6 +77,27 @@ After `answered_by` is recorded, changing it while `answer_ref` stays the same i
 When people are named rather than recorded as the role `lead`, `scope.lead` holds the lead's
 name. Until it does, a personal name does not warn. An unfilled `scope.lead`, still in square
 brackets, matches nobody and may stay that way. The role `lead` warns without it.
+
+## Acceptance
+
+`acceptance.state` is technically complete, then validated by the client's owners, then ready
+for delivery, then accepted. With `--since` that is one step at a time. Skipping a step,
+deleting the block, or changing who approved it on the same decision ref fails (G18). Setting
+an earlier state, or correcting the record, is allowed when `decision_ref` is a new id. The
+date is not before stage 6 was confirmed, and not before the previous acceptance date.
+
+`technically_complete` may stand while a question is still answered by the lead (W03). A
+client state may not, until that answer is superseded by a new decision ref whose actor is
+not the lead. A stage marked `acting_as_owner` stays marked. That history does not block a
+later client state, and it does not by itself keep the summary's targets provisional.
+
+A combined engagement has two state files. The observability file is the acceptance record.
+Set `scope.combined: true` there. Before any acceptance state, lint the SRE file. When all six
+of its stages are confirmed, set `acceptance.other_type_checked` to that date. The check reads
+the date and does not open the SRE file. An SRE file with `scope.combined: true` does not
+carry `acceptance`. An SRE-only engagement leaves `combined` unset and records acceptance on
+its own file. When the state is unset, the summary and the deck say "not yet technically
+complete". That phrase is not a state in the file.
 
 Tests: `tools/tests/test_stagegate.sh` (a sound file passes; one fixture per rule fails; the
 gate opens and stays shut as the state says; `--since` catches edits, to review files too, in both layouts).

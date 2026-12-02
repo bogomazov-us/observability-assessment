@@ -86,8 +86,15 @@ questions: []
 # acceptance: the report's state after the six stages. Absent until the lead sets it.
 # Confirming stage 6 does not set it, and scope.access_granted_on does not either.
 # state: technically_complete | validated | ready_for_delivery | accepted
-# validated, ready_for_delivery and accepted also record on (YYYY-MM-DD), by, and
-# decision_ref (the D- id of the client's decision). The summary and the executive deck
-# name this state. The agent never sets it.
+# The report says "not yet technically complete" when this block is absent. That phrase is
+# not a value here. validated, ready_for_delivery and accepted also record on (YYYY-MM-DD),
+# by, and decision_ref (the client's decision). A square-bracket placeholder is not a value.
+# on is not before stage 6's confirmation. Under lint --since the state moves one step; a new
+# decision_ref reopens or corrects it. A client state waits until no question is still
+# answered by the lead. The agent never sets it.
+# scope.combined: true when the engagement has both types. Acceptance is recorded on the
+# observability file. other_type_checked is the date the SRE file was linted with all six
+# stages confirmed. An SRE file with combined set does not carry this block.
 # acceptance:
 #   state: technically_complete
+#   other_type_checked: [YYYY-MM-DD]

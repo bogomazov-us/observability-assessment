@@ -13,14 +13,15 @@ for a decision; once accepted, the hand-over follows it.
   "the decision", in the summary and in every chapter. A bare reference is misread by anyone
   checking the text against the register.
 - **Closing and acceptance** follow [Closing the report](../method/report.md#closing-the-report).
-- **Targets and verdicts.** When `tools/stagegate.py` warns that the lead answered an owner
-  question or confirmed a stage acting as owner (W03), the line below reads "not yet the
-  client's". It does not say they were validated. The lead confirming a stage as lead is not
-  that warning.
+- **Targets and verdicts.** When an owner question is still answered by the lead, the line
+  below reads "not yet the client's". A stage marked `acting_as_owner` is history: name it,
+  and it does not by itself keep that line. The lead confirming a stage as lead is not that
+  warning.
 - **Acceptance state.** The acceptance line names the engagement state's `acceptance.state`:
-  technically complete, validated by the client's owners, ready for delivery, or accepted. It
-  is not the stage status, and it is not access agreed. The summary does not say accepted
-  while the state is an earlier one.
+  technically complete, validated by the client's owners, ready for delivery, or accepted.
+  When the state is unset, the line reads "not yet technically complete". That phrase is not
+  a state in the file. The line is not the stage status, and it is not access agreed. The
+  summary does not say accepted while the state is an earlier one.
 
 ```markdown
 # [Observability | SRE | Observability and SRE] assessment — summary
@@ -28,7 +29,7 @@ for a decision; once accepted, the hand-over follows it.
 Project: [name] · Version: [commit] · Date: [date] · Stages accepted: [1–N] ·
 Document status: draft | accepted by [name, role] on [YYYY-MM-DD] ([D- id])
 Targets and verdicts: the client's | not yet the client's
-Acceptance: technically complete | validated by the client's owners | ready for delivery | accepted
+Acceptance: not yet technically complete | technically complete | validated by the client's owners | ready for delivery | accepted
 
 ## 1. Answer
 [The buyer's question in their words, and the answer, in the format they asked for; the three

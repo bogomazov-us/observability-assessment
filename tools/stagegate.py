@@ -288,8 +288,8 @@ def lint(doc, rep, decisions=None, conflicts=None):
             elif s.get("acting_as_owner") is not True:
                 rep.error(where, "G17", f"acting_as_owner must be true, got {s.get('acting_as_owner')!r}")
             else:
-                rep.warn(where, "W03", "confirmed by the lead acting as owner: not the client's confirmation; "
-                                      "the report states that targets and verdicts are not yet the client's")
+                rep.warn(where, "W03", "confirmed by the lead acting as owner: the mark stays with the confirmation. "
+                                      "It does not by itself keep targets provisional once owner questions are answered by the client.")
         reviews = s.get("reviews", [])
         if not isinstance(reviews, list):
             rep.error(where, "G08", "reviews must be a list")
@@ -351,15 +351,60 @@ def lint(doc, rep, decisions=None, conflicts=None):
         for b in blocks if isinstance(blocks, list) else []:
             if b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")):
                 rep.error(where, "G10", f"still open, but stage {b}, which it blocks, is confirmed")
-    lint_acceptance(doc, stages, rep)
+    lint_acceptance(doc, stages, rep, decisions)
     return stages
 
 
-def lint_acceptance(doc, stages, rep):
+def question_actor(q, decisions):
+    """Who answered, from the state file or, when that is absent, from the register."""
+    actor = q.get("answered_by")
+    if is_text(actor) and not is_placeholder(actor):
+        return actor
+    if not isinstance(decisions, dict) or not is_text(q.get("answer_ref")):
+        return None
+    recovered = decisions.get(q.get("answer_ref"))
+    if is_text(recovered) and not is_placeholder(recovered):
+        return recovered
+    return None
+
+
+def outstanding_provisional(doc, decisions):
+    """Questions whose current actor is still the lead.
+
+    A superseded answer points at a new decision ref and a client actor, so it is not listed.
+    acting_as_owner on a stage is history and is not an outstanding answer.
+    """
+    scope = doc.get("scope") if isinstance(doc, dict) else {}
+    out = []
+    for q in doc.get("questions") or [] if isinstance(doc, dict) else []:
+        if not isinstance(q, dict) or not is_text(q.get("id")):
+            continue
+        actor = question_actor(q, decisions)
+        if actor and is_lead(actor, scope):
+            out.append(q["id"])
+    return out
+
+
+def lint_acceptance(doc, stages, rep, decisions=None):
     """The report's acceptance is its own state. Six confirmed stages do not set it, and
     access granted does not either. Absent is allowed until the stages are all confirmed,
-    and then it is a warning (W04), not a closed gate."""
-    if not isinstance(doc, dict) or "acceptance" not in doc or doc.get("acceptance") is None:
+    and then it is a warning (W04), not a closed gate.
+
+    For a combined engagement the observability file is authoritative. The person lints the
+    SRE file and records that date; this check does not open the other file.
+    """
+    if not isinstance(doc, dict):
+        return
+    kind = doc.get("assessment", "observability")
+    scope = doc.get("scope") if isinstance(doc.get("scope"), dict) else {}
+    combined = scope.get("combined") is True
+    if kind == "sre" and combined and doc.get("acceptance"):
+        rep.error("acceptance", "G18",
+                  "a combined assessment records acceptance on the observability state file. "
+                  "Lint this SRE file, and when all six stages are confirmed record that date as "
+                  "acceptance.other_type_checked on the observability file. This file does not carry the state.")
+        return
+    if "acceptance" not in doc or doc.get("acceptance") is None:
         if all(n in stages and stages[n].get("status") == "confirmed" for n in STAGES):
             rep.warn("acceptance", "W04",
                      "six stages are confirmed and acceptance is unset: confirming the stages does not "
@@ -373,25 +418,61 @@ def lint_acceptance(doc, stages, rep):
     if state not in ACCEPTANCE:
         rep.error("acceptance", "G18",
                   f"state must be one of {', '.join(ACCEPTANCE)}, got {state!r}; "
-                  "access granted and a confirmed stage are not this state")
+                  "access granted and a confirmed stage are not this state. "
+                  "\"not yet technically complete\" is what the report says when this field is absent, not a state.")
         return
+    for key in ("by", "decision_ref"):
+        if state not in ACCEPTANCE_CLIENT and is_placeholder(acc.get(key)):
+            rep.error("acceptance", "G18", f"{key} is still a template placeholder. Record the value. "
+                                          "A decision ref is not checked against a numeric pattern.")
+    confirmed6 = as_date((stages.get(6) or {}).get("confirmed_on"))
     if not all(n in stages and stages[n].get("status") == "confirmed" for n in STAGES):
         missing = next(n for n in STAGES if stages.get(n, {}).get("status") != "confirmed")
         got = stages.get(missing, {}).get("status", "missing")
         rep.error("acceptance", "G18",
                   f"{state} while stage {missing} is {got}; six confirmed stages are required, "
                   "and confirming them does not set this state")
+    on = None
     if state in ACCEPTANCE_CLIENT:
-        missing_fields = [k for k in ("by", "decision_ref") if not is_text(acc.get(k))]
+        missing_fields = []
+        for key in ("by", "decision_ref"):
+            if is_placeholder(acc.get(key)):
+                rep.error("acceptance", "G18", f"{key} is still a template placeholder. Record the value. "
+                                              "A decision ref is not checked against a numeric pattern.")
+            elif not is_text(acc.get(key)):
+                missing_fields.append(key)
         if "on" not in acc or acc.get("on") is None:
             missing_fields.insert(0, "on")
         elif as_date(acc.get("on")) is None:
             rep.error("acceptance", "G18", f"on is not a date (YYYY-MM-DD): {acc.get('on')!r}")
+        else:
+            on = as_date(acc.get("on"))
         if missing_fields:
             rep.error("acceptance", "G18",
                       f"{state} without {', '.join(missing_fields)}: the date, who set it, and the decision-register id")
-    elif "on" in acc and acc.get("on") is not None and as_date(acc.get("on")) is None:
-        rep.error("acceptance", "G18", f"on is not a date (YYYY-MM-DD): {acc.get('on')!r}")
+        provisional = outstanding_provisional(doc, decisions)
+        if provisional:
+            rep.error("acceptance", "G18",
+                      f"outstanding provisional answer {provisional[0]} is still the lead's. "
+                      f"Supersede it with a new decision ref before {state}. technically_complete may stand while it does. "
+                      "A past acting_as_owner mark does not block this state.")
+    elif "on" in acc and acc.get("on") is not None:
+        if as_date(acc.get("on")) is None:
+            rep.error("acceptance", "G18", f"on is not a date (YYYY-MM-DD): {acc.get('on')!r}")
+        else:
+            on = as_date(acc.get("on"))
+    if on and confirmed6 and on < confirmed6:
+        rep.error("acceptance", "G18", f"on {on} is before stage 6 was confirmed ({confirmed6})")
+    if combined:
+        checked = acc.get("other_type_checked")
+        checked_on = as_date(checked)
+        if checked_on is None:
+            rep.error("acceptance", "G18",
+                      "combined assessment: other_type_checked is the date the other type's state file was linted "
+                      "with all six stages confirmed. The check does not open that file.")
+        elif confirmed6 and checked_on < confirmed6:
+            rep.error("acceptance", "G18",
+                      f"other_type_checked {checked_on} is before stage 6 was confirmed ({confirmed6})")
 
 
 def gate(doc, n, rep, decisions=None, conflicts=None):
@@ -456,6 +537,66 @@ def since_answers(old_doc, new_doc, rev, rep, decisions):
                                       "The migration copies that cell. It does not accept a different actor.")
 
 
+def since_acceptance(old_doc, new_doc, rev, rep):
+    """Acceptance moves one step at a time. A new decision ref reopens or corrects it.
+
+    Deleting the block is not a transition. The new date is not before the previous one.
+    """
+    old = old_doc.get("acceptance") if isinstance(old_doc, dict) else None
+    new = new_doc.get("acceptance") if isinstance(new_doc, dict) else None
+    if not isinstance(old, dict) and not isinstance(new, dict):
+        return
+    if isinstance(old, dict) and not isinstance(new, dict):
+        rep.error("acceptance", "G18", f"acceptance removed since {rev}. Reopen by setting an earlier state "
+                                      "with a new decision ref, not by deleting it.")
+        return
+    if not isinstance(new, dict):
+        return
+    old_state = old.get("state") if isinstance(old, dict) else None
+    new_state = new.get("state")
+    if new_state not in ACCEPTANCE:
+        return
+    try:
+        oi = -1 if old_state is None else ACCEPTANCE.index(old_state)
+    except ValueError:
+        return
+    ni = ACCEPTANCE.index(new_state)
+    old_ref = old.get("decision_ref") if isinstance(old, dict) else None
+    new_ref = new.get("decision_ref")
+    old_on = as_date(old.get("on")) if isinstance(old, dict) else None
+    new_on = as_date(new.get("on"))
+    if old_on and new_on and new_on < old_on:
+        rep.error("acceptance", "G18", f"on {new_on} is before the previous acceptance decision ({old_on})")
+    if ni == oi + 1:
+        return
+    if ni == oi:
+        if is_text(new_ref) and new_ref != old_ref:
+            return
+        changed = []
+        old_by = old.get("by") if isinstance(old, dict) else None
+        if party(old_by) != party(new.get("by")):
+            changed.append("by")
+        if (old_ref or None) != (new_ref or None) and not (not is_text(old_ref) and not is_text(new_ref)):
+            changed.append("decision_ref")
+        if old_on != new_on:
+            changed.append("on")
+        if changed:
+            rep.error("acceptance", "G18",
+                      f"{new_state} rewritten since {rev} ({', '.join(changed)}) on the same decision ref. "
+                      "Correct it with a new decision ref.")
+        return
+    if ni < oi and is_text(new_ref) and new_ref != old_ref:
+        return
+    previous = "absent" if oi < 0 else old_state
+    if ni > oi + 1:
+        rep.error("acceptance", "G18",
+                  f"{previous} to {new_state} skips a state since {rev}. Move one step at a time.")
+    else:
+        rep.error("acceptance", "G18",
+                  f"{previous} to {new_state} since {rev} needs a new decision ref. "
+                  "The same ref does not reopen or correct the record.")
+
+
 def since(doc, path, rev, rep, decisions=None):
     """Compare with the file at a git revision: reviews only grow, confirmations stay as written,
     recorded review files stay as they were (G16), and an answer's actor stays with its decision ref."""
@@ -487,6 +628,7 @@ def since(doc, path, rev, rep, decisions=None):
             if changed:
                 rep.error(f"stage {n}", "G12", f"confirmation rewritten since {rev}: {', '.join(changed)}")
     since_answers(old_doc, doc, rev, rep, decisions)
+    since_acceptance(old_doc, doc, rev, rep)
     recorded_reviews(old, d, rev, rep)
 
 

@@ -94,12 +94,18 @@ decision.
 4. **Acceptance.** The sponsor accepts in writing. The lead records it as a `D-` row, sets
    `acceptance.state` to `accepted` with who, the date and that row's id, sets the summary's
    document status to accepted with the same who, when and id, and adds a row to the summary's
-   changes table. The state is set explicitly, and it moves in order through technically complete,
-   validated by the client's owners, ready for delivery, and accepted. Six confirmed stages do
-   not set it, and access agreed does not either. `tools/stagegate.py` checks the value (G18) and
-   warns when the stages are confirmed and the state is still unset (W04). The summary and the
-   executive deck name the state the file holds. Document status becomes accepted only when the
-   state is `accepted`.
+   changes table. The state is set explicitly. With `--since` it moves one step at a time,
+   through technically complete, then validated by the client's owners, then ready for delivery,
+   then accepted. Skipping a step, deleting the state, or changing who approved it on the same
+   decision ref fails. An earlier state, or a correction, is a new decision ref. The date is
+   not before stage 6 was confirmed, and not before the previous acceptance date. Six confirmed
+   stages do not set it, and access agreed does not either. `tools/stagegate.py` checks the
+   value (G18) and warns when the stages are confirmed and the state is still unset (W04).
+   The summary and the executive deck name the state the file holds, or "not yet technically
+   complete" when it is unset. That phrase is not a state in the file. A client state is
+   refused while an owner question is still answered by the lead; `technically_complete` may
+   stand then. A past `acting_as_owner` mark does not block the later states. Document status
+   becomes accepted only when the state is `accepted`.
 5. **Final build.** Both PDFs are rebuilt with `tools/assessment-pdf.sh` from the merged commit
    that carries the acceptance, the version in their footer. Earlier drafts are removed from
    wherever the client reads the report, so only the accepted pair remains.
