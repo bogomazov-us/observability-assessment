@@ -14,7 +14,9 @@ what to fix first. Two assessment types, observability and SRE, on one method:
   recovery. 10 dimensions.
 
 Each runs in 2 to 3 weeks (focused) or 6 weeks (full), alone or combined. AI agents can do the
-reading on read-only access; a person confirms every stage.
+reading on read-only access; a person confirms every stage. The agent route is a pilot: on the
+one engagement measured so far, the drafts did not yet meet the kit's own quality target, so
+every stage still runs as a draft a person checks ([how it is measured](./method/agent-harness.md#measuring-the-harness)).
 
 **[Download the kit as one PDF](https://github.com/bogomazov-us/observability-assessment/releases/latest/download/observability-assessment-kit.pdf)**
 · [what changed](./CHANGELOG.md)
@@ -41,6 +43,19 @@ From the kit's fictional example, an online grocer:
 
 Every finding has a source, a date, a severity, an owner and a test that closes it.
 
+## Try it in a minute
+
+```
+git clone https://github.com/bogomazov-us/observability-assessment
+cd observability-assessment && pip install -r requirements.txt
+python3 tools/maturity.py example/maturity.yml                          # the example's maturity profile
+python3 tools/stagegate.py check example/agent/engagement-state.yml 4   # may the agent start stage 4?
+```
+
+The first prints the worked example's profile: a level per dimension with its evidence and
+confidence, what blocks the next step and which finding moves the score fastest. The second is
+the gate that keeps an agent from starting a stage before a person has confirmed the last one.
+
 ## What is different
 
 1. **Diagnosis per business function, not outcome counting.** Journey, function, signal, SLI,
@@ -53,6 +68,8 @@ Every finding has a source, a date, a severity, an owner and a test that closes 
    acceptance evidence; a hand-over of what is still open.
 5. **Agents draft, people confirm.** AI agents on read-only access do the inventory and the
    checks; each claim cites its source, and a gate refuses the next stage until a person signs.
+   Any agent that reads files and runs scripts will do: the prompts name no product or model.
+   Client data on this route: [agent-data-handling.md](./method/agent-data-handling.md).
 
 ## Three ways to use it
 
