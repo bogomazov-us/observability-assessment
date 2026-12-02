@@ -3,6 +3,23 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## 0.18.2 — 2026-12-02
+
+The README, which opens the PDF, is rewritten for a first-time reader.
+
+- **The agent route's status is stated:** on the one engagement measured so far, the share of
+  drafted findings accepted without a change of substance was below the 70 % target, so people
+  write the findings until the targets hold on two engagements. The method itself needs no AI.
+- **Try it in a minute:** a quickstart that runs two of the scripts on the fictional example,
+  with what it needs (git, Python 3.10 or newer, a POSIX shell) and what it prints.
+- **The stage gate is described as what it is,** a script that checks the recorded
+  confirmations before a stage starts, not an access control. `maturity.py` is described as
+  checking and printing the record, not computing the blockers or the moves.
+- **Agents and client data:** the prompts name no vendor or model, how well an agent does is
+  measured, and the client decides what data may reach a model before any access.
+
+No change to the method, the tools or the templates.
+
 ## 0.18.1 — 2026-12-02
 
 An independent review of the drafts becomes a recommendation, not a requirement: most
