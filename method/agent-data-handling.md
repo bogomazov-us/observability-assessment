@@ -54,7 +54,7 @@ work points at, and it is named again at kick-off
 assessment. Acceptance is `acceptance.state` on the engagement state, after the six stages:
 technically complete, validated by the client's owners, ready for delivery, or accepted.
 `tools/stagegate.py` checks it. The decision does not set it, and access granted does not
-either. It is not the environment check at setup. That check is a preflight
+either. It is not the environment check at setup. That check is a preflight:
 `tools/agent/init-engagement.sh` runs on the machine where the engagement is set up: the
 requirements lines it knows how to import (PyYAML), a git user name and email, and an HTTP
 response from `gh` on that machine. The `Allow` line is the list of GitHub domains to copy

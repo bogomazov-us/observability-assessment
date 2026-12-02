@@ -98,7 +98,8 @@ decision.
    through technically complete, then validated by the client's owners, then ready for delivery,
    then accepted. Skipping a step, deleting the state, or changing who approved it on the same
    decision ref fails, including on a forward step. Entering accepted needs a new decision ref,
-   the sponsor's. An earlier state, or a correction, is a new decision ref. The first
+   the sponsor's. An accepted record that is unchanged passes the check. An earlier state, or a
+   correction, is a new decision ref. The first
    technically complete state may be undated. Reopening or correcting a dated acceptance
    carries a date that is not before the previous one, and not before stage 6. `validated` and
    `accepted` are the client's authorization: `by` is who authorized them, and it is not the

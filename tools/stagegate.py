@@ -484,12 +484,19 @@ def lint_acceptance(doc, stages, rep, decisions=None):
         elif confirmed6 and checked_on < confirmed6:
             rep.error("acceptance", "G18",
                       f"other_type_checked {checked_on} is before stage 6 was confirmed ({confirmed6})")
+        elif on and checked_on > on:
+            rep.error("acceptance", "G18",
+                      f"other_type_checked {checked_on} is after acceptance.on ({on})")
         if state in ("validated", "ready_for_delivery", "accepted"):
-            if as_date(acc.get("other_type_provisional_checked")) is None:
+            provisional_on = as_date(acc.get("other_type_provisional_checked"))
+            if provisional_on is None:
                 rep.error("acceptance", "G18",
                           "combined assessment: other_type_provisional_checked is the date outstanding provisional "
                           "answers were reconciled on both types. It is not other_type_checked. "
                           "The check does not open the other file.")
+            elif on and provisional_on > on:
+                rep.error("acceptance", "G18",
+                          f"other_type_provisional_checked {provisional_on} is after acceptance.on ({on})")
 
 
 def gate(doc, n, rep, decisions=None, conflicts=None):
@@ -594,7 +601,7 @@ def since_acceptance(old_doc, new_doc, rev, rep):
         rep.error("acceptance", "G18",
                   f"by changed since {rev} on the same decision ref. A different approver is a new decision, "
                   "including on a forward step.")
-    if new_state == "accepted" and isinstance(old, dict) and not ref_changed:
+    if new_state == "accepted" and old_state != "accepted" and isinstance(old, dict) and not ref_changed:
         rep.error("acceptance", "G18",
                   f"accepted since {rev} needs a new decision ref: the sponsor's decision, not the previous state's.")
     if ni == oi + 1:

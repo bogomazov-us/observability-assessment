@@ -552,6 +552,25 @@ PY
 run "$tool" lint "$T/obs-combined.yml"
 [ $code -eq 0 ] && [ -z "$out" ] && ok "combined: both recorded checks let the sponsor accept" \
   || ko "obs combined checked: exit $code: $out"
+python3 - "$T/obs-combined.yml" "$T/obs-checked-late.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["acceptance"]["other_type_checked"] = "2026-03-02"
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+run "$tool" lint "$T/obs-checked-late.yml"
+[ $code -eq 1 ] && grep -q "other_type_checked 2026-03-02 is after acceptance.on" <<<"$out" \
+  && ok "combined: other_type_checked is not after acceptance" || ko "checked after acceptance: exit $code: $out"
+python3 - "$T/obs-combined.yml" "$T/obs-provisional-late.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["acceptance"]["other_type_provisional_checked"] = "2026-03-02"
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+run "$tool" lint "$T/obs-provisional-late.yml"
+[ $code -eq 1 ] && grep -q "other_type_provisional_checked 2026-03-02 is after acceptance.on" <<<"$out" \
+  && ok "combined: other_type_provisional_checked is not after acceptance" \
+  || ko "provisional after acceptance: exit $code: $out"
 
 # History of acceptance, and a client superseding the lead's answer.
 H="$T/hist"; mkdir -p "$H"; git -C "$H" init -q
@@ -691,6 +710,27 @@ PY
 run "$tool" lint "$R2/state.yml" --since HEAD
 [ $code -eq 1 ] && grep -q "by is the lead" <<<"$out" && ok "the lead does not authorize accepted" \
   || ko "accepted by lead: exit $code: $out"
+python3 - "$R2/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["acceptance"] = {"state": "accepted", "on": "2026-03-02", "by": "sponsor", "decision_ref": "D-42"}
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+git -C "$R2" add state.yml
+git -C "$R2" -c user.name=t -c user.email=t@t commit -q -m accepted
+run "$tool" lint "$R2/state.yml" --since HEAD
+[ $code -eq 0 ] && [ -z "$out" ] && ok "an unchanged accepted record passes lint --since" \
+  || ko "accepted unchanged: exit $code: $out"
+python3 - "$R2/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["acceptance"]["by"] = "someone else"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$R2/state.yml" --since HEAD
+[ $code -eq 1 ] && grep -q "on the same decision ref" <<<"$out" \
+  && ok "an accepted record does not change approver on the same ref" \
+  || ko "accepted same ref new approver: exit $code: $out"
 python3 - "$T/forward.yml" "$T/ready-lead.yml" <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))

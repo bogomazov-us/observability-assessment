@@ -28,8 +28,9 @@ GitHub are taken from the section of the tagged version.
   A client state waits until a lead's answer has been superseded; technically complete may
   stand while it is provisional. A combined engagement records acceptance on the observability
   file after the other type's six stages are confirmed and, separately, after provisional
-  answers on both types are reconciled. Entering accepted needs a new decision ref. A dated
-  acceptance is not reopened without a date. `validated` and `accepted` are not authorized by
+  answers on both types are reconciled; neither of those dates is after `acceptance.on`.
+  Entering accepted needs a new decision ref, and an unchanged accepted record passes
+  `--since`. A dated acceptance is not reopened without a date. `validated` and `accepted` are not authorized by
   the lead; `ready_for_delivery` may be recorded by the lead. The summary and the deck name the state,
   or "not yet technically complete" when it is unset. That phrase is not a stored state.
 - **Traceability to Google SRE and DORA**: each dimension of both maturity models is traced to
