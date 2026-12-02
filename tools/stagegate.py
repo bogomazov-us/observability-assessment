@@ -46,6 +46,8 @@ CONFIRMATION_OPTIONAL = ("rework_hours",)
 OWNER_MARK = ("acting_as_owner",)
 # answered_by is the lead when it is one of these roles, or equal to scope.lead.
 LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")
+# "answering for the sponsor", "acting for DevOps": an answer given in the owner's place.
+PROXY = re.compile(r"\b(answering|acting|answered|acted) (for|as)\b")
 RECHECK = ("done", "not_done")  # optional: the sample re-check by another path
 ASSESSMENTS = ("observability", "sre")  # absent: observability
 # Who prepared a review: a person alone, or a person working with an assistant (an AI tool),
@@ -95,7 +97,8 @@ def party(v):
 
 
 def is_lead(v, scope):
-    """True when v is the lead: the role, or the same name as scope.lead.
+    """True when v is the lead: the role, or the same name as scope.lead, in any comma-separated
+    part ("Name, engagement lead"), or any text that answers or acts for someone else.
 
     A scope.lead still in square brackets is unfilled and matches nobody. The lead
     confirming a stage as lead is a separate mark (acting_as_owner), not this.
@@ -103,12 +106,13 @@ def is_lead(v, scope):
     name = party(v)
     if not name:
         return False
-    if name in LEAD_ROLES:
+    if PROXY.search(name):
         return True
     named = party(scope.get("lead") if isinstance(scope, dict) else None)
-    if not named or (named.startswith("[") and named.endswith("]")):
-        return False
-    return name == named
+    if named and named.startswith("[") and named.endswith("]"):
+        named = ""
+    parts = [party(x) for x in name.split(",")]
+    return any(x in LEAD_ROLES or (named and x == named) for x in parts)
 
 
 def lead_named(scope):

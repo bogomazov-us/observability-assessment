@@ -205,7 +205,8 @@ done
 for c in "nolead:d['scope'].pop('lead', None); r1.update(by='Pat Lead'):unrecorded    10" \
          "placeholder:d['scope']['lead'] = '[engagement lead]'; r1.update(by='Pat Lead'):unrecorded    10" \
          "named:r1.update(by='pat  LEAD'):self          12" \
-         "role:r1.update(by='engagement lead'):self          12"; do
+         "role:r1.update(by='engagement lead'):self          12" \
+         "compound:r1.update(by='Pat Lead, Engagement Lead'):self          12"; do
   IFS=: read -r v code want <<<"$c"
   st="$(variant "doubt-$v" "$O" engagement-state.yml "$base; r2.update(prepared='person'); $code")"
   run "$tool" "$st"

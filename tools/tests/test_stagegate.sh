@@ -340,6 +340,15 @@ dump("who-placeholder.yml", ph)
 unscoped = yaml.safe_load(open(sys.argv[1]))
 unscoped["questions"][0]["answered_by"] = "Ada"
 dump("who-name-unscoped.yml", unscoped)
+for name, by in (("who-compound", "Ada, Engagement Lead, answering for the sponsor"),
+                 ("who-compound-named", "Ada, answering for the sponsor"),
+                 ("who-proxy", "Bo, acting for DevOps"),
+                 ("who-other-role", "Bo, platform owner")):
+    d = yaml.safe_load(open(sys.argv[1]))
+    if name == "who-compound-named":
+        d["scope"]["lead"] = "Ada"
+    d["questions"][0]["answered_by"] = by
+    dump(name + ".yml", d)
 ordinary = yaml.safe_load(open(sys.argv[1]))
 for s in ordinary["stages"]:
     if s.get("status") == "confirmed":
@@ -376,6 +385,14 @@ run "$tool" lint "$T/who-placeholder.yml"
 run "$tool" lint "$T/who-name-unscoped.yml"
 [ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
   && ok "a personal name without scope.lead is not treated as the lead" || ko "unscoped name: exit $code: $out"
+for v in who-compound who-compound-named who-proxy; do
+  run "$tool" lint "$T/$v.yml"
+  [ $code -eq 0 ] && grep -q "question Q-01: W03" <<<"$out" \
+    && ok "W03 $v: a comma part or an answer for someone else is the lead's" || ko "W03 $v: exit $code: $out"
+done
+run "$tool" lint "$T/who-other-role.yml"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
+  && ok "a named owner with a role is not the lead" || ko "other role: exit $code: $out"
 run "$tool" lint "$T/confirm-as-lead.yml"
 [ $code -eq 0 ] && [ -z "$out" ] && ok "the lead confirming a stage, as lead, does not warn" || ko "confirm as lead: exit $code: $out"
 run "$tool" lint "$T/acting.yml"
