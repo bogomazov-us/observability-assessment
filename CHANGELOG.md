@@ -3,6 +3,39 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## 0.18.1 — 2026-12-02
+
+An independent review of the drafts becomes a recommendation, not a requirement: most
+assessments are run by one person, and under 0.18.0 their target could never be read.
+
+**Method**
+
+- **The harness target is read with the class of review behind it** (`method/agent-harness.md`).
+  It is read over every finding with a verdict, from the weakest class among them: independent
+  (a person alone who is not the lead), then self-review by the lead, then a review with an
+  assistant. The share is always reported with that class ("74 %, self-review"). A review whose
+  preparer is not recorded still leaves the target unread, as does a record with outcomes
+  missing.
+- **An independent stage 4 reviewer is recommended** (`practice/pilot.md`): it gives the
+  strongest reading. With one person, the lead reviews without an assistant where the time
+  allows.
+
+**Tools**
+
+- `tools/harness-metrics.py`: `target_class` is now the class the target was read from on the
+  engagement, or null when it cannot be read (in 0.18.0 it was always `independent`), and
+  `target_readable` follows it. Independent coverage is still shown, for information.
+- Comparing harness versions pools readable engagements per review class and version, a class
+  never with another, so a difference between versions is not a difference between reviewers.
+  Rows carry `read_as`, pools `class`; the JSON key `target_class` of the comparison is replaced
+  by `read_order`.
+- `tools/stagegate.py`: W05 and W07 say that an unrecorded review leaves the target unread.
+
+**Upgrading**
+
+Nothing to change in a state file. An engagement reviewed by its lead alone, which 0.18.0 showed
+as not readable, now reads as self-review.
+
 ## 0.18.0 — 2026-12-02
 
 The harness measure is made honest about who checked the drafts: the 70 % target is read from

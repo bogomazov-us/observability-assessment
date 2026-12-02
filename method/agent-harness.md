@@ -103,7 +103,7 @@ A failed claim blocks the release only where the client has made the release che
 
 | Measure | Target before relying on it | How |
 |---|---|---|
-| Drafted findings accepted without change of substance, on independent reviews | at least 70 % | Review rounds (`templates/review.md`) |
+| Drafted findings accepted without change of substance, read with the class of review | at least 70 % | Review rounds (`templates/review.md`) |
 | Drafted claims whose cited evidence did not reproduce | 0 | Reviewer re-runs every cited query in the first two engagements |
 | Days from access to reconciled inventory | lower than the estimate's inventory phase | Actuals log (`practice/pilot.md`) |
 
@@ -115,16 +115,23 @@ strict and lenient shares on findings with a verdict, pending apart, changes of 
 severity apart, person hours, the agent's span and the re-checks as a selected sample
 ([harness-metrics.md](../tools/harness-metrics.md)). A value not recorded reads "not measured".
 
-**Only an independent review counts towards the target.** Each review block records who
+**The target is read with the class of review behind it.** Each review block records who
 prepared it: a person alone, or a person with an assistant, which it names with its model and
-version. A finding counts as independent when every round that recorded it was prepared by a
-person alone who is not the lead, which the state file can only show when `scope.lead` names
-the lead. The target is read on an engagement only when independent reviews cover every finding
-with a verdict: a subset the reviewer chose is not a measure of the whole draft. The lead reviewing drafts the lead steered is a self-review;
-a review prepared with an assistant is assisted. Both are measured and shown beside the
-independent share, with the review minutes per finding, and neither counts as meeting the
-target: a review prepared in minutes with an assistant measures the assistant's agreement with
-the drafter, not an independent check.
+version. A finding is independent when every round that recorded it was prepared by a person
+alone who is not the lead, which the state file can only show when `scope.lead` names the lead;
+self when the lead reviewed drafts the lead steered; assisted when a review was prepared with
+an assistant. The target is read on an engagement over every finding with a verdict, from the
+weakest of these classes among them, and the share is always reported with that class:
+"74 %, self-review". A subset the reviewer chose is not a measure of the whole draft, and a
+review whose preparer is not recorded leaves the target unread.
+
+**An independent review is recommended, not required:** most assessments are run by one person.
+It is the strongest reading because a lead who steered the drafts reads them as their author,
+and an assistant, above all one like the drafting model, shares the drafter's blind spots: a
+review prepared in minutes with one measures the assistant's agreement with the drafter. When
+one person runs the engagement, review stage 4 without an assistant where the time allows, so
+the reading is self rather than assisted, and keep the review minutes per finding beside the
+share. Shares of different classes are not compared with each other.
 
 **Each stage names the harness that drafted it.** The agent records the kit version its prompt
 was assembled from (`harness`) and its own tool and model (`agent`) on the stage when it starts.

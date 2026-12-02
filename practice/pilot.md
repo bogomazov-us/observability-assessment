@@ -71,9 +71,10 @@ are settled before stage 1, because none of them can be rebuilt afterwards:
 - [ ] The kit version, the agent tool and the model are recorded per stage (`harness` and
       `agent`, set by the agent with `draft`), and a change is recorded when it happens.
 - [ ] The reviewer is named, and whether they drafted or saw the findings before reviewing them.
-      `scope.lead` names the lead, and each review records `prepared`. Every stage 4 finding is
-      reviewed by someone who is not the lead and works without an assistant: otherwise the
-      target cannot be read on this engagement.
+      `scope.lead` names the lead, and each review records `prepared`: otherwise the target
+      cannot be read on this engagement. A stage 4 reviewer who is not the lead and works
+      without an assistant is recommended, and gives the strongest reading; with one person,
+      the lead reviews without an assistant where the time allows.
 - [ ] Whether the [second reading](../tools/agent/review-findings.md) runs is decided now, not
       after the drafts look weak.
 - [ ] The client's data stays in the engagement repository; the report there names the client,
