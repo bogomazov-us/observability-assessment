@@ -17,6 +17,7 @@ import argparse
 import datetime
 import math
 import os
+import re
 import subprocess
 import sys
 
@@ -47,6 +48,14 @@ OWNER_MARK = ("acting_as_owner",)
 LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")
 RECHECK = ("done", "not_done")  # optional: the sample re-check by another path
 ASSESSMENTS = ("observability", "sre")  # absent: observability
+# Who prepared a review: a person alone, or a person working with an assistant (an AI tool),
+# which the review then names in assistant. Read by harness-metrics.py to split the shares.
+PREPARED = ("person", "person_with_assistant")
+# What drafted a stage: the kit version its prompts were assembled from (harness) and the
+# agent's tool and model (agent). Set by the agent with draft; kept with the confirmation (G12).
+DRAFTED = ("harness", "agent")
+# A kit version, with optional build metadata: 0.18.0, v0.18.0, 0.18.0+1a2b3c4, 0.18.0+1a2b3c4.dirty.
+HARNESS = re.compile(r"^v?\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$")
 # The report's state after the six stages. Not inferred from a confirmed stage or from
 # scope.access_granted_on. validated and later name a client's decision.
 ACCEPTANCE = ("technically_complete", "validated", "ready_for_delivery", "accepted")
@@ -237,6 +246,26 @@ def load_decisions(path):
     return out, conflicts
 
 
+def lint_prepared(r, where, measuring, rep):
+    """G19: prepared is person or person_with_assistant; assistant names the tool and model, and is
+    there only with an assistant. W05: hours are recorded and prepared is not."""
+    if "prepared" not in r:
+        if "assistant" in r:
+            rep.error(where, "G19", "assistant without prepared: person_with_assistant")
+        elif measuring:
+            rep.warn(where, "W05", "no prepared: whether the review was independent is not recorded")
+        return
+    p, a = r.get("prepared"), r.get("assistant")
+    if p not in PREPARED:
+        rep.error(where, "G19", f"prepared must be one of {', '.join(PREPARED)}; got {p!r}")
+    elif p == "person_with_assistant" and (not is_text(a) or is_placeholder(a)):
+        rep.error(where, "G19", "prepared with an assistant: assistant names the tool and model, with its version; "
+                                f"got {a!r}")
+    elif p == "person" and "assistant" in r:
+        rep.error(where, "G19", "assistant set while prepared is person; a review with an assistant is "
+                                "person_with_assistant")
+
+
 def lint(doc, rep, decisions=None, conflicts=None):
     kind = doc.get("assessment", "observability") if isinstance(doc, dict) else "observability"
     if kind not in ASSESSMENTS:
@@ -290,6 +319,19 @@ def lint(doc, rep, decisions=None, conflicts=None):
             else:
                 rep.warn(where, "W03", "confirmed by the lead acting as owner: the mark stays with the confirmation. "
                                       "It does not by itself keep targets provisional once owner questions are answered by the client.")
+        for k in DRAFTED:
+            v = s.get(k)
+            if k not in s:
+                continue
+            if not is_text(v) or is_placeholder(v):
+                rep.error(where, "G20", f"{k} must name what drafted the stage; got {v!r}")
+            elif k == "harness" and not HARNESS.match(str(v).strip()):
+                rep.error(where, "G20", f"harness must be the kit version the prompts came from "
+                                        f"(e.g. 0.18.0 or 0.18.0+1a2b3c4); got {v!r}")
+            elif status == "not_started":
+                rep.error(where, "G20", f"{k} set while not_started; the agent sets it with draft")
+        if measuring and status in ("draft", "handed_over", "returned", "confirmed") and "harness" not in s:
+            rep.warn(where, "W06", "no harness: the kit version that drafted this stage is not recorded")
         reviews = s.get("reviews", [])
         if not isinstance(reviews, list):
             rep.error(where, "G08", "reviews must be a list")
@@ -303,6 +345,8 @@ def lint(doc, rep, decisions=None, conflicts=None):
                           f"review_hours must be a number of hours, 0 or more; got {r.get('review_hours')!r}")
             elif measuring and "review_hours" not in r:
                 rep.warn(f"{where} review {j + 1}", "W02", "no review_hours: review not measured")
+            if ok:
+                lint_prepared(r, f"{where} review {j + 1}", measuring, rep)
 
     seen_questions = set()
     conflicts = conflicts or set()
@@ -661,7 +705,7 @@ def since(doc, path, rev, rep, decisions=None):
         if new_r[:len(old_r)] != old_r:
             rep.error(f"stage {n}", "G11", f"reviews changed since {rev}: a review is appended, never edited or removed")
         if o.get("status") == "confirmed" and s.get("status") == "confirmed":
-            changed = [k for k in CONFIRMATION + CONFIRMATION_OPTIONAL + OWNER_MARK if o.get(k) != s.get(k)]
+            changed = [k for k in CONFIRMATION + CONFIRMATION_OPTIONAL + OWNER_MARK + DRAFTED if o.get(k) != s.get(k)]
             if changed:
                 rep.error(f"stage {n}", "G12", f"confirmation rewritten since {rev}: {', '.join(changed)}")
     since_answers(old_doc, doc, rev, rep, decisions)

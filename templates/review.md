@@ -8,9 +8,14 @@ gap in the deliverable, or in the kit.
 
 ## Round record
 
-| Deliverable | Version or commit | Round | Reviewer | Author | Date |
-|---|---|---|---|---|---|
-| [report / findings / maturity / spec set / roadmap] | [v or hash] | [1 of 2] | [role] | [role] | YYYY-MM-DD |
+| Deliverable | Version or commit | Round | Reviewer | Prepared | Author | Date |
+|---|---|---|---|---|---|---|
+| [report / findings / maturity / spec set / roadmap] | [v or hash] | [1 of 2] | [role] | [person / person with an assistant: tool and model, with version] | [role] | YYYY-MM-DD |
+
+The Prepared cell goes into the review's block in the engagement state file as `prepared`
+(person or person_with_assistant) and, with an assistant, `assistant`. Only a review a person
+prepared alone, who is not the lead, counts towards the harness target
+([agent-harness.md](../method/agent-harness.md#measuring-the-harness)).
 
 | # | Where | Check failed or remark | Severity | Verdict on the item | Answer (author) |
 |---|---|---|---|---|---|

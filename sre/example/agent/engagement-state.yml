@@ -17,8 +17,10 @@ stages:
     confirmed_by: engagement lead
     confirmed_on: 2027-06-10
     decision_ref: D-11
+    harness: 0.18.0
+    agent: Example Agent, model 2027-03
     reviews:
-      - {date: 2027-06-10, by: engagement lead, file: reviews/stage-1-round-1.md}
+      - {date: 2027-06-10, by: engagement lead, file: reviews/stage-1-round-1.md, prepared: person}
   - number: 2                        # Target model
     status: not_started
     reviews: []

@@ -68,9 +68,11 @@ are settled before stage 1, because none of them can be rebuilt afterwards:
 - [ ] Every stage 4 review round fills its "Finding outcomes" table, and every round its
       "Re-checks" table ([review.md](../templates/review.md)); how re-checks are selected is
       written down first.
-- [ ] The kit version, the agent tool and the model are recorded per stage, and a change is
-      recorded when it happens.
+- [ ] The kit version, the agent tool and the model are recorded per stage (`harness` and
+      `agent`, set by the agent with `draft`), and a change is recorded when it happens.
 - [ ] The reviewer is named, and whether they drafted or saw the findings before reviewing them.
+      Each review records `prepared`. At least one stage 4 reviewer is not the lead and works
+      without an assistant: without one, the target cannot be read on this engagement.
 - [ ] Whether the [second reading](../tools/agent/review-findings.md) runs is decided now, not
       after the drafts look weak.
 - [ ] The client's data stays in the engagement repository; the report there names the client,

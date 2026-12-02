@@ -165,6 +165,53 @@ done
 "$tool" "$O/engagement-state.yml" --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["findings"]["outcomes_complete"] is True' \
   && ok "complete record: outcomes_complete true" || ko "complete record not marked complete"
 
+# who reviewed: independent (a person, not the lead), self (the lead), assisted; a finding is
+# independent only when every round that recorded it was; for both layouts
+for pair in "obs:$O:engagement-state.yml" "sre:$S:sre/engagement-state.yml"; do
+  name="${pair%%:*}"; rest="${pair#*:}"; root="${rest%%:*}"; rel="${rest#*:}"
+  for v in self assisted; do
+    m="$T/class-$v-$name"; rm -rf "$m"; cp -R "$root" "$m"
+    r2="prepared: person"; [ $v = assisted ] && r2="prepared: person_with_assistant, assistant: Example Chat model-x"
+    perl -pi -e "s/by: lead, file: reviews\/stage-4-round-1.md, review_hours: 4/by: reviewer, file: reviews\/stage-4-round-1.md, review_hours: 4, prepared: person/;
+                 s/(file: reviews\/stage-4-round-2.md, review_hours: 1.5)/\$1, $r2/;
+                 s/(number: 4, status: confirmed)/\$1, harness: 0.18.0+1a2b3c4, agent: Example Agent model-y/" "$m/$rel"
+    run "$tool" "$m/$rel"
+    grep -q "^  independent   10 findings  strict 6/10 (60.0%; 95% 31–83%)  lenient 8/10 (80.0%; 95% 49–94%)  review 18.5 min per finding" <<<"$out" \
+      && grep -q "^  $v  *2 findings  strict 1/2 (50.0%.*review 45 min per finding" <<<"$out" \
+      && ok "class split ($name, $v): F-011 and F-012 leave the independent class; minutes per finding" || ko "class split ($name, $v): $out"
+    grep -q "^Stage 4 drafted with harness 0.18.0+1a2b3c4, agent Example Agent model-y" <<<"$out" \
+      && ok "harness and agent of stage 4 reported ($name, $v)" || ko "drafted ($name, $v): $out"
+    grep -q "strict unchanged:  7/12" <<<"$out" && ok "overall shares unchanged by the split ($name, $v)" || ko "overall ($name, $v): $out"
+  done
+done
+run "$tool" "$O/engagement-state.yml"
+grep -q "^  independent    0 findings  strict none" <<<"$out" && grep -q "^  unrecorded    12 findings" <<<"$out" \
+  && grep -q "no finding was reviewed independently" <<<"$out" \
+  && ok "prepared not recorded: unrecorded, never independent" || ko "unrecorded: $out"
+"$tool" "$T/class-self-obs/engagement-state.yml" --json | python3 -c '
+import json, sys
+r = json.load(sys.stdin); b = r["findings"]["by_class"]
+assert r["target_class"] == "independent" and r["drafted"]["harness"] == "0.18.0+1a2b3c4"
+assert b["independent"]["findings"] == 10 and b["independent"]["strict_interval_95"] == [31, 83]
+assert b["self"]["findings"] == 2 and b["assisted"]["findings"] == 0
+assert [s["harness"] for s in r["stages"]][3] == "0.18.0+1a2b3c4"' \
+  && ok "JSON: by_class, target_class, drafted, per-stage harness" || ko "JSON class split"
+
+# several engagements: one row each, the independent class pooled per harness version
+cp -R "$T/class-assisted-obs" "$T/older"; perl -pi -e 's/harness: 0.18.0\+1a2b3c4/harness: 0.17.0/' "$T/older/engagement-state.yml"
+run "$tool" "$T/older/engagement-state.yml" "$T/class-self-obs/engagement-state.yml" "$T/class-self-sre/sre/engagement-state.yml" "$T/miss-obs/engagement-state.yml"
+[ $code -eq 0 ] && grep -q "^  0.17.0  .* 1 engagement(s), 10 independent findings; strict 6/10" <<<"$out" \
+  && grep -q "^  0.18.0+1a2b3c4  .* 2 engagement(s), 20 independent findings; strict 12/20 (60.0%; 95% 39–78%)" <<<"$out" \
+  && grep -q "miss-obs/engagement-state.yml: .*INCOMPLETE, left out of the pool" <<<"$out" \
+  && ok "comparison: pooled by harness version, oldest first; an incomplete record left out" || ko "comparison: exit $code: $out"
+"$tool" "$T/older/engagement-state.yml" "$T/class-self-obs/engagement-state.yml" --json | python3 -c '
+import json, sys
+c = json.load(sys.stdin)
+assert [p["harness"] for p in c["by_harness"]] == ["0.17.0", "0.18.0+1a2b3c4"] and len(c["engagements"]) == 2' \
+  && ok "comparison JSON" || ko "comparison JSON"
+run "$tool" "$O/engagement-state.yml" "$O/engagement-state.yml" --findings "$O/findings"
+[ $code -eq 2 ] && ok "--findings with several state files: usage error" || ko "--findings with several: exit $code"
+
 # a finding whose first table is not the status table: the verdict is still read
 m="$T/firsttable"; rm -rf "$m"; cp -R "$O" "$m"
 perl -0pi -e 's/^(# F-001[^\n]*\n)/$1\n| Field | Value |\n|---|---|\n| a | b |\n/m' "$m/findings/F-001.md"

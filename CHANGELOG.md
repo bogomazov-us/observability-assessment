@@ -3,6 +3,36 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+**Method**
+
+- **The harness target is read from independent reviews only** (`method/agent-harness.md`). A
+  review records who prepared it: a person alone, or a person with an assistant named with its
+  model and version (`templates/review.md`). A finding counts as independent when every round
+  that recorded it was prepared by a person alone who is not the lead; a self-review by the lead
+  and a review with an assistant are shown beside it and never meet the target. Backlog 22,
+  layer 1.
+- **Each stage names the harness that drafted it.** The agent records `harness` (the kit
+  version its prompt came from) and `agent` (its tool and model) with `draft`; the prompt names
+  the version (`tools/agent/rules/boundaries.md`, `tools/agent/prompt.sh`). The pilot report
+  takes both from the tool and compares the version with earlier ones.
+
+**Tools**
+
+- `tools/stagegate.py`: G19 checks `prepared` and `assistant` on a review; G20 checks `harness`
+  and `agent` on a stage, kept with the confirmation under `--since` (G12). W05 and W06 warn,
+  when the file records hours, about a review without `prepared` and a drafted stage without
+  `harness`.
+- `tools/harness-metrics.py`: the strict and lenient shares by class (independent, self,
+  assisted, unrecorded) with review minutes per finding; stage 4's harness and agent in the
+  output. Given several state files, it lists each engagement and pools the independent class
+  per harness version.
+
+**Upgrading:** existing state files lint as before; W05 and W06 appear only where hours are
+recorded. Add `prepared` to the reviews you can still attribute; a review without it counts as
+unrecorded, never independent.
+
 ## 0.17.0 — 2026-12-02
 
 What an engagement run on the agent route taught: the lead acting for the client is marked,

@@ -219,7 +219,7 @@ change the share of drafts accepted. That share is recorded together with the mo
 and version, the agent configuration, and the data-handling option in force, so a later
 comparison can be reproduced. It is not assumed to hold because a commercial API was used, and
 on the engagement measured so far it did not meet the target. A review prepared with an
-assistant is not an independent check of that share (backlog item 22; the measure does not
-split this yet). Agent elapsed time and person waiting time are recorded apart (backlog item
+assistant is not an independent check of that share: the measure splits it out and reads the
+target from independent reviews only. Agent elapsed time and person waiting time are recorded apart (backlog item
 23; they are not split yet either). Until the quality targets hold on two engagements, every
 stage runs as a draft to compare against, and people write the findings.

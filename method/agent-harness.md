@@ -103,7 +103,7 @@ A failed claim blocks the release only where the client has made the release che
 
 | Measure | Target before relying on it | How |
 |---|---|---|
-| Drafted findings accepted without change of substance | at least 70 % | Review rounds (`templates/review.md`) |
+| Drafted findings accepted without change of substance, on independent reviews | at least 70 % | Review rounds (`templates/review.md`) |
 | Drafted claims whose cited evidence did not reproduce | 0 | Reviewer re-runs every cited query in the first two engagements |
 | Days from access to reconciled inventory | lower than the estimate's inventory phase | Actuals log (`practice/pilot.md`) |
 
@@ -114,6 +114,22 @@ confirmation. `tools/harness-metrics.py` reads those records and prints the meas
 strict and lenient shares on findings with a verdict, pending apart, changes of granularity and
 severity apart, person hours, the agent's span and the re-checks as a selected sample
 ([harness-metrics.md](../tools/harness-metrics.md)). A value not recorded reads "not measured".
+
+**Only an independent review counts towards the target.** Each review block records who
+prepared it: a person alone, or a person with an assistant, which it names with its model and
+version. A finding counts as independent when every round that recorded it was prepared by a
+person alone who is not the lead. The lead reviewing drafts the lead steered is a self-review;
+a review prepared with an assistant is assisted. Both are measured and shown beside the
+independent share, with the review minutes per finding, and neither counts as meeting the
+target: a review prepared in minutes with an assistant measures the assistant's agreement with
+the drafter, not an independent check.
+
+**Each stage names the harness that drafted it.** The agent records the kit version its prompt
+was assembled from (`harness`) and its own tool and model (`agent`) on the stage when it starts.
+The measures of several engagements are compared by harness version
+([harness-metrics.md](../tools/harness-metrics.md#comparing-harness-versions)), so each release
+shows what it is likely to deliver, and a change that made the drafts worse is seen on the
+next engagement rather than assumed away.
 
 **A second reader is measured before it is relied on.** The optional
 [second reading](../tools/agent/review-findings.md) of drafted findings writes recommendations

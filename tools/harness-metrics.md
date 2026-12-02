@@ -9,6 +9,7 @@ tools/harness-metrics.py engagement-state.yml          # observability, or the c
 tools/harness-metrics.py sre/engagement-state.yml      # the SRE assessment's own state file
 tools/harness-metrics.py engagement-state.yml --json   # the same, as JSON
 tools/harness-metrics.py engagement-state.yml --findings path/to/findings
+tools/harness-metrics.py a/engagement-state.yml b/sre/engagement-state.yml   # compare by harness version
 ```
 
 Exit 0: measured (some values may read "not measured"). Exit 1: the records break a rule below;
@@ -22,6 +23,8 @@ reported number can be traced to the records it came from.
 | Measure | Record | Written by, when |
 |---|---|---|
 | Review hours per stage | `review_hours` on each review block of the state file; summed over the rounds | The reviewer, when the round is appended |
+| Who reviewed | `prepared` (person, or person_with_assistant with `assistant`) and `by` on each review block; the lead is the role or `scope.lead` | The reviewer, when the round is appended |
+| Harness version | `harness` and `agent` on each stage of the state file | The agent, with `draft` ([boundaries](agent/rules/boundaries.md)) |
 | Rework hours per stage | `rework_hours` with the stage's confirmation | The lead, when confirming |
 | Agent span | First and last clock time in `progress/stage-N.md` beside the state file, across its date lines | The agent, as it works ([progress log](agent/rules/progress-log.md)) |
 | Re-checks | "Re-checks" table of each review file: `E-` id, reproduced or not reproduced | The reviewer ([review.md](../templates/review.md#re-checks)) |
@@ -61,8 +64,30 @@ without one counts for both.
   to change), disagreed (the flag was wrong), or left open. Only "disagreed" says a flag was
   wrong, so the counts are not a precision. They move no rate. The reviewer's time on the
   reading is part of the review hours, so a reading that costs more than it saves shows there.
+- **By who reviewed.** Each round is independent (`prepared: person`, and `by` is not the lead),
+  self (the lead alone: the lead steered the drafts), assisted (`person_with_assistant`) or
+  unrecorded (no `prepared`). A finding is independent only when every round that recorded an
+  outcome for it was; otherwise it takes the first of assisted, self, unrecorded among its
+  rounds. The strict and lenient shares are printed for each class, with the interval only when
+  the record is complete. The target in [agent-harness.md](../method/agent-harness.md#measuring-the-harness)
+  is read from the independent class only; the other classes are shown and never meet it
+  (JSON: `findings.by_class`, `target_class`).
+- **Review minutes per finding,** for each class: the hours of that class's stage 4 rounds over
+  the findings those rounds recorded. "Not measured" when one of the rounds has no hours.
+- **Harness version:** the first lines name stage 4's `harness` and `agent` (JSON: `drafted`);
+  each stage carries its own.
 - **Outcomes are recorded at stage 4 only.** Stages 1 to 3 and 5 to 6 report hours, span and
   re-checks.
+
+## Comparing harness versions
+
+With several state files, the tool prints one row per engagement (its harness and agent, and the
+independent class) and pools the independent class per harness version, oldest first, over the
+engagements whose outcomes are complete; an incomplete one is listed and left out of the pool
+(JSON: `engagements`, `by_harness`). Use it after each release to see what a version is likely to
+deliver. A pooled interval assumes one drafting process across engagements; clients, reviewers
+and scope differ, so a difference between versions is a signal to look at, not a measured
+effect. `--findings` applies to one state file only.
 
 ## Rules
 
@@ -77,7 +102,8 @@ without one counts for both.
 | H07 | A second-reading row is a finding id, a flag (pass, needs_revision, needs_human_review) and the reviewer's disposition (open, acted, agreed_no_change, disagreed) |
 
 [`tools/stagegate.py`](stagegate.md) checks the hours in the state file too (G15) and warns when
-the file records hours and one is missing (W02).
+the file records hours and one is missing (W02), and checks `prepared` (G19, W05) and `harness`
+(G20, W06).
 
 ## Limits
 
@@ -87,4 +113,5 @@ numerator and the denominator with them, and read 70 % on a dozen findings as a 
 a result.
 
 Tests: `tools/tests/test_harness_metrics.sh` (a fictional engagement of 14 findings in both
-layouts; every rule has a case).
+layouts; every rule has a case; the class split in both layouts; a comparison of three
+engagements on two harness versions).

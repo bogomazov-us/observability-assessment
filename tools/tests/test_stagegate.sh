@@ -72,6 +72,10 @@ yaml.safe_dump(d, open(f"{T}/hours.yml", "w"), sort_keys=False)
 d["stages"][0]["reviews"][0]["review_hours"] = 0.5
 d["stages"][1]["reviews"].append({"date": "2026-01-18", "by": "reviewer", "file": "reviews/stage-2.md", "review_hours": 1})
 d["stages"][1]["rework_hours"] = 1.25
+for st in d["stages"][:3]:
+    st["harness"] = "0.18.0+1a2b3c4"
+    for r in st["reviews"]:
+        r["prepared"] = "person"
 yaml.safe_dump(d, open(f"{T}/hours-full.yml", "w"), sort_keys=False)
 d["stages"][2]["rework_hours"] = 1
 yaml.safe_dump(d, open(f"{T}/hours-draft.yml", "w"), sort_keys=False)
@@ -89,6 +93,55 @@ run "$tool" lint "$T/hours-text.yml"
 [ $code -eq 1 ] && grep -q "stage 1: G15 rework_hours" <<<"$out" && ok "G15 rework_hours not a number" || ko "G15 rework: exit $code: $out"
 run "$tool" check "$T/hours.yml" 3
 [ $code -eq 0 ] && ok "missing hours do not shut a gate" || ko "gate with missing hours: exit $code: $out"
+
+# who prepared a review (G19, W05) and what drafted a stage (G20, W06): warnings only when hours are recorded
+run "$tool" lint "$T/hours.yml"
+grep -q "stage 1 review 1: W05 no prepared" <<<"$out" && grep -q "stage 3: W06 no harness" <<<"$out" \
+  && ! grep -q "stage 4: W06" <<<"$out" && ok "W05 review without prepared, W06 drafted stage without harness" || ko "W05/W06: $out"
+run "$tool" lint "$fx/ok-stage3.yml"
+! grep -q "W05\|W06" <<<"$out" && ok "no hours recorded: no W05 or W06" || ko "W05/W06 without hours: $out"
+python3 - "$T/hours-full.yml" "$T" <<'PY'
+import sys, yaml
+base = yaml.safe_load(open(sys.argv[1])); T = sys.argv[2]
+def write(name, review=None, stage=None, n=0):
+    d = yaml.safe_load(yaml.safe_dump(base))
+    if review is not None:
+        r = d["stages"][0]["reviews"][0]
+        for k, v in review.items():
+            if v is None:
+                r.pop(k, None)
+            else:
+                r[k] = v
+    if stage is not None:
+        d["stages"][n].update(stage)
+    yaml.safe_dump(d, open(f"{T}/{name}.yml", "w"), sort_keys=False)
+write("prep-assist", {"prepared": "person_with_assistant", "assistant": "Example Chat, model-x 2026-10"})
+write("prep-unknown", {"prepared": "ai"})
+write("prep-noassist", {"prepared": "person_with_assistant"})
+write("prep-placeholder", {"prepared": "person_with_assistant", "assistant": "[tool and model]"})
+write("prep-extra", {"prepared": "person", "assistant": "Example Chat"})
+write("prep-orphan", {"prepared": None, "assistant": "Example Chat"})
+write("h-agent", stage={"agent": "Example Agent, model-y 1.2"}, n=2)
+write("h-notstarted", stage={"harness": "0.18.0"}, n=3)
+write("h-placeholder", stage={"agent": "[tool and model]"}, n=2)
+write("h-v", stage={"harness": "v0.18.0"}, n=2)
+PY
+run "$tool" lint "$T/prep-assist.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "prepared with an assistant that names its tool and model: clean" || ko "assisted: exit $code: $out"
+for c in "prep-unknown:prepared must be one of" "prep-noassist:prepared with an assistant: assistant names" \
+         "prep-placeholder:prepared with an assistant: assistant names" "prep-extra:assistant set while prepared is person" \
+         "prep-orphan:assistant without prepared"; do
+  run "$tool" lint "$T/${c%%:*}.yml"
+  [ $code -eq 1 ] && grep -q "G19 ${c#*:}" <<<"$out" && ok "G19 ${c#*:}" || ko "G19 ${c%%:*}: exit $code: $out"
+done
+for f in h-agent h-v; do
+  run "$tool" lint "$T/$f.yml"
+  [ $code -eq 0 ] && [ -z "$out" ] && ok "$f: agent and a v-prefixed harness accepted" || ko "$f: exit $code: $out"
+done
+for c in "h-notstarted:harness set while not_started" "h-placeholder:agent must name what drafted"; do
+  run "$tool" lint "$T/${c%%:*}.yml"
+  [ $code -eq 1 ] && grep -q "G20 ${c#*:}" <<<"$out" && ok "G20 ${c#*:}" || ko "G20 ${c%%:*}: exit $code: $out"
+done
 
 # --since: reviews only grow; a confirmation is not rewritten
 R="$T/repo"; mkdir -p "$R"; git -C "$R" init -q
@@ -133,6 +186,16 @@ yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$R/state.yml" --since HEAD
 grep -q "G12 confirmation rewritten since HEAD: rework_hours" <<<"$out" && ok "G12 rework_hours added after the confirmation" || ko "G12 rework: exit $code: $out"
+# harness and agent stay with the confirmation: changed afterwards, it is a rewrite (G12)
+git -C "$R" checkout -q -- state.yml
+python3 - "$R/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["stages"][0]["harness"] = "0.18.0"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$R/state.yml" --since HEAD
+grep -q "stage 1: G12 confirmation rewritten since HEAD: harness" <<<"$out" && ok "G12 harness added after the confirmation" || ko "G12 harness: exit $code: $out"
 
 # G16: a review file the state named at REV is what it was at REV; only with --since
 c() { git -C "$1" -c user.name=t -c user.email=t@t commit -q -am "$2"; }

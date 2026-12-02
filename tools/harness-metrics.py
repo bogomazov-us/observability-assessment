@@ -3,10 +3,12 @@
 """Compute the harness measures of one engagement from the records it already keeps.
 
     tools/harness-metrics.py ENGAGEMENT-STATE.yml [--findings DIR] [--json]
+    tools/harness-metrics.py STATE.yml STATE.yml ... [--json]     compare engagements by harness version
 
 Reads, and never writes:
   - the engagement state file (engagement-state.yml, or sre/engagement-state.yml): review
-    blocks with review_hours, confirmations with rework_hours;
+    blocks with review_hours and prepared, confirmations with rework_hours, each stage's
+    harness and agent;
   - the review files the review blocks name: the "Finding outcomes" table (stage 4), the
     "Re-checks" table (any stage) and the optional "Second reading" table (stage 4);
   - findings/F-NNN.md: the verdict, from the Status cell of the finding's first table;
@@ -42,6 +44,44 @@ FLAGS = ("pass", "needs_revision", "needs_human_review")  # second reading (tool
 REVIEWER = ("open", "acted", "agreed_no_change", "disagreed")
 FID = re.compile(r"^F-\d{2,4}$")
 EID = re.compile(r"^E-\d{2,4}$")
+# Who reviewed a finding. Only independent reviews count towards the target
+# (method/agent-harness.md, "Measuring the harness"); the others are shown, never as meeting it.
+CLASSES = ("independent", "self", "assisted", "unrecorded")
+TARGET_CLASS = "independent"
+LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")  # as in stagegate.py
+
+
+def party(v):
+    return " ".join(v.strip().lower().split()) if isinstance(v, str) else ""
+
+
+def is_lead(v, scope):
+    """The lead: the role, or the same name as scope.lead (a placeholder matches nobody)."""
+    name, named = party(v), party(scope.get("lead") if isinstance(scope, dict) else None)
+    if not name:
+        return False
+    if name in LEAD_ROLES:
+        return True
+    return bool(named) and not (named.startswith("[") and named.endswith("]")) and name == named
+
+
+def review_class(r, scope):
+    """independent: a person alone who is not the lead; self: the lead alone, reviewing drafts the
+    lead steered; assisted: a person with an assistant; unrecorded: prepared is absent."""
+    p = r.get("prepared")
+    if p == "person_with_assistant":
+        return "assisted"
+    if p == "person":
+        return "self" if is_lead(r.get("by"), scope) else "independent"
+    return "unrecorded"
+
+
+def finding_class(classes):
+    """A finding is independent only when every round that recorded an outcome for it was."""
+    for c in ("assisted", "self", "unrecorded"):
+        if c in classes:
+            return c
+    return "independent" if classes else "unrecorded"
 
 
 class Report:
@@ -215,7 +255,9 @@ def measure(state_path, findings_dir=None):
     base = os.path.dirname(os.path.abspath(state_path))
     kind = doc.get("assessment", "observability")
     inputs = [state_path]
+    scope = doc.get("scope") if isinstance(doc.get("scope"), dict) else {}
     outcomes, stages, second = {}, [], []
+    touched, rounds = {}, []  # finding -> classes of the rounds that recorded it; stage 4 rounds
 
     for s in sorted((x for x in doc.get("stages") or [] if isinstance(x, dict) and x.get("number") in STAGES),
                     key=lambda x: x["number"]):
@@ -238,7 +280,14 @@ def measure(state_path, findings_dir=None):
             inputs.append(p)
             read_rechecks(p, rep, rechecks)
             if n == 4:
-                read_outcomes(p, rep, outcomes)
+                mine = {}
+                read_outcomes(p, rep, mine)
+                cls = review_class(r, scope)
+                for fid, labels in mine.items():
+                    outcomes.setdefault(fid, set()).update(labels)
+                    touched.setdefault(fid, set()).add(cls)
+                h = r.get("review_hours")
+                rounds.append({"class": cls, "hours": h if is_hours(h) else None, "findings": set(mine)})
                 read_second_reading(p, rep, second)
         good = [h for h in hours if is_hours(h)]
         log = os.path.join(base, "progress", f"stage-{n}.md")
@@ -248,6 +297,8 @@ def measure(state_path, findings_dir=None):
             "stage": n,
             "name": STAGES[n],
             "status": s.get("status"),
+            "harness": s.get("harness"),
+            "agent": s.get("agent"),
             "reviews": len(reviews),
             "reviews_measured": len(good),
             "review_hours": sum(good) if reviews and len(good) == len(reviews) else None,
@@ -281,9 +332,32 @@ def measure(state_path, findings_dir=None):
     classified = [f for f in verdicted if f in outcomes]
     strict = [f for f in classified if not outcomes[f] & STRICT_OUT]
     lenient = [f for f in classified if not outcomes[f] & LENIENT_OUT]
+    complete = len(classified) == len(verdicted)
+    by_class = {}
+    for c in CLASSES:
+        ids = [f for f in classified if finding_class(touched.get(f, set())) == c]
+        k_s = sum(1 for f in ids if f in strict)
+        k_l = sum(1 for f in ids if f in lenient)
+        mine = [x for x in rounds if x["class"] == c]
+        seen = set().union(*(x["findings"] for x in mine)) if mine else set()
+        minutes = None
+        if mine and seen and all(x["hours"] is not None for x in mine):
+            minutes = round(60 * sum(x["hours"] for x in mine) / len(seen), 1)
+        by_class[c] = {
+            "findings": len(ids),
+            "strict_unchanged": k_s,
+            "lenient_unchanged": k_l,
+            "strict_interval_95": wilson(k_s, len(ids)) if complete else None,
+            "lenient_interval_95": wilson(k_l, len(ids)) if complete else None,
+            "rounds": len(mine),
+            "review_minutes_per_finding": minutes,
+        }
+    s4 = next((s for s in stages if s["stage"] == 4), {})
     result = {
         "assessment": kind,
         "inputs_at": revision(inputs),
+        "drafted": {"harness": s4.get("harness"), "agent": s4.get("agent")},
+        "target_class": TARGET_CLASS,
         "stages": stages,
         "findings": {
             "total": len(findings),
@@ -296,7 +370,8 @@ def measure(state_path, findings_dir=None):
             # in the denominator and never as unchanged: the share is then a lower bound, the
             # upper bound counts the missing ones as unchanged, and no quality decision is read.
             "denominator": len(verdicted),
-            "outcomes_complete": len(classified) == len(verdicted),
+            "outcomes_complete": complete,
+            "by_class": by_class,
             "strict_unchanged": len(strict),
             "lenient_unchanged": len(lenient),
             "split_merge": sum(1 for f in classified if "split_merge" in outcomes[f]),
@@ -343,9 +418,77 @@ def rate(k, n, missing=0):
     return f"{k}/{n} ({100 * k / n:.1f}%; 95% interval {lo}–{hi}%)"
 
 
+def share(k, n, complete):
+    if n == 0:
+        return "none"
+    s = f"{k}/{n} ({100 * k / n:.1f}%"
+    if not complete:
+        return s + ", record incomplete)"
+    lo, hi = wilson(k, n)
+    return s + f"; 95% {lo}–{hi}%)"
+
+
+def compare(results):
+    """One row per engagement, and the independent class pooled per harness version over the
+    engagements whose outcomes are complete."""
+    rows, pools = [], {}
+    for path, r in results:
+        f = r["findings"]
+        b = f["by_class"][TARGET_CLASS]
+        h = r["drafted"]["harness"] or "not recorded"
+        rows.append({"state": path, "assessment": r["assessment"], "harness": h, "agent": r["drafted"]["agent"],
+                     "outcomes_complete": f["outcomes_complete"], "independent": b,
+                     "all": {"findings": f["denominator"], "strict_unchanged": f["strict_unchanged"],
+                             "lenient_unchanged": f["lenient_unchanged"]}})
+        if f["outcomes_complete"]:
+            p = pools.setdefault(h, {"harness": h, "engagements": 0, "findings": 0, "strict_unchanged": 0,
+                                     "lenient_unchanged": 0, "agents": set()})
+            p["engagements"] += 1
+            p["findings"] += b["findings"]
+            p["strict_unchanged"] += b["strict_unchanged"]
+            p["lenient_unchanged"] += b["lenient_unchanged"]
+            p["agents"].add(r["drafted"]["agent"] or "not recorded")
+    by_harness = []
+    for h in sorted(pools, key=version_key):
+        p = pools[h]
+        p["agents"] = sorted(p["agents"])
+        p["strict_interval_95"] = wilson(p["strict_unchanged"], p["findings"])
+        p["lenient_interval_95"] = wilson(p["lenient_unchanged"], p["findings"])
+        by_harness.append(p)
+    return {"target_class": TARGET_CLASS, "engagements": rows, "by_harness": by_harness}
+
+
+def version_key(h):
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", h)
+    return (0, tuple(int(x) for x in m.groups()), h) if m else (1, (), h)
+
+
+def compare_text(c):
+    out = ["Harness comparison — independent reviews only (the class the target is read from)", ""]
+    for e in c["engagements"]:
+        b = e["independent"]
+        out.append(f"  {e['state']}: {e['assessment']}, harness {e['harness']}, agent {e['agent'] or 'not recorded'}; "
+                   f"independent {b['findings']} of {e['all']['findings']} findings, strict "
+                   f"{share(b['strict_unchanged'], b['findings'], e['outcomes_complete'])}, lenient "
+                   f"{share(b['lenient_unchanged'], b['findings'], e['outcomes_complete'])}"
+                   + ("" if e["outcomes_complete"] else "; INCOMPLETE, left out of the pool"))
+    out += ["", "Pooled by harness version:"]
+    for p in c["by_harness"]:
+        out.append(f"  {p['harness']:<20} {p['engagements']} engagement(s), {p['findings']} independent findings; "
+                   f"strict {share(p['strict_unchanged'], p['findings'], True)}, "
+                   f"lenient {share(p['lenient_unchanged'], p['findings'], True)}; agents: {', '.join(p['agents'])}")
+    if not c["by_harness"]:
+        out.append("  nothing to pool: no engagement has complete outcomes")
+    out += ["", "A pooled interval assumes one drafting process across engagements; engagements differ in client, "
+                "reviewer and scope, so a difference between versions is a signal to look at, not a measured effect."]
+    return "\n".join(out)
+
+
 def text(r):
     f = r["findings"]
-    out = [f"Harness measures — {r['assessment']} assessment; inputs at {r['inputs_at']}", ""]
+    out = [f"Harness measures — {r['assessment']} assessment; inputs at {r['inputs_at']}",
+           f"Stage 4 drafted with harness {r['drafted']['harness'] or 'not recorded'}, "
+           f"agent {r['drafted']['agent'] or 'not recorded'}", ""]
     out.append("Stage                Status       Review (person)      Rework (person)  Agent span    Re-checks")
     for s in r["stages"]:
         rv = hours(s["review_hours"]) if s["reviews"] else "no review"
@@ -365,6 +508,19 @@ def text(r):
             f"  pending (assumption) {f['pending']}, not in the rates",
             f"  split or merged {f['split_merge']} (granularity, not a defect); severity changed {f['severity_changed']}; "
             f"changed on new input from the owner {f['new_input']}"]
+    out += ["", "By who reviewed (a finding is independent only when every round that recorded it was; "
+                "the target is read from independent only):"]
+    for c in CLASSES:
+        b = f["by_class"][c]
+        if not b["findings"] and c != TARGET_CLASS:
+            continue
+        m = b["review_minutes_per_finding"]
+        cost = "review time not measured" if m is None else f"review {m:g} min per finding"
+        out.append(f"  {c:<12} {b['findings']:>3} findings  "
+                   f"strict {share(b['strict_unchanged'], b['findings'], f['outcomes_complete'])}  "
+                   f"lenient {share(b['lenient_unchanged'], b['findings'], f['outcomes_complete'])}  {cost}")
+    if not f["by_class"][TARGET_CLASS]["findings"]:
+        out.append("  no finding was reviewed independently: these records cannot show the target met")
     if f["other_status"]:
         out.append(f"  status not read as a verdict: {', '.join(f['other_status'])}")
     if miss:
@@ -384,18 +540,32 @@ def text(r):
 
 def main():
     ap = argparse.ArgumentParser(description="Compute the harness measures of one engagement.")
-    ap.add_argument("state", help="engagement-state.yml or sre/engagement-state.yml")
+    ap.add_argument("state", nargs="+", help="engagement-state.yml or sre/engagement-state.yml; several to compare "
+                                             "engagements by harness version")
     ap.add_argument("--findings", metavar="DIR", help="findings folder (default: findings/ beside the state file, or one up)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     a = ap.parse_args()
     if a.findings and not os.path.isdir(a.findings):
         print(f"harness-metrics.py: --findings {a.findings}: not a folder", file=sys.stderr)
         return 2
-    r, rep = measure(a.state, a.findings)
-    print(json.dumps(r, indent=2, sort_keys=True) if a.json else text(r))
-    for e in rep.errors:
+    if a.findings and len(a.state) > 1:
+        print("harness-metrics.py: --findings applies to one state file", file=sys.stderr)
+        return 2
+    if len(a.state) == 1:
+        r, rep = measure(a.state[0], a.findings)
+        print(json.dumps(r, indent=2, sort_keys=True) if a.json else text(r))
+        errors = rep.errors
+    else:
+        results, errors = [], []
+        for path in a.state:
+            r, rep = measure(path)
+            results.append((path, r))
+            errors += rep.errors
+        c = compare(results)
+        print(json.dumps(c, indent=2, sort_keys=True) if a.json else compare_text(c))
+    for e in errors:
         print(e, file=sys.stderr)
-    return 1 if rep.errors else 0
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
