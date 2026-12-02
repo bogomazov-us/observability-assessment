@@ -13,6 +13,9 @@ For contributors; nothing in the kit's text changes.
 - **Agent data handling**: how client data is arranged on the agent route, the checks every
   option shares, and where that decision sits before access is granted
   (`method/agent-data-handling.md`).
+- **Access ahead of the assessment**: how read-only access is arranged so the statement of
+  work's day-3 obligation can be met, including an optional phase before the start
+  (`method/week-zero-access.md`).
 - **CI supply chain**: the GitHub Actions are pinned to commit SHAs, kept current by Dependabot;
   the pandoc and gitleaks downloads in `scripts/ci-install.sh` are checked against a SHA-256
   before they are installed.
