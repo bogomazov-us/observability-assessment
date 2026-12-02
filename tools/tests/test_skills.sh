@@ -6,6 +6,8 @@
 # installs a type's skills folder and skips one that does not exist yet; flags in any order;
 # --base writes the kit's path relative to it. The SRE stage skills
 # (sre/agent/skills/) point at the SRE prompts and install with --from, also through init.
+# The init call checks that skills land. Its preflight is given a git identity and a gh that
+# returns success, not the machine's.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 KIT="$(pwd)"
@@ -83,6 +85,13 @@ grep -q "installed $srecount skills" <<<"$out" && ! grep -rq "__KIT__" "$T/skill
   && ok "install --from: SRE skills, kit path written" || ko "install --from SRE: $out"
 
 E="$T/eng"; mkdir -p "$E" "$T/code"; git -C "$E" init -q
+unset SSL_CERT_FILE GIT_SSL_CAINFO
+export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --file "$GIT_CONFIG_GLOBAL" user.name "Test Lead"
+git config --file "$GIT_CONFIG_GLOBAL" user.email "lead@t"
+printf '#!/bin/sh\nexit 0\n' > "$T/gh"
+chmod +x "$T/gh"
+export OA_GH="$T/gh"
 tools/agent/init-engagement.sh --repo "$E" --code "$T/code" --assessment sre --skills skills >/dev/null
 [ "$(ls -d "$E"/skills/oa-sre-stage-* | wc -l | tr -d ' ')" -eq "$srecount" ] \
   && ! grep -rq "__KIT__" "$E/skills" && ok "init --assessment sre: SRE skills installed" || ko "init --assessment sre: SRE skills missing"
