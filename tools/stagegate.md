@@ -47,7 +47,7 @@ and PyYAML; `--since` needs git and the file under version control.
 | G18 | `acceptance.state`, when present, is technically_complete, validated, ready_for_delivery or accepted, and only once all six stages are confirmed. validated, ready_for_delivery and accepted also name who set the state, the date and the decision-register id; a square-bracket placeholder does not count. The date is not before stage 6's confirmation. Under `--since` the state moves one step; a new decision ref reopens or corrects it, and the date is not before the previous one. A client state is refused while an owner question is still answered by the lead. A combined engagement records acceptance on the observability file, after the person has linted the other file | six confirmed stages are not acceptance of the report |
 | W01 | Warning: a stage in draft, handed over or returned while the stage before it is not confirmed | work started before its gate opened |
 | W02 | Warning: the file records hours, but a review lacks `review_hours` or a confirmed stage `rework_hours`; reads "not measured" in [harness-metrics.md](harness-metrics.md) | same |
-| W03 | Warning: the actor is the lead (the role, or the name in `scope.lead`), from `answered_by` or from Decided by when `answered_by` is absent, or a confirmed stage is marked `acting_as_owner`. The gate stays open. The lead confirming a stage as lead is not this warning. A personal name is the lead only when `scope.lead` holds that name; an unfilled `scope.lead` matches nobody | the lead acted as owner: targets and verdicts are not yet the client's |
+| W03 | Warning, and the gate stays open. An owner question still answered by the lead (the role, or the name in `scope.lead`, from `answered_by` or from Decided by) means the summary says the targets and verdicts are not yet the client's. A stage marked `acting_as_owner` is history: it is named, and it does not by itself keep that line. The lead confirming a stage as lead is not this warning. A personal name is the lead only when `scope.lead` holds it | an outstanding provisional answer is not the client's; a past acting_as_owner mark is not |
 | W04 | Warning: all six stages are confirmed and `acceptance` is unset. The gate stays open | confirming the stages does not accept the report, and access granted does not either |
 
 ## In a stage run
@@ -82,9 +82,11 @@ brackets, matches nobody and may stay that way. The role `lead` warns without it
 
 `acceptance.state` is technically complete, then validated by the client's owners, then ready
 for delivery, then accepted. With `--since` that is one step at a time. Skipping a step,
-deleting the block, or changing who approved it on the same decision ref fails (G18). Setting
-an earlier state, or correcting the record, is allowed when `decision_ref` is a new id. The
-date is not before stage 6 was confirmed, and not before the previous acceptance date.
+deleting the block, or changing who approved it on the same decision ref fails (G18), on a
+forward step as well as on the same state. Entering `accepted` needs a new decision ref, the
+sponsor's. Setting an earlier state, or correcting the record, is allowed when `decision_ref`
+is a new id. The first technically complete state may be undated. Reopening or correcting a
+dated acceptance carries a date that is not before the previous one, and not before stage 6.
 
 `technically_complete` may stand while a question is still answered by the lead (W03). A
 client state may not, until that answer is superseded by a new decision ref whose actor is
@@ -93,10 +95,15 @@ later client state, and it does not by itself keep the summary's targets provisi
 
 A combined engagement has two state files. The observability file is the acceptance record.
 Set `scope.combined: true` there. Before any acceptance state, lint the SRE file. When all six
-of its stages are confirmed, set `acceptance.other_type_checked` to that date. The check reads
-the date and does not open the SRE file. An SRE file with `scope.combined: true` does not
-carry `acceptance`. An SRE-only engagement leaves `combined` unset and records acceptance on
-its own file. When the state is unset, the summary and the deck say "not yet technically
+of its stages are confirmed, set `acceptance.other_type_checked` to that date. Before
+`validated`, `ready_for_delivery` or `accepted`, also reconcile outstanding provisional answers
+on both types and set `acceptance.other_type_provisional_checked` to that date. The two dates
+are different checks. The tool reads them and does not open the SRE file. `by` on `validated`
+and `accepted` is who authorized them, and it is not the lead. `by` on `ready_for_delivery` is
+who recorded that the package is ready, and it may be the lead. An SRE file with
+`scope.combined: true` does not carry `acceptance`; when its six stages are confirmed the
+warning names the observability file. An SRE-only engagement leaves `combined` unset and
+records acceptance on its own file. When the state is unset, the summary and the deck say "not yet technically
 complete". That phrase is not a state in the file.
 
 Tests: `tools/tests/test_stagegate.sh` (a sound file passes; one fixture per rule fails; the

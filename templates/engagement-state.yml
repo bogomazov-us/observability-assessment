@@ -94,7 +94,11 @@ questions: []
 # answered by the lead. The agent never sets it.
 # scope.combined: true when the engagement has both types. Acceptance is recorded on the
 # observability file. other_type_checked is the date the SRE file was linted with all six
-# stages confirmed. An SRE file with combined set does not carry this block.
+# stages confirmed. other_type_provisional_checked is the later date both types' outstanding
+# provisional answers were reconciled; it is required from validated onward. by on validated
+# and accepted is who authorized them (not the lead). by on ready_for_delivery is who recorded
+# that the package is ready (it may be the lead). An SRE file with combined set does not
+# carry this block.
 # acceptance:
 #   state: technically_complete
 #   other_type_checked: [YYYY-MM-DD]

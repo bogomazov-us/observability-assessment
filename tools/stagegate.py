@@ -398,11 +398,15 @@ def lint_acceptance(doc, stages, rep, decisions=None):
     kind = doc.get("assessment", "observability")
     scope = doc.get("scope") if isinstance(doc.get("scope"), dict) else {}
     combined = scope.get("combined") is True
-    if kind == "sre" and combined and doc.get("acceptance"):
-        rep.error("acceptance", "G18",
-                  "a combined assessment records acceptance on the observability state file. "
-                  "Lint this SRE file, and when all six stages are confirmed record that date as "
-                  "acceptance.other_type_checked on the observability file. This file does not carry the state.")
+    if kind == "sre" and combined:
+        if doc.get("acceptance"):
+            rep.error("acceptance", "G18",
+                      "a combined assessment records acceptance on the observability state file. "
+                      "Lint this SRE file, and when all six stages are confirmed record that date as "
+                      "acceptance.other_type_checked on the observability file. This file does not carry the state.")
+        elif all(n in stages and stages[n].get("status") == "confirmed" for n in STAGES):
+            rep.warn("acceptance", "W04",
+                     "six stages are confirmed. Record acceptance on the observability state file, not on this one.")
         return
     if "acceptance" not in doc or doc.get("acceptance") is None:
         if all(n in stages and stages[n].get("status") == "confirmed" for n in STAGES):
@@ -456,6 +460,13 @@ def lint_acceptance(doc, stages, rep, decisions=None):
                       f"outstanding provisional answer {provisional[0]} is still the lead's. "
                       f"Supersede it with a new decision ref before {state}. technically_complete may stand while it does. "
                       "A past acting_as_owner mark does not block this state.")
+        # validated and accepted are the client's authorization. ready_for_delivery is the lead's
+        # record that the package is ready to hand over; the same `by` field means who authorized
+        # the first two and who recorded the third.
+        if state in ("validated", "accepted") and is_text(acc.get("by")) and is_lead(acc.get("by"), scope):
+            rep.error("acceptance", "G18",
+                      f"by is the lead. {state} is authorized by the client. "
+                      "ready_for_delivery is the record that the package is ready, and the lead may record it.")
     elif "on" in acc and acc.get("on") is not None:
         if as_date(acc.get("on")) is None:
             rep.error("acceptance", "G18", f"on is not a date (YYYY-MM-DD): {acc.get('on')!r}")
@@ -473,6 +484,12 @@ def lint_acceptance(doc, stages, rep, decisions=None):
         elif confirmed6 and checked_on < confirmed6:
             rep.error("acceptance", "G18",
                       f"other_type_checked {checked_on} is before stage 6 was confirmed ({confirmed6})")
+        if state in ("validated", "ready_for_delivery", "accepted"):
+            if as_date(acc.get("other_type_provisional_checked")) is None:
+                rep.error("acceptance", "G18",
+                          "combined assessment: other_type_provisional_checked is the date outstanding provisional "
+                          "answers were reconciled on both types. It is not other_type_checked. "
+                          "The check does not open the other file.")
 
 
 def gate(doc, n, rep, decisions=None, conflicts=None):
@@ -563,10 +580,23 @@ def since_acceptance(old_doc, new_doc, rev, rep):
     ni = ACCEPTANCE.index(new_state)
     old_ref = old.get("decision_ref") if isinstance(old, dict) else None
     new_ref = new.get("decision_ref")
+    old_by = old.get("by") if isinstance(old, dict) else None
+    ref_changed = is_text(new_ref) and new_ref != old_ref
     old_on = as_date(old.get("on")) if isinstance(old, dict) else None
     new_on = as_date(new.get("on"))
     if old_on and new_on and new_on < old_on:
         rep.error("acceptance", "G18", f"on {new_on} is before the previous acceptance decision ({old_on})")
+    if old_on and new_on is None and (ni < oi or (ni == oi and ref_changed)):
+        rep.error("acceptance", "G18",
+                  f"a dated acceptance cannot be reopened or corrected since {rev} without a date "
+                  f"that is not before {old_on}. The first technically complete state may be undated.")
+    if (is_text(old_by) and is_text(new.get("by")) and party(old_by) != party(new.get("by")) and not ref_changed):
+        rep.error("acceptance", "G18",
+                  f"by changed since {rev} on the same decision ref. A different approver is a new decision, "
+                  "including on a forward step.")
+    if new_state == "accepted" and isinstance(old, dict) and not ref_changed:
+        rep.error("acceptance", "G18",
+                  f"accepted since {rev} needs a new decision ref: the sponsor's decision, not the previous state's.")
     if ni == oi + 1:
         return
     if ni == oi:

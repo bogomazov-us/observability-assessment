@@ -97,8 +97,13 @@ decision.
    changes table. The state is set explicitly. With `--since` it moves one step at a time,
    through technically complete, then validated by the client's owners, then ready for delivery,
    then accepted. Skipping a step, deleting the state, or changing who approved it on the same
-   decision ref fails. An earlier state, or a correction, is a new decision ref. The date is
-   not before stage 6 was confirmed, and not before the previous acceptance date. Six confirmed
+   decision ref fails, including on a forward step. Entering accepted needs a new decision ref,
+   the sponsor's. An earlier state, or a correction, is a new decision ref. The first
+   technically complete state may be undated. Reopening or correcting a dated acceptance
+   carries a date that is not before the previous one, and not before stage 6. `validated` and
+   `accepted` are the client's authorization: `by` is who authorized them, and it is not the
+   lead. `ready_for_delivery` is the record that the package is ready: `by` is who recorded it,
+   and it may be the lead. Six confirmed
    stages do not set it, and access agreed does not either. `tools/stagegate.py` checks the
    value (G18) and warns when the stages are confirmed and the state is still unset (W04).
    The summary and the executive deck name the state the file holds, or "not yet technically

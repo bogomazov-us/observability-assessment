@@ -540,7 +540,17 @@ d["acceptance"]["other_type_checked"] = "2026-03-01"
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$T/obs-combined.yml"
-[ $code -eq 0 ] && [ -z "$out" ] && ok "combined: the recorded lint date lets the sponsor accept" \
+[ $code -eq 1 ] && grep -q "other_type_provisional_checked" <<<"$out" \
+  && ok "combined: client validation also records that provisional answers were reconciled" \
+  || ko "provisional check: exit $code: $out"
+python3 - "$T/obs-combined.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["acceptance"]["other_type_provisional_checked"] = "2026-03-01"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$T/obs-combined.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "combined: both recorded checks let the sponsor accept" \
   || ko "obs combined checked: exit $code: $out"
 
 # History of acceptance, and a client superseding the lead's answer.
@@ -630,6 +640,76 @@ d["acceptance"] = {"state": "technically_complete", "decision_ref": "D-50"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$H/state.yml" --since HEAD
-[ $code -eq 0 ] && ok "a new decision ref may reopen to an earlier state" || ko "reopen: exit $code: $out"
+[ $code -eq 1 ] && grep -q "cannot be reopened or corrected" <<<"$out" \
+  && ok "reopening a dated acceptance without a date is refused" || ko "undated reopen: exit $code: $out"
+python3 - "$H/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["acceptance"]["on"] = "2026-02-20"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$H/state.yml" --since HEAD
+[ $code -eq 0 ] && ok "a new decision ref may reopen to an earlier state when the date is kept" \
+  || ko "dated reopen: exit $code: $out"
+
+# Forward into accepted reuses neither the approver nor the decision ref.
+python3 - "$fx/ok-stage3.yml" "$T/forward.yml" <<'PY'
+import copy, sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+for i, s in enumerate(d["stages"]):
+    s["status"] = "confirmed"
+    s["confirmed_by"] = "lead"
+    s["confirmed_on"] = f"2026-02-{i + 1:02d}"
+    s["decision_ref"] = f"D-{20 + i}"
+    s["reviews"] = []
+for q in d["questions"]:
+    q.setdefault("answer_ref", "D-30")
+    q["answered_by"] = "product owner"
+d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-02-28", "by": "product owner", "decision_ref": "D-41"}
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+R2="$T/fwd"; mkdir -p "$R2"; git -C "$R2" init -q
+cp "$T/forward.yml" "$R2/state.yml"
+git -C "$R2" add state.yml
+git -C "$R2" -c user.name=t -c user.email=t@t commit -q -m ready
+python3 - "$R2/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["acceptance"] = {"state": "accepted", "on": "2026-03-02", "by": "sponsor", "decision_ref": "D-41"}
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$R2/state.yml" --since HEAD
+[ $code -eq 1 ] && grep -q "needs a new decision ref" <<<"$out" \
+  && ok "accepted does not reuse the previous decision ref" || ko "accepted same ref: exit $code: $out"
+python3 - "$R2/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["acceptance"]["decision_ref"] = "D-42"
+d["acceptance"]["by"] = "lead"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$R2/state.yml" --since HEAD
+[ $code -eq 1 ] && grep -q "by is the lead" <<<"$out" && ok "the lead does not authorize accepted" \
+  || ko "accepted by lead: exit $code: $out"
+python3 - "$T/forward.yml" "$T/ready-lead.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["acceptance"]["by"] = "lead"
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+run "$tool" lint "$T/ready-lead.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "the lead may record ready for delivery" || ko "ready by lead: exit $code: $out"
+python3 - "$T/forward.yml" "$T/sre-open.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d.pop("acceptance")
+d["assessment"] = "sre"
+d["scope"]["combined"] = True
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+run "$tool" lint "$T/sre-open.yml"
+[ $code -eq 0 ] && grep -q "Record acceptance on the observability state file" <<<"$out" \
+  && ! grep -q "set acceptance.state" <<<"$out" \
+  && ok "combined SRE file points at the observability acceptance record" || ko "sre W04: exit $code: $out"
 
 exit $fail
