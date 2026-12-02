@@ -92,11 +92,16 @@ provider items in its own section.
          names, in a store the client approved. Access is the same as for the inputs, no wider.
    - [ ] Outputs record that a value exists, not the value. Query text and windows are kept.
          Results that hold personal data are not.
-   - [ ] Deletion lists the copies, not only the working directory. A file that was committed
-         is still in git history after it is deleted at the tip. CI artifacts, caches and the
-         agent tool's session logs are copies too. Each is deleted or returned as the contract
-         states, and the deletion is recorded. Deleting the file at the tip does not clear a
-         history that should not have held it.
+   - [ ] Only material approved for version control is committed. As the
+         [privacy checklist](../templates/privacy-checklist.md) splits them, a raw export stays
+         out of version control and a sanitized extract is what may be committed. Restricted
+         raw exports, captures, secrets and unsanitized session logs stay in approved storage
+         outside git.
+   - [ ] Retention and deletion cover every copy, not only the working directory: clones,
+         backups, CI artifacts, caches, and the agent tool's session logs. A file that was
+         committed is still in git history after it is deleted at the tip. Each copy is
+         deleted or returned as the contract states, and the deletion is recorded. Deleting
+         the file at the tip does not clear a history that should not have held it.
    - [ ] What is handed to the client is built from a list of the files that may leave.
          Scratch, raw exports, session logs and OS metadata are not on that list. That
          packaging step is backlog item 31, and it is not a tool yet. Until it is, the person
@@ -203,8 +208,11 @@ with option 2 for the model and option 3 on the fragments.
 
 Whichever is chosen, the harness measures are read as
 [agent-harness.md](agent-harness.md) defines them. A different model, or heavy redaction, can
-change the share of drafts accepted. That share is recorded. It is not assumed to hold because
-a commercial API was used, and on the engagement measured so far it did not meet the target.
-A review prepared with an assistant is not an independent check of that share (backlog item
-22; the measure does not split this yet). Until the quality targets hold on two engagements,
-every stage runs as a draft to compare against, and people write the findings.
+change the share of drafts accepted. That share is recorded together with the model identifier
+and version, the agent configuration, and the data-handling option in force, so a later
+comparison can be reproduced. It is not assumed to hold because a commercial API was used, and
+on the engagement measured so far it did not meet the target. A review prepared with an
+assistant is not an independent check of that share (backlog item 22; the measure does not
+split this yet). Agent elapsed time and person waiting time are recorded apart (backlog item
+23; they are not split yet either). Until the quality targets hold on two engagements, every
+stage runs as a draft to compare against, and people write the findings.
