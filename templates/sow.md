@@ -136,6 +136,10 @@ risks are written down and the client decides: extend, or hand over with those r
 - Telemetry, exports and captures may carry personal data. They are handled by the
   [privacy checklist](privacy-checklist.md): what is collected, where it is kept, how it is
   masked, when it is deleted.
+- On the agent route, where the client's data is processed is agreed before access is granted
+  ([agent-data-handling.md](../method/agent-data-handling.md)). The privacy checklist still
+  covers the telemetry. The agreement is not a check `tools/stagegate.py` runs, and it is not
+  acceptance of the report.
 - Access is read-only unless section 4 grants more; credentials stay with the client and in the
   environment of the person using them, never in a repository.
 - Working material stays in the engagement's repository; nothing from this engagement goes into
