@@ -65,8 +65,10 @@ choice is a row in the decision register and a line in the proposal. Option 3 is
 when neither can be ready for the date in section 4.
 
 The client owner of each access path is named. If the lead writes that name because the client
-has not, the row says the lead wrote it, and it is not the client's answer (backlog item 21).
-The state file does not warn on that yet.
+has not, the row says the lead wrote it, and it is not the client's answer. When that answer
+is recorded on the engagement state with `answered_by` the lead, `tools/stagegate.py` warns
+(W03) and the summary states that targets and verdicts are not yet the client's. The warning
+reads the state file, not this row.
 
 ### 1. A phase before the start
 

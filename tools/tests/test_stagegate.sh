@@ -191,4 +191,229 @@ echo "edited" >> "$S/report/reviews/stage-1.md"
 run "$tool" lint "$S/report/sre/engagement-state.yml" --since HEAD
 [ $code -eq 1 ] && grep -q " G16 " <<<"$out" && ok "G16 one folder up: edited review caught" || ko "G16 one up edited: exit $code: $out"
 
+# Lead acting as owner. The lead confirming a stage is the lead's role and does not warn.
+# answered_by the lead, or acting_as_owner on a confirmation, warns and does not shut the gate.
+python3 - "$fx/ok-stage3.yml" "$T" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); T = sys.argv[2]
+def dump(name, doc):
+    yaml.safe_dump(doc, open(f"{T}/{name}", "w"), sort_keys=False)
+lead = yaml.safe_load(open(sys.argv[1]))
+lead["questions"][0]["answered_by"] = "lead"
+dump("who-lead.yml", lead)
+role = yaml.safe_load(open(sys.argv[1]))
+role["questions"][0]["answered_by"] = "Engagement Lead"
+dump("who-role.yml", role)
+named = yaml.safe_load(open(sys.argv[1]))
+named["scope"]["lead"] = "Ada"
+named["questions"][0]["answered_by"] = "Ada"
+dump("who-name.yml", named)
+blank = yaml.safe_load(open(sys.argv[1]))
+blank["scope"]["lead"] = "[name]"
+blank["questions"][0]["answered_by"] = "product owner"
+dump("who-unfilled-lead.yml", blank)
+ph = yaml.safe_load(open(sys.argv[1]))
+ph["questions"][0]["answered_by"] = "[name]"
+dump("who-placeholder.yml", ph)
+unscoped = yaml.safe_load(open(sys.argv[1]))
+unscoped["questions"][0]["answered_by"] = "Ada"
+dump("who-name-unscoped.yml", unscoped)
+ordinary = yaml.safe_load(open(sys.argv[1]))
+for s in ordinary["stages"]:
+    if s.get("status") == "confirmed":
+        s["confirmed_by"] = "engagement lead"
+dump("confirm-as-lead.yml", ordinary)
+mark = yaml.safe_load(open(sys.argv[1]))
+mark["stages"][0]["acting_as_owner"] = True
+dump("acting.yml", mark)
+draft = yaml.safe_load(open(sys.argv[1]))
+draft["stages"][2]["acting_as_owner"] = True
+dump("acting-draft.yml", draft)
+bad = yaml.safe_load(open(sys.argv[1]))
+bad["stages"][0]["acting_as_owner"] = "maybe"
+dump("acting-bad.yml", bad)
+openq = yaml.safe_load(open(sys.argv[1]))
+openq["questions"][1]["answered_by"] = "owner"
+dump("who-open.yml", openq)
+PY
+run "$tool" lint "$T/who-lead.yml"
+[ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead, acting as owner" <<<"$out" \
+  && ok "W03 the lead answered: warning, lint still clean" || ko "W03 lead answered: exit $code: $out"
+run "$tool" check "$T/who-lead.yml" 3
+[ $code -eq 0 ] && grep -q "stage 3 (Gap) may start" <<<"$out" && grep -q "W03" <<<"$out" \
+  && ok "W03 does not shut the gate" || ko "W03 gate: exit $code: $out"
+run "$tool" lint "$T/who-role.yml"
+[ $code -eq 0 ] && grep -q "W03" <<<"$out" && ok "W03 role 'Engagement Lead' is the lead" || ko "W03 role: exit $code: $out"
+run "$tool" lint "$T/who-name.yml"
+[ $code -eq 0 ] && grep -q "question Q-01: W03" <<<"$out" && ok "W03 answered_by matches scope.lead" || ko "W03 name: exit $code: $out"
+run "$tool" lint "$T/who-unfilled-lead.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "an unfilled scope.lead matches nobody" || ko "unfilled lead: exit $code: $out"
+run "$tool" lint "$T/who-placeholder.yml"
+[ $code -eq 1 ] && grep -q "question Q-01: G17 answered_by is still a template placeholder" <<<"$out" \
+  && ok "G17 a placeholder is not who answered" || ko "placeholder answered_by: exit $code: $out"
+run "$tool" lint "$T/who-name-unscoped.yml"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
+  && ok "a personal name without scope.lead is not treated as the lead" || ko "unscoped name: exit $code: $out"
+run "$tool" lint "$T/confirm-as-lead.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "the lead confirming a stage, as lead, does not warn" || ko "confirm as lead: exit $code: $out"
+run "$tool" lint "$T/acting.yml"
+[ $code -eq 0 ] && grep -q "stage 1: W03 confirmed by the lead acting as owner" <<<"$out" \
+  && ! grep -q "stage 2: W03" <<<"$out" && ok "W03 acting_as_owner on the stage that is marked" || ko "acting: exit $code: $out"
+run "$tool" lint "$T/acting-draft.yml"
+[ $code -eq 1 ] && grep -q "stage 3: G05 acting_as_owner while draft" <<<"$out" \
+  && ok "G05 acting_as_owner on a stage that is not confirmed" || ko "acting draft: exit $code: $out"
+run "$tool" lint "$T/acting-bad.yml"
+[ $code -eq 1 ] && grep -q "stage 1: G17 acting_as_owner must be true" <<<"$out" \
+  && ok "G17 acting_as_owner is true or absent" || ko "acting value: exit $code: $out"
+run "$tool" lint "$T/who-open.yml"
+[ $code -eq 1 ] && grep -q "question Q-02: G17 answered_by set while the question is open" <<<"$out" \
+  && ok "G17 an open question does not name who answered" || ko "open answered_by: exit $code: $out"
+
+# acting_as_owner is part of the confirmation: adding it later is a rewrite (G12).
+python3 - "$R/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["stages"][0]["acting_as_owner"] = True
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$R/state.yml" --since HEAD
+grep -q "stage 1: G12 confirmation rewritten since HEAD: acting_as_owner" <<<"$out" \
+  && ok "G12 acting_as_owner added after confirmation" || ko "G12 acting_as_owner: exit $code: $out"
+
+# Legacy answers: recover Decided by, never guess. The first answered_by on an unchanged
+# answer_ref is the migration. A later change of actor needs a new decision ref.
+M="$T/migrate"; mkdir -p "$M"; git -C "$M" init -q
+python3 - "$fx/ok-stage3.yml" "$M/state.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["questions"][0].pop("answered_by", None)
+for s in d["stages"]:
+    s["reviews"] = []
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+cat > "$M/decisions.md" <<'EOF'
+# Decision register
+
+| ID | Decision | Decided by | Date | Evidence |
+|---|---|---|---|---|
+| D-06 | Which journeys page at night | product owner | 2026-01-18 | written answer |
+EOF
+git -C "$M" add state.yml decisions.md
+git -C "$M" -c user.name=t -c user.email=t@t commit -q -m state
+run "$tool" lint "$M/state.yml"
+[ $code -eq 1 ] && grep -q "without answered_by" <<<"$out" && grep -q "does not guess" <<<"$out" \
+  && ok "G17 missing answered_by names the resume and does not guess" || ko "G17 resume: exit $code: $out"
+run "$tool" lint "$M/state.yml" --decisions "$M/decisions.md"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
+  && ok "Decided by product owner supplies the missing answered_by" || ko "recover owner: exit $code: $out"
+printf '| D-99 | empty | [role] | 2026-01-01 | x |\n' >> "$M/decisions.md"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answer_ref"] = "D-99"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --decisions "$M/decisions.md"
+[ $code -eq 1 ] && grep -q "no Decided by to recover" <<<"$out" && grep -q "does not guess" <<<"$out" \
+  && ok "a placeholder Decided by is not recovered" || ko "placeholder register: exit $code: $out"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answer_ref"] = "D-06"
+d["questions"][0]["answered_by"] = "product owner"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --since HEAD --decisions "$M/decisions.md"
+[ $code -eq 0 ] && ok "migration: first answered_by matches Decided by, same answer_ref" \
+  || ko "migration match: exit $code: $out"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answered_by"] = "lead"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --since HEAD --decisions "$M/decisions.md"
+[ $code -eq 1 ] && grep -q "does not match Decided by" <<<"$out" \
+  && ok "migration rejects an actor the register does not name" || ko "migration mismatch: exit $code: $out"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answered_by"] = "product owner"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+git -C "$M" add state.yml
+git -C "$M" -c user.name=t -c user.email=t@t commit -q -m migrated
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answered_by"] = "sponsor"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --since HEAD
+[ $code -eq 1 ] && grep -q "answered_by rewritten since HEAD while answer_ref is D-06" <<<"$out" \
+  && ok "G12 answered_by cannot change while answer_ref stays" || ko "G12 actor rewrite: exit $code: $out"
+python3 - "$M/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["questions"][0]["answer_ref"] = "D-31"
+d["questions"][0]["answered_by"] = "sponsor"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$M/state.yml" --since HEAD
+[ $code -eq 0 ] && ok "a new decision ref may supersede who answered" || ko "supersede: exit $code: $out"
+
+# The register is only its own tables. A repeated id with two actors is not an actor.
+python3 - "$fx/ok-stage3.yml" "$T/no-actor.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["questions"][0].pop("answered_by", None)
+for s in d["stages"]:
+    s["reviews"] = []
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+cat > "$T/dup.md" <<'EOF'
+# Decision register
+
+| ID | Decision | Decided by | Date | Evidence |
+|---|---|---|---|---|
+| D-06 | nights | lead | 2026-01-18 | answer |
+| D-06 | nights again | product owner | 2026-01-19 | other |
+EOF
+run "$tool" lint "$T/no-actor.yml" --decisions "$T/dup.md"
+[ $code -eq 1 ] && grep -q "D-06 is in the register more than once" <<<"$out" && ! grep -q "W03" <<<"$out" \
+  && ok "duplicate decision ids with different actors: no actor is chosen" || ko "duplicate ids: exit $code: $out"
+cat > "$T/later.md" <<'EOF'
+# Decision register
+
+| ID | Decision | Decided by | Date | Evidence |
+|---|---|---|---|---|
+| D-06 | nights | lead | 2026-01-18 | answer |
+
+| ID | Thing | Owner |
+|---|---|---|
+| D-06 | product owner | sponsor |
+EOF
+run "$tool" lint "$T/no-actor.yml" --decisions "$T/later.md"
+[ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead" <<<"$out" \
+  && ok "a later table is not more rows of the decision register" || ko "later table: exit $code: $out"
+cat > "$T/pipe.md" <<'EOF'
+# Decision register
+
+| ID | Decision | Decided by | Date | Evidence |
+|---|---|---|---|---|
+| D-06 | choice a \| b | product owner | 2026-01-18 | answer |
+EOF
+run "$tool" lint "$T/no-actor.yml" --decisions "$T/pipe.md"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" && ok "an escaped pipe stays in the decision, not in Decided by" \
+  || ko "escaped pipe: exit $code: $out"
+python3 - "$T/no-actor.yml" "$T/twice.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["questions"].append(dict(d["questions"][0]))
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+run "$tool" lint "$T/twice.yml"
+[ $code -eq 1 ] && grep -q "question id Q-01 is listed twice" <<<"$out" \
+  && ok "G09 a question id is unique" || ko "duplicate question: exit $code: $out"
+
 exit $fail

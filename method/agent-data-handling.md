@@ -36,8 +36,9 @@ where an agent route sends it, and what is kept afterwards.
 
 The choice is a row in the decision register before access is granted. The client's data owner
 agrees it. If the lead writes the row because the client has not answered, the row says the
-lead answered, and it is not the client's agreement. The state file does not warn on that yet
-([backlog](../backlog.md), item 21).
+lead answered, and it is not the client's agreement. Record that on the state file as
+`answered_by`. When it is the lead, `tools/stagegate.py` warns (W03) and the summary states
+that targets and verdicts are not yet the client's. The warning does not shut the gate.
 
 That row is part of what "read-only access granted" means on the agent route. The stage 1 gate
 stays the one in [tools/agent/README.md](../tools/agent/README.md): scope agreed, and read-only

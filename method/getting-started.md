@@ -116,13 +116,17 @@ The person, per stage (agent's side: its [rules](../tools/agent/rules/)):
 3. **While it runs:** reads `progress/stage-N.md`, not the transcript.
 4. **Hand-over:** receives the draft, what could not be cited and the open owner questions as
    one batch; sends the questions (`templates/owner-questions.md`) and records each answer in
-   the decision register with date and who decided.
+   the decision register with date and who decided, and `answered_by` on that question in
+   `engagement-state.yml`. An engagement that already has the decision id and no `answered_by`
+   resumes with `tools/stagegate.py lint --decisions` on the register
+   ([stagegate.md](../tools/stagegate.md)); the check reads Decided by and does not guess.
 5. **Confirm**, in order, before the next stage starts:
    1. Check: what the prompt's last section names, in the tool, by another path than
       the agent's query.
    2. Facts ledger (`facts.md`): the result.
    3. Decision register (`decisions.md`): the result and confirmation, a `D-` row.
-   4. `engagement-state.yml`: the stage `confirmed`, with who, when and that `D-` id.
+   4. `engagement-state.yml`: the stage `confirmed`, with who, when and that `D-` id. When the
+      lead confirmed in the client's place, set `acting_as_owner: true` on that confirmation.
    5. Lint: `tools/stagegate.py lint engagement-state.yml --since REV`, REV the last
       confirmation's commit (on the first:
       `git log --diff-filter=A --format=%h -- engagement-state.yml`).

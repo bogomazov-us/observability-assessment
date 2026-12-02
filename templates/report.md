@@ -13,12 +13,17 @@ for a decision; once accepted, the hand-over follows it.
   "the decision", in the summary and in every chapter. A bare reference is misread by anyone
   checking the text against the register.
 - **Closing and acceptance** follow [Closing the report](../method/report.md#closing-the-report).
+- **Targets and verdicts.** When `tools/stagegate.py` warns that the lead answered an owner
+  question or confirmed a stage acting as owner (W03), the line below reads "not yet the
+  client's". It does not say they were validated. The lead confirming a stage as lead is not
+  that warning.
 
 ```markdown
 # [Observability | SRE | Observability and SRE] assessment — summary
 
 Project: [name] · Version: [commit] · Date: [date] · Stages accepted: [1–N] ·
 Document status: draft | accepted by [name, role] on [YYYY-MM-DD] ([D- id])
+Targets and verdicts: the client's | not yet the client's
 
 ## 1. Answer
 [The buyer's question in their words, and the answer, in the format they asked for; the three
