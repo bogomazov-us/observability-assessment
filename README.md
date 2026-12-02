@@ -57,7 +57,7 @@ python tools/maturity.py example/maturity.yml
 python tools/stagegate.py check example/agent/engagement-state.yml 4
 ```
 
-It needs git, Python 3 and a POSIX shell. The data is the kit's fictional example: no AI
+It needs git, Python 3.10 or newer (the `python3` macOS ships is 3.9) and a POSIX shell. The data is the kit's fictional example: no AI
 account or API key. The first command checks the example's maturity record and prints its
 profile: a level per dimension with its evidence and confidence, the dimensions the assessor
 marked as blocking the next step, and the moves proposed. The second checks whether the recorded
