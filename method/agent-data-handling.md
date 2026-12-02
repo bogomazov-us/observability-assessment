@@ -50,11 +50,13 @@ The decision is written into the statement of work's confidentiality and data ha
 ([sow.md](../templates/sow.md), section 12), or into a separate agreement the statement of
 work points at, and it is named again at kick-off
 ([kickoff-note.md](../templates/kickoff-note.md)). Signing it is not acceptance of the
-assessment. Acceptance is its own state, after the six stages (backlog item 32). The decision is not the environment check at setup. That check is
-`tools/agent/init-engagement.sh`: the Python packages in `requirements.txt`, a git user name
-and email, and `gh` inside the sandbox (a CA bundle, or the GitHub domains on the `Allow` line
-of the instructions it writes). The decision does not decide whether a stage may run in auto
-mode (backlog item 24).
+assessment. Acceptance is its own state, after the six stages (backlog item 32). The decision is not the environment check at setup. That check is a preflight
+`tools/agent/init-engagement.sh` runs on the machine where the engagement is set up: the
+requirements lines it knows how to import (PyYAML), a git user name and email, and an HTTP
+response from `gh` on that machine. The `Allow` line is the list of GitHub domains to copy
+into the agent tool; the preflight does not apply it, and it does not show that `gh` works
+inside the runtime that runs the stages. The decision does not decide whether a stage may run
+in auto mode (backlog item 24).
 
 ## Checks on every option
 

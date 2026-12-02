@@ -30,13 +30,14 @@
 # holds for the files of each type. Paths in the files it writes are relative to --repo, so no
 # machine-local path is committed. With the kit in the home folder and the repository outside
 # it, the relative path names the home folder: init warns; keep the repository beside the kit.
-# Environment, checked after the files are written. A miss is reported and init exits 1; the
-# files stay. Checks: the Python packages in requirements.txt (PyYAML for stagegate.py); git
-# user.name and user.email, which init does not set; that gh completes a TLS handshake inside
-# the sandbox. An HTTP status means the handshake worked. A certificate error does not: set
-# SSL_CERT_FILE or GIT_SSL_CAINFO to the sandbox CA bundle, or allow the GitHub domains on the
-# Allow line of the instructions this script writes. Do not run gh outside the sandbox to get
-# past that check.
+# Environment, a preflight on the machine running init, after the files are written. A miss is
+# reported and init exits 1; the files stay. It does not configure the agent tool and it does
+# not run inside the runtime that runs the stages. Checks: requirements.txt lines in the
+# supported syntax, with an explicit import map (PyYAML for stagegate.py); git user.name and
+# user.email, which init does not set; that gh shows an HTTP response from GitHub. Any HTTP
+# status counts. A local credentials message with no status does not. A certificate error does
+# not: set SSL_CERT_FILE or GIT_SSL_CAINFO, and allow the GitHub domains in the agent tool.
+# The Allow line is the list to copy there. Do not run gh outside the sandbox to get past TLS.
 # OA_REQUIREMENTS  path of the requirements file (default: the kit's requirements.txt)
 # OA_GH            the gh command (default: gh on PATH)
 set -euo pipefail
@@ -44,7 +45,7 @@ KIT="$(cd "$(dirname "$0")/../.." && pwd)"
 REPO="" WORK="assessment" FACTS="facts.md" DECISIONS="decisions.md" RISKS="risks.md" SCRATCH=""
 NAME="AGENTS.md" SKILLS="" FORCE=0 GIVEN="" MISSING=0 ENV_FAIL=0
 CODE=() TYPES=()
-usage() { sed -n '3,41p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '3,42p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="${2:-}"; shift 2 ;;
@@ -88,27 +89,39 @@ fi
 say() { echo "$*"; }
 env_fail() { echo "environment: $*" >&2; ENV_FAIL=1; }
 
-import_module() { # distribution name from requirements.txt -> Python module
+# Import names this preflight knows. Anything else is reported, not guessed.
+import_module() {
   case "$1" in
     PyYAML|pyyaml) printf '%s\n' yaml ;;
-    *) printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | tr '-' '_' ;;
+    *) return 1 ;;
   esac
 }
 check_python() {
   local req="${OA_REQUIREMENTS:-$KIT/requirements.txt}" line spec name mod
+  local supported="Supported syntax: a distribution name, optionally one version comparator and a version (PyYAML>=6.0.4), and a comment. No extras, environment markers, URLs, or direct references."
   if [ ! -f "$req" ]; then env_fail "requirements file not found: $req"; return; fi
   while IFS= read -r line || [ -n "$line" ]; do
     spec="${line%%#*}"
     spec="${spec#"${spec%%[![:space:]]*}"}"
     spec="${spec%"${spec##*[![:space:]]}"}"
     [ -n "$spec" ] || continue
-    name="${spec%%[<>=!~]*}"
-    name="${name%%[*}"
-    name="${name%"${name##*[![:space:]]}"}"
-    [ -n "$name" ] || continue
-    mod="$(import_module "$name")"
+    case "$spec" in
+      *'['*|*']'*)
+        env_fail "requirements line uses extras, which this check does not support: $spec. $supported"; continue ;;
+      *';'*|*'@'*|*','*|http:*|https:*|-e\ *|-r\ *)
+        env_fail "requirements line is outside the supported syntax: $spec. $supported"; continue ;;
+    esac
+    if ! printf '%s\n' "$spec" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*([[:space:]]*([<=>!~]=|[<>])[[:space:]]*[^[:space:]]+)?$'; then
+      env_fail "requirements line is outside the supported syntax: $spec. $supported"
+      continue
+    fi
+    name="${spec%%[<>=!~[:space:]]*}"
+    if ! mod="$(import_module "$name")"; then
+      env_fail "Python package $name has no import name in the check's map (known: PyYAML). The check does not guess an import name."
+      continue
+    fi
     if ! python3 -c 'import importlib,sys; importlib.import_module(sys.argv[1])' "$mod" >/dev/null 2>&1; then
-      env_fail "Python package $name is not installed (import $mod; stagegate.py needs PyYAML). Install with: python3 -m pip install -r requirements.txt"
+      env_fail "Python package $name is not installed (import $mod). Install with: python3 -m pip install -r requirements.txt"
     fi
   done < "$req"
 }
@@ -129,10 +142,10 @@ check_gh() {
   if [ -z "$line" ]; then
     env_fail "the instructions template has no Allow line of GitHub domains"
   elif [ ! -f "$instructions" ] || ! grep -qxF "$line" "$instructions"; then
-    env_fail "the instructions ($NAME) do not allow the GitHub domains the sandbox needs. Keep this line: $line — re-run with --force after reviewing the file, or add it. Do not run gh outside the sandbox to get past a TLS check."
+    env_fail "the instructions ($NAME) are missing the Allow line, the list of GitHub domains to copy into the agent tool. Keep this line: $line — re-run with --force after reviewing the file, or add it. Init does not apply those permissions. Do not run gh outside the sandbox to get past a TLS check."
   fi
   if ! command -v "$gh" >/dev/null 2>&1; then
-    env_fail "gh is not installed ($gh). The agent runs gh inside the sandbox; init cannot check it."
+    env_fail "gh is not installed ($gh). The init preflight cannot probe it. This is not the runtime that runs the stages."
     return
   fi
   if [ -n "${SSL_CERT_FILE:-}" ]; then
@@ -152,13 +165,19 @@ check_gh() {
   fi
   rc=$?
   set -e
+  # Exit 0 is gh's own report of an HTTP success. Any other result counts only when the
+  # output shows an HTTP status from the endpoint. A credentials message printed locally,
+  # with no status, is not a handshake. Any status (401, 403, 429, 503, ...) means the
+  # handshake worked; availability and signing in are separate.
   [ "$rc" -eq 0 ] && return
-  if printf '%s\n' "$err" | grep -qiE 'certificate|x509|unknown authority|tls:|SSL'; then
-    env_fail "gh cannot verify TLS inside the sandbox. Set SSL_CERT_FILE or GIT_SSL_CAINFO to the sandbox CA bundle, or allow the GitHub domains on the Allow line of $NAME${line:+: $line}. Do not run gh outside the sandbox to get past the TLS check."
-  elif printf '%s\n' "$err" | grep -qiE 'HTTP 4[0-9][0-9]|Requires authentication|Bad credentials|gh auth login|GH_TOKEN|unauthorized|to authenticate'; then
+  if printf '%s\n' "$err" | grep -qiE 'certificate verify|certificate signed|x509|unknown authority|tls:'; then
+    env_fail "gh cannot verify TLS on this machine (the init preflight, not the agent runtime). Set SSL_CERT_FILE or GIT_SSL_CAINFO to the sandbox CA bundle, and allow the GitHub domains in the agent tool (the Allow line of $NAME${line:+: $line}). Do not run gh outside the sandbox to get past the TLS check."
+  elif printf '%s\n' "$err" | grep -qE 'HTTP/[0-9.]+ [0-9]{3}|HTTP [0-9]{3}'; then
     return
+  elif printf '%s\n' "$err" | grep -qiE 'gh auth login|GH_TOKEN|Requires authentication|Bad credentials|to authenticate'; then
+    env_fail "gh asked for credentials on this machine and showed no HTTP response. That is not a TLS handshake. The init preflight needs an HTTP status from the endpoint."
   else
-    env_fail "gh did not reach GitHub inside the sandbox (exit $rc). Allow the GitHub domains on the Allow line of $NAME${line:+: $line}. When the sandbox intercepts TLS, set SSL_CERT_FILE or GIT_SSL_CAINFO to its CA bundle. Do not run gh outside the sandbox."
+    env_fail "gh showed no HTTP response from GitHub on this machine (the init preflight, exit $rc). This does not check the runtime that runs the stages. When TLS is intercepted, set SSL_CERT_FILE or GIT_SSL_CAINFO, and allow the GitHub domains in the agent tool (the Allow line of $NAME${line:+: $line}). Do not run gh outside the sandbox."
   fi
 }
 check_environment() { check_python; check_git_identity; check_gh; }

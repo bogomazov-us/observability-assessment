@@ -223,28 +223,54 @@ exit 1
 EOF
 chmod +x "$T/gh-tls"
 rc=0; out="$(OA_GH="$T/gh-tls" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
-[ "$rc" = 1 ] && grep -q "cannot verify TLS inside the sandbox" <<<"$out" \
+[ "$rc" = 1 ] && grep -q "cannot verify TLS on this machine" <<<"$out" \
   && grep -q "SSL_CERT_FILE" <<<"$out" && grep -q "Do not run gh outside the sandbox" <<<"$out" \
   && grep -q "github.com" <<<"$out" && ok "gh TLS failure: CA bundle or the Allow line, not outside the sandbox" \
   || ko "gh TLS: exit $rc: $out"
 
-cat > "$T/gh-401" <<'EOF'
+gh_http() { # gh_http CODE: a stub that prints an HTTP status and exits 1
+  local code="$1"
+  cat > "$T/gh-http-$code" <<EOF
 #!/bin/sh
-echo "HTTP 401: Requires authentication (https://api.github.com/zen)" >&2
+echo "HTTP ${code}: response from https://api.github.com/zen" >&2
 exit 1
 EOF
-chmod +x "$T/gh-401"
-OA_GH="$T/gh-401" "$INIT" --repo "$E" --code "$T/code-e" >/dev/null \
-  && ok "gh HTTP 401: TLS reached GitHub; signing in is not this check" || ko "gh HTTP 401 failed the check"
+  chmod +x "$T/gh-http-$code"
+  OA_GH="$T/gh-http-$code" "$INIT" --repo "$E" --code "$T/code-e" >/dev/null \
+    && ok "gh HTTP $code: a status is a handshake; auth and availability are separate" \
+    || ko "gh HTTP $code failed the check"
+}
+for code in 401 403 429 503; do gh_http "$code"; done
+
+cat > "$T/gh-local-auth" <<'EOF'
+#!/bin/sh
+echo "To get started with GitHub CLI, please run:  gh auth login" >&2
+echo "Alternatively, populate the GH_TOKEN environment variable." >&2
+exit 1
+EOF
+chmod +x "$T/gh-local-auth"
+rc=0; out="$(OA_GH="$T/gh-local-auth" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "showed no HTTP response" <<<"$out" \
+  && grep -q "not a TLS handshake" <<<"$out" \
+  && ok "gh local credentials text, no HTTP status: not a handshake" \
+  || ko "gh local auth: exit $rc: $out"
 
 rc=0; out="$(OA_GH="$T/no-such-gh" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
 [ "$rc" = 1 ] && grep -q "gh is not installed" <<<"$out" && ok "gh missing: exit 1" || ko "gh missing: exit $rc: $out"
 
 printf 'NotARealPkg>=1\n' > "$T/reqs.txt"
 rc=0; out="$(OA_REQUIREMENTS="$T/reqs.txt" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
-[ "$rc" = 1 ] && grep -q "Python package NotARealPkg is not installed" <<<"$out" \
-  && grep -q "pip install -r requirements.txt" <<<"$out" && ok "missing Python package: exit 1" \
-  || ko "missing package: exit $rc: $out"
+[ "$rc" = 1 ] && grep -q "NotARealPkg has no import name" <<<"$out" \
+  && grep -q "does not guess" <<<"$out" && ok "unmapped package: no guessed import name" \
+  || ko "unmapped package: exit $rc: $out"
+printf 'Foo[extra]>=1\n' > "$T/reqs-extra.txt"
+rc=0; out="$(OA_REQUIREMENTS="$T/reqs-extra.txt" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "uses extras" <<<"$out" && ok "requirements extras are rejected" \
+  || ko "extras: exit $rc: $out"
+printf 'Foo>=1 ; python_version >= "3.10"\n' > "$T/reqs-marker.txt"
+rc=0; out="$(OA_REQUIREMENTS="$T/reqs-marker.txt" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "outside the supported syntax" <<<"$out" && ok "requirements markers are rejected" \
+  || ko "markers: exit $rc: $out"
 
 rc=0; out="$(SSL_CERT_FILE="$T/missing-ca.pem" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
 [ "$rc" = 1 ] && grep -q "SSL_CERT_FILE is set but not a readable CA bundle" <<<"$out" \
@@ -252,7 +278,7 @@ rc=0; out="$(SSL_CERT_FILE="$T/missing-ca.pem" "$INIT" --repo "$E" --code "$T/co
 
 printf '# kept, no Allow line\n' > "$E/AGENTS.md"
 rc=0; out="$("$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
-[ "$rc" = 1 ] && grep -q "do not allow the GitHub domains" <<<"$out" && grep -q "Allow:" <<<"$out" \
+[ "$rc" = 1 ] && grep -q "missing the Allow line" <<<"$out" && grep -q "does not apply those permissions" <<<"$out" \
   && ok "instructions kept without the Allow line: exit 1" || ko "Allow line: exit $rc: $out"
 grep -qx '# kept, no Allow line' "$E/AGENTS.md" && ok "a miss still keeps an instructions file that exists" \
   || ko "the kept instructions file was replaced"
