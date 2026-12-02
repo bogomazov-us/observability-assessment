@@ -3,73 +3,80 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.17.0 — 2026-12-02
 
-- **Requirements version grammar** (`tools/agent/init-engagement.sh`): a requirements line is a
-  name, optionally one comparator and a version, then a comment. The version is digits and dots,
-  with an optional pre, post or dev suffix. A second comparator (`PyYAML>=6.0.4>=7`) or a trailing
-  token fails.
-- **Environment check at setup** (`tools/agent/init-engagement.sh`): a preflight on the machine
-  running init. Requirements lines it knows how to import (PyYAML; no guessed names, no extras
-  or markers), a git user name and email, and an HTTP response from `gh` on that machine. Any
-  HTTP status counts; a local credentials message with no status does not. The `Allow` line is
-  the domain list to copy into the agent tool. Init does not apply it, and it does not show
-  that `gh` works in the runtime that runs the stages. Init does not set a git identity.
-- **Lead acting as owner** (`tools/stagegate.py`): an answered owner question records
+What an engagement run on the agent route taught: the lead acting for the client is marked,
+client acceptance is recorded apart from the six stages, the machine is checked at setup, and
+three method pages say where the kit stands and how access and client data are arranged. The
+rest of what that run found is in the backlog.
+
+**Method**
+
+- **Traceability to Google SRE and DORA** (`method/traceability.md`): each dimension of both
+  maturity models traced to Google SRE practices and, where one applies, to the DORA metric it
+  actually measures (most dimensions have none), labelled
+  *matches*, *extends* or *adds*, with what the books cover that the kit does not. The README
+  says what a score up to level 2 may rest on.
+- **Access before day one** (`method/week-zero-access.md`): how read-only access is arranged so
+  the statement of work's day-3 obligation can be met, including an optional phase before the
+  start.
+- **Client data on the agent route** (`method/agent-data-handling.md`): four ways to arrange
+  it, the checks every option shares, and where that decision sits before access is granted.
+- **Backlog 20 to 32**: thirteen items from an engagement run with the agent harness. Done in
+  this release: 20, 21 and 32 below. Open: review independence recorded, agent time in three
+  measures, agent mode per stage, RC09 and the gap form, inputs checked before a stage, owner
+  question batches, a stale summary caught, evidence source per dimension, named card owners,
+  a delivery package from an allowlist.
+
+**Tools**
+
+- **Lead acting as owner** (`tools/stagegate.py`, G17, W03): an answered owner question records
   `answered_by`, and a stage the lead confirmed in the client's place is marked
-  `acting_as_owner`. When the lead is that person, lint warns (W03) and the summary states that
-  targets and verdicts are not yet the client's. The warning does not shut the gate. The lead
-  confirming a stage as lead is the lead's role and does not warn. An older state file resumes
-  with `--decisions`, which reads Decided by and does not guess; a placeholder is not an actor.
-  `answered_by` then stays with its decision ref, and a new ref is how it is superseded.
-  `scope.lead` holds the lead's name when actors are personal names.
-- **Client acceptance separate from stage completion**: `acceptance.state` on the engagement
-  state (technically complete, validated by the client's owners, ready for delivery, accepted),
-  checked by `tools/stagegate.py`. Access being agreed does not set it, and six confirmed
-  stages do not either. When the stages are confirmed and the state is unset, lint warns (W04)
-  and does not shut the gate. With `--since` the state moves one step; a new decision ref
-  reopens or corrects it. The date is not before stage 6, nor before the previous acceptance.
-  A client state waits until a lead's answer has been superseded; technically complete may
-  stand while it is provisional. A combined engagement records acceptance on the observability
-  file after the other type's six stages are confirmed and, separately, after provisional
-  answers on both types are reconciled; neither of those dates is after `acceptance.on`.
-  Entering accepted needs a new decision ref, and an unchanged accepted record passes
-  `--since`. A dated acceptance is not reopened without a date. `validated` and `accepted` are not authorized by
-  the lead; `ready_for_delivery` may be recorded by the lead. The summary and the deck name the state,
-  or "not yet technically complete" when it is unset. That phrase is not a stored state.
-- **Traceability to Google SRE and DORA**: each dimension of both maturity models is traced to
-  the SRE books and to the DORA metric it actually measures (`method/traceability.md`), and the
-  README says what a score up to level 2 may rest on.
-- **Agent data handling**: how client data is arranged on the agent route, the checks every
-  option shares, and where that decision sits before access is granted
-  (`method/agent-data-handling.md`).
-- **Access ahead of the assessment**: how read-only access is arranged so the statement of
-  work's day-3 obligation can be met, including an optional phase before the start
-  (`method/week-zero-access.md`).
-- **CI supply chain**: the GitHub Actions are pinned to commit SHAs, kept current by Dependabot;
-  the pandoc and gitleaks downloads in `scripts/ci-install.sh` are checked against a SHA-256
-  before they are installed.
-- **Requirements in one place**: `requirements.txt` (PyYAML) and a "Requirements" section in
-  `CONTRIBUTING.md`. `scripts/test-tools.sh` stops at once with that hint when PyYAML is missing.
+  `acting_as_owner`. While an answer given by the lead stands, lint warns and the summary states that targets and
+  verdicts are not yet the client's; the gate stays open. A past `acting_as_owner` mark stays in
+  the record and does not by itself keep the warning once those answers are superseded. The lead confirming a stage as lead
+  is the lead's role and does not warn. An answered question without `answered_by` now fails lint (G17): a state file
+  from 0.16.0 resumes with `--decisions`, which reads Decided by and does not guess, or with
+  `answered_by` added by hand; a placeholder is not an actor, and a new decision ref is
+  how an answer is superseded. `scope.lead` holds the lead's name when actors are personal names.
+- **Client acceptance separate from stage completion** (`tools/stagegate.py`, G18, W04):
+  `acceptance.state` is technically complete, validated by the client's owners, ready for
+  delivery, or accepted. Neither access agreed nor six confirmed stages set it; with six
+  confirmed and the state unset, lint warns and the gate stays open. With `--since` the state
+  moves one step, and a new decision ref reopens or corrects it; the date is not before stage 6
+  nor before the previous acceptance. A client state waits until the lead's answers are
+  superseded (technically complete may stand while they are provisional). The lead may record
+  ready for delivery, not validated or accepted. A combined engagement records acceptance on the
+  observability file, after the SRE file's six stages are confirmed and, for a client state,
+  after provisional answers on both types are reconciled; neither date is after
+  `acceptance.on`. The tool checks those recorded dates and does not open the SRE file.
+  Entering accepted needs a new decision ref; an unchanged accepted record passes later
+  `--since` checks. The summary and the deck name the state, or "not yet technically complete".
+- **Environment check at setup** (`tools/agent/init-engagement.sh`): on the machine running
+  init, the requirements it knows how to import (PyYAML; no guessed names, extras or markers), a
+  git user name and email, and an HTTP response from `gh` (any status; a local credentials message
+  is not one). A requirements line is a package name, optionally one version constraint, and a comment;
+  the check imports the package and does not compare its version. The `Allow`
+  line is the domain list to copy into the agent tool; init does not apply it, does not show that
+  `gh` works where the stages run, and does not set a git identity. A failed check exits 1,
+  after init has written its files.
+
+**Build, CI and contributor tooling**
+
+- **Requirements in one place**: `requirements.txt` and a "Requirements" section in
+  `CONTRIBUTING.md`. CI and release install it into a virtual environment and print the PyYAML
+  version; `scripts/test-tools.sh` stops at once with that hint when PyYAML is missing.
 - **Missing PDF tools are named up front**: `scripts/build.sh` and `tools/report-pdf.sh` check for
   pandoc, weasyprint and poppler before they start. The tests that build a PDF say "skipped"
   without them, and fail in CI (`KIT_REQUIRE_PDF_TOOLS=1`).
-- **`scripts/lint.sh`**: shellcheck on every shell script and ruff on the Python tools
-  (syntax errors and pyflakes, `ruff.toml`), in CI before the tests. The findings it had are fixed.
-- **A pull request template** with the checks a change needs.
-- **Backlog 20 to 32**: lessons from an engagement run with the agent harness: an environment
-  check at setup, the lead acting as owner marked, review independence recorded, the agent span
-  without waiting time, agent mode per stage, RC09 and the gap form, inputs checked before a stage,
-  owner question batches, a stale summary caught, evidence source per dimension, named card owners,
-  a delivery package from an allowlist, client acceptance separate from stage completion.
-- **Dependabot for Python, and issue templates**: a weekly pull request for `requirements.txt`.
-  Bug reports and change requests have templates. A blank issue stays open.
-- **Pull request template**: Markdown under `.github/` is skipped by the build-list check and
-  does not need to be added to `scripts/files.sh`.
-- **CI installs `requirements.txt`**: CI and release create a virtual environment, run
-  `python -m pip install -r requirements.txt`, and use that interpreter for the tools and tests.
-  The log prints the installed PyYAML version. The system package `python3-yaml` is no longer
-  installed.
+- **`scripts/lint.sh`**: shellcheck on every shell script and ruff on the Python tools (syntax
+  errors and pyflakes, `ruff.toml`), in CI and in the release workflow before the tests; the
+  release runs the tests in the same mode as CI.
+- **CI supply chain**: the GitHub Actions are pinned to commit SHAs and the pandoc and gitleaks
+  downloads are checked against a SHA-256. Dependabot proposes updates to the actions and to
+  `requirements.txt`.
+- **Templates for pull requests and issues**; Markdown under `.github/` needs no entry in
+  `scripts/files.sh`.
 
 ## 0.16.0 — 2026-11-23
 
