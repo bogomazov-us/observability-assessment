@@ -6,6 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 P=tools/agent/prompt.sh
+# the harness version in the prompt changes with every commit; the goldens pin it
+export KIT_HARNESS=0.0.0+golden
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 FAIL=0
 BUDGET=2500 # words per assembled stage prompt, every stage
@@ -132,5 +134,11 @@ if [ -n "$missing" ]; then
     || { grep -q "sre.*stage $missing" "$T/err" && pass "missing sre stage $missing refused, named" || fail "missing sre stage: message does not name it"; }
 fi
 "$P" --assessment >/dev/null 2>&1 && fail "--assessment without a type accepted" || pass "--assessment without a type refused"
+
+# without the pin, the prompt names the kit version the agent records as harness
+v="$(scripts/version.sh)"
+env -u KIT_HARNESS "$P" 1 "$T/live.md"
+grep -q "\`harness: $v" "$T/live.md" && pass "harness: the kit version $v" || fail "harness version not the kit's"
+grep -qF '`harness: 0.0.0+golden`' "$T/s1.md" && pass "KIT_HARNESS pins the harness" || fail "KIT_HARNESS ignored"
 
 exit $FAIL

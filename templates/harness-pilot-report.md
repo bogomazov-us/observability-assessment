@@ -13,8 +13,9 @@ them ([practice/pilot.md](../practice/pilot.md)).
 
 | Item | Value |
 |---|---|
-| Kit version | [vX.Y.Z, from the README of the checkout the prompts were assembled from] |
-| Agent tool and model, as run | [name and version per stage; a change mid-engagement is a row of its own] |
+| Kit version | [`harness` per stage, from the tool's output; a change mid-engagement is a row of its own] |
+| Agent tool and model, as run | [`agent` per stage, from the tool's output] |
+| Review assistants | [none / tool and model per round, from `assistant`] |
 | Second reading | [not run / run at stage 4 with (tool and model)] |
 | Inputs of the measures | `tools/harness-metrics.py … --json` at commit [hash]; the output file beside this report |
 | Hours recorded as the work happened | [yes, from stage N / partly: which / no] |
@@ -35,8 +36,13 @@ denominator and its interval; every value not recorded as "not measured".
 
 | Stage 4 findings | Value |
 |---|---|
-| Strict unchanged | [k/n (p %; 95 % interval a–b %)] |
-| Lenient unchanged | [k/n (p %; 95 % interval a–b %)] |
+| Strict unchanged, all reviews | [k/n (p %; 95 % interval a–b %)] |
+| Lenient unchanged, all reviews | [k/n (p %; 95 % interval a–b %)] |
+| Strict / lenient unchanged, independent reviews (the target) | [k/n; k/n, with intervals; review minutes per finding] |
+| Strict / lenient unchanged, self-review by the lead | [k/n; k/n; minutes per finding; or none] |
+| Strict / lenient unchanged, reviews with an assistant | [k/n; k/n; minutes per finding; or none] |
+| Reviews without `prepared`, or with no named lead | [n findings; counted as unrecorded, never independent] |
+| Independent coverage | [k of n findings with a verdict; the target is read only at n of n] |
 | With a verdict / pending / verdict without an outcome | [n / n / n] |
 | Split or merged; severity changed; changed on new input | [n; n; n] |
 | Cited evidence that did not reproduce | [n of n selected; how they were selected] |
@@ -50,7 +56,9 @@ denominator and its interval; every value not recorded as "not measured".
   there is no share, only a range, and no decision on quality.
 - **Selection.** How the re-checks were chosen (by the reviewer, at random, the riskiest), and
   what that does to "n of n reproduced".
-- **Reviewer.** Whether the reviewer knew the drafts before reviewing them; a reviewer who
+- **Reviewer.** Which class each share comes from: only the independent one is read against
+  the target; a self-review or a review with an assistant is reported, never as meeting it.
+  Whether the reviewer knew the drafts before reviewing them; a reviewer who
   reviews the same drafts twice remembers them. A comparison on the same inputs needs another
   reviewer, or a blind one, and the client's written leave to keep the data for it.
 - **Comparison with earlier engagements.** Descriptive only, and only on measures recorded the
@@ -75,7 +83,8 @@ stages as drafts and people writing the findings.
 
 | Question | Answer | Decided by, date | Decision |
 |---|---|---|---|
-| Do the targets hold on this engagement? | [yes / no, which] | [owner] | [D- id] |
+| Do the targets hold on this engagement, on independent reviews? | [yes / no, which / no independent review] | [owner] | [D- id] |
+| How does this harness version compare with earlier ones? | [`tools/harness-metrics.py` on the earlier state files: pooled independent shares per version; descriptive] | | |
 | Do they hold on two engagements, recorded the same way? | [yes / no / first engagement measured this way] | | |
 | What runs differently next time? | [e.g. the finding check before hand-over; the second reading kept or dropped, with its acted share] | | |
 | What goes to the kit's backlog? | [items, rewritten without client details] | | |

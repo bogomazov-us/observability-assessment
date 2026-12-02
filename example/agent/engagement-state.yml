@@ -14,20 +14,26 @@ stages:
     confirmed_by: engagement lead
     confirmed_on: 2027-04-13
     decision_ref: D-02
+    harness: 0.18.0
+    agent: Example Agent, model 2027-03
     reviews: []
   - number: 2                        # Target model
     status: confirmed
     confirmed_by: engagement lead
     confirmed_on: 2027-04-16
     decision_ref: D-05
+    harness: 0.18.0
+    agent: Example Agent, model 2027-03
     reviews: []
   - number: 3                        # Gap
     status: confirmed
     confirmed_by: engagement lead
     confirmed_on: 2027-04-22
     decision_ref: D-06
+    harness: 0.18.0
+    agent: Example Agent, model 2027-03
     reviews:
-      - {date: 2027-04-22, by: engagement lead, file: reviews/stage-3-round-1.md}
+      - {date: 2027-04-22, by: engagement lead, file: reviews/stage-3-round-1.md, prepared: person}
   - number: 4                        # Findings
     status: not_started
     reviews: []

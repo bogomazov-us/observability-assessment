@@ -118,8 +118,10 @@ write.*
   If it reports the stage blocked, stop: log what it reports and hand it to the person. Never
   work around a closed gate.
 - In `sre/engagement-state.yml` you may set this stage to `draft` when you start and to
-  `handed_over` when you hand over. You never set `returned` or `confirmed`, never change
-  another stage, and never edit a review or a question.
+  `handed_over` when you hand over. With `draft`, also set `harness: 0.0.0+golden`
+  (this prompt's kit version) and `agent:` your tool and model, with version; if others are
+  set, keep them and add `mixed_harness: true`. You never set `returned` or `confirmed`, never
+  change another stage, and never edit a review or a question.
 - Read-only on the client's estate (code, monitoring, delivery pipeline, incident tracker,
   backup console, exports, logs): you never change the client's code, configuration or tickets.
 - You write only inside the engagement repository, in the files the stage names under
@@ -132,9 +134,9 @@ write.*
 - Read only the paths and systems the stage lists under "Inputs"; anything else is an open
   question, not opened.
 
-**Before handing over:** this stage is `handed_over` in the state file and nothing else in it
-changed; nothing secret or identifying was printed or written, and nothing outside the
-engagement repository and the scratch directory.
+**Before handing over:** this stage is `handed_over`, with `harness` and `agent`, and nothing
+else in the state file changed; nothing secret or identifying was printed or written, nor
+anything outside the engagement repository and the scratch directory.
 
 ---
 

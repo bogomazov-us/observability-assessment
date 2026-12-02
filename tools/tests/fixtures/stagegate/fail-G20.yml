@@ -1,0 +1,11 @@
+# A stage whose harness is not a kit version (G20).
+scope: {decision_ref: D-01, access_granted_on: 2026-01-05}
+stages:
+  - {number: 1, status: confirmed, confirmed_by: lead, confirmed_on: 2026-01-12, decision_ref: D-04,
+     harness: latest, reviews: []}
+  - {number: 2, status: draft, reviews: []}
+  - {number: 3, status: not_started, reviews: []}
+  - {number: 4, status: not_started, reviews: []}
+  - {number: 5, status: not_started, reviews: []}
+  - {number: 6, status: not_started, reviews: []}
+questions: []
