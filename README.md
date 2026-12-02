@@ -14,9 +14,12 @@ what to fix first. Two assessment types, observability and SRE, on one method:
   recovery. 10 dimensions.
 
 Each runs in 2 to 3 weeks (focused) or 6 weeks (full), alone or combined. AI agents can do the
-reading on read-only access; a person confirms every stage. The agent route is a pilot: on the
-one engagement measured so far, the drafts did not yet meet the kit's own quality target, so
-every stage still runs as a draft a person checks ([how it is measured](./method/agent-harness.md#measuring-the-harness)).
+reading on read-only access; a person confirms every stage. The agent route is experimental: on
+the one engagement measured so far, the share of drafted findings accepted without a change of
+substance was below the kit's 70 % target. Until the targets hold on two engagements, people
+write the findings and the agent's drafts are compared against them
+([method and results](./method/agent-harness.md#measuring-the-harness)). The method itself needs
+no AI.
 
 **[Download the kit as one PDF](https://github.com/bogomazov-us/observability-assessment/releases/latest/download/observability-assessment-kit.pdf)**
 · [what changed](./CHANGELOG.md)
@@ -47,14 +50,20 @@ Every finding has a source, a date, a severity, an owner and a test that closes 
 
 ```
 git clone https://github.com/bogomazov-us/observability-assessment
-cd observability-assessment && pip install -r requirements.txt
-python3 tools/maturity.py example/maturity.yml                          # the example's maturity profile
-python3 tools/stagegate.py check example/agent/engagement-state.yml 4   # may the agent start stage 4?
+cd observability-assessment
+python3 -m venv .venv && . .venv/bin/activate
+python -m pip install -r requirements.txt
+python tools/maturity.py example/maturity.yml
+python tools/stagegate.py check example/agent/engagement-state.yml 4
 ```
 
-The first prints the worked example's profile: a level per dimension with its evidence and
-confidence, what blocks the next step and which finding moves the score fastest. The second is
-the gate that keeps an agent from starting a stage before a person has confirmed the last one.
+It needs git, Python 3 and a POSIX shell. The data is the kit's fictional example: no AI
+account or API key. The first command checks the example's maturity record and prints its
+profile: a level per dimension with its evidence and confidence, the dimensions the assessor
+marked as blocking the next step, and the moves proposed. The second checks whether the recorded
+confirmations and owner answers allow stage 4 to start, and prints `stage 4 (Findings) may
+start`. On the agent route the agent runs it before each stage and stops when it fails: a check
+on the record, not an access control.
 
 ## What is different
 
@@ -67,9 +76,12 @@ the gate that keeps an agent from starting a stage before a person has confirmed
 4. **The output can be built.** A profile, not one score; a roadmap with milestones, effort and
    acceptance evidence; a hand-over of what is still open.
 5. **Agents draft, people confirm.** AI agents on read-only access do the inventory and the
-   checks; each claim cites its source, and a gate refuses the next stage until a person signs.
-   Any agent that reads files and runs scripts will do: the prompts name no product or model.
-   Client data on this route: [agent-data-handling.md](./method/agent-data-handling.md).
+   checks; each claim cites its source, and a stage-gate script checks the recorded
+   confirmations before the next stage starts. The prompts name no vendor or model; they are
+   written for agents that read files and run shell commands within the access they are given,
+   and how well a given agent does is measured, not assumed. Read-only access does not keep
+   data away from a model: before any access, the client decides what data may reach it, where
+   it is processed and how it is kept ([data handling](./method/agent-data-handling.md)).
 
 ## Three ways to use it
 
