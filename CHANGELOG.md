@@ -13,6 +13,12 @@ GitHub are taken from the section of the tagged version.
   `<!-- pending: stage N -->`, an error once that stage is confirmed; from `ready_for_delivery`
   on, no comment or placeholder is left. Prose is not read. `tools/assessment-pdf.sh` checks
   the summary however the manifest names it and builds only when the check ran and passed.
+- **`tools/package.sh` builds the hand-over from an allowlist** (backlog item 31): the two PDFs
+  and the files on the manifest's new `deliver` lines, with SHA256SUMS, in a folder and a zip
+  named by the commit. It refuses an uncommitted change, an untracked source, a working file or
+  raw export on a deliver line, and an acceptance state before `ready_for_delivery`; `--draft`
+  builds earlier and marks the version. `tools/assessment-pdf.sh` accepts `deliver` lines and
+  leaves them to the package.
 
 ## 0.18.2 — 2026-12-02
 
