@@ -874,4 +874,43 @@ run "$tool" lint "$T/sre-open.yml"
   && ! grep -q "set acceptance.state" <<<"$out" \
   && ok "combined SRE file points at the observability acceptance record" || ko "sre W04: exit $code: $out"
 
+# G21: the summary's header says what the state file says (stages 1-2 confirmed, Q-01 answered by
+# the owner, acceptance unset)
+summ() { printf '# Observability assessment — summary\n\nProject: Demo · Version: abc1234 · Date: 2026-01-20 · Stages accepted: %s ·\nDocument status: draft\nTargets and verdicts: %s\nAcceptance: %s\n\n## 1. Answer\n\nText.\n' "$1" "$2" "$3" > "$T/$4"; }
+summ "1–2" "the client's" "not yet technically complete" sum-ok.md
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-ok.md"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "G21 a current summary passes" || ko "G21 current: exit $code: $out"
+summ "1" "the client's" "not yet technically complete" sum-behind.md
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-behind.md"
+[ $code -eq 1 ] && grep -q "G21 Stages accepted reads '1', and the state file has stages 1–2 confirmed" <<<"$out" \
+  && ok "G21 a summary a stage behind" || ko "G21 behind: exit $code: $out"
+summ "1–2" "not yet the client's" "not yet technically complete" sum-targets.md
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-targets.md"
+[ $code -eq 1 ] && grep -q "G21 Targets and verdicts reads 'not yet the client's'; it reads 'the client's'" <<<"$out" \
+  && ok "G21 targets line against W03" || ko "G21 targets: exit $code: $out"
+run "$tool" lint "$T/who-lead.yml" --summary "$T/sum-ok.md"
+grep -q "G21 Targets and verdicts reads 'the client's'; it reads 'not yet the client's' (Q-01 still answered by the lead)" <<<"$out" \
+  && ok "G21 the lead's answer needs 'not yet the client's'" || ko "G21 lead answer: exit $code: $out"
+summ "1–2" "the client's" "accepted" sum-acc.md
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-acc.md"
+[ $code -eq 1 ] && grep -q "G21 Acceptance reads 'accepted'; acceptance.state says 'not yet technically complete'" <<<"$out" \
+  && ok "G21 acceptance line against the state" || ko "G21 acceptance: exit $code: $out"
+summ "[1–N]" "the client's | not yet the client's" "not yet technically complete" sum-tpl.md
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-tpl.md"
+[ $code -eq 1 ] && [ "$(grep -c ' G21 .*still the template' <<<"$out")" -eq 2 ] \
+  && ok "G21 template values are not values" || ko "G21 template: exit $code: $out"
+printf '# Summary\n\nStages accepted: 1–2\n\n## 1. Answer\n' > "$T/sum-old.md"
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-old.md"
+[ $code -eq 1 ] && grep -q "no 'Targets and verdicts:' line" <<<"$out" && grep -q "no 'Acceptance:' line" <<<"$out" \
+  && ok "G21 a summary from an older template names the missing lines" || ko "G21 old: exit $code: $out"
+# the assessment build stops on G21 before any PDF tool runs
+mkdir -p "$T/build"; cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"; cp "$T/sum-behind.md" "$T/build/summary.md"
+printf 'report summary.md\n' > "$T/build/manifest.txt"
+run "$here/../assessment-pdf.sh" --manifest "$T/build/manifest.txt" --project Demo --version abc1234 --out-dir "$T/build/out"
+[ $code -eq 1 ] && grep -q " G21 " <<<"$out" && grep -q "rewrite its header, then build" <<<"$out" && [ ! -d "$T/build/out" ] \
+  && ok "assessment build stops on a stale summary" || ko "build G21: exit $code: $out"
+cp "$T/sum-ok.md" "$T/build/summary.md"
+run "$here/../assessment-pdf.sh" --manifest "$T/build/manifest.txt" --project Demo --version abc1234 --out-dir "$T/build/out"
+! grep -q " G21 " <<<"$out" && ok "assessment build passes a current summary to the PDF step" || ko "build ok: $out"
+
 exit $fail

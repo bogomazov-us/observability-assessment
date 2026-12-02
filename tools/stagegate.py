@@ -3,7 +3,7 @@
 """Check an engagement state file: may a stage start, and is the file itself sound.
 
     tools/stagegate.py check engagement-state.yml N [--decisions FILE]
-    tools/stagegate.py lint engagement-state.yml [--since REV] [--decisions FILE]
+    tools/stagegate.py lint engagement-state.yml [--since REV] [--decisions FILE] [--summary FILE]
                                                               with --since, also against the file at a git
                                                               revision and the review files it named there.
                                                               --decisions reads Decided by when answered_by
@@ -444,6 +444,81 @@ def outstanding_provisional(doc, decisions):
     return out
 
 
+ACCEPTANCE_PHRASE = {
+    None: "not yet technically complete",
+    "technically_complete": "technically complete",
+    "validated": "validated by the client's owners",
+    "ready_for_delivery": "ready for delivery",
+    "accepted": "accepted",
+}
+
+
+def summary_header(path):
+    """The summary's header: the text before its first "## " section."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    return text.split("\n## ", 1)[0]
+
+
+def header_value(header, label):
+    """The value after "Label:" in the header, up to a "·" or the end of the line; None if absent."""
+    m = re.search(rf"(?m)(?:^|·)\s*{re.escape(label)}:[ \t]*([^·\n]*)", header)
+    return " ".join(m.group(1).split()).replace("\u2019", "'") if m else None
+
+
+def lint_summary(doc, stages, path, rep, decisions=None):
+    """G21: the summary's three header lines say what the state file says.
+
+    Stages accepted names the last stage confirmed in order; Targets and verdicts is "not yet
+    the client's" while an owner question is still answered by the lead (W03), else "the
+    client's"; Acceptance names acceptance.state, or "not yet technically complete" when unset.
+    A combined engagement's summary covers both state files, so only Targets and verdicts is
+    read against each, and Acceptance against the observability file.
+    """
+    where = f"summary {os.path.basename(path)}"
+    try:
+        header = summary_header(path)
+    except OSError as e:
+        rep.error(where, "G21", f"cannot read the summary: {e}")
+        return
+    scope = doc.get("scope") if isinstance(doc.get("scope"), dict) else {}
+    combined = scope.get("combined") is True
+    kind = doc.get("assessment", "observability")
+    values = {k: header_value(header, k) for k in ("Stages accepted", "Targets and verdicts", "Acceptance")}
+    for k, v in values.items():
+        if v is None:
+            rep.error(where, "G21", f"the header has no '{k}:' line (templates/report.md)")
+        elif "[" in v or "|" in v:
+            rep.error(where, "G21", f"'{k}: {v}' is still the template; write the one value that holds")
+            values[k] = None
+    done = 0
+    while done + 1 in stages and stages[done + 1].get("status") == "confirmed":
+        done += 1
+    v = values["Stages accepted"]
+    if v is not None and not combined:
+        nums = [int(x) for x in re.findall(r"\d+", v)]
+        said = 0 if v.lower() in ("none", "0", "") else (max(nums) if nums else None)
+        if said != done:
+            rep.error(where, "G21", f"Stages accepted reads '{v}', and the state file has stages 1–{done} confirmed"
+                      if done else f"Stages accepted reads '{v}', and no stage is confirmed")
+    v = values["Targets and verdicts"]
+    unknown = [q for q in doc.get("questions") or [] if isinstance(q, dict) and is_text(q.get("answer_ref"))
+               and question_actor(q, decisions) is None]
+    if v is not None and not unknown:
+        lead_answers = outstanding_provisional(doc, decisions)
+        want = "not yet the client's" if lead_answers else "the client's"
+        if v.lower() != want:
+            why = f"{', '.join(lead_answers)} still answered by the lead" if lead_answers else \
+                "no owner question is still answered by the lead"
+            rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads '{want}' ({why})")
+    v = values["Acceptance"]
+    if v is not None and not (combined and kind == "sre"):
+        acc = doc.get("acceptance") if isinstance(doc.get("acceptance"), dict) else {}
+        want = ACCEPTANCE_PHRASE.get(acc.get("state"))
+        if want and v.lower() != want:
+            rep.error(where, "G21", f"Acceptance reads '{v}'; acceptance.state says '{want}'")
+
+
 def lint_acceptance(doc, stages, rep, decisions=None):
     """The report's acceptance is its own state. Six confirmed stages do not set it, and
     access granted does not either. Absent is allowed until the stages are all confirmed,
@@ -792,6 +867,8 @@ def main():
     li.add_argument("--since", metavar="REV", help="also compare with the file at this git revision")
     li.add_argument("--decisions", metavar="FILE",
                     help="decision register; Decided by supplies a missing answered_by")
+    li.add_argument("--summary", metavar="FILE",
+                    help="summary.md: its header must say what the state file says (G21)")
     a = ap.parse_args()
 
     doc = load(a.state)
@@ -810,7 +887,9 @@ def main():
         print(f"stage {a.stage} ({STAGES[a.stage]}) may start")
         return 0
 
-    lint(doc, rep, decisions, conflicts)
+    stages = lint(doc, rep, decisions, conflicts)
+    if a.summary:
+        lint_summary(doc, stages, a.summary, rep, decisions)
     if a.since:
         since(doc, a.state, a.since, rep, decisions)
     for line in rep.errors + rep.warnings:

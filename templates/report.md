@@ -17,6 +17,9 @@ for a decision; once accepted, the hand-over follows it.
   below reads "not yet the client's". A stage marked `acting_as_owner` is history: name it,
   and it does not by itself keep that line. The lead confirming a stage as lead is not that
   warning.
+- **Checked.** The three header lines below (stages accepted, targets and verdicts,
+  acceptance) are read against the engagement state by `tools/stagegate.py --summary` (G21),
+  and `tools/assessment-pdf.sh` does not build while they disagree.
 - **Acceptance state.** The acceptance line names the engagement state's `acceptance.state`:
   technically complete, validated by the client's owners, ready for delivery, or accepted.
   When the state is unset, the line reads "not yet technically complete". That phrase is not

@@ -42,7 +42,9 @@
 #   (observability-assessment, sre-assessment or observability-sre-assessment); the files are
 #   NAME-report-VERSION.pdf and NAME-evidence-VERSION.pdf.
 #
-# Checks: the evidence bundle's catalog is checked by tools/report-pdf.sh: an entry is a heading
+# Checks: before building, summary.md's header is checked against each state file beside the
+# manifest (engagement-state.yml, sre/engagement-state.yml) by tools/stagegate.py --summary; a
+# G21 stops the build (exit 1). The evidence bundle's catalog is checked by tools/report-pdf.sh: an entry is a heading
 # "### E-NNN — name" with "Checked at:" or "Data window:", "Result:" and "Limits:" lines, or a
 # table row whose first cell is the E- id under columns named Window (or Checked at), Result
 # and Limits, each filled. Evidence ids cited in the report resolve against the evidence bundle.
@@ -91,6 +93,22 @@ while read -r part file sel; do
   if [ "$part" = report ]; then REPORT+=("$ch"); else EVIDENCE+=("$ch"); fi
 done < "$MANIFEST"
 [ ${#REPORT[@]} -gt 0 ] || { echo "manifest: no report sources" >&2; exit 2; }
+
+# The summary's header says what the state file says (stagegate G21): checked against each state
+# file beside the manifest, engagement-state.yml and sre/engagement-state.yml. Only G21 stops the
+# build here; the state file's other findings are the lead's lint, before a stage is confirmed.
+if grep -Eq '^report[[:space:]]+summary\.md([[:space:]]|$)' "$MANIFEST"; then
+  for st in "$BASE/engagement-state.yml" "$BASE/sre/engagement-state.yml"; do
+    [ -f "$st" ] || continue
+    set +e; out="$(python3 "$HERE/stagegate.py" lint "$st" --summary "$BASE/summary.md" 2>&1)"; code=$?; set -e
+    if [ $code -eq 2 ]; then echo "summary not checked against ${st#"$BASE"/}: $out" >&2; continue; fi
+    if grep -q ' G21 ' <<<"$out"; then
+      grep ' G21 ' <<<"$out" >&2
+      echo "summary.md does not say what ${st#"$BASE"/} says; rewrite its header, then build" >&2
+      exit 1
+    fi
+  done
+fi
 [ "$TYPES" != " " ] || TYPES="$SEEN"
 case "$TYPES" in
   *" observability "*" sre "*|*" sre "*" observability "*) KIND="Observability and SRE assessment"; DEF="observability-sre-assessment" ;;

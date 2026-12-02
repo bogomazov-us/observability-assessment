@@ -3,6 +3,14 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **The summary is checked against the engagement state** (backlog item 28):
+  `tools/stagegate.py lint --summary summary.md` (G21) reads the summary's three header lines,
+  stages accepted, targets and verdicts, and acceptance, against the state file, and
+  `tools/assessment-pdf.sh` does not build while they disagree. A summary from an older template
+  is told which lines it lacks.
+
 ## 0.18.2 — 2026-12-02
 
 The README, which opens the PDF, is rewritten for a first-time reader.

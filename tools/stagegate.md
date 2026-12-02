@@ -9,6 +9,7 @@ records the confirmation in the client's decision register first.
 tools/stagegate.py check engagement-state.yml N [--decisions FILE]
 tools/stagegate.py lint engagement-state.yml [--decisions FILE]
 tools/stagegate.py lint engagement-state.yml --since REV [--decisions FILE]
+tools/stagegate.py lint engagement-state.yml --summary summary.md [--decisions FILE]
 ```
 
 `check` exits 0 and says the stage may start, or exits 1 with one line per reason it may not:
@@ -47,6 +48,7 @@ and PyYAML; `--since` needs git and the file under version control.
 | G18 | `acceptance.state`, when present, is technically_complete, validated, ready_for_delivery or accepted, and only once all six stages are confirmed. validated, ready_for_delivery and accepted also name who set the state, the date and the decision-register id; a square-bracket placeholder does not count. The date is not before stage 6's confirmation. Under `--since` the state moves one step; a new decision ref reopens or corrects it, and the date is not before the previous one. Entering accepted needs a new decision ref; an unchanged accepted record passes. A client state is refused while an owner question is still answered by the lead. A combined engagement records acceptance on the observability file, after the person has linted the other file; those recorded dates are not after `acceptance.on` | six confirmed stages are not acceptance of the report |
 | G19 | `prepared` on a review, when present, is person or person_with_assistant. With an assistant, `assistant` names the tool and model, with its version; a square-bracket placeholder does not count. `assistant` is not set on a review a person prepared alone, nor without `prepared`. Reviews only grow (G11), so neither is changed afterwards | the harness target is read from the weakest class of review, and reported with it |
 | G20 | `harness` on a stage, when present, is the kit version the prompts came from (`0.18.0`, `v0.18.0`, `0.18.0+1a2b3c4`); `agent` names the agent's tool and model. They are set together, neither is a placeholder, and neither is set on a stage not started. `mixed_harness`, when present, is `true`. Under `--since`, a stage keeps the `harness` and `agent` that first drafted it, at any status: a later round on another version leaves them and adds `mixed_harness: true`, which is not removed. After the confirmation all three are part of it (G12) | a measure names the harness version that produced it |
+| G21 | With `--summary`: the summary's header says what the state file says. `Stages accepted` names the last stage confirmed in order; `Targets and verdicts` reads "not yet the client's" while an owner question is still answered by the lead (W03), else "the client's"; `Acceptance` names `acceptance.state`, or "not yet technically complete" when unset. A missing line, or one still holding the template's brackets or alternatives, is an error. In a combined engagement only the targets line is read against each file, and the acceptance line against the observability file. `tools/assessment-pdf.sh` runs this check and does not build on a G21 | the summary is current, not history ([report.md](../templates/report.md)) |
 | W01 | Warning: a stage in draft, handed over or returned while the stage before it is not confirmed | work started before its gate opened |
 | W02 | Warning: the file records hours, but a review lacks `review_hours` or a confirmed stage `rework_hours`; reads "not measured" in [harness-metrics.md](harness-metrics.md) | same |
 | W03 | Warning, and the gate stays open. An owner question still answered by the lead (the role, or the name in `scope.lead`, from `answered_by` or from Decided by) means the summary says the targets and verdicts are not yet the client's. A stage marked `acting_as_owner` is history: it is named, and it does not by itself keep that line. The lead confirming a stage as lead is not this warning. A personal name is the lead only when `scope.lead` holds it | an outstanding provisional answer is not the client's; a past acting_as_owner mark is not |
@@ -60,7 +62,8 @@ and PyYAML; `--since` needs git and the file under version control.
 The agent runs `check` for its stage before anything else and stops when it is blocked, naming
 what it reports ([`rules/boundaries.md`](agent/rules/boundaries.md)). It may set its own stage
 to `draft` and then `handed_over`; it never sets `returned` or `confirmed`. Before confirming,
-the person runs `lint --since` against the commit of the last confirmation, so that an edited
+the person runs `lint --since` against the commit of the last confirmation, with
+`--summary summary.md` once the summary is rewritten for the stage (G21), so that an edited
 review, an edited review file or a rewritten confirmation is seen. Review files are committed
 with the state file that names them; a later change to a round goes in a new round's file. On the first confirmation there is none: pass the
 commit that added the file (`git log --diff-filter=A --format=%h -- engagement-state.yml`), so

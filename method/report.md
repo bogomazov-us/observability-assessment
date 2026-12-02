@@ -21,7 +21,8 @@ The warning does not accept or reject the report.
 
 Sources stay per stage, each fixed at its commit. At each accepted stage the lead adds its lines
 to `manifest.txt` in the working folder, rewrites `summary.md`, and builds both documents with
-`tools/assessment-pdf.sh`; after stage 6 that build is the final report. The manifest then:
+`tools/assessment-pdf.sh`, which first checks the summary's header against the engagement
+state ([stagegate G21](../tools/stagegate.md)); after stage 6 that build is the final report. The manifest then:
 
 ```text
 report    summary.md
