@@ -72,8 +72,10 @@ yaml.safe_dump(d, open(f"{T}/hours.yml", "w"), sort_keys=False)
 d["stages"][0]["reviews"][0]["review_hours"] = 0.5
 d["stages"][1]["reviews"].append({"date": "2026-01-18", "by": "reviewer", "file": "reviews/stage-2.md", "review_hours": 1})
 d["stages"][1]["rework_hours"] = 1.25
+d["scope"]["lead"] = "Pat Lead"
 for st in d["stages"][:3]:
     st["harness"] = "0.18.0+1a2b3c4"
+    st["agent"] = "Example Agent, model-y 1.2"
     for r in st["reviews"]:
         r["prepared"] = "person"
 yaml.safe_dump(d, open(f"{T}/hours-full.yml", "w"), sort_keys=False)
@@ -125,6 +127,13 @@ write("h-agent", stage={"agent": "Example Agent, model-y 1.2"}, n=2)
 write("h-notstarted", stage={"harness": "0.18.0"}, n=3)
 write("h-placeholder", stage={"agent": "[tool and model]"}, n=2)
 write("h-v", stage={"harness": "v0.18.0"}, n=2)
+write("h-alone", stage={"harness": "0.18.0"}, n=4)
+write("h-mixed", stage={"mixed_harness": True}, n=2)
+write("h-mixed-bad", stage={"mixed_harness": "yes"}, n=2)
+d = yaml.safe_load(yaml.safe_dump(base)); d["scope"].pop("lead")
+yaml.safe_dump(d, open(f"{T}/nolead.yml", "w"), sort_keys=False)
+d["stages"][0]["reviews"][0]["by"] = "engagement lead"; d["stages"][1]["reviews"][0]["by"] = "lead"
+yaml.safe_dump(d, open(f"{T}/nolead-role.yml", "w"), sort_keys=False)
 PY
 run "$tool" lint "$T/prep-assist.yml"
 [ $code -eq 0 ] && [ -z "$out" ] && ok "prepared with an assistant that names its tool and model: clean" || ko "assisted: exit $code: $out"
@@ -134,11 +143,12 @@ for c in "prep-unknown:prepared must be one of" "prep-noassist:prepared with an 
   run "$tool" lint "$T/${c%%:*}.yml"
   [ $code -eq 1 ] && grep -q "G19 ${c#*:}" <<<"$out" && ok "G19 ${c#*:}" || ko "G19 ${c%%:*}: exit $code: $out"
 done
-for f in h-agent h-v; do
+for f in h-agent h-v h-mixed; do
   run "$tool" lint "$T/$f.yml"
   [ $code -eq 0 ] && [ -z "$out" ] && ok "$f: agent and a v-prefixed harness accepted" || ko "$f: exit $code: $out"
 done
-for c in "h-notstarted:harness set while not_started" "h-placeholder:agent must name what drafted"; do
+for c in "h-notstarted:harness set while not_started" "h-placeholder:agent must name what drafted" \
+         "h-alone:harness and agent are set together" "h-mixed-bad:mixed_harness is true"; do
   run "$tool" lint "$T/${c%%:*}.yml"
   [ $code -eq 1 ] && grep -q "G20 ${c#*:}" <<<"$out" && ok "G20 ${c#*:}" || ko "G20 ${c%%:*}: exit $code: $out"
 done
@@ -186,6 +196,13 @@ yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$R/state.yml" --since HEAD
 grep -q "G12 confirmation rewritten since HEAD: rework_hours" <<<"$out" && ok "G12 rework_hours added after the confirmation" || ko "G12 rework: exit $code: $out"
+# scope.lead names no lead: a review a person prepared cannot be told from the lead's (W07)
+run "$tool" lint "$T/nolead.yml"
+[ $code -eq 0 ] && grep -q "stage 1 review 1: W07 prepared by a person, and scope.lead names no lead" <<<"$out" \
+  && ok "W07 prepared by a person without scope.lead" || ko "W07: exit $code: $out"
+run "$tool" lint "$T/nolead-role.yml"
+[ $code -eq 0 ] && ! grep -q "W07" <<<"$out" && ok "no W07 when by is the lead's role" || ko "W07 on lead role: $out"
+
 # harness and agent stay with the confirmation: changed afterwards, it is a rewrite (G12)
 git -C "$R" checkout -q -- state.yml
 python3 - "$R/state.yml" <<'PY'
@@ -196,6 +213,48 @@ yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$R/state.yml" --since HEAD
 grep -q "stage 1: G12 confirmation rewritten since HEAD: harness" <<<"$out" && ok "G12 harness added after the confirmation" || ko "G12 harness: exit $code: $out"
+# a stage keeps the harness that first drafted it: a redraft on another version sets mixed_harness (G20)
+git -C "$R" checkout -q -- state.yml
+python3 - "$R/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+d["stages"][2].update(harness="0.17.0", agent="Example Agent, model-y 1.2")
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+git -C "$R" -c user.name=t -c user.email=t@t commit -q -am "stage 3 drafted"
+python3 - "$R/state.yml" "$T" <<'PY'
+import sys, yaml
+p, T = sys.argv[1:3]; d = yaml.safe_load(open(p))
+d["stages"][2]["status"] = "returned"; d["stages"][2]["harness"] = "0.18.0"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+d["stages"][2]["harness"] = "0.17.0"; d["stages"][2]["mixed_harness"] = True
+yaml.safe_dump(d, open(f"{T}/mixed.yml", "w"), sort_keys=False)
+PY
+run "$tool" lint "$R/state.yml" --since HEAD
+[ $code -eq 1 ] && grep -q "stage 3: G20 harness changed since HEAD: a stage keeps the harness that first drafted it" <<<"$out" \
+  && ok "G20 harness overwritten before confirmation" || ko "G20 overwrite: exit $code: $out"
+cp "$T/mixed.yml" "$R/state.yml"
+run "$tool" lint "$R/state.yml" --since HEAD
+[ $code -eq 0 ] && ok "a redraft on another version keeps the first harness and sets mixed_harness" || ko "mixed: exit $code: $out"
+git -C "$R" -c user.name=t -c user.email=t@t commit -q -am mixed
+python3 - "$R/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p)); d["stages"][2].pop("mixed_harness")
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$R/state.yml" --since HEAD
+[ $code -eq 1 ] && grep -q "stage 3: G20 mixed_harness removed since HEAD" <<<"$out" && ok "G20 mixed_harness removed" || ko "mixed removed: exit $code: $out"
+# a review recorded before prepared existed stays as written: adding prepared later is an edit (G11)
+git -C "$R" checkout -q -- state.yml
+python3 - "$R/state.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p)); d["stages"][0]["reviews"][0]["prepared"] = "person"
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+run "$tool" lint "$R/state.yml" --since HEAD
+[ $code -eq 1 ] && grep -q "stage 1: G11 reviews changed" <<<"$out" && ok "G11 prepared added to a recorded review" || ko "G11 migration: exit $code: $out"
+git -C "$R" checkout -q -- state.yml
+git -C "$R" reset -q --hard HEAD~2
 
 # G16: a review file the state named at REV is what it was at REV; only with --since
 c() { git -C "$1" -c user.name=t -c user.email=t@t commit -q -am "$2"; }

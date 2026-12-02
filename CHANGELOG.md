@@ -10,8 +10,10 @@ GitHub are taken from the section of the tagged version.
 - **The harness target is read from independent reviews only** (`method/agent-harness.md`). A
   review records who prepared it: a person alone, or a person with an assistant named with its
   model and version (`templates/review.md`). A finding counts as independent when every round
-  that recorded it was prepared by a person alone who is not the lead; a self-review by the lead
-  and a review with an assistant are shown beside it and never meet the target. Backlog 22,
+  that recorded it was prepared by a person alone who is not the lead, named in `scope.lead`;
+  anything in doubt is unrecorded. A self-review by the lead and a review with an assistant are
+  shown beside it and never meet the target, which is read only when independent reviews cover
+  every finding with a verdict. Backlog 22,
   layer 1.
 - **Each stage names the harness that drafted it.** The agent records `harness` (the kit
   version its prompt came from) and `agent` (its tool and model) with `draft`; the prompt names
@@ -21,17 +23,20 @@ GitHub are taken from the section of the tagged version.
 **Tools**
 
 - `tools/stagegate.py`: G19 checks `prepared` and `assistant` on a review; G20 checks `harness`
-  and `agent` on a stage, kept with the confirmation under `--since` (G12). W05 and W06 warn,
-  when the file records hours, about a review without `prepared` and a drafted stage without
-  `harness`.
+  and `agent` on a stage, set together and kept from the first draft (a redraft on another
+  version adds `mixed_harness: true`), and with the confirmation (G12). W05 and W06 warn, when
+  the file records hours, about a review without `prepared` and a drafted stage without
+  `harness`; W07 about a review a person prepared while `scope.lead` names no lead.
 - `tools/harness-metrics.py`: the strict and lenient shares by class (independent, self,
-  assisted, unrecorded) with review minutes per finding; stage 4's harness and agent in the
-  output. Given several state files, it lists each engagement and pools the independent class
-  per harness version.
+  assisted, unrecorded) with review minutes per finding and the independent coverage; H08 and
+  H09 check the new fields itself. Given several state files, it lists each one and pools the
+  independent class per harness version over the engagements that measured the target: one
+  engagement counts once, the same file twice is refused, and a record with errors, a mixed or
+  `.dirty` harness, or partial coverage is listed with the reason and left out.
 
 **Upgrading:** existing state files lint as before; W05 and W06 appear only where hours are
-recorded. Add `prepared` to the reviews you can still attribute; a review without it counts as
-unrecorded, never independent.
+recorded. A review already recorded is not edited to add `prepared` (G11 under `--since`): it
+stays unrecorded, never independent. Record `prepared` on new reviews, and set `scope.lead`.
 
 ## 0.17.0 — 2026-12-02
 

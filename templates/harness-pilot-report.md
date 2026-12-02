@@ -41,7 +41,8 @@ denominator and its interval; every value not recorded as "not measured".
 | Strict / lenient unchanged, independent reviews (the target) | [k/n; k/n, with intervals; review minutes per finding] |
 | Strict / lenient unchanged, self-review by the lead | [k/n; k/n; minutes per finding; or none] |
 | Strict / lenient unchanged, reviews with an assistant | [k/n; k/n; minutes per finding; or none] |
-| Reviews without `prepared` | [n findings; counted as unrecorded, never independent] |
+| Reviews without `prepared`, or with no named lead | [n findings; counted as unrecorded, never independent] |
+| Independent coverage | [k of n findings with a verdict; the target is read only at n of n] |
 | With a verdict / pending / verdict without an outcome | [n / n / n] |
 | Split or merged; severity changed; changed on new input | [n; n; n] |
 | Cited evidence that did not reproduce | [n of n selected; how they were selected] |

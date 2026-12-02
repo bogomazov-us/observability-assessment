@@ -16,11 +16,14 @@
 #           appended, e.g. {date: …, by: …, file: reviews/stage-3-round-1.md, review_hours: 2.5,
 #           prepared: person}. prepared is person (a person alone) or person_with_assistant, and
 #           then assistant names the tool and model with its version (G19). Only a review a person
-#           prepared alone, who is not the lead, counts towards the harness target; lint warns
-#           (W05) when the file records hours and prepared is missing.
+#           prepared alone, who is not the lead, counts towards the harness target, and only when
+#           scope.lead names the lead (W07). Lint warns (W05) when the file records hours and
+#           prepared is missing. A review recorded before is not edited to add it (G11): it stays
+#           unrecorded.
 # harness:  set by the agent with draft: the kit version its prompt came from (0.18.0, or
 #           0.18.0+1a2b3c4 with the kit's commit), and agent: its tool and model, with version
-#           (G20). Kept with the confirmation (G12). Lint warns (W06) when the file records
+#           (G20), together. A later round on another version keeps them and adds
+#           mixed_harness: true (G20 under --since). Kept with the confirmation (G12). Lint warns (W06) when the file records
 #           hours and a drafted stage lacks harness. harness-metrics.py compares engagements by it.
 # rework_hours: with the confirmation, the lead's hours reworking the stage's output after its
 #           reviews. Absent means not measured, never zero; 0 means none. Neither field blocks a
@@ -37,7 +40,7 @@
 #           reads Decided by and does not guess. When answered_by is the lead, stagegate
 #           warns (W03): the answer is not the client's. Changing it later, with the same
 #           answer_ref, is a rewrite; a new decision ref supersedes it.
-# lead:     optional, under scope: the engagement lead's name. Set it when answered_by is a
+# lead:     under scope: the engagement lead's name; without it no review counts as independent. Set it when answered_by is a
 #           person's name; otherwise that name is not seen as the lead. The role "lead" is
 #           seen without it. A value still in square brackets is unfilled and matches nobody.
 # acting_as_owner: true on a confirmed stage when the lead confirmed in the client's place.

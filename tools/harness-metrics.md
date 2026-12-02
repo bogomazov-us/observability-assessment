@@ -64,16 +64,25 @@ without one counts for both.
   to change), disagreed (the flag was wrong), or left open. Only "disagreed" says a flag was
   wrong, so the counts are not a precision. They move no rate. The reviewer's time on the
   reading is part of the review hours, so a reading that costs more than it saves shows there.
-- **By who reviewed.** Each round is independent (`prepared: person`, and `by` is not the lead),
-  self (the lead alone: the lead steered the drafts), assisted (`person_with_assistant`) or
-  unrecorded (no `prepared`). A finding is independent only when every round that recorded an
+- **By who reviewed.** Each round is independent (`prepared: person`, `scope.lead` names the
+  lead, and `by` is neither a lead role nor that name), self (`by` is the lead: the lead steered
+  the drafts), assisted (`person_with_assistant`, with the assistant named) or unrecorded
+  (anything else: no `prepared`, a value that breaks H08, or no named lead to tell the reviewer
+  from). Doubt is never independent. Write `by` as `scope.lead` writes the lead's name; case and
+  spacing are ignored, other spellings are not recognised. A finding is independent only when every round that recorded an
   outcome for it was; otherwise it takes the first of assisted, self, unrecorded among its
   rounds. The strict and lenient shares are printed for each class, with the interval only when
   the record is complete. The target in [agent-harness.md](../method/agent-harness.md#measuring-the-harness)
   is read from the independent class only; the other classes are shown and never meet it
   (JSON: `findings.by_class`, `target_class`).
 - **Review minutes per finding,** for each class: the hours of that class's stage 4 rounds over
-  the findings those rounds recorded. "Not measured" when one of the rounds has no hours.
+  the findings those rounds recorded. With mixed rounds, those findings are not the class's
+  findings: a finding a self round and an independent round both recorded is self, but its
+  minutes count in both. "Not measured" when one of the rounds has no hours.
+- **Independent coverage:** independent findings over findings with a verdict. The target can
+  be read on an engagement only when independent reviews cover every finding with a verdict and
+  the record is complete (JSON: `independent_coverage`, `target_readable`). A subset the
+  reviewer chose is not a measure of the whole draft; a blind sample is backlog 22, layer 2.
 - **Harness version:** the first lines name stage 4's `harness` and `agent` (JSON: `drafted`);
   each stage carries its own.
 - **Outcomes are recorded at stage 4 only.** Stages 1 to 3 and 5 to 6 report hours, span and
@@ -81,10 +90,17 @@ without one counts for both.
 
 ## Comparing harness versions
 
-With several state files, the tool prints one row per engagement (its harness and agent, and the
-independent class) and pools the independent class per harness version, oldest first, over the
-engagements whose outcomes are complete; an incomplete one is listed and left out of the pool
-(JSON: `engagements`, `by_harness`). Use it after each release to see what a version is likely to
+With several state files, the tool prints one row per state file (its harness and agent, the
+independent class and its coverage) and pools the independent class per harness version, ordered
+by version (builds of one version in no set order; a leading `v` is dropped). An engagement is the
+folder its findings are read from, so a combined engagement's observability and SRE files are
+one engagement. The same file given twice, or two files of one engagement and type, is refused
+(exit 2). A row is pooled only when it measured the target; otherwise it is listed with why it
+was left out: records that break a rule, harness not recorded, `mixed_harness`, a harness from a
+checkout with local changes (`.dirty`), outcomes incomplete, or independent reviews that do not
+cover every finding with a verdict (JSON: `rows`, `by_harness`, `engagements_measured`). A pool
+is descriptive: whether the target holds on two engagements is read on each engagement, never
+from a pooled share. Use it after each release to see what a version is likely to
 deliver. A pooled interval assumes one drafting process across engagements; clients, reviewers
 and scope differ, so a difference between versions is a signal to look at, not a measured
 effect. `--findings` applies to one state file only.
@@ -99,6 +115,8 @@ effect. `--findings` applies to one state file only.
 | H04 | A re-check row is an `E-` id and reproduced or not reproduced |
 | H05 | Hours are a number, 0 or more |
 | H06 | A review file the state file names exists |
+| H08 | A review's `prepared` is person, or person_with_assistant with `assistant` naming the tool and model; `assistant` only then (as stagegate G19). A review that breaks it counts as unrecorded |
+| H09 | A stage's `harness` is a kit version and `agent` names the tool and model, both set or neither; `mixed_harness` is `true` (as stagegate G20) |
 | H07 | A second-reading row is a finding id, a flag (pass, needs_revision, needs_human_review) and the reviewer's disposition (open, acted, agreed_no_change, disagreed) |
 
 [`tools/stagegate.py`](stagegate.md) checks the hours in the state file too (G15) and warns when

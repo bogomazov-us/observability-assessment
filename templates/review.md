@@ -14,7 +14,8 @@ gap in the deliverable, or in the kit.
 
 The Prepared cell goes into the review's block in the engagement state file as `prepared`
 (person or person_with_assistant) and, with an assistant, `assistant`. Only a review a person
-prepared alone, who is not the lead, counts towards the harness target
+prepared alone, who is not the lead, counts towards the harness target (the state file's
+`scope.lead` names the lead, and Reviewer is written the same way)
 ([agent-harness.md](../method/agent-harness.md#measuring-the-harness)).
 
 | # | Where | Check failed or remark | Severity | Verdict on the item | Answer (author) |

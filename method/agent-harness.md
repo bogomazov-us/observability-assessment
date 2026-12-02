@@ -118,7 +118,9 @@ severity apart, person hours, the agent's span and the re-checks as a selected s
 **Only an independent review counts towards the target.** Each review block records who
 prepared it: a person alone, or a person with an assistant, which it names with its model and
 version. A finding counts as independent when every round that recorded it was prepared by a
-person alone who is not the lead. The lead reviewing drafts the lead steered is a self-review;
+person alone who is not the lead, which the state file can only show when `scope.lead` names
+the lead. The target is read on an engagement only when independent reviews cover every finding
+with a verdict: a subset the reviewer chose is not a measure of the whole draft. The lead reviewing drafts the lead steered is a self-review;
 a review prepared with an assistant is assisted. Both are measured and shown beside the
 independent share, with the review minutes per finding, and neither counts as meeting the
 target: a review prepared in minutes with an assistant measures the assistant's agreement with
@@ -129,7 +131,10 @@ was assembled from (`harness`) and its own tool and model (`agent`) on the stage
 The measures of several engagements are compared by harness version
 ([harness-metrics.md](../tools/harness-metrics.md#comparing-harness-versions)), so each release
 shows what it is likely to deliver, and a change that made the drafts worse is seen on the
-next engagement rather than assumed away.
+next engagement rather than assumed away. A stage redrafted on another version keeps the first
+and is marked mixed; it is left out of the comparison, as is a harness from a checkout with
+local changes. The comparison is descriptive: the target holds when it holds on two
+engagements, each read on its own.
 
 **A second reader is measured before it is relied on.** The optional
 [second reading](../tools/agent/review-findings.md) of drafted findings writes recommendations

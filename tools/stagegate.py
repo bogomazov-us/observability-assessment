@@ -53,7 +53,7 @@ ASSESSMENTS = ("observability", "sre")  # absent: observability
 PREPARED = ("person", "person_with_assistant")
 # What drafted a stage: the kit version its prompts were assembled from (harness) and the
 # agent's tool and model (agent). Set by the agent with draft; kept with the confirmation (G12).
-DRAFTED = ("harness", "agent")
+DRAFTED = ("harness", "agent", "mixed_harness")
 # A kit version, with optional build metadata: 0.18.0, v0.18.0, 0.18.0+1a2b3c4, 0.18.0+1a2b3c4.dirty.
 HARNESS = re.compile(r"^v?\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$")
 # The report's state after the six stages. Not inferred from a confirmed stage or from
@@ -109,6 +109,12 @@ def is_lead(v, scope):
     if not named or (named.startswith("[") and named.endswith("]")):
         return False
     return name == named
+
+
+def lead_named(scope):
+    """True when scope.lead holds a name, not a placeholder."""
+    v = scope.get("lead") if isinstance(scope, dict) else None
+    return is_text(v) and not is_placeholder(v)
 
 
 def as_date(v):
@@ -319,7 +325,12 @@ def lint(doc, rep, decisions=None, conflicts=None):
             else:
                 rep.warn(where, "W03", "confirmed by the lead acting as owner: the mark stays with the confirmation. "
                                       "It does not by itself keep targets provisional once owner questions are answered by the client.")
-        for k in DRAFTED:
+        if ("harness" in s) != ("agent" in s):
+            rep.error(where, "G20", "harness and agent are set together, or neither")
+        if "mixed_harness" in s and (s.get("mixed_harness") is not True or "harness" not in s):
+            rep.error(where, "G20", f"mixed_harness is true, beside the harness that first drafted the stage; "
+                                    f"got {s.get('mixed_harness')!r}")
+        for k in DRAFTED[:2]:
             v = s.get(k)
             if k not in s:
                 continue
@@ -347,6 +358,10 @@ def lint(doc, rep, decisions=None, conflicts=None):
                 rep.warn(f"{where} review {j + 1}", "W02", "no review_hours: review not measured")
             if ok:
                 lint_prepared(r, f"{where} review {j + 1}", measuring, rep)
+                if r.get("prepared") == "person" and not is_lead(r.get("by"), scope) and not lead_named(scope):
+                    rep.warn(f"{where} review {j + 1}", "W07", "prepared by a person, and scope.lead names no lead: "
+                                                            "the review cannot be told from the lead's and is not "
+                                                            "counted as independent")
 
     seen_questions = set()
     conflicts = conflicts or set()
@@ -704,6 +719,12 @@ def since(doc, path, rev, rep, decisions=None):
         old_r, new_r = o.get("reviews") or [], s.get("reviews") or []
         if new_r[:len(old_r)] != old_r:
             rep.error(f"stage {n}", "G11", f"reviews changed since {rev}: a review is appended, never edited or removed")
+        for k in DRAFTED[:2]:
+            if k in o and s.get(k) != o.get(k):
+                rep.error(f"stage {n}", "G20", f"{k} changed since {rev}: a stage keeps the {k} that first drafted it; "
+                                               "a later round on another one leaves it and sets mixed_harness: true")
+        if o.get("mixed_harness") is True and s.get("mixed_harness") is not True:
+            rep.error(f"stage {n}", "G20", f"mixed_harness removed since {rev}")
         if o.get("status") == "confirmed" and s.get("status") == "confirmed":
             changed = [k for k in CONFIRMATION + CONFIRMATION_OPTIONAL + OWNER_MARK + DRAFTED if o.get(k) != s.get(k)]
             if changed:
