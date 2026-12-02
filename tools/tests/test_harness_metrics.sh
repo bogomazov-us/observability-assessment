@@ -190,15 +190,15 @@ for pair in "obs:$O:engagement-state.yml" "sre:$S:sre/engagement-state.yml"; do
     grep -q "^  independent   10 findings  strict 6/10 (60.0%; 95% 31–83%)  lenient 8/10 (80.0%; 95% 49–94%)  18.5 review min per finding its rounds recorded" <<<"$out" \
       && grep -q "^  $v  *2 findings  strict 1/2 (50.0%.*45 review min per finding" <<<"$out" \
       && ok "class split ($name, $v): F-011 and F-012 leave the independent class" || ko "class split ($name, $v): $out"
-    grep -q "independent coverage 10 of 12 findings with a verdict; the target cannot be read" <<<"$out" \
-      && ok "coverage 10 of 12 ($name, $v): target not readable" || ko "coverage ($name, $v): $out"
+    grep -q "independent coverage 10 of 12 findings with a verdict; the target is read on this engagement as $v (weaker than independent" <<<"$out" \
+      && ok "coverage 10 of 12 ($name, $v): target read as the weakest class, $v" || ko "coverage ($name, $v): $out"
     grep -q "^Stage 4 drafted with harness 0.18.0+1a2b3c4, agent Example Agent model-y$" <<<"$out" \
       && ok "harness and agent of stage 4 reported ($name, $v)" || ko "drafted ($name, $v): $out"
     grep -q "strict unchanged:  7/12" <<<"$out" && ok "overall shares unchanged by the split ($name, $v)" || ko "overall ($name, $v): $out"
   done
   st="$(variant "full-$name" "$root" "$rel" "$base; r2.update(by='second reviewer', prepared='person')")"
   run "$tool" "$st"
-  grep -q "^  independent   12 findings" <<<"$out" && grep -q "coverage 12 of 12 .*the target can be read" <<<"$out" \
+  grep -q "^  independent   12 findings" <<<"$out" && grep -q "coverage 12 of 12 .*the target is read on this engagement as independent (the strongest class)" <<<"$out" \
     && ok "every round independent ($name): coverage 12 of 12, target readable" || ko "full ($name): $out"
 done
 # doubt is never independent
@@ -211,6 +211,8 @@ for c in "nolead:d['scope'].pop('lead', None); r1.update(by='Pat Lead'):unrecord
   run "$tool" "$st"
   grep -q "^  $want findings" <<<"$out" && grep -q "^  independent    0 findings" <<<"$out" \
     && ok "lead $v: not independent" || ko "lead $v: $out"
+  case $v in nolead|placeholder) r="the target cannot be read";; *) r="the target is read on this engagement as self";; esac
+  grep -q "$r" <<<"$out" && ok "lead $v: ${r#the target }" || ko "lead $v read: $out"
 done
 st="$(variant doubt-assist "$O" engagement-state.yml "$base; r1.update(assistant='Example Chat'); r2.update(prepared='person')")"
 run "$tool" "$st"
@@ -221,19 +223,20 @@ run "$tool" "$st"
 [ $code -eq 1 ] && grep -q "stage 4: H09 harness is a kit version and agent" <<<"$out" && ok "H09 harness without agent" || ko "H09: $out"
 run "$tool" "$O/engagement-state.yml"
 grep -q "^  unrecorded    12 findings" <<<"$out" && grep -q "^  independent    0 findings" <<<"$out" \
-  && ok "prepared not recorded: unrecorded, never independent" || ko "unrecorded: $out"
+  && grep -q "the target cannot be read" <<<"$out" \
+  && ok "prepared not recorded: unrecorded, never independent, target not read" || ko "unrecorded: $out"
 "$tool" "$T/class-self-obs/engagement-state.yml" --json | python3 -c '
 import json, sys
 r = json.load(sys.stdin); f = r["findings"]; b = f["by_class"]
-assert r["target_class"] == "independent" and r["drafted"]["harness"] == "0.18.0+1a2b3c4" and "findings_root" not in r
+assert r["target_class"] == "self" and r["drafted"]["harness"] == "0.18.0+1a2b3c4" and "findings_root" not in r
 assert b["independent"]["findings"] == 10 and b["independent"]["strict_interval_95"] == [31, 83]
 assert b["self"]["findings"] == 2 and b["assisted"]["findings"] == 0
-assert f["independent_coverage"] == [10, 12] and f["target_readable"] is False
+assert f["independent_coverage"] == [10, 12] and f["target_readable"] is True
 assert r["stages"][3]["harness"] == "0.18.0+1a2b3c4"' \
   && ok "JSON: by_class, coverage, target_readable, drafted, per-stage harness" || ko "JSON class split"
 
-# several engagements: one row each; the independent class pooled per harness version over the
-# engagements that measured it, each counted once
+# several engagements: one row each; readable engagements pooled per review class and harness
+# version, each counted once, a class never pooled with another
 older="$(variant older "$T/full-obs" engagement-state.yml 's4["harness"] = "0.17.0"')"
 vee="$(variant vee "$T/full-sre" sre/engagement-state.yml 's4["harness"] = "v0.18.0+1a2b3c4"')"
 dirty="$(variant dirty "$T/full-obs" engagement-state.yml 's4["harness"] = "0.18.0+1a2b3c4.dirty"')"
@@ -241,19 +244,20 @@ mixed="$(variant mixed "$T/full-obs" engagement-state.yml 's4["mixed_harness"] =
 broken="$(variant broken "$T/full-obs" engagement-state.yml 'r1["review_hours"] = -1')"
 run "$tool" "$older" "$T/full-obs/engagement-state.yml" "$vee" "$T/class-self-obs/engagement-state.yml" \
   "$T/doubt-nolead/engagement-state.yml" "$dirty" "$mixed" "$broken" "$T/miss-obs/engagement-state.yml"
-grep -q "^9 state file(s), 9 engagement(s), 3 measured" <<<"$out" \
-  && grep -q "^  0.17.0  .* 1 engagement(s), 12 independent findings; strict 7/12" <<<"$out" \
-  && grep -q "^  0.18.0+1a2b3c4  .* 2 engagement(s), 24 independent findings; strict 14/24" <<<"$out" \
-  && ok "comparison: v-prefix pooled with its version; only measured engagements pooled" || ko "comparison: $out"
-for why in "class-self-obs/engagement-state.yml: .*left out: independent reviews do not cover every finding" \
-           "doubt-nolead/engagement-state.yml: .*left out: no finding reviewed independently" \
+grep -q "^9 state file(s), 9 engagement(s), 4 measured" <<<"$out" \
+  && grep -q "^  independent 0.17.0  .* 1 engagement(s), 12 findings; strict 7/12" <<<"$out" \
+  && grep -q "^  independent 0.18.0+1a2b3c4  .* 2 engagement(s), 24 findings; strict 14/24" <<<"$out" \
+  && grep -q "^  self        0.18.0+1a2b3c4  .* 1 engagement(s), 12 findings; strict 7/12" <<<"$out" \
+  && ok "comparison: v-prefix pooled with its version; self pooled apart from independent" || ko "comparison: $out"
+grep -q "class-self-obs/engagement-state.yml: .*pooled as self" <<<"$out" && ok "row: the class it is pooled as" || ko "row class: $out"
+for why in "doubt-nolead/engagement-state.yml: .*left out: a finding's review is not recorded" \
            "dirty/engagement-state.yml: .*left out: harness from a checkout with local changes" \
            "mixed/engagement-state.yml: .*left out: stage 4 drafted by more than one harness" \
            "broken/engagement-state.yml: .*left out: records break a rule" \
            "miss-obs/engagement-state.yml: .*left out: harness not recorded"; do
   grep -q "$why" <<<"$out" && ok "left out of the pool: ${why##*left out: }" || ko "exclusion $why: $out"
 done
-grep -q "class-self-obs/engagement-state.yml: .*independent 10 of 12 findings" <<<"$out" \
+grep -q "class-self-obs/engagement-state.yml: .*12 findings, strict 7/12.*independent 10 of 12; pooled as self" <<<"$out" \
   && ok "coverage on each row" || ko "row coverage: $out"
 run "$tool" "$O/engagement-state.yml" "$T/../$(basename "$T")/obs/engagement-state.yml"
 [ $code -eq 2 ] && grep -q "the same state file given more than once" <<<"$out" && ok "one state file given twice: refused" || ko "duplicate: exit $code: $out"
@@ -262,15 +266,16 @@ C="$T/combined"; build "$C" "$C" observability; build "$C" "$C/sre" sre
 rm "$C/findings/F-050.md"; perl -0pi -e 's/ \*\*Model:\*\* \w+//' "$C"/findings/*.md
 for st in "$C/engagement-state.yml" "$C/sre/engagement-state.yml"; do mod "$st" "$base; r2.update(by='second reviewer', prepared='person')"; done
 run "$tool" "$C/engagement-state.yml" "$C/sre/engagement-state.yml"
-grep -q "^2 state file(s), 1 engagement(s), 1 measured" <<<"$out" && grep -q "^  0.18.0+1a2b3c4  .* 1 engagement(s), 24 independent" <<<"$out" \
+grep -q "^2 state file(s), 1 engagement(s), 1 measured" <<<"$out" && grep -q "^  independent 0.18.0+1a2b3c4  .* 1 engagement(s), 24 findings" <<<"$out" \
   && ok "combined engagement: two state files, one engagement" || ko "combined: exit $code: $out"
 run "$tool" "$T/full-obs/engagement-state.yml" "$T/full-obs/engagement-state.yml"
 [ $code -eq 2 ] && ok "same path twice: refused" || ko "same path twice: exit $code"
 "$tool" "$older" "$T/full-obs/engagement-state.yml" --json | python3 -c '
 import json, sys
 c = json.load(sys.stdin)
-assert [p["harness"] for p in c["by_harness"]] == ["0.17.0", "0.18.0+1a2b3c4"] and c["engagements_measured"] == 2
-assert all(r["pooled"] and r["excluded_because"] is None for r in c["rows"])' \
+assert [(p["class"], p["harness"]) for p in c["by_harness"]] == [("independent", "0.17.0"), ("independent", "0.18.0+1a2b3c4")]
+assert c["engagements_measured"] == 2 and c["read_order"] == ["independent", "self", "assisted"]
+assert all(r["pooled"] and r["excluded_because"] is None and r["read_as"] == "independent" for r in c["rows"])' \
   && ok "comparison JSON" || ko "comparison JSON"
 run "$tool" "$O/engagement-state.yml" "$S/sre/engagement-state.yml" --findings "$O/findings"
 [ $code -eq 2 ] && ok "--findings with several state files: usage error" || ko "--findings with several: exit $code"

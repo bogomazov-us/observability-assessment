@@ -259,7 +259,7 @@ def lint_prepared(r, where, measuring, rep):
         if "assistant" in r:
             rep.error(where, "G19", "assistant without prepared: person_with_assistant")
         elif measuring:
-            rep.warn(where, "W05", "no prepared: whether the review was independent is not recorded")
+            rep.warn(where, "W05", "no prepared: who reviewed is not recorded, and the harness target is not read")
         return
     p, a = r.get("prepared"), r.get("assistant")
     if p not in PREPARED:
@@ -360,8 +360,8 @@ def lint(doc, rep, decisions=None, conflicts=None):
                 lint_prepared(r, f"{where} review {j + 1}", measuring, rep)
                 if r.get("prepared") == "person" and not is_lead(r.get("by"), scope) and not lead_named(scope):
                     rep.warn(f"{where} review {j + 1}", "W07", "prepared by a person, and scope.lead names no lead: "
-                                                            "the review cannot be told from the lead's and is not "
-                                                            "counted as independent")
+                                                            "the review cannot be told from the lead's, is "
+                                                            "unrecorded, and the harness target is not read")
 
     seen_questions = set()
     conflicts = conflicts or set()

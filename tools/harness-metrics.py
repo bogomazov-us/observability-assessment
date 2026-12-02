@@ -44,10 +44,11 @@ FLAGS = ("pass", "needs_revision", "needs_human_review")  # second reading (tool
 REVIEWER = ("open", "acted", "agreed_no_change", "disagreed")
 FID = re.compile(r"^F-\d{2,4}$")
 EID = re.compile(r"^E-\d{2,4}$")
-# Who reviewed a finding. Only independent reviews count towards the target
-# (method/agent-harness.md, "Measuring the harness"); the others are shown, never as meeting it.
+# Who reviewed a finding (method/agent-harness.md, "Measuring the harness"). The target is read on
+# an engagement from the weakest class that reviewed its findings, independent being the strongest;
+# an unrecorded review leaves it unread. The class read is always reported with the share.
 CLASSES = ("independent", "self", "assisted", "unrecorded")
-TARGET_CLASS = "independent"
+READ_ORDER = ("independent", "self", "assisted")  # strongest first
 LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")  # as in stagegate.py
 HARNESS = re.compile(r"^v?\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$")  # as in stagegate.py
 
@@ -108,6 +109,14 @@ def check_drafted(s, where, rep):
 
 def norm_harness(h):
     return h.strip()[1:] if isinstance(h, str) and h.strip().startswith("v") else (h.strip() if isinstance(h, str) else h)
+
+
+def read_class(present):
+    """The class the target is read from: the weakest of the classes present, or None when a
+    finding's review is unrecorded or nothing was reviewed."""
+    if not present or "unrecorded" in present:
+        return None
+    return max(present, key=READ_ORDER.index)
 
 
 def finding_class(classes):
@@ -392,12 +401,15 @@ def measure(state_path, findings_dir=None):
             "review_minutes_per_finding": minutes,
         }
     s4 = next((s for s in stages if s["stage"] == 4), {})
+    read = read_class({finding_class(touched.get(f, set())) for f in classified}) \
+        if complete and verdicted else None
     result = {
         "assessment": kind,
         "inputs_at": revision(inputs),
         "drafted": {"harness": s4.get("harness"), "agent": s4.get("agent"),
                     "mixed_harness": bool(s4.get("mixed_harness"))},
-        "target_class": TARGET_CLASS,
+        # The class the target is read from on this engagement (None: not readable).
+        "target_class": read,
         "findings_root": findings_root,
         "stages": stages,
         "findings": {
@@ -413,12 +425,11 @@ def measure(state_path, findings_dir=None):
             "denominator": len(verdicted),
             "outcomes_complete": complete,
             "by_class": by_class,
-            # The share of findings with a verdict that independent reviews covered. The target is
-            # read only when they covered all of them and the record is complete: a sample the
-            # reviewer chose is not a measure of the whole draft (a blind sample is backlog 22, layer 2).
-            "independent_coverage": [by_class[TARGET_CLASS]["findings"], len(verdicted)],
-            "target_readable": complete and len(verdicted) > 0
-                               and by_class[TARGET_CLASS]["findings"] == len(verdicted),
+            # The target is read over every finding with a verdict, on a complete record, from the
+            # weakest class that reviewed them: a sample the reviewer chose is not a measure of the
+            # whole draft (a blind sample is backlog 22, layer 2). Independent coverage is shown.
+            "independent_coverage": [by_class["independent"]["findings"], len(verdicted)],
+            "target_readable": read is not None,
             "strict_unchanged": len(strict),
             "lenient_unchanged": len(lenient),
             "split_merge": sum(1 for f in classified if "split_merge" in outcomes[f]),
@@ -494,48 +505,50 @@ def exclusion(r, errors):
         return "harness from a checkout with local changes"
     if not f["outcomes_complete"]:
         return "outcomes incomplete"
-    if not f["by_class"][TARGET_CLASS]["findings"]:
-        return "no finding reviewed independently"
-    if not f["target_readable"]:
-        return "independent reviews do not cover every finding with a verdict"
+    if not f["denominator"]:
+        return "no finding with a verdict"
+    if r["target_class"] is None:
+        return "a finding's review is not recorded (unrecorded)"
     return None
 
 
 def compare(results):
-    """One row per state file, and the independent class pooled per harness version over the
-    engagements that measured it. An engagement counts once, even with two state files."""
+    """One row per state file, and the engagements whose target is readable pooled per review class
+    and harness version: a class is never pooled with another, so a difference between versions is
+    not a difference between reviewers. An engagement counts once, even with two state files."""
     rows, pools = [], {}
     for path, r, errors in results:
         f = r["findings"]
-        b = f["by_class"][TARGET_CLASS]
         why = exclusion(r, errors)
         key = engagement_key(path, r)
+        cls = r["target_class"] if why is None else None
         rows.append({"state": path, "engagement": key, "assessment": r["assessment"],
                      "harness": r["drafted"]["harness"], "agent": r["drafted"]["agent"],
-                     "outcomes_complete": f["outcomes_complete"], "independent": b,
+                     "outcomes_complete": f["outcomes_complete"], "read_as": cls,
                      "independent_coverage": f["independent_coverage"], "target_readable": f["target_readable"],
                      "all": {"findings": f["denominator"], "strict_unchanged": f["strict_unchanged"],
                              "lenient_unchanged": f["lenient_unchanged"]},
                      "pooled": why is None, "excluded_because": why})
         if why is None:
             h = r["drafted"]["harness"]
-            p = pools.setdefault(h, {"harness": h, "engagements": set(), "state_files": 0, "findings": 0,
-                                     "strict_unchanged": 0, "lenient_unchanged": 0, "agents": set()})
+            p = pools.setdefault((cls, h), {"class": cls, "harness": h, "engagements": set(), "state_files": 0,
+                                            "findings": 0, "strict_unchanged": 0, "lenient_unchanged": 0,
+                                            "agents": set()})
             p["engagements"].add(key)
             p["state_files"] += 1
-            p["findings"] += b["findings"]
-            p["strict_unchanged"] += b["strict_unchanged"]
-            p["lenient_unchanged"] += b["lenient_unchanged"]
+            p["findings"] += f["denominator"]
+            p["strict_unchanged"] += f["strict_unchanged"]
+            p["lenient_unchanged"] += f["lenient_unchanged"]
             p["agents"].add(r["drafted"]["agent"])
     by_harness = []
-    for h in sorted(pools, key=version_key):
-        p = pools[h]
+    for k in sorted(pools, key=lambda k: (READ_ORDER.index(k[0]), version_key(k[1]))):
+        p = pools[k]
         p["engagements"] = len(p["engagements"])
         p["agents"] = sorted(p["agents"])
         p["strict_interval_95"] = wilson(p["strict_unchanged"], p["findings"])
         p["lenient_interval_95"] = wilson(p["lenient_unchanged"], p["findings"])
         by_harness.append(p)
-    return {"target_class": TARGET_CLASS, "state_files": len(results),
+    return {"read_order": list(READ_ORDER), "state_files": len(results),
             "engagements": len({x["engagement"] for x in rows}),
             "engagements_measured": len({x["engagement"] for x in rows if x["pooled"]}),
             "rows": rows, "by_harness": by_harness}
@@ -547,25 +560,24 @@ def version_key(h):
 
 
 def compare_text(c):
-    out = ["Harness comparison — independent reviews only (the class the target is read from)",
+    out = ["Harness comparison — pooled per review class and harness version (classes never mixed)",
            f"{c['state_files']} state file(s), {c['engagements']} engagement(s), {c['engagements_measured']} measured "
            "(an engagement's observability and SRE files count once)", ""]
     for e in c["rows"]:
-        b = e["independent"]
+        a = e["all"]
         k, n = e["independent_coverage"]
         out.append(f"  {e['state']}: {e['assessment']}, harness {e['harness'] or 'not recorded'}, "
-                   f"agent {e['agent'] or 'not recorded'}; independent {k} of {n} findings, strict "
-                   f"{share(b['strict_unchanged'], b['findings'], e['outcomes_complete'])}, lenient "
-                   f"{share(b['lenient_unchanged'], b['findings'], e['outcomes_complete'])}; "
-                   + ("pooled" if e["pooled"] else f"left out: {e['excluded_because']}")
-                   + ("" if e["target_readable"] else "; target not readable on this engagement"))
-    out += ["", "Pooled by harness version (ordered by version; builds of one version in no set order):"]
+                   f"agent {e['agent'] or 'not recorded'}; {a['findings']} findings, strict "
+                   f"{share(a['strict_unchanged'], a['findings'], e['outcomes_complete'])}, lenient "
+                   f"{share(a['lenient_unchanged'], a['findings'], e['outcomes_complete'])}, independent {k} of {n}; "
+                   + (f"pooled as {e['read_as']}" if e["pooled"] else f"left out: {e['excluded_because']}"))
+    out += ["", "Pooled by review class, then harness version (builds of one version in no set order):"]
     for p in c["by_harness"]:
-        out.append(f"  {p['harness']:<20} {p['engagements']} engagement(s), {p['findings']} independent findings; "
+        out.append(f"  {p['class']:<11} {p['harness']:<20} {p['engagements']} engagement(s), {p['findings']} findings; "
                    f"strict {share(p['strict_unchanged'], p['findings'], True)}, "
                    f"lenient {share(p['lenient_unchanged'], p['findings'], True)}; agents: {', '.join(p['agents'])}")
     if not c["by_harness"]:
-        out.append("  nothing to pool: no engagement measured the independent class")
+        out.append("  nothing to pool: no engagement has a readable target")
     out += ["", "A pool is descriptive. Whether the target holds on two engagements is read on each engagement "
                 "(target readable, and met), never from a pooled share. A pooled interval assumes one drafting "
                 "process across engagements; clients, reviewers and scope differ, so a difference between versions "
@@ -599,10 +611,10 @@ def text(r):
             f"  split or merged {f['split_merge']} (granularity, not a defect); severity changed {f['severity_changed']}; "
             f"changed on new input from the owner {f['new_input']}"]
     out += ["", "By who reviewed (a finding is independent only when every round that recorded it was; "
-                "the target is read from independent only):"]
+                "the target is read from the weakest class present, independent being the strongest):"]
     for c in CLASSES:
         b = f["by_class"][c]
-        if not b["findings"] and c != TARGET_CLASS:
+        if not b["findings"] and c != "independent":
             continue
         m = b["review_minutes_per_finding"]
         cost = "review time not measured" if m is None else f"{m:g} review min per finding its rounds recorded"
@@ -610,10 +622,14 @@ def text(r):
                    f"strict {share(b['strict_unchanged'], b['findings'], f['outcomes_complete'])}  "
                    f"lenient {share(b['lenient_unchanged'], b['findings'], f['outcomes_complete'])}  {cost}")
     k, n = f["independent_coverage"]
+    cls = r["target_class"]
     out.append(f"  independent coverage {k} of {n} findings with a verdict; "
-               + ("the target can be read on this engagement" if f["target_readable"] else
-                  "the target cannot be read on this engagement: independent reviews must cover every "
-                  "finding with a verdict, on a complete record"))
+               + (f"the target is read on this engagement as {cls}"
+                  + (" (the strongest class)" if cls == "independent" else
+                     " (weaker than independent: report the class with the share)")
+                  if cls else
+                  "the target cannot be read on this engagement: every finding with a verdict needs an outcome "
+                  "and a recorded review (prepared, and scope.lead naming the lead)"))
     if f["other_status"]:
         out.append(f"  status not read as a verdict: {', '.join(f['other_status'])}")
     if miss:

@@ -73,15 +73,16 @@ without one counts for both.
   outcome for it was; otherwise it takes the first of assisted, self, unrecorded among its
   rounds. The strict and lenient shares are printed for each class, with the interval only when
   the record is complete. The target in [agent-harness.md](../method/agent-harness.md#measuring-the-harness)
-  is read from the independent class only; the other classes are shown and never meet it
-  (JSON: `findings.by_class`, `target_class`).
+  is read over every finding with a verdict from the weakest class among them (independent,
+  then self, then assisted) and printed with that class; an unrecorded finding leaves it unread
+  (JSON: `findings.by_class`, and `target_class`: the class read, or null).
 - **Review minutes per finding,** for each class: the hours of that class's stage 4 rounds over
   the findings those rounds recorded. With mixed rounds, those findings are not the class's
   findings: a finding a self round and an independent round both recorded is self, but its
   minutes count in both. "Not measured" when one of the rounds has no hours.
-- **Independent coverage:** independent findings over findings with a verdict. The target can
-  be read on an engagement only when independent reviews cover every finding with a verdict and
-  the record is complete (JSON: `independent_coverage`, `target_readable`). A subset the
+- **Independent coverage:** independent findings over findings with a verdict, shown for
+  information. The target can be read on an engagement only when the record is complete and no
+  finding with a verdict is unrecorded (JSON: `independent_coverage`, `target_readable`). A subset the
   reviewer chose is not a measure of the whole draft; a blind sample is backlog 22, layer 2.
 - **Harness version:** the first lines name stage 4's `harness` and `agent` (JSON: `drafted`);
   each stage carries its own.
@@ -90,15 +91,17 @@ without one counts for both.
 
 ## Comparing harness versions
 
-With several state files, the tool prints one row per state file (its harness and agent, the
-independent class and its coverage) and pools the independent class per harness version, ordered
-by version (builds of one version in no set order; a leading `v` is dropped). An engagement is the
+With several state files, the tool prints one row per state file (its harness and agent, its
+shares, independent coverage, and the class it is read as) and pools the readable engagements per
+review class and harness version, a class never with another, ordered by class and then by
+version (builds of one version in no set order; a leading `v` is dropped). An engagement is the
 folder its findings are read from, so a combined engagement's observability and SRE files are
 one engagement. The same file given twice, or two files of one engagement and type, is refused
 (exit 2). A row is pooled only when it measured the target; otherwise it is listed with why it
 was left out: records that break a rule, harness not recorded, `mixed_harness`, a harness from a
-checkout with local changes (`.dirty`), outcomes incomplete, or independent reviews that do not
-cover every finding with a verdict (JSON: `rows`, `by_harness`, `engagements_measured`). A pool
+checkout with local changes (`.dirty`), outcomes incomplete, no finding with a verdict, or a finding
+whose review is unrecorded (JSON: `rows` with `read_as`, `by_harness` with `class`,
+`engagements_measured`). A pool
 is descriptive: whether the target holds on two engagements is read on each engagement, never
 from a pooled share. Use it after each release to see what a version is likely to
 deliver. A pooled interval assumes one drafting process across engagements; clients, reviewers

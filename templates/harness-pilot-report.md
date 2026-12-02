@@ -38,11 +38,12 @@ denominator and its interval; every value not recorded as "not measured".
 |---|---|
 | Strict unchanged, all reviews | [k/n (p %; 95 % interval a–b %)] |
 | Lenient unchanged, all reviews | [k/n (p %; 95 % interval a–b %)] |
-| Strict / lenient unchanged, independent reviews (the target) | [k/n; k/n, with intervals; review minutes per finding] |
+| Strict / lenient unchanged, independent reviews | [k/n; k/n, with intervals; review minutes per finding; or none] |
 | Strict / lenient unchanged, self-review by the lead | [k/n; k/n; minutes per finding; or none] |
 | Strict / lenient unchanged, reviews with an assistant | [k/n; k/n; minutes per finding; or none] |
-| Reviews without `prepared`, or with no named lead | [n findings; counted as unrecorded, never independent] |
-| Independent coverage | [k of n findings with a verdict; the target is read only at n of n] |
+| Reviews without `prepared`, or with no named lead | [n findings; counted as unrecorded: the target is not read] |
+| Target read as | [independent / self / assisted: the weakest class among the findings; or not readable] |
+| Independent coverage | [k of n findings with a verdict] |
 | With a verdict / pending / verdict without an outcome | [n / n / n] |
 | Split or merged; severity changed; changed on new input | [n; n; n] |
 | Cited evidence that did not reproduce | [n of n selected; how they were selected] |
@@ -56,8 +57,9 @@ denominator and its interval; every value not recorded as "not measured".
   there is no share, only a range, and no decision on quality.
 - **Selection.** How the re-checks were chosen (by the reviewer, at random, the riskiest), and
   what that does to "n of n reproduced".
-- **Reviewer.** Which class each share comes from: only the independent one is read against
-  the target; a self-review or a review with an assistant is reported, never as meeting it.
+- **Reviewer.** Which class each share comes from, and the class the target was read as: a
+  self-review or a review with an assistant can meet it, and is reported as such, never as
+  independent.
   Whether the reviewer knew the drafts before reviewing them; a reviewer who
   reviews the same drafts twice remembers them. A comparison on the same inputs needs another
   reviewer, or a blind one, and the client's written leave to keep the data for it.
@@ -83,8 +85,8 @@ stages as drafts and people writing the findings.
 
 | Question | Answer | Decided by, date | Decision |
 |---|---|---|---|
-| Do the targets hold on this engagement, on independent reviews? | [yes / no, which / no independent review] | [owner] | [D- id] |
-| How does this harness version compare with earlier ones? | [`tools/harness-metrics.py` on the earlier state files: pooled independent shares per version; descriptive] | | |
+| Do the targets hold on this engagement, and read as which class? | [yes / no, which; independent / self / assisted / not readable] | [owner] | [D- id] |
+| How does this harness version compare with earlier ones? | [`tools/harness-metrics.py` on the earlier state files: shares pooled per class and version; descriptive] | | |
 | Do they hold on two engagements, recorded the same way? | [yes / no / first engagement measured this way] | | |
 | What runs differently next time? | [e.g. the finding check before hand-over; the second reading kept or dropped, with its acted share] | | |
 | What goes to the kit's backlog? | [items, rewritten without client details] | | |
