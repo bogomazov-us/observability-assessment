@@ -13,7 +13,8 @@ rest of what that run found is in the backlog.
 **Method**
 
 - **Traceability to Google SRE and DORA** (`method/traceability.md`): each dimension of both
-  maturity models traced to the SRE books and to the DORA metric it actually measures, labelled
+  maturity models traced to Google SRE practices and, where one applies, to the DORA metric it
+  actually measures (most dimensions have none), labelled
   *matches*, *extends* or *adds*, with what the books cover that the kit does not. The README
   says what a score up to level 2 may rest on.
 - **Access before day one** (`method/week-zero-access.md`): how read-only access is arranged so
@@ -31,8 +32,9 @@ rest of what that run found is in the backlog.
 
 - **Lead acting as owner** (`tools/stagegate.py`, G17, W03): an answered owner question records
   `answered_by`, and a stage the lead confirmed in the client's place is marked
-  `acting_as_owner`. When the lead is that person, lint warns and the summary states that targets
-  and verdicts are not yet the client's; the gate stays open. The lead confirming a stage as lead
+  `acting_as_owner`. While an answer given by the lead stands, lint warns and the summary states that targets and
+  verdicts are not yet the client's; the gate stays open. A past `acting_as_owner` mark stays in
+  the record and does not by itself keep the warning once those answers are superseded. The lead confirming a stage as lead
   is the lead's role and does not warn. An older state file resumes with `--decisions`, which
   reads Decided by and does not guess; a placeholder is not an actor, and a new decision ref is
   how an answer is superseded. `scope.lead` holds the lead's name when actors are personal names.
@@ -44,15 +46,18 @@ rest of what that run found is in the backlog.
   nor before the previous acceptance. A client state waits until the lead's answers are
   superseded (technically complete may stand while they are provisional). The lead may record
   ready for delivery, not validated or accepted. A combined engagement records acceptance on the
-  observability file. The summary and the deck name the state, or "not yet technically complete".
+  observability file, after the SRE file's six stages are confirmed and, for a client state,
+  after provisional answers on both types are reconciled; neither date is after
+  `acceptance.on`. The summary and the deck name the state, or "not yet technically complete".
 - **Environment check at setup** (`tools/agent/init-engagement.sh`): on the machine running
   init, the requirements it knows how to import (PyYAML; no guessed names, extras or markers), a
   git user name and email, and an HTTP response from `gh` (any status; a local credentials message
   is not one). A requirements line is a name, at most one comparator and a version. The `Allow`
   line is the domain list to copy into the agent tool; init does not apply it, does not show that
-  `gh` works where the stages run, and does not set a git identity.
+  `gh` works where the stages run, and does not set a git identity. A failed check exits 1,
+  after init has written its files.
 
-**For contributors** (nothing in the kit's text changes)
+**Build, CI and contributor tooling**
 
 - **Requirements in one place**: `requirements.txt` and a "Requirements" section in
   `CONTRIBUTING.md`. CI and release install it into a virtual environment and print the PyYAML
@@ -61,7 +66,8 @@ rest of what that run found is in the backlog.
   pandoc, weasyprint and poppler before they start. The tests that build a PDF say "skipped"
   without them, and fail in CI (`KIT_REQUIRE_PDF_TOOLS=1`).
 - **`scripts/lint.sh`**: shellcheck on every shell script and ruff on the Python tools (syntax
-  errors and pyflakes, `ruff.toml`), in CI before the tests.
+  errors and pyflakes, `ruff.toml`), in CI and in the release workflow before the tests; the
+  release runs the tests in the same mode as CI.
 - **CI supply chain**: the GitHub Actions are pinned to commit SHAs and the pandoc and gitleaks
   downloads are checked against a SHA-256. Dependabot keeps the actions and `requirements.txt`
   current.

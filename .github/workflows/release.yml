@@ -46,7 +46,12 @@ jobs:
           GUARDRAIL_REQUIRE_DENYLIST: '1'
         run: scripts/guardrails.sh --tag "$GITHUB_REF_NAME"
 
+      - name: Lint (shellcheck, ruff)
+        run: scripts/lint.sh
+
       - name: Tool tests
+        env:
+          KIT_REQUIRE_PDF_TOOLS: '1' # the same mode as CI: a missing PDF tool fails
         run: scripts/test-tools.sh
 
       - name: Build PDF

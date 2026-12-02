@@ -67,7 +67,7 @@ To have it run for you: [bogomazov.us/observability](https://bogomazov.us/observ
 
 ## Map
 
-The PDF follows the same parts.
+The PDF follows the same parts; there every method page sits under Method.
 
 | Part | Start here | What is in it |
 |---|---|---|
