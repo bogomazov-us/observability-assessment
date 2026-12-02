@@ -271,6 +271,17 @@ printf 'Foo>=1 ; python_version >= "3.10"\n' > "$T/reqs-marker.txt"
 rc=0; out="$(OA_REQUIREMENTS="$T/reqs-marker.txt" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
 [ "$rc" = 1 ] && grep -q "outside the supported syntax" <<<"$out" && ok "requirements markers are rejected" \
   || ko "markers: exit $rc: $out"
+printf 'PyYAML>=6.0.4>=7\n' > "$T/reqs-double.txt"
+rc=0; out="$(OA_REQUIREMENTS="$T/reqs-double.txt" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "outside the supported syntax" <<<"$out" && grep -q "PyYAML>=6.0.4>=7" <<<"$out" \
+  && ok "a second version comparator is rejected" || ko "double comparator: exit $rc: $out"
+printf 'PyYAML>=6.0.4 junk\n' > "$T/reqs-junk.txt"
+rc=0; out="$(OA_REQUIREMENTS="$T/reqs-junk.txt" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
+[ "$rc" = 1 ] && grep -q "outside the supported syntax" <<<"$out" && grep -q "PyYAML>=6.0.4 junk" <<<"$out" \
+  && ok "a trailing junk token is rejected" || ko "trailing junk: exit $rc: $out"
+rc=0; err="$(OA_REQUIREMENTS="$KIT/requirements.txt" "$INIT" --repo "$E" --code "$T/code-e" 2>&1 >/dev/null)" || rc=$?
+[ "$rc" = 0 ] && [ -z "$err" ] && ok "the kit requirements.txt passes" \
+  || ko "kit requirements: exit $rc: $err"
 
 rc=0; out="$(SSL_CERT_FILE="$T/missing-ca.pem" "$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
 [ "$rc" = 1 ] && grep -q "SSL_CERT_FILE is set but not a readable CA bundle" <<<"$out" \
