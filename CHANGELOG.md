@@ -7,6 +7,9 @@ GitHub are taken from the section of the tagged version.
 
 **Method**
 
+- **Backlog 33: replay on a new harness version.** A confirmed engagement drafted again with a
+  new release from its frozen inputs, compared finding by finding with the confirmed result, so
+  a regression shows the day a version ships. Never counted towards the target.
 - **The harness target is read from independent reviews only** (`method/agent-harness.md`). A
   review records who prepared it: a person alone, or a person with an assistant named with its
   model and version (`templates/review.md`). A finding counts as independent when every round
