@@ -3,25 +3,28 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.18.0 — 2026-12-02
+
+The harness measure is made honest about who checked the drafts: the 70 % target is read from
+independent reviews only, and every stage names the harness version and agent that drafted it,
+so each release can be compared with the ones before it.
 
 **Method**
 
-- **Backlog 33: replay on a new harness version.** A confirmed engagement drafted again with a
-  new release from its frozen inputs, compared finding by finding with the confirmed result, so
-  a regression shows the day a version ships. Never counted towards the target.
 - **The harness target is read from independent reviews only** (`method/agent-harness.md`). A
   review records who prepared it: a person alone, or a person with an assistant named with its
   model and version (`templates/review.md`). A finding counts as independent when every round
   that recorded it was prepared by a person alone who is not the lead, named in `scope.lead`;
   anything in doubt is unrecorded. A self-review by the lead and a review with an assistant are
   shown beside it and never meet the target, which is read only when independent reviews cover
-  every finding with a verdict. Backlog 22,
-  layer 1.
+  every finding with a verdict. Backlog 22, layer 1.
 - **Each stage names the harness that drafted it.** The agent records `harness` (the kit
   version its prompt came from) and `agent` (its tool and model) with `draft`; the prompt names
   the version (`tools/agent/rules/boundaries.md`, `tools/agent/prompt.sh`). The pilot report
   takes both from the tool and compares the version with earlier ones.
+- **Backlog 33: replay on a new harness version.** A confirmed engagement drafted again with a
+  new release from its frozen inputs, compared finding by finding with the confirmed result, so
+  a regression shows the day a version ships. Never counted towards the target.
 
 **Tools**
 
