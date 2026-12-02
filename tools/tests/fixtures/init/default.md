@@ -131,6 +131,26 @@ the client's raw data exports unless the stage prompt lists them.
   go to the kit's backlog only rewritten without the client's names.
 
 The agent's permissions enforce the read-only boundary as well; this file alone does not.
+
+## Sandbox
+
+Three checks, and this file is only the list for the second. Do not run `gh` outside the
+sandbox to get past a TLS failure.
+
+1. **Init preflight.** `tools/agent/init-engagement.sh` runs on the machine where the engagement
+   is set up. It checks the Python packages it knows how to import, a git identity, and that
+   `gh` on that machine shows an HTTP response from GitHub. Any HTTP status counts. A local
+   credentials message with no status does not. This preflight does not run inside the agent
+   tool, and it does not configure the tool.
+2. **The agent tool's own permissions.** Copy the domains on the Allow line into the agent
+   tool's sandbox settings. Init checks that the line is still in this file. It does not apply
+   the settings. A certificate error on the preflight is fixed by pointing `SSL_CERT_FILE` or
+   `GIT_SSL_CAINFO` at the sandbox CA bundle, and by those permissions, not by leaving the
+   sandbox.
+3. **The runtime that runs the stages.** Before stage 1, run `gh` inside that runtime and
+   confirm it shows an HTTP response. The init preflight does not establish this.
+
+Allow: `github.com` `api.github.com` `codeload.github.com` `uploads.github.com` `objects.githubusercontent.com` `raw.githubusercontent.com` `gist.github.com`
 ## facts.md
 # Facts ledger
 

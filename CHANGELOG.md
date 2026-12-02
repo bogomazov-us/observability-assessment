@@ -5,8 +5,12 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
-For contributors; nothing in the kit's text changes.
-
+- **Environment check at setup** (`tools/agent/init-engagement.sh`): a preflight on the machine
+  running init. Requirements lines it knows how to import (PyYAML; no guessed names, no extras
+  or markers), a git user name and email, and an HTTP response from `gh` on that machine. Any
+  HTTP status counts; a local credentials message with no status does not. The `Allow` line is
+  the domain list to copy into the agent tool. Init does not apply it, and it does not show
+  that `gh` works in the runtime that runs the stages. Init does not set a git identity.
 - **Traceability to Google SRE and DORA**: each dimension of both maturity models is traced to
   the SRE books and to the DORA metric it actually measures (`method/traceability.md`), and the
   README says what a score up to level 2 may rest on.

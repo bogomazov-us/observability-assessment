@@ -12,10 +12,19 @@
 # An SRE prompt names its own paths with sre/; a path without it is an observability file, read
 # only when the table lists the SRE stage as a reader ("SRE N") or the row is shared by every
 # type. Paths in an SRE prompt's Inputs and Output tables are in backticks.
+# Init's preflight is not what this suite checks. It still runs, so the suite gives it a git
+# identity and a gh that returns success, and does not use the machine's.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/eng" "$T/sre" "$T/code"; git -C "$T/eng" init -q; git -C "$T/sre" init -q
+unset SSL_CERT_FILE GIT_SSL_CAINFO
+export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --file "$GIT_CONFIG_GLOBAL" user.name "Test Lead"
+git config --file "$GIT_CONFIG_GLOBAL" user.email "lead@t"
+printf '#!/bin/sh\nexit 0\n' > "$T/gh"
+chmod +x "$T/gh"
+export OA_GH="$T/gh"
 tools/agent/init-engagement.sh --repo "$T/eng" --code "$T/code" >/dev/null
 for n in 1 2 3 4 5 6; do tools/agent/prompt.sh "$n" "$T/s$n.md"; done
 SRE_INIT=0

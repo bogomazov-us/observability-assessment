@@ -117,9 +117,16 @@ processed, recorded before access is granted. When the kit contains
 is in the kit, the decision is still a row in the decision register and a clause in section 12
 of the statement of work. This page does not depend on the file.
 
-Choosing an access option does not turn auto mode on for a stage (backlog item 24). Verifying
-a token is not the environment check at setup, which is the Python packages, a git identity,
-and `gh` inside the sandbox (backlog item 20). Neither of those checks exists in the tools yet.
+Choosing an access option does not turn auto mode on for a stage (backlog item 24). That check
+is not in the tools yet. Verifying a token is not the environment check at setup.
+`tools/agent/init-engagement.sh` runs a preflight on the machine where the engagement is set
+up: the requirements lines it knows how to import (PyYAML), a git user name and email, and an
+HTTP response from `gh` on that machine. Any HTTP status counts. A local credentials message
+with no status does not. The `Allow` line is the list of GitHub domains to copy into the agent
+tool; init checks the line is present and does not apply it. Before stage 1, `gh` is run again
+inside the runtime that runs the stages. The preflight does not establish that. A certificate
+error is fixed by the sandbox CA bundle (`SSL_CERT_FILE` or `GIT_SSL_CAINFO`) or by those
+domains in the tool, not by running `gh` outside the sandbox.
 
 ### 3. Fallback, only with a signed change
 

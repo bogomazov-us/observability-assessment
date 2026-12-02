@@ -30,6 +30,24 @@ init exits 1 once the rest is written. Paths are written relative to the reposit
 repository beside the kit, since with the kit in the home folder and the repository outside it
 the path names the home folder (init warns).
 
+Before it returns, init runs a preflight on the machine where it is run, and exits 1 if a
+check fails. The files are still written. The preflight does not configure the agent tool and
+does not run inside the runtime that runs the stages.
+
+It accepts `requirements.txt` lines that are a distribution name, optionally one version
+comparator and a version, and a comment. Extras, environment markers, URLs and direct
+references fail the check instead of being guessed. The only import name it knows is PyYAML
+(`yaml`), which `stagegate.py` needs. It checks that git has a user name and email, and does
+not set them. It runs `gh` and requires an HTTP response: any status means the handshake
+worked, and a local credentials message with no status does not. Signing in is separate.
+A certificate error is fixed by `SSL_CERT_FILE` or `GIT_SSL_CAINFO`, and by allowing the
+GitHub domains in the agent tool. The `Allow` line in the instructions is that list. Init
+checks the line is present. It does not apply it.
+
+Before stage 1, run `gh` inside the runtime that will run the stages and confirm it shows an
+HTTP response. The preflight does not establish that. Verifying a client's access token is
+not this check.
+
 With `--skills SKILLS_DIR` it also installs the [stage and rule skills](skills/README.md) of
 each type.
 A re-run keeps what exists; `--force` replaces the instructions and the skills (after a kit
