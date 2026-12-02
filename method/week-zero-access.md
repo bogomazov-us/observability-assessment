@@ -178,10 +178,13 @@ assessment's own effort.
 | Verification with us: each path tried, the permission shown, gaps fixed | Tool administrators | 1–2 per system |
 | Exports that access cannot pull, when they are part of meeting the day-3 rows (incident history, billing, paging) | Tool owners, finance for billing | 2–6 |
 
-Tokens and raw exports stay in the engagement's store. They are not part of what is later
-handed to the client. That hand-over is built from the list of files that may leave (backlog
-item 31). The packaging step is not a tool yet, so the person checks the hand-over against
-the list.
+Credentials stay with the client, in an approved credential store or in the authorized
+runtime environment of the person using them, and never in a repository
+([sow.md](../templates/sow.md), section 12). Raw exports follow the engagement's data-handling
+policy: the [privacy checklist](../templates/privacy-checklist.md) and that same section.
+Neither credentials nor raw exports are part of what is later handed to the client. That
+hand-over is built from the list of files that may leave (backlog item 31). The packaging
+step is not a tool yet, so the person checks the hand-over against the list.
 
 ### During the assessment
 
@@ -215,20 +218,26 @@ state. They are not added to the access hours above, and this page does not repl
 
 A path is verified when both of these are true, and both are written down. A token that was
 issued and never tried is not access. A read that succeeds does not show that the identity
-cannot write.
+cannot write. A write that was denied does not show that the identity is read-only.
 
 1. A person on our side has used the path, and it returned what the data-request row needs.
-2. The identity's permissions have been shown. Show the role or token policy, or show a write
-   that was denied, and record which one was shown. The scope is the services in this
-   assessment. The grant has an end date.
+2. The identity's effective permissions are shown against the agreed read-only scope: which
+   actions it can take on the services in this assessment, and the grant's end date. A
+   permission simulator, a non-mutating permission check, or a controlled negative test may
+   be recorded beside that evidence. None of them replaces it. Verification never attempts a
+   production change the engagement is not authorized to make.
 
 The legal and data-protection review named in the proposal is signed before production access
 is used. On the agent route that review includes the processing decision in section 12.
 
 ## The access-readiness record
 
-One row per path, in the facts ledger. Status is confirmed once both checks above hold. A path
-on fallback 3 stays an assumption for production and cites the change request.
+One row per path, in the facts ledger. Status is confirmed once both checks above hold. Under
+fallback 3 the row cites the change request, and direct production access is unavailable or
+unverified. A finding backed by approved production-derived evidence, a read replica or a
+client export, is assessed from that evidence's provenance and coverage, as the fallback
+section describes. It is not, for that reason alone, an assumption about production. Evidence
+read on staging stays bounded to staging.
 
 | Field | What it holds |
 |---|---|
@@ -237,7 +246,7 @@ on fallback 3 stays an assumption for production and cites the change request.
 | Source | Production access, staging, read replica, or a client export |
 | Identity | The role or token name. Not the secret |
 | Client owner | Who granted it. If the lead wrote the name, the row says so |
-| Permissions shown | The policy cited, or a write that was denied, and the date it was shown |
+| Permissions shown | The identity's effective permissions against the agreed read-only scope, and the date they were shown. A simulator, a non-mutating check, or a controlled negative test may be named beside that evidence. A denied write alone does not fill the field |
 | Scope and end date | The services, and the date the grant ends |
 | What was read | The query or export, the window, and that it matched the row |
 | Tried by | Who on our side used it, and the date |
