@@ -19,12 +19,17 @@ deck is slides 1, 2, 5 and 13.
   evidence bundle.
 - **No tool screenshots without a caption** that says what the reader should see in them.
 - **The last slide asks for a decision**, with who decides and by when.
+- **The deck names the acceptance state** the engagement state holds: technically complete,
+  validated by the client's owners, ready for delivery, or accepted. When the state is unset,
+  slide 1 says "not yet technically complete". That phrase is not a state in the file. It does
+  not say the client accepted the report because the six stages are confirmed, or because access
+  was agreed.
 
 ## Slides
 
 | # | Title (a claim) | On the slide | Source | Not on the slide |
 |---|---|---|---|---|
-| 1 | [The answer to the buyer's question, in one sentence] — e.g. "Your checkout is not measured: the dashboard counts confirmation pages" | The buyer's question in their words; the answer; the decision we will ask for | Summary §1 | Method, team, agenda |
+| 1 | [The answer to the buyer's question, in one sentence] — e.g. "Your checkout is not measured: the dashboard counts confirmation pages" | The buyer's question in their words; the answer; the acceptance state; the decision we will ask for | Summary §1 | Method, team, agenda |
 | 2 | [What it costs today] — e.g. "A slow payment provider is reported to customers as their card being declined" | Two or three consequences for customers or revenue, each with its finding | Summary §1, stage 4 | Technical cause in detail |
 | 3 | [What we looked at] | Assessment type; scope (journeys, services, tools), evidence types used, period; what the data cannot tell us | Summary §2, chapters' §2 | Interview lists, tool inventory |
 | 4 | [Where you are] | Maturity profile (combined: one per type): one row per dimension, level, coverage, confidence; not-scored dimensions shown as gaps | Summary §4, stage 5 | An average, a radar chart without the evidence column |

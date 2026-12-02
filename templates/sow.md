@@ -138,8 +138,10 @@ risks are written down and the client decides: extend, or hand over with those r
   masked, when it is deleted.
 - On the agent route, where the client's data is processed is agreed before access is granted
   ([agent-data-handling.md](../method/agent-data-handling.md)). The privacy checklist still
-  covers the telemetry. The agreement is not a check `tools/stagegate.py` runs, and it is not
-  acceptance of the report.
+  covers the telemetry. The agreement is not a check `tools/stagegate.py` runs. Acceptance of
+  the report is `acceptance.state` on the engagement state: technically complete, validated by
+  the client's owners, ready for delivery, or accepted. Agreeing access does not set it, and
+  confirming the six stages does not either.
 - Access is read-only unless section 4 grants more; credentials stay with the client and in the
   environment of the person using them, never in a repository.
 - Working material stays in the engagement's repository; nothing from this engagement goes into

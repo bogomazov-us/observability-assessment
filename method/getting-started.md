@@ -134,4 +134,10 @@ The person, per stage (agent's side: its [rules](../tools/agent/rules/)):
 At each accepted stage the person rewrites `summary.md` (from `templates/report.md`), adds the
 stage's lines to `manifest.txt` and builds with `tools/assessment-pdf.sh`; after stage 6 they
 finish the summary and the roadmap from the confirmed results (section 5), and record per
-stage the agent's time and their hours ([the harness](agent-harness.md)).
+stage the agent's time and their hours ([the harness](agent-harness.md)). After the six stages
+the engagement state's `acceptance.state` is set explicitly, one step at a time (technically
+complete, then the client's own states). Six confirmed stages do not accept the report, and
+access agreed does not either. A combined engagement records that state on the observability
+file only. The person lints the SRE state file and, when its six stages are confirmed, sets
+`acceptance.other_type_checked` to that date
+([stagegate.md](../tools/stagegate.md)).

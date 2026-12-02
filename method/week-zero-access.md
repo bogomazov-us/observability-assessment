@@ -56,7 +56,9 @@ the evidence work on an empty input, and the statement of work is what moves the
   effect on the date and on the fee, and starts only when both parties sign it.
 
 Agreeing the access, or moving the date because it was late, is not acceptance of the report.
-Acceptance is its own state, after the stages (backlog item 32).
+Acceptance is `acceptance.state` on the engagement state, after the stages: technically complete,
+validated by the client's owners, ready for delivery, or accepted. `tools/stagegate.py` checks
+it. Access granted is not one of those states, and confirming the six stages does not set it.
 
 ## Options the client chooses during scoping
 
