@@ -453,11 +453,19 @@ ACCEPTANCE_PHRASE = {
 }
 
 
-def summary_header(path):
-    """The summary's header: the text before its first "## " section."""
+PENDING = re.compile(r"<!--\s*pending:\s*stages?\s+([^>]*?)\s*-->")
+COMMENT = re.compile(r"<!--")
+# A template placeholder: brackets around words, not a link, a reference or a checkbox.
+PLACEHOLDER = re.compile(r"\[[^\]\n]*\s[^\]\n]*\](?![(\[:])")
+
+
+def summary_text(path):
     with open(path, encoding="utf-8") as f:
-        text = f.read()
-    return text.split("\n## ", 1)[0]
+        return f.read()
+
+
+def line_of(text, pos):
+    return text.count("\n", 0, pos) + 1
 
 
 def header_value(header, label):
@@ -467,24 +475,29 @@ def header_value(header, label):
 
 
 def lint_summary(doc, stages, path, rep, decisions=None):
-    """G21: the summary's three header lines say what the state file says.
+    """G21: the summary's header lines say what the state file says, and its body is current.
 
     Stages accepted names the last stage confirmed in order; Targets and verdicts is "not yet
     the client's" while an owner question is still answered by the lead (W03), else "the
     client's"; Acceptance names acceptance.state, or "not yet technically complete" when unset.
     A combined engagement's summary covers both state files, so only Targets and verdicts is
-    read against each, and Acceptance against the observability file.
+    read against each, and Acceptance against the observability file. Document status is
+    accepted when, and only when, acceptance.state is accepted. A section not yet written
+    carries "<!-- pending: stage N -->"; once stage N is confirmed the mark is an error. From
+    ready_for_delivery on, the summary has no comment and no template placeholder left.
     """
     where = f"summary {os.path.basename(path)}"
     try:
-        header = summary_header(path)
+        text = summary_text(path)
+        header = text.split("\n## ", 1)[0]
     except OSError as e:
         rep.error(where, "G21", f"cannot read the summary: {e}")
         return
     scope = doc.get("scope") if isinstance(doc.get("scope"), dict) else {}
     combined = scope.get("combined") is True
     kind = doc.get("assessment", "observability")
-    values = {k: header_value(header, k) for k in ("Stages accepted", "Targets and verdicts", "Acceptance")}
+    values = {k: header_value(header, k)
+              for k in ("Stages accepted", "Document status", "Targets and verdicts", "Acceptance")}
     for k, v in values.items():
         if v is None:
             rep.error(where, "G21", f"the header has no '{k}:' line (templates/report.md)")
@@ -517,6 +530,28 @@ def lint_summary(doc, stages, path, rep, decisions=None):
         want = ACCEPTANCE_PHRASE.get(acc.get("state"))
         if want and v.lower() != want:
             rep.error(where, "G21", f"Acceptance reads '{v}'; acceptance.state says '{want}'")
+    if combined and kind == "sre":
+        return  # the observability file holds acceptance, and the stages are counted per file
+    state = (doc.get("acceptance") if isinstance(doc.get("acceptance"), dict) else {}).get("state")
+    v = values["Document status"]
+    if v is not None and v.lower().startswith("accepted") != (state == "accepted"):
+        rep.error(where, "G21", f"Document status reads '{v}'; it is accepted when, and only when, "
+                  f"acceptance.state is accepted (it is {state or 'unset'})")
+    for m in PENDING.finditer(text):
+        nums = [int(x) for x in re.findall(r"\d+", m.group(1))]
+        if not nums:
+            rep.error(where, "G21", f"line {line_of(text, m.start())}: a pending mark names no stage")
+        elif min(nums) <= done:
+            rep.error(where, "G21", f"line {line_of(text, m.start())}: a section is pending on stage "
+                      f"{min(nums)}, which is confirmed; write it from the stage")
+    if state in ("ready_for_delivery", "accepted"):
+        body_at = len(header)
+        for m in COMMENT.finditer(text):
+            rep.error(where, "G21", f"line {line_of(text, m.start())}: a comment or pending mark is left "
+                      f"at {state}; the delivered summary has none")
+        for m in PLACEHOLDER.finditer(text, body_at):
+            rep.error(where, "G21", f"line {line_of(text, m.start())}: '{m.group(0)[:60]}' is still the "
+                      f"template at {state}")
 
 
 def lint_acceptance(doc, stages, rep, decisions=None):

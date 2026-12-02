@@ -903,11 +903,42 @@ printf '# Summary\n\nStages accepted: 1–2\n\n## 1. Answer\n' > "$T/sum-old.md"
 run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-old.md"
 [ $code -eq 1 ] && grep -q "no 'Targets and verdicts:' line" <<<"$out" && grep -q "no 'Acceptance:' line" <<<"$out" \
   && ok "G21 a summary from an older template names the missing lines" || ko "G21 old: exit $code: $out"
+# pending marks: one on a confirmed stage is an error, one on a later stage is not
+summ "1–2" "the client's" "not yet technically complete" sum-pend.md
+printf '\n## 3. Gap\n\n<!-- pending: stage 2 -->\n\n## 4. Findings\n\n<!-- pending: stages 3–6 -->\n' >> "$T/sum-pend.md"
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-pend.md"
+[ $code -eq 1 ] && [ "$(grep -c ' G21 ' <<<"$out")" -eq 1 ] \
+  && grep -q "G21 line 14: a section is pending on stage 2, which is confirmed" <<<"$out" \
+  && ok "G21 a pending mark on a confirmed stage" || ko "G21 pending: exit $code: $out"
+# document status follows acceptance.state; from ready_for_delivery the body has no comment or placeholder
+python3 -I - "$fx/ok-stage3.yml" "$T/acc-ready.yml" "$T/acc-done.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-03-01", "by": "lead", "decision_ref": "D-40"}
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+d["acceptance"] = {"state": "accepted", "on": "2026-03-02", "by": "sponsor", "decision_ref": "D-41"}
+yaml.safe_dump(d, open(sys.argv[3], "w"), sort_keys=False)
+PY2
+run "$tool" lint "$T/acc-done.yml" --summary "$T/sum-ok.md"
+grep -q "G21 Document status reads 'draft'; it is accepted when, and only when, acceptance.state is accepted (it is accepted)" <<<"$out" \
+  && ok "G21 document status draft after acceptance" || ko "G21 doc status: exit $code: $out"
+sed 's/^Document status: draft/Document status: accepted by S, sponsor on 2026-01-20 (D-30)/' "$T/sum-ok.md" > "$T/sum-docacc.md"
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-docacc.md"
+grep -q "G21 Document status reads 'accepted by S, sponsor on 2026-01-20 (D-30)'; .*(it is unset)" <<<"$out" \
+  && ok "G21 document status accepted before acceptance" || ko "G21 doc accepted early: exit $code: $out"
+summ "1–2" "the client's" "ready for delivery" sum-ready.md
+printf '\n<!-- written after stage 1 -->\n\n## 8. Decision requested\n\n[The decision, its options and the deadline.] See [the roadmap](roadmap.md) and [E-101].\n' >> "$T/sum-ready.md"
+run "$tool" lint "$T/acc-ready.yml" --summary "$T/sum-ready.md"
+[ "$(grep -c ' G21 ' <<<"$out")" -eq 2 ] && grep -q "G21 line 12: a comment or pending mark is left at ready_for_delivery" <<<"$out" \
+  && grep -q "G21 line 16: '\[The decision, its options and the deadline.\]' is still the template" <<<"$out" \
+  && ok "G21 at ready_for_delivery: no comment, no placeholder; links and ids pass" || ko "G21 ready body: exit $code: $out"
+run "$tool" lint "$fx/ok-stage3.yml" --summary "$T/sum-ready.md"
+! grep -q "is left at\|still the template at" <<<"$out" && ok "G21 a draft may keep its comments" || ko "G21 draft body: $out"
 # the assessment build stops on G21 before any PDF tool runs
 mkdir -p "$T/build"; cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"; cp "$T/sum-behind.md" "$T/build/summary.md"
 printf 'report summary.md\n' > "$T/build/manifest.txt"
 run "$here/../assessment-pdf.sh" --manifest "$T/build/manifest.txt" --project Demo --version abc1234 --out-dir "$T/build/out"
-[ $code -eq 1 ] && grep -q " G21 " <<<"$out" && grep -q "rewrite its header, then build" <<<"$out" && [ ! -d "$T/build/out" ] \
+[ $code -eq 1 ] && grep -q " G21 " <<<"$out" && grep -q "rewrite it, then build" <<<"$out" && [ ! -d "$T/build/out" ] \
   && ok "assessment build stops on a stale summary" || ko "build G21: exit $code: $out"
 cp "$T/sum-ok.md" "$T/build/summary.md"
 run "$here/../assessment-pdf.sh" --manifest "$T/build/manifest.txt" --project Demo --version abc1234 --out-dir "$T/build/out"

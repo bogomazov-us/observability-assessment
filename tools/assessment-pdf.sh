@@ -104,7 +104,7 @@ if grep -Eq '^report[[:space:]]+summary\.md([[:space:]]|$)' "$MANIFEST"; then
     if [ $code -eq 2 ]; then echo "summary not checked against ${st#"$BASE"/}: $out" >&2; continue; fi
     if grep -q ' G21 ' <<<"$out"; then
       grep ' G21 ' <<<"$out" >&2
-      echo "summary.md does not say what ${st#"$BASE"/} says; rewrite its header, then build" >&2
+      echo "summary.md does not say what ${st#"$BASE"/} says; rewrite it, then build" >&2
       exit 1
     fi
   done

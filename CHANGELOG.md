@@ -9,7 +9,10 @@ GitHub are taken from the section of the tagged version.
   `tools/stagegate.py lint --summary summary.md` (G21) reads the summary's three header lines,
   stages accepted, targets and verdicts, and acceptance, against the state file, and
   `tools/assessment-pdf.sh` does not build while they disagree. A summary from an older template
-  is told which lines it lacks.
+  is told which lines it lacks. The document status line is accepted only with
+  `acceptance.state: accepted`. A section not yet written carries `<!-- pending: stage N -->`,
+  an error once stage N is confirmed; from `ready_for_delivery` on, no comment or bracketed
+  placeholder is left in the summary. Prose is not read.
 
 ## 0.18.2 — 2026-12-02
 

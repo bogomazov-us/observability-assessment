@@ -17,9 +17,14 @@ for a decision; once accepted, the hand-over follows it.
   below reads "not yet the client's". A stage marked `acting_as_owner` is history: name it,
   and it does not by itself keep that line. The lead confirming a stage as lead is not that
   warning.
-- **Checked.** The three header lines below (stages accepted, targets and verdicts,
-  acceptance) are read against the engagement state by `tools/stagegate.py --summary` (G21),
-  and `tools/assessment-pdf.sh` does not build while they disagree.
+- **Checked.** The header lines below (stages accepted, document status, targets and
+  verdicts, acceptance) are read against the engagement state by `tools/stagegate.py --summary`
+  (G21), and `tools/assessment-pdf.sh` does not build while they disagree.
+- **A section not yet written** carries one mark, `<!-- pending: stage N -->` (or
+  `stages N–M`), and no other wording. Once stage N is confirmed the mark is a G21 error: the
+  section is written from the stage. From ready for delivery on, the summary has no comment
+  and no bracketed placeholder left. The check reads marks and brackets, not prose: whether
+  section 1 still says what section 8 asks is the lead's read.
 - **Acceptance state.** The acceptance line names the engagement state's `acceptance.state`:
   technically complete, validated by the client's owners, ready for delivery, or accepted.
   When the state is unset, the line reads "not yet technically complete". That phrase is not
