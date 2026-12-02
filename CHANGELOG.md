@@ -5,6 +5,10 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- **Requirements version grammar** (`tools/agent/init-engagement.sh`): a requirements line is a
+  name, optionally one comparator and a version, then a comment. The version is digits and dots,
+  with an optional pre, post or dev suffix. A second comparator (`PyYAML>=6.0.4>=7`) or a trailing
+  token fails.
 - **Environment check at setup** (`tools/agent/init-engagement.sh`): a preflight on the machine
   running init. Requirements lines it knows how to import (PyYAML; no guessed names, no extras
   or markers), a git user name and email, and an HTTP response from `gh` on that machine. Any

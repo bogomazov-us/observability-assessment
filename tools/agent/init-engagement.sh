@@ -98,7 +98,7 @@ import_module() {
 }
 check_python() {
   local req="${OA_REQUIREMENTS:-$KIT/requirements.txt}" line spec name mod
-  local supported="Supported syntax: a distribution name, optionally one version comparator and a version (PyYAML>=6.0.4), and a comment. No extras, environment markers, URLs, or direct references."
+  local supported="Supported syntax: a distribution name, optionally one version comparator and a version (PyYAML>=6.0.4), and a comment. A version is digits and dots, with an optional pre, post or dev suffix. No extras, environment markers, URLs, or direct references."
   if [ ! -f "$req" ]; then env_fail "requirements file not found: $req"; return; fi
   while IFS= read -r line || [ -n "$line" ]; do
     spec="${line%%#*}"
@@ -111,7 +111,8 @@ check_python() {
       *';'*|*'@'*|*','*|http:*|https:*|-e\ *|-r\ *)
         env_fail "requirements line is outside the supported syntax: $spec. $supported"; continue ;;
     esac
-    if ! printf '%s\n' "$spec" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*([[:space:]]*([<=>!~]=|[<>])[[:space:]]*[^[:space:]]+)?$'; then
+    # One comparator, then a version: digits and dots, then an optional PEP 440 pre, post and dev suffix.
+    if ! printf '%s\n' "$spec" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*([[:space:]]*([<=>!~]=|[<>])[[:space:]]*[0-9]+(\.[0-9]+)*(\.?(a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?)?$'; then
       env_fail "requirements line is outside the supported syntax: $spec. $supported"
       continue
     fi
