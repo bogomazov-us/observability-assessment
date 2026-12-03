@@ -340,15 +340,20 @@ dump("who-placeholder.yml", ph)
 unscoped = yaml.safe_load(open(sys.argv[1]))
 unscoped["questions"][0]["answered_by"] = "Ada"
 dump("who-name-unscoped.yml", unscoped)
-for name, by in (("who-compound", "Ada, Engagement Lead, answering for the sponsor"),
-                 ("who-compound-named", "Ada, answering for the sponsor"),
+for name, by in (("who-compound", "Ada Smith, Engagement Lead"),
+                 ("who-compound-named", "Ada, architect"),
                  ("who-proxy", "Bo, acting for DevOps"),
-                 ("who-other-role", "Bo, platform owner")):
+                 ("who-not-proxy", "Bo, not acting for the sponsor"),
+                 ("who-other-role", "Bo, platform owner"),
+                 ("who-part-name", "Adam, architect")):
     d = yaml.safe_load(open(sys.argv[1]))
-    if name == "who-compound-named":
+    if name in ("who-compound-named", "who-part-name"):
         d["scope"]["lead"] = "Ada"
     d["questions"][0]["answered_by"] = by
     dump(name + ".yml", d)
+d = yaml.safe_load(open(sys.argv[1]))
+del d["questions"][0]["answered_by"]
+dump("who-register.yml", d)
 ordinary = yaml.safe_load(open(sys.argv[1]))
 for s in ordinary["stages"]:
     if s.get("status") == "confirmed":
@@ -385,14 +390,22 @@ run "$tool" lint "$T/who-placeholder.yml"
 run "$tool" lint "$T/who-name-unscoped.yml"
 [ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
   && ok "a personal name without scope.lead is not treated as the lead" || ko "unscoped name: exit $code: $out"
-for v in who-compound who-compound-named who-proxy; do
+for v in who-compound who-compound-named; do
   run "$tool" lint "$T/$v.yml"
-  [ $code -eq 0 ] && grep -q "question Q-01: W03" <<<"$out" \
-    && ok "W03 $v: a comma part or an answer for someone else is the lead's" || ko "W03 $v: exit $code: $out"
+  [ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead" <<<"$out" \
+    && ok "W03 $v: the lead's role or name as one comma part, no proxy wording" || ko "W03 $v: exit $code: $out"
 done
-run "$tool" lint "$T/who-other-role.yml"
-[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
-  && ok "a named owner with a role is not the lead" || ko "other role: exit $code: $out"
+run "$tool" lint "$T/who-proxy.yml"
+[ $code -eq 0 ] && grep -q "question Q-01: W03 answered on an owner's behalf" <<<"$out" \
+  && ok "W03 an answer for someone else is provisional, and its actor is not called the lead" || ko "W03 proxy: exit $code: $out"
+for v in who-other-role who-not-proxy who-part-name; do
+  run "$tool" lint "$T/$v.yml"
+  [ $code -eq 0 ] && ! grep -q "W03" <<<"$out" || ko "no W03 $v: exit $code: $out"
+done; ok "an owner with a role, 'not acting for', a name containing the lead's are not provisional"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | Journeys | Ada Smith, engagement lead |\n' > "$T/dec-lead.md"
+run "$tool" lint "$T/who-register.yml" --decisions "$T/dec-lead.md"
+[ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead (Decided by on the register" <<<"$out" \
+  && ok "W03 a compound Decided by recovered from the register" || ko "W03 register: exit $code: $out"
 run "$tool" lint "$T/confirm-as-lead.yml"
 [ $code -eq 0 ] && [ -z "$out" ] && ok "the lead confirming a stage, as lead, does not warn" || ko "confirm as lead: exit $code: $out"
 run "$tool" lint "$T/acting.yml"
@@ -891,4 +904,15 @@ run "$tool" lint "$T/sre-open.yml"
   && ! grep -q "set acceptance.state" <<<"$out" \
   && ok "combined SRE file points at the observability acceptance record" || ko "sre W04: exit $code: $out"
 
+# G18: a client's approver given with a name and a role is not the lead; the lead in a compound is
+python3 -I - "$T/acc-accepted.yml" "$T/acc-by-ok.yml" "$T/acc-by-lead.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["scope"]["lead"] = "Ada Smith"
+d["acceptance"]["by"] = "Sam Lee, sponsor"; yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+d["acceptance"]["by"] = "Ada Smith, architect"; yaml.safe_dump(d, open(sys.argv[3], "w"), sort_keys=False)
+PY2
+run "$tool" lint "$T/acc-by-ok.yml"
+! grep -q "G18" <<<"$out" && ok "G18 a named client approver with a role is accepted" || ko "G18 by ok: $out"
+run "$tool" lint "$T/acc-by-lead.yml"
+grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "G18 the lead's name in a compound by is the lead" || ko "G18 by lead: $out"
 exit $fail

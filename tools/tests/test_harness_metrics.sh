@@ -206,7 +206,8 @@ for c in "nolead:d['scope'].pop('lead', None); r1.update(by='Pat Lead'):unrecord
          "placeholder:d['scope']['lead'] = '[engagement lead]'; r1.update(by='Pat Lead'):unrecorded    10" \
          "named:r1.update(by='pat  LEAD'):self          12" \
          "role:r1.update(by='engagement lead'):self          12" \
-         "compound:r1.update(by='Pat Lead, Engagement Lead'):self          12"; do
+         "compound:r1.update(by='Pat Lead, Engagement Lead'):self          12" \
+         "compound-name:r1.update(by='Pat Lead, architect'):self          12"; do
   IFS=: read -r v code want <<<"$c"
   st="$(variant "doubt-$v" "$O" engagement-state.yml "$base; r2.update(prepared='person'); $code")"
   run "$tool" "$st"
@@ -215,6 +216,10 @@ for c in "nolead:d['scope'].pop('lead', None); r1.update(by='Pat Lead'):unrecord
   case $v in nolead|placeholder) r="the target cannot be read";; *) r="the target is read on this engagement as self";; esac
   grep -q "$r" <<<"$out" && ok "lead $v: ${r#the target }" || ko "lead $v read: $out"
 done
+# proxy wording says nothing about identity: another reviewer "acting as reviewer" is not the lead
+st="$(variant proxy-other "$O" engagement-state.yml "$base; r2.update(prepared='person'); r1.update(by='Bo Reviewer, acting as reviewer')")"
+run "$tool" "$st"
+grep -q "^  independent   10 findings" <<<"$out" && ok "a reviewer acting as reviewer is not the lead" || ko "proxy-other: $out"
 st="$(variant doubt-assist "$O" engagement-state.yml "$base; r1.update(assistant='Example Chat'); r2.update(prepared='person')")"
 run "$tool" "$st"
 [ $code -eq 1 ] && grep -q "stage 4 review 1: H08 prepared is person, or person_with_assistant" <<<"$out" \

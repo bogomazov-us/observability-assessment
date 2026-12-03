@@ -50,7 +50,6 @@ EID = re.compile(r"^E-\d{2,4}$")
 CLASSES = ("independent", "self", "assisted", "unrecorded")
 READ_ORDER = ("independent", "self", "assisted")  # strongest first
 LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")  # as in stagegate.py
-PROXY = re.compile(r"\b(answering|acting|answered|acted) (for|as)\b")  # as in stagegate.py
 HARNESS = re.compile(r"^v?\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$")  # as in stagegate.py
 
 
@@ -81,7 +80,7 @@ def review_class(r, scope):
         return "unrecorded"
     lead = lead_name(scope)
     parts = [party(x) for x in by.split(",")]
-    if PROXY.search(by) or any(x in LEAD_ROLES or (lead and x == lead) for x in parts):
+    if any(x in LEAD_ROLES or (lead and x == lead) for x in parts):
         return "self"
     return "independent" if lead else "unrecorded"
 
