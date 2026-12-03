@@ -6,7 +6,7 @@
 # tools/report-pdf.sh.
 #
 #   tools/assessment-pdf.sh --manifest FILE --project NAME --version COMMIT --out-dir DIR \
-#       [--name PREFIX]
+#       [--name PREFIX] [--decisions FILE]
 #
 # The manifest format is a contract: other renderers read it too, so a change here is a change
 # of the format, documented here and in method/report.md ("The manifest").
@@ -42,9 +42,13 @@
 #   (observability-assessment, sre-assessment or observability-sre-assessment); the files are
 #   NAME-report-VERSION.pdf and NAME-evidence-VERSION.pdf.
 #
-# Checks: before building, summary.md's header is checked against each state file beside the
-# manifest (engagement-state.yml, sre/engagement-state.yml) by tools/stagegate.py --summary; a
-# G21 stops the build (exit 1). The evidence bundle's catalog is checked by tools/report-pdf.sh: an entry is a heading
+# Checks: when a report line names summary.md (as "summary.md" or "./summary.md"), it takes no
+# selector, and before building tools/stagegate.py summary reads it against the state files
+# beside the manifest (engagement-state.yml, sre/engagement-state.yml; both in a combined
+# engagement) and the decision register (--decisions, else decisions.md beside the manifest or
+# at the repository root, if there is one). The build goes on only when that check completes
+# and passes: a G21, an unreadable state, no state file or a check that did not run stops it
+# (exit 1). The state files' other findings do not stop it.  The evidence bundle's catalog is checked by tools/report-pdf.sh: an entry is a heading
 # "### E-NNN — name" with "Checked at:" or "Data window:", "Result:" and "Limits:" lines, or a
 # table row whose first cell is the E- id under columns named Window (or Checked at), Result
 # and Limits, each filled. Evidence ids cited in the report resolve against the evidence bundle.
@@ -53,7 +57,7 @@
 # the path table in tools/agent/setup.md ("Artifact paths").
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-MANIFEST=""; PROJECT=""; VERSION=""; OUTDIR=""; NAME=""
+MANIFEST=""; PROJECT=""; VERSION=""; OUTDIR=""; NAME=""; DECISIONS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --manifest) MANIFEST="$2"; shift 2 ;;
@@ -61,6 +65,7 @@ while [ $# -gt 0 ]; do
     --version) VERSION="$2"; shift 2 ;;
     --out-dir) OUTDIR="$2"; shift 2 ;;
     --name) NAME="$2"; shift 2 ;;
+    --decisions) DECISIONS="$2"; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -70,7 +75,7 @@ BASE="$(cd "$(dirname "$MANIFEST")" && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 # One temporary chapter file per manifest line, holding the selected sections.
-n=0; REPORT=(); EVIDENCE=(); TYPES=" "; SEEN=" "
+n=0; REPORT=(); EVIDENCE=(); TYPES=" "; SEEN=" "; SUMMARY=0
 while read -r part file sel; do
   case "$part" in
     ''|\#*) continue ;;
@@ -80,6 +85,10 @@ while read -r part file sel; do
   esac
   case "$file" in sre/*) SEEN="${SEEN}sre " ;; summary.md|owner-questions.md|findings/*) ;; *) SEEN="${SEEN}observability " ;; esac
   [ -f "$BASE/$file" ] || { echo "manifest: missing source $file" >&2; exit 2; }
+  if [ "$part" = report ] && [ "${file#./}" = summary.md ]; then
+    [ -z "$sel" ] || { echo "manifest: summary.md is listed whole, without selectors (its header is checked)" >&2; exit 2; }
+    SUMMARY=1
+  fi
   n=$((n+1)); ch="$TMP/$(printf '%02d' $n)-$part-${file##*/}"
   SEL="$sel" SRC="$file" perl -CSD -Mutf8 -e '
     my @sel = split " ", ($ENV{SEL} // ""); my ($title, $keep, $out, %hit) = ("", !@sel, "");
@@ -94,20 +103,25 @@ while read -r part file sel; do
 done < "$MANIFEST"
 [ ${#REPORT[@]} -gt 0 ] || { echo "manifest: no report sources" >&2; exit 2; }
 
-# The summary's header says what the state file says (stagegate G21): checked against each state
-# file beside the manifest, engagement-state.yml and sre/engagement-state.yml. Only G21 stops the
-# build here; the state file's other findings are the lead's lint, before a stage is confirmed.
-if grep -Eq '^report[[:space:]]+summary\.md([[:space:]]|$)' "$MANIFEST"; then
-  for st in "$BASE/engagement-state.yml" "$BASE/sre/engagement-state.yml"; do
-    [ -f "$st" ] || continue
-    set +e; out="$(python3 "$HERE/stagegate.py" lint "$st" --summary "$BASE/summary.md" 2>&1)"; code=$?; set -e
-    if [ $code -eq 2 ]; then echo "summary not checked against ${st#"$BASE"/}: $out" >&2; continue; fi
-    if grep -q ' G21 ' <<<"$out"; then
-      grep ' G21 ' <<<"$out" >&2
-      echo "summary.md does not say what ${st#"$BASE"/} says; rewrite it, then build" >&2
-      exit 1
-    fi
-  done
+# The summary says what the engagement state says (stagegate G21). The build goes on only on a
+# completed, passing check; the state files' other findings are the lead's lint.
+if [ $SUMMARY -eq 1 ]; then
+  STATES=()
+  for st in "$BASE/engagement-state.yml" "$BASE/sre/engagement-state.yml"; do [ -f "$st" ] && STATES+=("$st"); done
+  [ ${#STATES[@]} -gt 0 ] || { echo "summary.md is in the report and no engagement state is beside the manifest; it cannot be checked" >&2; exit 1; }
+  if [ -z "$DECISIONS" ]; then
+    for d in "$BASE/decisions.md" "$(git -C "$BASE" rev-parse --show-toplevel 2>/dev/null)/decisions.md"; do
+      [ -f "$d" ] && { DECISIONS="$d"; break; }
+    done
+  fi
+  DEC=(); [ -n "$DECISIONS" ] && DEC=(--decisions "$DECISIONS")
+  set +e; out="$(python3 "$HERE/stagegate.py" summary "$BASE/summary.md" "${STATES[@]}" ${DEC[@]+"${DEC[@]}"} 2>&1)"; code=$?; set -e
+  if [ $code -ne 0 ] || ! grep -q '^G21 ok: ' <<<"$out"; then
+    printf '%s\n' "$out" >&2
+    if [ $code -eq 1 ]; then echo "summary.md does not say what the engagement state says; rewrite it, then build" >&2
+    else echo "summary.md could not be checked (exit $code); the build stops" >&2; fi
+    exit 1
+  fi
 fi
 [ "$TYPES" != " " ] || TYPES="$SEEN"
 case "$TYPES" in

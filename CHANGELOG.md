@@ -6,13 +6,13 @@ GitHub are taken from the section of the tagged version.
 ## Unreleased
 
 - **The summary is checked against the engagement state** (backlog item 28):
-  `tools/stagegate.py lint --summary summary.md` (G21) reads the summary's three header lines,
-  stages accepted, targets and verdicts, and acceptance, against the state file, and
-  `tools/assessment-pdf.sh` does not build while they disagree. A summary from an older template
-  is told which lines it lacks. The document status line is accepted only with
-  `acceptance.state: accepted`. A section not yet written carries `<!-- pending: stage N -->`,
-  an error once stage N is confirmed; from `ready_for_delivery` on, no comment or bracketed
-  placeholder is left in the summary. Prose is not read.
+  `tools/stagegate.py summary summary.md engagement-state.yml [sre/engagement-state.yml]` (G21)
+  reads the summary's four header lines, stages accepted, document status, targets and
+  verdicts, and acceptance, against the state (both files at once in a combined engagement,
+  with the decision register when given). A section not yet written carries
+  `<!-- pending: stage N -->`, an error once that stage is confirmed; from `ready_for_delivery`
+  on, no comment or placeholder is left. Prose is not read. `tools/assessment-pdf.sh` checks
+  the summary however the manifest names it and builds only when the check ran and passed.
 
 ## 0.18.2 — 2026-12-02
 

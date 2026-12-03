@@ -451,107 +451,216 @@ ACCEPTANCE_PHRASE = {
     "ready_for_delivery": "ready for delivery",
     "accepted": "accepted",
 }
+SUMMARY_LABELS = ("Stages accepted", "Document status", "Targets and verdicts", "Acceptance")
+TARGETS = ("the client's", "not yet the client's")
+RANGE = r"(none|1(?:\s*[–-]\s*[1-6])?)"
+STAGES_ONE = re.compile(rf"^{RANGE}$", re.I)
+STAGES_TWO = re.compile(rf"^observability\s+{RANGE}\s*[,;]\s*sre\s+{RANGE}$", re.I)
+PENDING = re.compile(r"<!--\s*pending\s*:(.*?)-->", re.S)
+PENDING_BODY = re.compile(r"^(?:(observability|sre)\s+)?stages?\s+([1-6])(?:\s*[–-]\s*([1-6]))?$", re.I)
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+FENCE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*$|\Z)")
+CODE_SPAN = re.compile(r"(`+)[^`].*?\1", re.S)
+DOC_ACCEPTED = re.compile(r"^accepted by (.+) on (\d{4}-\d{2}-\d{2}) \(([^()]+)\)$", re.I)
+# Brackets that are not a placeholder: a link, image or reference ([x](..), [x][y], [x]:), a
+# checkbox ([ ], [x]), a footnote ([^1]), a number, or record ids ([E-101], [J1.1], [D-12, D-14]).
+BRACKET = re.compile(r"\[([^\[\]]*)\](?![(\[:])")
+REFDEF = re.compile(r"(?m)^[ \t]{0,3}\[([^\]]+)\]:")
+ID = r"[A-Za-z][A-Za-z0-9]*[-.]?\d[\w.\-]*"
+ID_LIST = re.compile(rf"^{ID}(?:\s*[,;]\s*{ID})*$")
 
 
-PENDING = re.compile(r"<!--\s*pending:\s*stages?\s+([^>]*?)\s*-->")
-COMMENT = re.compile(r"<!--")
-# A template placeholder: brackets around words, not a link, a reference or a checkbox.
-PLACEHOLDER = re.compile(r"\[[^\]\n]*\s[^\]\n]*\](?![(\[:])")
-
-
-def summary_text(path):
-    with open(path, encoding="utf-8") as f:
-        return f.read()
+def blank(text, pattern):
+    """The text with every match of pattern replaced by spaces, its newlines kept: positions and
+    line numbers stay those of the file."""
+    return pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
 
 
 def line_of(text, pos):
     return text.count("\n", 0, pos) + 1
 
 
-def header_value(header, label):
-    """The value after "Label:" in the header, up to a "·" or the end of the line; None if absent."""
-    m = re.search(rf"(?m)(?:^|·)\s*{re.escape(label)}:[ \t]*([^·\n]*)", header)
-    return " ".join(m.group(1).split()).replace("\u2019", "'") if m else None
-
-
-def lint_summary(doc, stages, path, rep, decisions=None):
-    """G21: the summary's header lines say what the state file says, and its body is current.
-
-    Stages accepted names the last stage confirmed in order; Targets and verdicts is "not yet
-    the client's" while an owner question is still answered by the lead (W03), else "the
-    client's"; Acceptance names acceptance.state, or "not yet technically complete" when unset.
-    A combined engagement's summary covers both state files, so only Targets and verdicts is
-    read against each, and Acceptance against the observability file. Document status is
-    accepted when, and only when, acceptance.state is accepted. A section not yet written
-    carries "<!-- pending: stage N -->"; once stage N is confirmed the mark is an error. From
-    ready_for_delivery on, the summary has no comment and no template placeholder left.
-    """
-    where = f"summary {os.path.basename(path)}"
-    try:
-        text = summary_text(path)
-        header = text.split("\n## ", 1)[0]
-    except OSError as e:
-        rep.error(where, "G21", f"cannot read the summary: {e}")
-        return
-    scope = doc.get("scope") if isinstance(doc.get("scope"), dict) else {}
-    combined = scope.get("combined") is True
-    kind = doc.get("assessment", "observability")
-    values = {k: header_value(header, k)
-              for k in ("Stages accepted", "Document status", "Targets and verdicts", "Acceptance")}
-    for k, v in values.items():
-        if v is None:
-            rep.error(where, "G21", f"the header has no '{k}:' line (templates/report.md)")
-        elif "[" in v or "|" in v:
-            rep.error(where, "G21", f"'{k}: {v}' is still the template; write the one value that holds")
-            values[k] = None
+def confirmed_through(doc):
+    """The last stage confirmed in order: 0 when stage 1 is not confirmed."""
+    stages = {s.get("number"): s for s in doc.get("stages") or [] if isinstance(s, dict)}
     done = 0
     while done + 1 in stages and stages[done + 1].get("status") == "confirmed":
         done += 1
-    v = values["Stages accepted"]
-    if v is not None and not combined:
-        nums = [int(x) for x in re.findall(r"\d+", v)]
-        said = 0 if v.lower() in ("none", "0", "") else (max(nums) if nums else None)
-        if said != done:
-            rep.error(where, "G21", f"Stages accepted reads '{v}', and the state file has stages 1–{done} confirmed"
-                      if done else f"Stages accepted reads '{v}', and no stage is confirmed")
-    v = values["Targets and verdicts"]
-    unknown = [q for q in doc.get("questions") or [] if isinstance(q, dict) and is_text(q.get("answer_ref"))
-               and question_actor(q, decisions) is None]
-    if v is not None and not unknown:
-        lead_answers = outstanding_provisional(doc, decisions)
-        want = "not yet the client's" if lead_answers else "the client's"
-        if v.lower() != want:
-            why = f"{', '.join(lead_answers)} still answered by the lead" if lead_answers else \
-                "no owner question is still answered by the lead"
-            rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads '{want}' ({why})")
-    v = values["Acceptance"]
-    if v is not None and not (combined and kind == "sre"):
-        acc = doc.get("acceptance") if isinstance(doc.get("acceptance"), dict) else {}
-        want = ACCEPTANCE_PHRASE.get(acc.get("state"))
-        if want and v.lower() != want:
-            rep.error(where, "G21", f"Acceptance reads '{v}'; acceptance.state says '{want}'")
-    if combined and kind == "sre":
-        return  # the observability file holds acceptance, and the stages are counted per file
-    state = (doc.get("acceptance") if isinstance(doc.get("acceptance"), dict) else {}).get("state")
-    v = values["Document status"]
-    if v is not None and v.lower().startswith("accepted") != (state == "accepted"):
-        rep.error(where, "G21", f"Document status reads '{v}'; it is accepted when, and only when, "
-                  f"acceptance.state is accepted (it is {state or 'unset'})")
-    for m in PENDING.finditer(text):
-        nums = [int(x) for x in re.findall(r"\d+", m.group(1))]
-        if not nums:
-            rep.error(where, "G21", f"line {line_of(text, m.start())}: a pending mark names no stage")
-        elif min(nums) <= done:
-            rep.error(where, "G21", f"line {line_of(text, m.start())}: a section is pending on stage "
-                      f"{min(nums)}, which is confirmed; write it from the stage")
+    return done
+
+
+def range_end(v):
+    """'none' is 0, '1' is 1, '1–N' is N."""
+    v = v.strip().lower()
+    if v == "none":
+        return 0
+    nums = [int(x) for x in re.findall(r"\d", v)]
+    return nums[-1]
+
+
+def check_summary(path, states, rep, decisions=None):
+    """G21: the summary says what the engagement state says.
+
+    states is a list of (path, doc): one state file, or both in a combined engagement. The four
+    header lines are read in the visible text only (not in a comment or a code block), each once:
+    Stages accepted ("none", "1" or "1–N"; in a combined engagement "observability 1–N, SRE
+    1–M"), the last stage confirmed in order; Document status, "draft" until acceptance.state is
+    accepted, then "accepted by NAME, ROLE on DATE (REF)" with acceptance's by, date and ref;
+    Targets and verdicts, "not yet the client's" while any owner question in either file is still
+    answered by the lead, else "the client's", which a question with no recorded actor leaves
+    unconfirmed; Acceptance, the phrase for acceptance.state, read from the observability file.
+    In the body a section not yet written is marked "<!-- pending: stage N -->" (or stages N–M,
+    with "observability" or "SRE" first in a combined engagement); the mark is an error once
+    that stage is confirmed. From ready_for_delivery on, no comment and no placeholder is left.
+    Prose is not read.
+    """
+    where = "summary"
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        rep.error(where, "G21", f"cannot read the summary: {e}")
+        return
+    docs = [d if isinstance(d, dict) else {} for _, d in states]
+    obs = [d for d in docs if d.get("assessment", "observability") != "sre"]
+    sre = [d for d in docs if d.get("assessment") == "sre"]
+    combined = any((d.get("scope") or {}).get("combined") is True for d in docs if isinstance(d.get("scope"), dict))
+    if len(obs) > 1 or len(sre) > 1:
+        rep.error(where, "G21", "give one state file per assessment type")
+        return
+    if combined and not (obs and sre):
+        rep.error(where, "G21", "a combined engagement's summary is read against both state files: "
+                                "engagement-state.yml and sre/engagement-state.yml")
+        return
+    combined = bool(obs and sre)
+    authority = obs[0] if obs else sre[0]
+    code = blank(blank(text, FENCE), CODE_SPAN)     # the text with code blocks and spans blanked
+    visible = blank(code, COMMENT)                  # and comments
+    header = visible.split("\n## ", 1)[0]
+
+    values = {}
+    for k in SUMMARY_LABELS:
+        found = re.findall(rf"(?m)(?:^|·)[ \t]*{re.escape(k)}:[ \t]*([^·\n]*)", header)
+        if not found:
+            rep.error(where, "G21", f"the header has no '{k}:' line (templates/report.md)")
+            continue
+        if len(found) > 1:
+            rep.error(where, "G21", f"the header has '{k}:' {len(found)} times; it has one")
+            continue
+        v = " ".join(found[0].split()).replace("’", "'")
+        if not v or "[" in v or "|" in v:
+            rep.error(where, "G21", f"'{k}: {v}' is not a value; write the one value that holds")
+            continue
+        values[k] = v
+
+    v = values.get("Stages accepted")
+    if v is not None:
+        if combined:
+            m = STAGES_TWO.match(v)
+            if not m:
+                rep.error(where, "G21", f"Stages accepted reads '{v}'; a combined engagement writes "
+                                        "'observability 1–N, SRE 1–M' (or none)")
+            else:
+                for label, said, doc in (("observability", m.group(1), obs[0]), ("SRE", m.group(2), sre[0])):
+                    done = confirmed_through(doc)
+                    if range_end(said) != done:
+                        rep.error(where, "G21", f"Stages accepted reads {label} '{said}', and the {label} state "
+                                                f"file has " + (f"stages 1–{done} confirmed" if done else "no stage confirmed"))
+        elif not STAGES_ONE.match(v):
+            rep.error(where, "G21", f"Stages accepted reads '{v}'; it reads none, 1 or 1–N")
+        else:
+            done = confirmed_through(authority)
+            if range_end(v) != done:
+                rep.error(where, "G21", f"Stages accepted reads '{v}', and the state file has "
+                                        + (f"stages 1–{done} confirmed" if done else "no stage confirmed"))
+
+    acc = authority.get("acceptance") if isinstance(authority.get("acceptance"), dict) else {}
+    state = acc.get("state")
+    known_state = state in ACCEPTANCE_PHRASE
+    if not known_state:
+        rep.error(where, "G21", f"acceptance.state {state!r} is not a state (G18); the summary cannot be read against it")
+
+    v = values.get("Document status")
+    if v is not None and known_state:
+        if state != "accepted":
+            if v.lower() != "draft":
+                rep.error(where, "G21", f"Document status reads '{v}'; it reads 'draft' until acceptance.state is "
+                                        f"accepted (it is {state or 'unset'})")
+        else:
+            m = DOC_ACCEPTED.match(v)
+            if not m:
+                rep.error(where, "G21", f"Document status reads '{v}'; at accepted it reads "
+                                        "'accepted by NAME, ROLE on YYYY-MM-DD (REF)'")
+            else:
+                who, on, ref = m.group(1), m.group(2), m.group(3).strip()
+                diff = []
+                if not is_text(acc.get("by")) or party(acc.get("by")) not in party(who):
+                    diff.append(f"by {acc.get('by')!r}")
+                if on != str(acc.get("on")):
+                    diff.append(f"on {acc.get('on')}")
+                if ref != str(acc.get("decision_ref")):
+                    diff.append(f"decision_ref {acc.get('decision_ref')}")
+                if diff:
+                    rep.error(where, "G21", f"Document status reads '{v}'; acceptance has {', '.join(diff)}")
+
+    v = values.get("Targets and verdicts")
+    if v is not None:
+        lead, unknown = [], []
+        for doc in docs:
+            tag = f"{doc.get('assessment', 'observability')} " if combined else ""
+            lead += [tag + q for q in outstanding_provisional(doc, decisions)]
+            unknown += [tag + q["id"] for q in doc.get("questions") or [] if isinstance(q, dict)
+                        and is_text(q.get("id")) and is_text(q.get("answer_ref"))
+                        and question_actor(q, decisions) is None]
+        if v.lower() not in TARGETS:
+            rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads one of: {', '.join(TARGETS)}")
+        elif lead and v.lower() != TARGETS[1]:
+            rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads '{TARGETS[1]}' "
+                                    f"({', '.join(lead)} still answered by the lead)")
+        elif not lead and unknown and v.lower() == TARGETS[0]:
+            rep.error(where, "G21", f"Targets and verdicts reads '{v}', and {', '.join(unknown)} has no recorded "
+                                    "actor: record answered_by, or give the decision register (--decisions)")
+        elif not lead and not unknown and v.lower() != TARGETS[0]:
+            rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads '{TARGETS[0]}' "
+                                    "(no owner question is still answered by the lead)")
+
+    v = values.get("Acceptance")
+    if v is not None and known_state and v.lower() != ACCEPTANCE_PHRASE[state]:
+        rep.error(where, "G21", f"Acceptance reads '{v}'; acceptance.state says '{ACCEPTANCE_PHRASE[state]}'")
+
+    for m in PENDING.finditer(code):
+        at = f"line {line_of(text, m.start())}"
+        p = PENDING_BODY.match(" ".join(m.group(1).split()))
+        if not p:
+            rep.error(where, "G21", f"{at}: a pending mark reads 'pending: stage N' or 'pending: stages N–M'")
+            continue
+        kind, first, last = (p.group(1) or "").lower(), int(p.group(2)), int(p.group(3) or p.group(2))
+        if last < first:
+            rep.error(where, "G21", f"{at}: a pending range runs upwards, {last}–{first}")
+            continue
+        if combined and not kind:
+            rep.error(where, "G21", f"{at}: in a combined engagement a pending mark names observability or SRE")
+            continue
+        doc = (sre[0] if kind == "sre" else obs[0]) if combined else authority
+        if kind and not combined and kind != authority.get("assessment", "observability"):
+            rep.error(where, "G21", f"{at}: the pending mark names {kind}, and the engagement is "
+                                    f"{authority.get('assessment', 'observability')}")
+            continue
+        if first <= confirmed_through(doc):
+            rep.error(where, "G21", f"{at}: a section is pending on {kind + ' ' if kind else ''}stage {first}, "
+                                    "which is confirmed; write it from the stage")
+
     if state in ("ready_for_delivery", "accepted"):
-        body_at = len(header)
-        for m in COMMENT.finditer(text):
-            rep.error(where, "G21", f"line {line_of(text, m.start())}: a comment or pending mark is left "
-                      f"at {state}; the delivered summary has none")
-        for m in PLACEHOLDER.finditer(text, body_at):
-            rep.error(where, "G21", f"line {line_of(text, m.start())}: '{m.group(0)[:60]}' is still the "
-                      f"template at {state}")
+        for m in COMMENT.finditer(code):
+            rep.error(where, "G21", f"line {line_of(text, m.start())}: a comment or pending mark is left at "
+                                    f"{state}; the delivered summary has none")
+        refs = {r.strip().lower() for r in REFDEF.findall(visible)}
+        for m in BRACKET.finditer(visible):
+            inner = " ".join(m.group(1).split())
+            if inner.lower() in ("", "x") or inner.startswith("^") or inner.isdigit() \
+                    or ID_LIST.match(inner) or inner.lower() in refs:
+                continue
+            rep.error(where, "G21", f"line {line_of(text, m.start())}: '[{inner[:60]}]' is a placeholder left at {state}")
 
 
 def lint_acceptance(doc, stages, rep, decisions=None):
@@ -902,9 +1011,23 @@ def main():
     li.add_argument("--since", metavar="REV", help="also compare with the file at this git revision")
     li.add_argument("--decisions", metavar="FILE",
                     help="decision register; Decided by supplies a missing answered_by")
-    li.add_argument("--summary", metavar="FILE",
-                    help="summary.md: its header must say what the state file says (G21)")
+    su = sub.add_parser("summary", help="does summary.md say what the state says? (G21)")
+    su.add_argument("summary")
+    su.add_argument("state", nargs="+", help="the state file; in a combined engagement both")
+    su.add_argument("--decisions", metavar="FILE",
+                    help="decision register; Decided by supplies a missing answered_by")
     a = ap.parse_args()
+
+    if a.cmd == "summary":
+        rep = Report(a.summary)
+        decisions, _ = load_decisions(a.decisions) if a.decisions else (None, None)
+        check_summary(a.summary, [(p, load(p)) for p in a.state], rep, decisions)
+        for line in rep.errors:
+            print(line, file=sys.stderr)
+        if rep.errors:
+            return 1
+        print(f"G21 ok: {a.summary} says what {', '.join(a.state)} says")
+        return 0
 
     doc = load(a.state)
     rep = Report(a.state)
@@ -922,9 +1045,7 @@ def main():
         print(f"stage {a.stage} ({STAGES[a.stage]}) may start")
         return 0
 
-    stages = lint(doc, rep, decisions, conflicts)
-    if a.summary:
-        lint_summary(doc, stages, a.summary, rep, decisions)
+    lint(doc, rep, decisions, conflicts)
     if a.since:
         since(doc, a.state, a.since, rep, decisions)
     for line in rep.errors + rep.warnings:
