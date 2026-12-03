@@ -63,7 +63,7 @@ is a contract, the same as in the tool's header; a change to it is a change to b
 | Rule | Format |
 |---|---|
 | Line | Words separated by spaces: `report` or `evidence`, the source path relative to the manifest (no spaces; written plainly, no leading `/` and no `.` or `..` part), then the selectors, if any. Blank lines and lines starting with `#` are ignored |
-| Hand-over | `deliver` and a path: a file handed to the client as it is (the roadmap, the spec set), packaged with the two PDFs by `tools/package.sh`. Not a chapter, no selectors. A path that is hidden, or under `scratch`, `progress`, `reviews` or `exports`, is refused even when listed |
+| Hand-over | `deliver` and a path: a file handed to the client as it is (the roadmap, the spec set), packaged with the two PDFs by `tools/package.sh`. Not a chapter: one path per line, no selectors. On any line, report and evidence included, a path that is hidden, under `__MACOSX`, `scratch`, `progress`, `reviews` or `exports`, outside the manifest's folder, or not a regular committed file is refused by `tools/package.sh` even when listed |
 | Type | `assessment observability` or `assessment sre`, anywhere, once per type. Without one: a path under `sre/` makes it SRE, any other observability, except the shared `summary.md`, `owner-questions.md` and `findings/` |
 | Order | Each line is one chapter of its document, in the order listed; a file may be listed on several lines |
 | Selection | No selector: the whole file. A selector takes each `## ` section whose heading starts with it, after an optional `Appendix `, as a whole word (`1` takes `## 1. Result`, not `## 10.`; `A` takes `## Appendix A.`), up to the next `## `, its `### ` subsections included. With selectors, text before the first `## ` is dropped |
@@ -119,9 +119,11 @@ decision.
    that carries the acceptance, the version in their footer. Earlier drafts are removed from
    wherever the client reads the report, so only the accepted pair remains. What is handed over
    is built by `tools/package.sh`: the two PDFs, the files on the manifest's `deliver` lines and
-   their SHA256SUMS, from a clean commit, and only from `ready_for_delivery` on (`--draft`
-   builds earlier, with the version marked draft). Nothing else leaves: not the folder, not a
-   copy of the repository.
+   their SHA256SUMS, all taken from one committed snapshot of the folder, and only from a
+   `ready_for_delivery` record that passes G18 (`--draft` builds at any state, the version
+   always marked draft). No source on any manifest line may be a working file (hidden, scratch,
+   progress, reviews, exports, `__MACOSX`), outside the folder, or a link. Nothing else leaves:
+   not the folder, not a copy of the repository.
 
 A decision taken after acceptance changes the summary by a new version and a row in its changes
 table; the chapters get only a dated "Later" note.

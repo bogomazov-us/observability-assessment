@@ -112,8 +112,10 @@ provider items in its own section.
    - [ ] What is handed to the client is built from a list of the files that may leave:
          `tools/package.sh`, from the manifest's `deliver` lines and the two PDFs
          ([report.md](report.md#closing-the-report)). Scratch, raw exports, progress logs,
-         review rounds and OS metadata are not on that list, and the tool refuses them when
-         they are listed.
+         review rounds and OS metadata (hidden files, `__MACOSX`) are not on that list, and the
+         tool refuses them on any manifest line, report and evidence included, so they reach
+         neither a file nor a PDF. It reads only what is committed: an ignored file does not
+         exist for it.
 
 ## Four options
 

@@ -15,10 +15,13 @@ GitHub are taken from the section of the tagged version.
   the summary however the manifest names it and builds only when the check ran and passed.
 - **`tools/package.sh` builds the hand-over from an allowlist** (backlog item 31): the two PDFs
   and the files on the manifest's new `deliver` lines, with SHA256SUMS, in a folder and a zip
-  named by the commit. It refuses an uncommitted change, an untracked source, a working file or
-  raw export on a deliver line, and an acceptance state before `ready_for_delivery`; `--draft`
-  builds earlier and marks the version. `tools/assessment-pdf.sh` accepts `deliver` lines and
-  leaves them to the package.
+  named by the commit, all read from one committed snapshot of the folder. It refuses an
+  uncommitted change, a source that is not a regular committed file in the folder, a working
+  file or raw export on any manifest line, a collision with SHA256SUMS or a built PDF, a summary
+  that fails G21, and an acceptance record before `ready_for_delivery` or failing G18; `--draft`
+  builds at any state and always marks the version. The zip is checked against SHA256SUMS and
+  an existing package is replaced only with `--replace`. `tools/assessment-pdf.sh` accepts
+  `deliver` lines and leaves them to the package.
 
 ## 0.18.2 — 2026-12-02
 
