@@ -42,7 +42,8 @@
 #   (observability-assessment, sre-assessment or observability-sre-assessment); the files are
 #   NAME-report-VERSION.pdf and NAME-evidence-VERSION.pdf.
 #
-# Checks: when a report line names summary.md (as "summary.md" or "./summary.md"), it takes no
+# Checks: a source path is written plainly (no leading /, no "." or ".." part), so
+# "summary.md" is the one spelling of the summary. When a report line names it, it takes no
 # selector, and before building tools/stagegate.py summary reads it against the state files
 # beside the manifest (engagement-state.yml, sre/engagement-state.yml; both in a combined
 # engagement) and the decision register (--decisions, else decisions.md beside the manifest or
@@ -83,9 +84,12 @@ while read -r part file sel; do
     report|evidence) ;;
     *) echo "manifest: unknown document '$part'" >&2; exit 2 ;;
   esac
+  case "/$file/" in
+    //*|*/./*|*/../*|*//*) echo "manifest: $file: write the path plainly, relative to the manifest's folder (no leading /, no . or .. parts)" >&2; exit 2 ;;
+  esac
   case "$file" in sre/*) SEEN="${SEEN}sre " ;; summary.md|owner-questions.md|findings/*) ;; *) SEEN="${SEEN}observability " ;; esac
   [ -f "$BASE/$file" ] || { echo "manifest: missing source $file" >&2; exit 2; }
-  if [ "$part" = report ] && [ "${file#./}" = summary.md ]; then
+  if [ "$part" = report ] && [ "$file" = summary.md ]; then
     [ -z "$sel" ] || { echo "manifest: summary.md is listed whole, without selectors (its header is checked)" >&2; exit 2; }
     SUMMARY=1
   fi
@@ -110,9 +114,10 @@ if [ $SUMMARY -eq 1 ]; then
   for st in "$BASE/engagement-state.yml" "$BASE/sre/engagement-state.yml"; do [ -f "$st" ] && STATES+=("$st"); done
   [ ${#STATES[@]} -gt 0 ] || { echo "summary.md is in the report and no engagement state is beside the manifest; it cannot be checked" >&2; exit 1; }
   if [ -z "$DECISIONS" ]; then
-    for d in "$BASE/decisions.md" "$(git -C "$BASE" rev-parse --show-toplevel 2>/dev/null)/decisions.md"; do
-      [ -f "$d" ] && { DECISIONS="$d"; break; }
-    done
+    CAND=("$BASE/decisions.md")
+    top="$(git -C "$BASE" rev-parse --show-toplevel 2>/dev/null || true)"
+    [ -z "$top" ] || CAND+=("$top/decisions.md")
+    for d in "${CAND[@]}"; do [ -f "$d" ] && { DECISIONS="$d"; break; }; done
   fi
   DEC=(); [ -n "$DECISIONS" ] && DEC=(--decisions "$DECISIONS")
   set +e; out="$(python3 "$HERE/stagegate.py" summary "$BASE/summary.md" "${STATES[@]}" ${DEC[@]+"${DEC[@]}"} 2>&1)"; code=$?; set -e

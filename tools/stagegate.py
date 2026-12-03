@@ -459,7 +459,10 @@ STAGES_TWO = re.compile(rf"^observability\s+{RANGE}\s*[,;]\s*sre\s+{RANGE}$", re
 PENDING = re.compile(r"<!--\s*pending\s*:(.*?)-->", re.S)
 PENDING_BODY = re.compile(r"^(?:(observability|sre)\s+)?stages?\s+([1-6])(?:\s*[–-]\s*([1-6]))?$", re.I)
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
-FENCE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*$|\Z)")
+# A fenced block: up to three spaces, three or more backticks or tildes; it closes on a line of
+# the same character, at least as many, or runs to the end of the file.
+FENCE = re.compile(r"(?ms)^[ \t]{0,3}((`|~)\2{2,})[^\n]*\n.*?(?:^[ \t]{0,3}\1\2*[ \t]*$|\Z)")
+SECTION = re.compile(r"(?m)^ {0,3}##[ \t]")
 CODE_SPAN = re.compile(r"(`+)[^`].*?\1", re.S)
 DOC_ACCEPTED = re.compile(r"^accepted by (.+) on (\d{4}-\d{2}-\d{2}) \(([^()]+)\)$", re.I)
 # Brackets that are not a placeholder: a link, image or reference ([x](..), [x][y], [x]:), a
@@ -498,6 +501,37 @@ def range_end(v):
     return nums[-1]
 
 
+def state_shape(states, rep, where):
+    """What G21 reads must be there and unambiguous: a mapping, a known assessment type, the six
+    stages once each, acceptance absent or a mapping with a state, questions a list of mappings
+    with an id. Other findings of the state file are lint's, not this check's."""
+    ok = True
+    for path, doc in states:
+        name = os.path.basename(os.path.dirname(path)) + "/" + os.path.basename(path)
+        def bad(msg):
+            nonlocal ok
+            ok = False
+            rep.error(where, "G21", f"{name}: {msg}; the summary cannot be read against it")
+        if not isinstance(doc, dict) or not doc:
+            bad("not an engagement state")
+            continue
+        if doc.get("assessment", "observability") not in ("observability", "sre"):
+            bad(f"assessment is observability or sre, not {doc.get('assessment')!r}")
+        if "scope" in doc and not isinstance(doc["scope"], dict):
+            bad("scope is not a mapping")
+        shape = Report(name)
+        stages_by_number(doc, shape)
+        for e in shape.errors:
+            bad(e.split(": ", 1)[1])
+        acc = doc.get("acceptance", None)
+        if acc is not None and not (isinstance(acc, dict) and "state" in acc):
+            bad("acceptance is a mapping with a state")
+        qs = doc.get("questions", [])
+        if qs is not None and not (isinstance(qs, list) and all(isinstance(q, dict) and is_text(q.get("id")) for q in qs)):
+            bad("questions is a list, each with an id")
+    return ok
+
+
 def check_summary(path, states, rep, decisions=None):
     """G21: the summary says what the engagement state says.
 
@@ -521,10 +555,12 @@ def check_summary(path, states, rep, decisions=None):
     except OSError as e:
         rep.error(where, "G21", f"cannot read the summary: {e}")
         return
-    docs = [d if isinstance(d, dict) else {} for _, d in states]
+    if not state_shape(states, rep, where):
+        return
+    docs = [d for _, d in states]
     obs = [d for d in docs if d.get("assessment", "observability") != "sre"]
     sre = [d for d in docs if d.get("assessment") == "sre"]
-    combined = any((d.get("scope") or {}).get("combined") is True for d in docs if isinstance(d.get("scope"), dict))
+    combined = any((d.get("scope") or {}).get("combined") is True for d in docs)
     if len(obs) > 1 or len(sre) > 1:
         rep.error(where, "G21", "give one state file per assessment type")
         return
@@ -532,15 +568,20 @@ def check_summary(path, states, rep, decisions=None):
         rep.error(where, "G21", "a combined engagement's summary is read against both state files: "
                                 "engagement-state.yml and sre/engagement-state.yml")
         return
+    if obs and sre and not all((d.get("scope") or {}).get("combined") is True for d in docs):
+        rep.error(where, "G21", "an observability and an SRE state file together are a combined engagement: "
+                                "both carry scope.combined: true")
+        return
     combined = bool(obs and sre)
     authority = obs[0] if obs else sre[0]
     code = blank(blank(text, FENCE), CODE_SPAN)     # the text with code blocks and spans blanked
     visible = blank(code, COMMENT)                  # and comments
-    header = visible.split("\n## ", 1)[0]
+    first = SECTION.search(visible)
+    header = visible[:first.start()] if first else visible
 
     values = {}
     for k in SUMMARY_LABELS:
-        found = re.findall(rf"(?m)(?:^|·)[ \t]*{re.escape(k)}:[ \t]*([^·\n]*)", header)
+        found = re.findall(rf"(?m)(?:^[ \t]{{0,3}}|·[ \t]*){re.escape(k)}:[ \t]*([^·\n]*)", header)
         if not found:
             rep.error(where, "G21", f"the header has no '{k}:' line (templates/report.md)")
             continue
@@ -594,7 +635,7 @@ def check_summary(path, states, rep, decisions=None):
             else:
                 who, on, ref = m.group(1), m.group(2), m.group(3).strip()
                 diff = []
-                if not is_text(acc.get("by")) or party(acc.get("by")) not in party(who):
+                if not is_text(acc.get("by")) or party(acc.get("by")) not in [party(x) for x in who.split(",")]:
                     diff.append(f"by {acc.get('by')!r}")
                 if on != str(acc.get("on")):
                     diff.append(f"on {acc.get('on')}")
@@ -1019,6 +1060,12 @@ def main():
     a = ap.parse_args()
 
     if a.cmd == "summary":
+        try:
+            with open(a.summary, encoding="utf-8"):
+                pass
+        except OSError as e:
+            print(f"stagegate.py: cannot read {a.summary}: {e}", file=sys.stderr)
+            return 2
         rep = Report(a.summary)
         decisions, _ = load_decisions(a.decisions) if a.decisions else (None, None)
         check_summary(a.summary, [(p, load(p)) for p in a.state], rep, decisions)

@@ -1018,14 +1018,74 @@ cp "$T/sum-c.md" "$T/sum-cp.md"; printf '\n## 3. Gap\n\n<!-- pending: SRE stage 
 g21 "$T/sum-cp.md" "$T/c-obs.yml" "$T/c-sre.yml"
 [ "$(grep -c 'G21 ' <<<"$out")" -eq 2 ] && grep -q "pending on sre stage 4, which is confirmed" <<<"$out" \
   && grep -q "names observability or SRE" <<<"$out" && ok "G21 combined pending marks are read against their own type" || ko "G21 combined pending: $out"
+# a code fence closes on a longer fence of the same character; what follows is read
+for f in '```' '~~~'; do
+  summ "1–6" draft "the client's" "ready for delivery" sum-fence.md
+  printf '\n%s\nan example [name]\n%s%s\n\n## 8. Decision requested\n\n[Owner]\n\n<!-- pending: stage 2 -->\n' "$f" "$f" "${f:0:1}" >> "$T/sum-fence.md"
+  g21 "$T/sum-fence.md" "$T/acc-ready.yml"
+  grep -q "'\[Owner\]' is a placeholder" <<<"$out" && grep -q "pending on stage 2" <<<"$out" && ! grep -q "\[name\]" <<<"$out" \
+    || ko "G21 fence $f: $out"
+done; ok "G21 a longer closing fence ends the code block; the placeholder and mark after it are read"
+printf '    Stages accepted: 1–2\n' > "$T/ind"; { sed -n 1,3p "$T/sum-ok.md" | sed 's/ · Stages accepted: 1–2 ·/ ·/'; cat "$T/ind"; sed -n '4,$p' "$T/sum-ok.md"; } > "$T/sum-indent.md"
+g21 "$T/sum-indent.md" "$fx/ok-stage3.yml"
+grep -q "the header has no 'Stages accepted:' line" <<<"$out" && ok "G21 a header line indented as code is not read" || ko "G21 indent: $out"
+# acceptance identity: a whole name or role, not a part of one
+for who in "Sam Lee, assistant to the sponsor" "Sam Lee, not the sponsor" "Sam Lee, former sponsor" "Sponsorship Office, owner"; do
+  summ "1–6" "accepted by $who on 2026-03-01 (D-40)" "the client's" "accepted" sum-who.md
+  g21 "$T/sum-who.md" "$T/acc-accepted.yml"
+  grep -q "acceptance has by 'sponsor'" <<<"$out" || ko "G21 identity '$who' passed: $out"
+done; ok "G21 document status names acceptance's by as a whole part, not a substring"
+# the state G21 reads must be there: a malformed state is not certified
+printf '[]\n' > "$T/bad-root.yml"
+python3 -I - "$fx/ok-stage3.yml" "$T" <<'PY2'
+import copy, sys, yaml
+b = yaml.safe_load(open(sys.argv[1])); T = sys.argv[2]
+def out(name, d): yaml.safe_dump(d, open(f"{T}/{name}", "w"), sort_keys=False)
+d = copy.deepcopy(b); d["assessment"] = "security"; out("bad-type.yml", d)
+d = copy.deepcopy(b); d["stages"][2] = dict(d["stages"][1]); out("bad-dup.yml", d)
+d = copy.deepcopy(b); d["acceptance"] = {"on": "2026-03-01"}; out("bad-acc.yml", d)
+d = copy.deepcopy(b); d["questions"] = [{"question": "no id"}]; out("bad-q.yml", d)
+d = copy.deepcopy(b); d["assessment"] = "sre"; out("bad-sre-alone.yml", d)
+PY2
+for f in bad-root bad-type bad-dup bad-acc bad-q; do
+  g21 "$T/sum-ok.md" "$T/$f.yml"
+  [ $code -eq 1 ] && grep -q "the summary cannot be read against it" <<<"$out" && ! grep -q "G21 ok" <<<"$out" || ko "G21 malformed $f: exit $code: $out"
+done; ok "G21 a malformed state (root, type, stages, acceptance, questions) is not certified"
+g21 "$T/sum-ok.md" "$fx/ok-stage3.yml" "$T/bad-sre-alone.yml"
+grep -q "both carry scope.combined: true" <<<"$out" && ok "G21 two types together are declared combined" || ko "G21 undeclared pair: $out"
+g21 "$T/missing.md" "$fx/ok-stage3.yml"
+[ $code -eq 2 ] && ok "G21 an unreadable summary is exit 2" || ko "G21 unreadable: exit $code: $out"
+# combined: a valid spelling with a stale count; a valid accepted combined engagement
+summ "observability 1–2, SRE 1–2" draft "the client's" "not yet technically complete" sum-cst.md
+g21 "$T/sum-cst.md" "$T/c-obs.yml" "$T/c-sre.yml"
+grep -q "Stages accepted reads SRE '1–2', and the SRE state file has stages 1–4 confirmed" <<<"$out" && ok "G21 combined: a stale count per type" || ko "G21 combined stale: $out"
+python3 -I - "$T/acc-accepted.yml" "$T/ca-obs.yml" "$T/ca-sre.yml" <<'PY2'
+import copy, sys, yaml
+o = yaml.safe_load(open(sys.argv[1])); o["scope"]["combined"] = True
+o["acceptance"]["other_type_checked"] = "2026-03-01"
+yaml.safe_dump(o, open(sys.argv[2], "w"), sort_keys=False)
+s = copy.deepcopy(o); s["assessment"] = "sre"; del s["acceptance"]
+yaml.safe_dump(s, open(sys.argv[3], "w"), sort_keys=False)
+PY2
+summ "observability 1–6, SRE 1–6" "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" "the client's" "accepted" sum-ca.md
+g21 "$T/sum-ca.md" "$T/ca-obs.yml" "$T/ca-sre.yml"
+[ $code -eq 0 ] && ok "G21 combined: a valid accepted engagement passes, acceptance from the observability file" || ko "G21 combined accepted: exit $code: $out"
+sed 's/^Project: Demo/Project: [name]/' "$T/sum-clean.md" > "$T/sum-proj.md"
+g21 "$T/sum-proj.md" "$T/acc-ready.yml"
+grep -q "'\[name\]' is a placeholder" <<<"$out" && ok "G21 a header placeholder (Project: [name]) at delivery" || ko "G21 project: $out"
 # the assessment build: it checks the summary however the manifest names it, and stops unless the check passed
 mkdir -p "$T/build"; cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"; cp "$T/sum-targets.md" "$T/build/summary.md"
 build() { run "$here/../assessment-pdf.sh" --manifest "$T/build/manifest.txt" --project Demo --version abc1234 --out-dir "$T/build/out"; }
-for line in 'report summary.md' '  report   summary.md' 'report ./summary.md'; do
+for line in 'report summary.md' '  report   summary.md'; do
   printf '%s\n' "$line" > "$T/build/manifest.txt"; build
   [ $code -eq 1 ] && grep -q " G21 " <<<"$out" && grep -q "rewrite it, then build" <<<"$out" && [ ! -d "$T/build/out" ] \
     || ko "build G21 '$line': exit $code: $out"
-done; ok "assessment build stops on a stale summary, however the manifest spells it"
+done; ok "assessment build stops on a stale summary"
+mkdir -p "$T/build/sre"
+for line in 'report ./summary.md' 'report ././summary.md' 'report sre/../summary.md' 'report /summary.md' 'evidence ./x.md'; do
+  printf '%s\n' "$line" > "$T/build/manifest.txt"; build
+  [ $code -eq 2 ] && grep -q "write the path plainly" <<<"$out" && [ ! -d "$T/build/out" ] || ko "build path '$line': exit $code: $out"
+done; ok "a manifest path is written plainly: no other spelling of the summary passes"
 printf 'report summary.md 1\n' > "$T/build/manifest.txt"; build
 [ $code -eq 2 ] && grep -q "summary.md is listed whole" <<<"$out" && ok "a summary with selectors is refused" || ko "build sel: exit $code: $out"
 printf 'report summary.md\n' > "$T/build/manifest.txt"
@@ -1037,6 +1097,25 @@ cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"; cp "$T/sum-ok.md" "$T/bu
 mkdir -p "$T/stub"; for t in pandoc weasyprint pdftotext pdffonts; do printf '#!/bin/sh\necho "$0" >> "%s/reached"\nexit 1\n' "$T" > "$T/stub/$t"; chmod +x "$T/stub/$t"; done
 PATH="$T/stub:$PATH" build
 [ -s "$T/reached" ] && ! grep -q " G21 " <<<"$out" && ok "assessment build reaches the PDF step with a current summary" || ko "build ok: exit $code: $out"
+# unrelated state findings do not stop it; the decision register beside the manifest is found
+python3 -I - "$T/unknown.yml" "$T/build/engagement-state.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); del d["scope"]["access_granted_on"]
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY2
+cp "$T/dec.md" "$T/build/decisions.md"; rm -f "$T/reached"
+run "$tool" lint "$T/build/engagement-state.yml"; lc=$code
+PATH="$T/stub:$PATH" build
+[ $lc -eq 1 ] && [ -s "$T/reached" ] && ok "assessment build: unrelated lint errors do not stop it, decisions.md supplies the actor" || ko "build dec: lint $lc, exit $code: $out"
+rm "$T/build/decisions.md"; rm -f "$T/reached"; PATH="$T/stub:$PATH" build
+[ $code -eq 1 ] && grep -q "Q-01 has no recorded actor" <<<"$out" && [ ! -s "$T/reached" ] && ok "assessment build: without the register the actor is unknown" || ko "build nodec: exit $code: $out"
+cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"
+printf '#!/bin/sh
+exit 0
+' > "$T/stub/python3"; chmod +x "$T/stub/python3"
+PATH="$T/stub:$PATH" build
+[ $code -eq 1 ] && grep -q "could not be checked (exit 0)" <<<"$out" && [ ! -s "$T/reached" ] \
+  && ok "assessment build stops on exit 0 without 'G21 ok'" || ko "build silent ok: exit $code: $out"
 rm -f "$T/reached"; printf '#!/bin/sh\nexit 3\n' > "$T/stub/python3"; chmod +x "$T/stub/python3"
 PATH="$T/stub:$PATH" build
 [ $code -eq 1 ] && grep -q "could not be checked (exit 3)" <<<"$out" && [ ! -s "$T/reached" ] \
