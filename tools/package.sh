@@ -21,7 +21,7 @@
 # - the manifest's folder is not in a git work tree, or it has a change not committed (tracked,
 #   or untracked and not ignored, whatever status.showUntrackedFiles says);
 # - the manifest is not committed;
-# - a report, evidence or deliver path that is absolute, climbs out with "..", or has a part
+# - a report, evidence or deliver path that is absolute, climbs out with "..", has a "." part, or has a part
 #   that is hidden (starts with "."), __MACOSX, scratch, progress, reviews or exports: working
 #   files and raw exports do not leave, through a PDF or as a file, even when listed;
 # - a source that is not a regular committed file (missing, a directory, a symbolic link, a
@@ -97,9 +97,10 @@ while read -r part file extra; do
     *) continue ;;  # tools/assessment-pdf.sh reports an unknown word
   esac
   [ "$part" != deliver ] || [ -z "$extra" ] || refuse "deliver $file $extra: one path per deliver line, no selectors"
-  path="${file#./}"
+  path="$file"
   case "/$path/" in
     //*|*/../*|*//*) refuse "$part $file: the path is absolute or leaves the manifest's folder" ;;
+    */./*) refuse "$part $file: write the path plainly, without a . part" ;;
   esac
   IFS=/ read -r -a parts <<<"$path"
   for p in "${parts[@]}"; do

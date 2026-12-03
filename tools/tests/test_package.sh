@@ -78,11 +78,13 @@ refused "acceptance.state is validated in engagement-state.yml" && ok "before re
 # working files and raw exports, on any line, committed or not
 G add -f eng/.scratch/export.csv; G commit -qm "scratch forced in"
 for l in "deliver progress/stage-1.md" "report reviews/stage-1.md" "evidence exports/raw.md" \
-         "evidence .scratch/export.csv" "report ./reviews/stage-1.md"; do
+         "evidence .scratch/export.csv"; do
   line "$l"; pk
-  set -- $l; p="${2#./}"; p="${p%%/*}"
+  set -- $l; p="${2%%/*}"
   refused "'$p' is a working file or a raw export" || ko "forbidden '$l': exit $code: $out"
 done; ok "working files and raw exports are refused on report, evidence and deliver lines, even committed"
+line "report ./reviews/stage-1.md"; pk
+refused "write the path plainly" && ok "a path is written plainly, as the report build reads it" || ko "dot: exit $code: $out"
 line "report ../outside.md"; pk
 refused "leaves the manifest's folder" && ok "a tracked file outside the folder is refused" || ko "outside: exit $code: $out"
 ln -s ../outside.md "$E/link.md"; line "deliver link.md"; pk
@@ -95,8 +97,8 @@ refused "one path per deliver line" && ok "a deliver line takes one path" || ko 
 printf 'x\n' > "$E/SHA256SUMS"; line "deliver SHA256SUMS"; pk
 refused "SHA256SUMS is the package's own" && ok "a deliver file named SHA256SUMS is refused" || ko "sums: exit $code: $out"
 rm "$E/SHA256SUMS"
-printf '%s' "$MAN" > "$E/manifest.txt"; printf 'deliver ./roadmap.md\n' >> "$E/manifest.txt"; commit "twice"; pk
-refused "deliver ./roadmap.md is listed twice" && ok "a deliver path named twice is refused" || ko "twice: exit $code: $out"
+printf '%s' "$MAN" > "$E/manifest.txt"; printf 'deliver roadmap.md\n' >> "$E/manifest.txt"; commit "twice"; pk
+refused "deliver roadmap.md is listed twice" && ok "a deliver path named twice is refused" || ko "twice: exit $code: $out"
 printf '%s' "$MAN" > "$E/manifest.txt"; state none; commit "unset"; pk
 refused "acceptance.state is none" && ok "an unset acceptance is refused" || ko "unset: exit $code: $out"
 python3 -I - "$E/engagement-state.yml" <<'PY'
