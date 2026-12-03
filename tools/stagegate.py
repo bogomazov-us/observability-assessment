@@ -520,7 +520,9 @@ def state_shape(states, rep, where):
         if "scope" in doc and not isinstance(doc["scope"], dict):
             bad("scope is not a mapping")
         shape = Report(name)
-        stages_by_number(doc, shape)
+        for n, st in stages_by_number(doc, shape).items():
+            if st.get("status") not in STATUSES:
+                bad(f"stage {n} status is one of {', '.join(STATUSES)}, not {st.get('status')!r}")
         for e in shape.errors:
             bad(e.split(": ", 1)[1])
         acc = doc.get("acceptance", None)
@@ -529,6 +531,11 @@ def state_shape(states, rep, where):
         qs = doc.get("questions", [])
         if qs is not None and not (isinstance(qs, list) and all(isinstance(q, dict) and is_text(q.get("id")) for q in qs)):
             bad("questions is a list, each with an id")
+        elif isinstance(qs, list):
+            for q in qs:
+                for k in ("answer_ref", "answered_by"):
+                    if k in q and q[k] is not None and not is_text(q[k]):
+                        bad(f"question {q['id']}: {k} is text, not {q[k]!r}")
     return ok
 
 
@@ -581,7 +588,7 @@ def check_summary(path, states, rep, decisions=None):
 
     values = {}
     for k in SUMMARY_LABELS:
-        found = re.findall(rf"(?m)(?:^[ \t]{{0,3}}|·[ \t]*){re.escape(k)}:[ \t]*([^·\n]*)", header)
+        found = re.findall(rf"(?m)(?:^ {{0,3}}|(?<=\S) · ){re.escape(k)}:[ \t]*([^·\n]*)", header)
         if not found:
             rep.error(where, "G21", f"the header has no '{k}:' line (templates/report.md)")
             continue
@@ -635,7 +642,8 @@ def check_summary(path, states, rep, decisions=None):
             else:
                 who, on, ref = m.group(1), m.group(2), m.group(3).strip()
                 diff = []
-                if not is_text(acc.get("by")) or party(acc.get("by")) not in [party(x) for x in who.split(",")]:
+                by = party(acc.get("by")) if is_text(acc.get("by")) else ""
+                if not by or (by != party(who) and by not in [party(x) for x in who.split(",")]):
                     diff.append(f"by {acc.get('by')!r}")
                 if on != str(acc.get("on")):
                     diff.append(f"on {acc.get('on')}")
@@ -1061,9 +1069,9 @@ def main():
 
     if a.cmd == "summary":
         try:
-            with open(a.summary, encoding="utf-8"):
-                pass
-        except OSError as e:
+            with open(a.summary, encoding="utf-8") as f:
+                f.read()
+        except (OSError, UnicodeError) as e:
             print(f"stagegate.py: cannot read {a.summary}: {e}", file=sys.stderr)
             return 2
         rep = Report(a.summary)

@@ -1073,6 +1073,32 @@ g21 "$T/sum-ca.md" "$T/ca-obs.yml" "$T/ca-sre.yml"
 sed 's/^Project: Demo/Project: [name]/' "$T/sum-clean.md" > "$T/sum-proj.md"
 g21 "$T/sum-proj.md" "$T/acc-ready.yml"
 grep -q "'\[name\]' is a placeholder" <<<"$out" && ok "G21 a header placeholder (Project: [name]) at delivery" || ko "G21 project: $out"
+# round four: a compound by matches whole; stage status and answer fields are values G21 reads
+python3 -I - "$T/acc-accepted.yml" "$T/acc-compound.yml" "$fx/ok-stage3.yml" "$T" <<'PY2'
+import copy, sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["acceptance"]["by"] = "Sam Lee, sponsor"
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+b = yaml.safe_load(open(sys.argv[3])); T = sys.argv[4]
+d = copy.deepcopy(b); d["stages"][0]["status"] = "conifrmed"; yaml.safe_dump(d, open(f"{T}/bad-status.yml", "w"), sort_keys=False)
+d = copy.deepcopy(b); d["questions"][0]["answer_ref"] = ["D-06"]; yaml.safe_dump(d, open(f"{T}/bad-ref.yml", "w"), sort_keys=False)
+d = copy.deepcopy(b); d["questions"][0]["answered_by"] = 7; yaml.safe_dump(d, open(f"{T}/bad-by.yml", "w"), sort_keys=False)
+PY2
+g21 "$T/sum-final.md" "$T/acc-compound.yml"
+[ $code -eq 0 ] && ok "G21 a compound acceptance.by matches the same compound" || ko "G21 compound by: exit $code: $out"
+summ "1–6" "accepted by Sam Lee, product owner on 2026-03-01 (D-40)" "the client's" "accepted" sum-po.md
+g21 "$T/sum-po.md" "$T/acc-compound.yml"
+grep -q "acceptance has by 'Sam Lee, sponsor'" <<<"$out" && ok "G21 a compound by does not match another role" || ko "G21 compound other: $out"
+summ "none" draft "the client's" "not yet technically complete" sum-none.md
+for f in bad-status bad-ref bad-by; do
+  g21 "$T/sum-none.md" "$T/$f.yml"
+  [ $code -eq 1 ] && grep -q "the summary cannot be read against it" <<<"$out" || ko "G21 $f: exit $code: $out"
+done; ok "G21 a stage status or answer field G21 reads must be a valid value"
+{ sed -n 1,3p "$T/sum-ok.md" | sed 's/ · Stages accepted: 1–2 ·/ ·/'; printf '\tStages accepted: 1–2\n'; sed -n '4,$p' "$T/sum-ok.md"; } > "$T/sum-tab.md"
+g21 "$T/sum-tab.md" "$fx/ok-stage3.yml"
+grep -q "the header has no 'Stages accepted:' line" <<<"$out" && ok "G21 a tab-indented header line is not read" || ko "G21 tab: $out"
+printf '\xff\xfe# bad\n' > "$T/sum-bin.md"
+g21 "$T/sum-bin.md" "$fx/ok-stage3.yml"
+[ $code -eq 2 ] && ok "G21 a summary that is not UTF-8 is exit 2" || ko "G21 utf8: exit $code: $out"
 # the assessment build: it checks the summary however the manifest names it, and stops unless the check passed
 mkdir -p "$T/build"; cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"; cp "$T/sum-targets.md" "$T/build/summary.md"
 build() { run "$here/../assessment-pdf.sh" --manifest "$T/build/manifest.txt" --project Demo --version abc1234 --out-dir "$T/build/out"; }
