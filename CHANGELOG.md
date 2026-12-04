@@ -37,6 +37,19 @@ GitHub are taken from the section of the tagged version.
   an answer past level 2. **Privacy checklist:** a week-one question and a Blueprint rule for
   prompts and responses. **Stage 5 prompt:** how dimension 15 is scored, and deciding it for a
   baseline written before it existed.
+- **Dimension references after maturity model version 2:** the repository was swept for
+  observability dimensions named by number or by their version 1 name. Three were stale and are
+  fixed: `tools/collect.md` still used "Data governance and cost" for dimensions 12 and 13,
+  `templates/maturity.yml` gave the 12-dimension count without saying version 1, and a backlog
+  lesson named a bare "dimension 4" from before the renumbering (now named by its topic).
+- **The check covers the whole repository:** `tools/tests/test_records.sh` now reads every
+  Markdown and YAML file (not `CHANGELOG.md`, not the maturity test fixtures) and fails where
+  a number stands with an observability dimension's name and is not that name's version 2
+  number ("dimension 12, telemetry data governance and protection", "| 7 SLOs |",
+  "| 7 | SLOs |", "Alert quality (dimension 8)"), and where "Data governance and cost" or a
+  12-dimension count appears without "version 1". A deliberate version 1 number says so
+  ("version 1 dimension 11", "dimension 6 in version 1"). The cross-model check on
+  observability numbers also reads the golden SRE stage prompts.
 
 **Upgrading**
 
