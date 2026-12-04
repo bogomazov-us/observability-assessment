@@ -1,0 +1,6 @@
+model_version: 2
+scope: {journeys: [checkout], services: [checkout]}
+dimensions:
+  - {number: 2, id: telemetry_coverage, status: scored, level: 3, evidence: [{type: trace, ref: controlled run}], confidence: high}
+na_criteria:
+  - {dimension: 15, criterion: "level 4: provider changes compared", reason: no function served by a model, agreed_by: "product owner, kick-off"}

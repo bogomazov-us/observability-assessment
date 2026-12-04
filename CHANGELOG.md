@@ -3,6 +3,52 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **Dimension 15, AI and LLM system observability** (optional, id `ai_llm_systems`), added
+  within model version 2 (`method/maturity-model.md`): functions served by a language model, a
+  retrieval pipeline or an agent. It owns what each AI operation records (inference, retrieval,
+  tool, orchestration, evaluation), how answer quality is measured, the attribution of feedback
+  and evaluation results to the outcome they judge, and the tracking and evaluation of prompt,
+  model, index and tool changes. Coverage stays in 2, delivery and schema in 3, request linkage
+  in 5; "What each dimension owns" says which claim goes where. Rules under the table: a
+  model-graded evaluator counts at level 4 only when measured against human review on a
+  representative sample with failure cases and accepted for its use (no universal
+  percentage); evaluated-good, evaluated-bad and unevaluated counted apart, unevaluated never
+  good; changes read by kind (client-controlled, provider change that can be seen, provider
+  change with no revision), a hosted model scored, not N/A; level 5 needs a verified response,
+  not detection alone. N/A where no function in scope is served by a model.
+- **`method/llm-observability.md`**: the guide to dimension 15, level by level with evidence,
+  and how the other dimensions read for these functions: model outcomes in the error taxonomy
+  (refusals, filter blocks, rate limits, truncation, tool-call failures), quality SLIs, time to
+  first token, degraded answers as incidents, synthetic conversations, prompt and response
+  capture, evaluation and stored content in telemetry cost.
+- **`tools/maturity.py`**: dimension 15 in the version 2 table, optional with 14 (no W01 for its
+  N/A; W01 names both); M02 runs to 15; `--migrate` does not write it. New warning W04: a
+  `na_criteria` item names a dimension the file does not list (a warning, so older files stay
+  valid; an error later only as an announced change, backlog item 35). `tools/maturity.md` states what a file
+  says about each dimension (listed, absent, assessed, scored, not scored, N/A). `templates/maturity.yml`
+  lists 15 as `not_scored` until its applicability is decided.
+- **OpenTelemetry generative AI conventions** cited with their status, checked on 2026-12-04:
+  *Development*, moved to a repository of their own. `method/traceability.md` traces dimension
+  15 and its page to them, to the measure function of the NIST AI Risk Management Framework and
+  to the OWASP Top 10 for LLM Applications 2026.
+- **Interview guide:** a row for the owner of an AI or LLM feature, with the exports that take
+  an answer past level 2. **Privacy checklist:** a week-one question and a Blueprint rule for
+  prompts and responses. **Stage 5 prompt:** how dimension 15 is scored, and deciding it for a
+  baseline written before it existed.
+
+**Upgrading**
+
+- Version 2 files without dimension 15 stay valid: absent means not assessed. Add it, with id
+  `ai_llm_systems`, where a function in scope is served by a language model; otherwise record
+  it N/A or leave it out.
+- A W01 message now reads "outside optional dimensions 14, 15"; a script matching the old text
+  needs the new one.
+- Version 2 files valid in 0.20.1 stay valid as they are. A `na_criteria` item for a dimension
+  the file does not list now prints warning W04: add the dimension, or keep the exclusion where
+  it is meaningful; it records a client decision, so do not drop it silently.
+
 ## 0.20.1 — 2026-12-04
 
 Small fixes from the external review of 0.19.0: figures can be written into a report, delivery

@@ -21,17 +21,35 @@ Python 3.10+ and PyYAML.
 (dimensions 1–10 of [sre/maturity-model.md](../sre/maturity-model.md); none optional, so every
 N/A records `agreed_by`).
 
-`model_version:` the observability model version. 2 is current: dimensions 1–14, 14 optional,
-each with its `id`, required and checked against the number. Absent or 1: the 12 dimensions
+`model_version:` the observability model version. 2 is current: dimensions 1–15, 14 and 15 optional,
+each with its `id`, required and checked against the number. Dimension 15 was added within
+version 2 (0.21.0): a file without it is valid, and absent means not assessed. Absent or 1: the 12 dimensions
 of version 1 (12 optional), checked with warning W02; no ids and no `na_criteria` there. `--migrate` checks the version 1 file and its result and prints a version 2 file by the
 table in [maturity-model.md, "Model versions"](../method/maturity-model.md#model-versions): new
 and re-scored dimensions come out `not_scored` with the version 1 score in the reason and the
-version 1 entry under `v1_record`; comments
+version 1 entry under `v1_record`; dimension 15 is not written; comments
 are not kept; free text and references in other files are not rewritten. It refuses a version 2
 file.
 
+What a version 2 file says about the dimensions:
+
+| Term | Meaning |
+|---|---|
+| Catalog | The dimensions the model defines: 1–15 |
+| Optional | 14 and 15: they apply only where the client uses them (14) or a function in scope is served by a language model (15); their N/A needs no `agreed_by` |
+| Structurally valid file | A non-empty list of dimensions from the catalog, each listed once, each entry passing the rules below. The check has never required every dimension to be listed |
+| Older version 2 file | One written before 15 existed (0.21.0): valid as it is, with 15 absent. What it was valid under in 0.20.1 it stays valid under; at most a warning is added (W04) |
+| Listed | Present in the file, with one of the four statuses |
+| Absent | Not listed: not assessed. The profile shows nothing for it and no rule asks for it |
+| Assessed | Its applicability or its maturity was examined: a listed dimension whose status rests on that examination. A listed dimension can still be awaiting it (`not_scored` with that reason) |
+| Scored | `scored` or `partial`: a level with its evidence and confidence |
+| `not_scored` | No defensible level yet: the evidence, or the decision on applicability, is pending or could not be obtained. A gap with its reason, shown in the profile |
+| `na` | Does not apply, with the reason (and `agreed_by` outside 14 and 15); left out of the profile and listed under it |
+
 `na_criteria:` a criterion that does not apply to the scope (scoring rule 5): the dimension, the
-criterion, the reason and `agreed_by`. The profile lists them under the table.
+criterion, the reason and `agreed_by`. A criterion of a dimension the file does not list is a
+warning (W04), not an error, so older files stay valid. The
+profile lists them under the table.
 
 In the combined format a dimension may carry `refers_to: <other model>/<n or id>`, e.g.
 `refers_to: observability/alert_quality` or `refers_to: sre/4`: the topic is scored there. An
@@ -45,7 +63,7 @@ It prints no profile.
 | ID | Check | Scoring rule |
 |---|---|---|
 | M01 | Scope lists journeys and services | 1 Scope first |
-| M02 | Dimension number is in the model (1–14, version 1: 1–12, SRE 1–10); a name, if given, matches it | dimensions table |
+| M02 | Dimension number is in the model (1–15, version 1: 1–12, SRE 1–10); a name, if given, matches it | dimensions table |
 | M03 | No dimension listed twice | 7 the profile |
 | M04 | Status is scored, partial, not_scored or na | 2, 4, 5 |
 | M05 | A scored level is an integer 1–5 | 2 |
@@ -65,9 +83,10 @@ It prints no profile.
 | P01 | `--pair`: an overlap topic is scored in both files (except releases, scored in both) | combined format |
 | P02 | `--pair`: `refers_to` points at a dimension not scored in the other file, or not in its version | combined format |
 | P03 | `--pair`: a dimension of an overlap topic refers to anything but the topic's counterpart in the paired version | combined format |
-| W01 | Warning: N/A without `agreed_by` outside an optional dimension (observability 14; version 1: 12) | 5 the client agrees |
+| W01 | Warning: N/A without `agreed_by` outside an optional dimension (observability 14 and 15; version 1: 12) | 5 the client agrees |
 | W02 | Warning: an observability file of model version 1 | Model versions |
 | W03 | Warning (`--pair`): an SRE file refers to observability by number, not id | Model versions |
+| W04 | Warning: a `na_criteria` item names a dimension the file does not list. Add the dimension, or keep the exclusion where it is meaningful; an agreed exclusion records a client decision and is not dropped silently | 5 N/A |
 
 ## Output
 
@@ -93,3 +112,5 @@ From the worked example's profile (`example/maturity.yml`), after the line
 - **What moves the score fastest:** the `moves_fastest` list, if given
 
 Tests: `tools/tests/test_maturity.sh` (the worked example passes; one fixture per rule fails; versions, migration, SRE and pair fixtures).
+The fixtures test the file's structure and rules, not whether the evidence named holds the
+level: that is the reviewer's reading against the model.

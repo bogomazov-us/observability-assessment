@@ -35,6 +35,7 @@ DIMENSIONS_V2 = {
     12: ("Telemetry data governance and protection", "data_governance"),
     13: ("Telemetry cost", "telemetry_cost"),
     14: ("Operational analytics", "operational_analytics"),
+    15: ("AI and LLM system observability", "ai_llm_systems"),
 }
 DIMENSIONS = {n: name for n, (name, _) in DIMENSIONS_V2.items()}
 IDS = {n: i for n, (_, i) in DIMENSIONS_V2.items()}
@@ -60,6 +61,9 @@ V1_TO_V2 = {1: (1,), 2: (2,), 3: (4,), 4: (5,), 5: (6,), 6: (7,), 7: (8,), 8: (9
 CHANGED_FROM = {2: 4, 5: 4, 8: 4, 10: 3}
 SPLIT = {12, 13}
 NEW = {3}
+# Added to version 2 later (0.21.0), optional: a file without it is valid, absent means not
+# assessed. --migrate does not write it: version 1 had no such dimension and nobody assessed it.
+ADDED_IN_V2 = {15}
 CURRENT_VERSION = 2
 SRE_DIMENSIONS = {
     1: "Service catalogue and criticality",
@@ -74,8 +78,8 @@ SRE_DIMENSIONS = {
     10: "Operations model: readiness, ownership, toil",
 }
 # model -> (dimension table, optional dimensions: N/A without agreed_by is no warning)
-MODELS = {"observability": (DIMENSIONS, {14}), "sre": (SRE_DIMENSIONS, set())}
-VERSIONED = {1: (DIMENSIONS_V1, {12}), 2: (DIMENSIONS, {14})}
+MODELS = {"observability": (DIMENSIONS, {14, 15}), "sre": (SRE_DIMENSIONS, set())}
+VERSIONED = {1: (DIMENSIONS_V1, {12}), 2: (DIMENSIONS, {14, 15})}
 # The combined format (sre/maturity-model.md, "Overlaps"): topic, observability dimension,
 # SRE dimension, where it is scored (observability, sre, or both); per observability version.
 OVERLAPS = (
@@ -200,8 +204,9 @@ def check(doc, rep):
                 rep.error(where, "M11", f"{status} carries no level (not scored is not level 1)")
             if status == "na" and n not in optional and not is_text(d.get("agreed_by")):
                 if optional:
-                    rep.warn(where, "W01", f"N/A outside dimension {min(optional)}: record who on the client side "
-                             "agreed (agreed_by)")
+                    opt = ", ".join(map(str, sorted(optional)))
+                    rep.warn(where, "W01", f"N/A outside optional dimension{'s' if len(optional) > 1 else ''} {opt}: "
+                             "record who on the client side agreed (agreed_by)")
                 else:
                     rep.warn(where, "W01", f"N/A in the {model} model, which has no optional dimension: "
                              "record who on the client side agreed (agreed_by)")
@@ -259,6 +264,11 @@ def check(doc, rep):
             if not ok:
                 rep.error(f"na_criteria[{j}]", "M18", "a criterion N/A names the dimension number, the criterion, "
                           "the reason and who on the client side agreed (agreed_by)")
+            elif c["dimension"] not in seen:
+                # A warning, not an error: a version 2 file valid in 0.20.1 stays valid (backlog item 35)
+                rep.warn(f"na_criteria[{j}]", "W04", f"a criterion N/A refers to dimension {c['dimension']}, "
+                         "which the file does not list: add the dimension, or keep the exclusion where it is "
+                         "meaningful; do not drop an agreed exclusion silently, it records a client decision")
 
     for k in ("average", "overall", "score"):
         if isinstance(doc, dict) and k in doc:
@@ -429,6 +439,8 @@ def migrate(doc):
     dims = []
     for n in sorted(DIMENSIONS):
         base = {"number": n, "id": IDS[n]}
+        if n in ADDED_IN_V2:
+            continue
         if n in NEW:
             dims.append({**base, "status": "not_scored", "reason": "new in model version 2: not scored yet"})
             continue

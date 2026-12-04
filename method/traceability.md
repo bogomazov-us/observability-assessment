@@ -3,7 +3,8 @@
 **What is here:** each dimension of both maturity models traced to the closest chapter of Google's
 two SRE books and to the DORA metric it touches, with a label for how the kit relates to it; then
 the observability model traced to OpenTelemetry, the CNCF whitepaper, Web Vitals, FinOps and
-Well-Architected; what the kit adds of its own, and what the books cover that the kit does not. **Read it when:**
+Well-Architected; dimension 15 and its page traced to the OpenTelemetry generative AI
+conventions, the NIST AI RMF and the OWASP Top 10 for LLM Applications; what the kit adds of its own, and what the books cover that the kit does not. **Read it when:**
 a client asks how the kit relates to Google SRE or DORA, or you want the source practice behind a
 dimension.
 
@@ -52,7 +53,7 @@ The SRE model's own mapping to DORA and the AWS Well-Architected Framework is in
 | 9 | Backup and disaster recovery | Book ch. 26 *Data Integrity: What You Read Is What You Wrote* | None | *extends* | Both say a restore, not a backup, is the proof. The kit is more specific: a restore counts only from the backups the RPO relies on, and RTO and RPO are set per tier-1 service |
 | 10 | Operations model: readiness, ownership, toil | Book ch. 5 *Eliminating Toil*; Book ch. 30 *Embedding an SRE to Recover from Operational Overload*; Book ch. 32 *The Evolving SRE Engagement Model*; Workbook ch. 6 *Eliminating Toil*; Workbook ch. 18 *SRE Engagement Model* | None | *matches* | Readiness review, the 50% toil cap and support tied to meeting SLOs with handback come from the books. The kit holds them in one dimension; the books build a whole organisational model around them (see below) |
 
-## Observability model, 14 dimensions (model version 2)
+## Observability model, 15 dimensions (model version 2)
 
 | # | Dimension | Closest in Google SRE | DORA | Label | How the kit relates |
 |---|---|---|---|---|---|
@@ -70,6 +71,7 @@ The SRE model's own mapping to DORA and the AWS Well-Architected Framework is in
 | 12 | Telemetry data governance and protection | None | None | *adds* | Retention, sensitive data in telemetry and access to it have no chapter in the books. See the security pillars below |
 | 13 | Telemetry cost | Book ch. 6 *Monitoring Distributed Systems* (keeping monitoring simple and affordable) | None | *adds* | A stated cost boundary, allocation per signal, a budget and cost-to-value decisions have no chapter in the books. See FinOps below |
 | 14 | Operational analytics | Book ch. 6 *Monitoring Distributed Systems* (prefers simple, predictable rules); Book ch. 7 *The Evolution of Automation at Google* | None | *adds* | The books are wary of learned thresholds. The kit keeps the dimension optional and allows assisted remediation only on proven alert quality |
+| 15 | AI and LLM system observability | None | None | *adds* | The books predate functions served by language models. Recording model, retrieval and tool calls, measuring answer quality with a checked evaluator, and evaluating prompt and model changes are the kit's; optional. See the frameworks below |
 
 ## Observability model and other frameworks
 
@@ -114,6 +116,59 @@ those above, read against the framework instead of the books.
 | 12 | Telemetry data governance and protection | Well-Architected, security | *extends*: the pillars protect data in general; the kit scores telemetry as a path for it |
 | 13 | Telemetry cost | FinOps Framework; Well-Architected, cost optimization | *extends*: applied to telemetry spend, with coverage and quality objectives kept |
 | 14 | Operational analytics | Well-Architected, operational excellence | *adds* |
+| 15 | AI and LLM system observability | OpenTelemetry generative AI conventions; NIST AI RMF (below) | *extends* (below) |
+
+## AI and LLM systems (dimension 15)
+
+Dimension 15 and [llm-observability.md](llm-observability.md), its guide and the reading of the
+other dimensions for functions served by a language model, a retrieval pipeline or an agent.
+Pages checked on 2026-12-04:
+
+- **OpenTelemetry semantic conventions for generative AI.** The
+  [pages on opentelemetry.io](https://opentelemetry.io/docs/specs/semconv/gen-ai/) now say the
+  conventions have moved to the
+  [semantic-conventions-genai repository](https://github.com/open-telemetry/semantic-conventions-genai),
+  whose first release,
+  [v0.1.0](https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0), is
+  dated 2026-11-21; read at that tag and on the main branch. The pages cited have document status
+  *Development*, as do the `gen_ai` attributes they define (general attributes they reuse, such
+  as the error type, are stable): spans for inference, embeddings, retrieval, tool execution and
+  agent invocation; metrics for operation duration, token usage, and on the model server time to
+  first token and time per output token; capture of messages and instructions opt-in. Attribute and metric names have
+  changed between versions; the kit names capabilities, not attributes.
+- **NIST AI Risk Management Framework** (AI RMF 1.0, NIST AI 100-1, January 2023;
+  [framework page](https://www.nist.gov/itl/ai-risk-management-framework), which says a
+  revision is under way). Subcategories read in the AI RMF Core, Table 3 of the
+  [publication](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf). The measure function:
+  MEASURE 2.1 (test sets, metrics and tools used in evaluation documented), 2.4 (functionality
+  and behaviour monitored in production), 2.10 (privacy risk examined), 2.13 (effectiveness of
+  the evaluation metrics and processes evaluated), 3.1 (risks tracked over time from
+  performance in deployed contexts), 3.3 (feedback processes for end users) and 4.2
+  (measurement results in deployment informed by domain experts, to validate that the system
+  performs as intended). They support the kit's evaluator rule; none of them sets its
+  acceptance criterion, which is agreed with the client. Its Generative
+  AI Profile (NIST AI 600-1, July 2024) is named on the same page and not mapped here.
+- **OWASP Top 10 for LLM Applications**, 2026 edition, dated 3 August 2026 on its
+  [publication page](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/) (the
+  project's repository README, where the list itself was read, gives 4 August). The item ids changed between the 2025 and
+  2026 editions, so items are cited by name; their pages were read in the canonical source of
+  that repository. No item is about logging or monitoring as such. Misinformation recommends
+  recording claims, evidence and outcomes; Unbounded Consumption recommends monitoring resource
+  use and agent-tool interactions; Sensitive Information Disclosure is the risk that captured
+  content must not add to.
+
+| # | Dimension | Framework | Label |
+|---|---|---|---|
+| 15 | AI and LLM system observability | OpenTelemetry generative AI spans, metrics and agent spans; NIST AI RMF MEASURE 2.1, 2.4, 2.13, 3.1, 3.3, 4.2; OWASP Misinformation | *extends*: the conventions name the calls and NIST asks for monitoring in production and feedback; the levels, the evaluator acceptance rule and the criteria for evaluating and responding to model-related changes are the kit's |
+| 2 | Telemetry coverage | OpenTelemetry generative AI spans and metrics; NIST AI RMF MEASURE 2.4 | *extends*: coverage measured against a stated denominator of steps per request |
+| 3 | Telemetry pipeline and signal quality | OpenTelemetry generative AI conventions (status *Development*) | *adds*: the conventions define names; checking required attributes and a pinned convention version is the kit's |
+| 4 | Error semantics | OpenTelemetry generative AI spans (error type, finish reasons) | *extends*: refusals, filter blocks and truncation classified as outcomes, not only recorded |
+| 5 | Correlation | OpenTelemetry generative AI agent and tool spans | *matches* |
+| 6 | Business outcome data | NIST AI RMF MEASURE 3.3 | *extends*: feedback and evaluation scores as fields of the outcome per attempt |
+| 7 | SLOs | NIST AI RMF MEASURE 3.1 | *adds*: a quality SLI with a stated sample, evaluator and window |
+| 8 | Alert quality | OWASP Unbounded Consumption | *extends*: runaway token use alerted per function, with an owner |
+| 12 | Telemetry data governance and protection | OpenTelemetry generative AI content capture (opt-in); NIST AI RMF MEASURE 2.10; OWASP Sensitive Information Disclosure | *extends*: captured prompts, responses and retrieved documents treated as a telemetry path for sensitive data, shown by a planted-data test |
+| 13 | Telemetry cost | OWASP Unbounded Consumption | *adds*: evaluation runs and stored content inside the telemetry cost boundary; token spend of the function itself kept outside it |
 
 ## What the kit adds of its own
 

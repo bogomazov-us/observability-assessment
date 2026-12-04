@@ -23,7 +23,8 @@ Report it as a profile, never as one number.
 4. **Not scored** when the evidence could not be obtained (no access, no answer in time). It is
    not level 1; it is a gap, and it goes into the findings with the reason.
 5. **N/A** when the dimension does not apply and the client agrees, with one sentence why
-   (for example dimension 14 when the client does not intend to use operational analytics).
+   (for example dimension 14 when the client does not intend to use operational analytics, or
+   dimension 15 when no function in scope is served by a language model).
    N/A dimensions are left out of the profile. **A single criterion** can be N/A the same way
    when it does not apply to the scope (profiling on a managed service, mobile criteria with no
    mobile app): one sentence why, agreed by the client, recorded in `na_criteria`. The
@@ -67,6 +68,7 @@ versions; see [Model versions](#model-versions).
 | 12 | Telemetry data governance and protection | Retention, sensitive data and access in telemetry unknown | Destinations, retention settings and sensitive-data classes (personal data, secrets, tokens) identified | Retention, collection and access rules set per signal and destination; effective configuration matches them | Rules enforced by controls (prevention, redaction, tokenisation, access); a planted-data test shows nothing prohibited reaches an unauthorised destination; access to sensitive telemetry logged | Violations detected automatically across telemetry paths; exceptions tracked through verified remediation |
 | 13 | Telemetry cost | Spend not identified | Total spend per billing period known, with the cost boundary stated | Spend allocated to signals and to services or teams by a documented method; the unallocated remainder visible | Spend forecast and tracked against an agreed budget; volume, sampling, retention and tiers adjusted on measured cost and stated requirements | Cost decisions use cost-to-value measures, keep coverage, quality and governance objectives, and their effect is measured |
 | 14 | Operational analytics (optional, N/A allowed) | None | Vendor anomaly detection on defaults | Anomaly detection tuned; correlation used | Assisted investigation with read-only tool access | Assisted remediation on proven alert quality |
+| 15 | AI and LLM system observability (optional, N/A allowed) | AI operations seen only as generic calls; answer quality known from complaints | Functions served by a model listed with their models, prompt templates, retrieval indexes and tools; quality reviewed by hand | Each AI operation of the tier-1 functions records its own semantics (inference, retrieval, tool, orchestration); a quality signal (user feedback or sampled evaluation) collected and attributed to the outcome it judges | Answer quality measured on a defined eligible population and sampling method, evaluated-good, evaluated-bad and unevaluated counted apart; the evaluator identified, versioned and accepted against human review for its use; results split by prompt, model, index and tool version; client-controlled changes evaluated before and compared after; provider changes detected and compared | Client-controlled prompt, model, index and tool changes gated on evaluation; provider changes and drift detected automatically, with a controlled response verified by the quality measurement |
 
 **What each dimension owns.** A topic that touches several dimensions is scored in each for a
 different claim, never twice for the same one:
@@ -77,6 +79,20 @@ different claim, never twice for the same one:
   them; **9** what happens after the notification.
 - **12** owns what may be collected, kept and seen; **13** what it costs. Retention is policy in
   12 and storage cost in 13; cardinality is stability in 3 and cost in 13.
+- **15** owns what is particular to functions served by a language model: the semantics each AI
+  operation records (inference, retrieval, tool, orchestration, evaluation), how answer quality
+  is measured (feedback, evaluation, the evaluator, the eligible population), the attribution of
+  feedback and evaluation results that arrive later to the outcome they judge, and the tracking
+  and evaluation of prompt, model, index and tool changes. The other dimensions keep their
+  general criteria for these functions: 2 whether the AI operations emit telemetry, against its
+  denominator; 3 whether that telemetry arrives whole and conforms to its schema; 5 the request
+  linkage from the entry point through the operations; 4 the classes of refusals, filter blocks
+  and tool failures; 6 the outcome per attempt; 7 the SLOs, a quality SLI among them; 11 the
+  release check of deploys; 12 captured prompts and responses; 13 the spend on stored content
+  and evaluation.
+
+How to score dimension 15, and how the other dimensions read for functions served by a language
+model, a retrieval pipeline or an agent: [llm-observability.md](llm-observability.md).
 
 **Dimension 2, profiling.** The criterion is the capability to trace where time and resources
 go, not a continuous profiler. On-demand profiles or runtime diagnostics count. N/A for the
@@ -116,7 +132,48 @@ signal is not required. At level 5, decisions may lower, keep or raise spend; a 
 breaches a coverage, quality or governance objective is corrected or reversed, and the result
 verified.
 
+**Dimension 15, evaluator.** An evaluator is a rule, a model-graded check or a person; its
+identity, version and rubric are recorded. A model-graded evaluator counts at level 4 only when
+its agreement with human review was measured on a representative sample that includes failure
+cases and meets an acceptance criterion agreed for its intended use; disagreements and
+limitations are recorded. For a pass/fail evaluator, report how many of the bad answers it
+detected, not only the overall agreement: an evaluator that passes everything agrees well on a
+sample of mostly good answers. The kit sets no universal percentage. The evaluator is
+revalidated when it changes materially (its model, rubric or prompt). Until then its scores are
+a level-3 signal.
+
+**Dimension 15, quality measurement.** State the eligible population (the answers that could
+be evaluated) and the sampling method. A rate and a window do not by themselves make a sample
+representative, and user feedback leans to the answers people react to. Count evaluated-good,
+evaluated-bad and unevaluated apart: unevaluated never counts as good, and evaluation coverage
+is reported beside the quality result, not inside it. When the sample falls short of its stated
+minimum, or the evaluator is unavailable, the result for that period is "insufficient data",
+not a pass.
+
+**Dimension 15, changes.** Three kinds, each with its own criteria:
+
+- *Client-controlled* (prompt template, model choice or pinned version, index, tool, checks):
+  level 4, evaluated on an evaluation set before and compared on live signals after; level 5,
+  gated on the evaluation.
+- *Provider change that can be seen* (the responding model or revision recorded on each call,
+  or announced): level 4, detected, evaluated promptly and compared live; level 5, detected
+  automatically, with a controlled response (pin, fallback, rollback of the prompt).
+- *Provider change with no revision exposed*: the score states the limitation; behaviour is
+  monitored (quality, refusal share, answer length, latency); level 5, drift detected
+  automatically and the response verified.
+
+A hosted model is scored by these rules; the change criteria are not N/A because the provider
+controls the model. Capturing prompt or response text is not required at any level; where it is
+captured, dimension 12 rules on it.
+
+**Dimension 15, level 5.** As in 3 and 12, detection alone does not hold it: the record shows
+the action taken and a quality measurement after it that verifies the effect. Where no real
+drift occurred, a controlled regression (a degraded prompt or index on a test path) shows the
+detection, the response and the verification.
+
 Dimension 14 is not required for reliable operations; score it only when the client wants it.
+Dimension 15 applies only where a function in scope is served by a language model; otherwise it
+is N/A, or left out of the file.
 
 **Dimension 9 is read against the agreed support mode.** Ask the hours of use and who is
 responsible in them (intake, question 17). A service used in working hours only, with
@@ -173,10 +230,26 @@ alerts with owners, a release check).
 - **13 at level 5.** A billing export allocated to signals and teams by a written rule; the
   decision record that cut debug-log retention from 30 to 7 days; before and after: spend down,
   tier-1 trace coverage, unexpected loss and the governance retention rule unchanged.
+- **15, selected level-4 evidence** (not a fully evidenced score: a score names evidence for
+  every criterion of levels 2 to 4). A 7-day span query on the support assistant showing, per
+  operation type, the semantics the [guide](llm-observability.md#what-each-ai-operation-records)
+  lists, the responding model and index version included; the evaluator record: a model-graded
+  groundedness check, its version and rubric, compared with two reviewers on 150 answers drawn
+  across question types, 40 of them bad, of which it flagged 34 against an acceptance criterion
+  of 32 agreed with the product owner; the week's quality report, one
+  window for every figure: 4,000 eligible answers, 280 sampled at random (a sampling rate of
+  7.0 %), 268 evaluated (95.7 % of the sample; 12 unevaluated on an evaluator timeout), so 6.7 %
+  of the eligible answers covered; among the evaluated, 251 good and 17 bad, 93.7 % good; each
+  figure shown apart and split by template, model and index version; the change records of a
+  template change and an index rebuild, each with the evaluation set before and the live
+  comparison after.
 
 ## Model versions
 
-`templates/maturity.yml` records `model_version: 2` and, per dimension, its number and id. A
+`templates/maturity.yml` records `model_version: 2` and, per dimension, its number and id.
+Dimension 15 was added to version 2 in release 0.21.0. It is optional, and a version 2 file
+without it stays valid: absent means not assessed, and the profile does not show it. No version
+change and no migration: no score of an existing dimension changes. A
 file without `model_version`, or with `model_version: 1`, is a version 1 file: 12 dimensions,
 checked against the version 1 table with a warning. Any other version is refused.
 
@@ -196,6 +269,7 @@ checked against the version 1 table with a warning. Any other version is refused
 | `data_governance` | 12 | 11, split | not scored; the version 1 score kept as a note only |
 | `telemetry_cost` | 13 | 11, split | not scored; the version 1 score kept as a note only |
 | `operational_analytics` | 14 | 12 | carried, N/A included |
+| `ai_llm_systems` | 15 | — | added in 0.21.0, optional: absent means not assessed; not written by the migration |
 
 `tools/maturity.py --migrate old.yml > new.yml` writes a version 2 file by this table. It
 checks the version 1 file first and the result after, and prints nothing if either fails; it

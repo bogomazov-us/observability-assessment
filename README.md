@@ -8,7 +8,8 @@ An open kit for finding out what your monitoring and your reliability practice a
 what to fix first. Two assessment types, observability and SRE, on one method:
 
 - **Observability assessment.** Does each business function (sign-in, search, checkout) tell you
-  when it fails for a customer, and who is told? 14 dimensions.
+  when it fails for a customer, and who is told? 15 dimensions, two of them optional
+  (operational analytics, and AI and LLM systems).
 - **SRE assessment.** Do your services stay reliable, and how do they recover when they do not?
   SLOs and error budgets, incidents, on-call, change safety, resilience, capacity, backup and
   recovery. 10 dimensions.
@@ -103,7 +104,7 @@ The PDF follows the same parts; there every method page sits under Method.
 |---|---|---|
 | Getting started | [getting-started.md](./method/getting-started.md) | The first assessment: what to copy, fill and hold; [offerings](./offerings.md), [estimation](./method/estimation.md) and [access before day one](./method/week-zero-access.md) |
 | Method | [playbook.md](./method/playbook.md) | The steps with their weeks; [records](./method/records.md), [report](./method/report.md), [lessons](./method/lessons.md), [agents and people](./method/agent-harness.md), [traceability to Google SRE and DORA](./method/traceability.md) |
-| Observability assessment | [maturity-model.md](./method/maturity-model.md) | 14 dimensions × 5 levels; the [worked example](./example/worked-example.md); the [specification set](./templates/spec-set/README.md) an assessment leaves behind |
+| Observability assessment | [maturity-model.md](./method/maturity-model.md) | 15 dimensions × 5 levels, 14 and 15 optional; the [worked example](./example/worked-example.md); the [specification set](./templates/spec-set/README.md) an assessment leaves behind; [AI and LLM systems](./method/llm-observability.md), dimension 15 |
 | SRE assessment | [sre/README.md](./sre/README.md) | Formats, calendar, estimation; the [10-dimension model](./sre/maturity-model.md); its worked example and templates |
 | Agent route | [tools/agent/](./tools/agent/) | The stage prompts, the rules every stage shares, [setup and paths](./tools/agent/setup.md), [client data on the agent route](./method/agent-data-handling.md) |
 | Tools | [tools/](./tools/) | Code scan and estate export, spec linter, maturity calculator, baseline numbers, the stage gate, report PDF |
@@ -122,7 +123,7 @@ confidence is low. A capability nobody looked for is not scored, and it is not l
 result is a profile, never an average.
 
 The kit names its sources and does not copy their frameworks: dimensions, levels and wording are
-its own. [method/traceability.md](./method/traceability.md) traces each of the 22 dimensions to
+its own. [method/traceability.md](./method/traceability.md) traces each of the 25 dimensions to
 the closest chapter of the books and to the DORA metric it touches, labelled *matches*, *extends*
 or *adds*, and lists what the books cover that the kit does not.
 

@@ -23,7 +23,7 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
   1 names the search that came back empty. A level nobody looked for is `not_scored`, never 1.
 - No overall number: no average, no total, no single score.
 - Every level is a proposal until the person sets it.
-- N/A outside dimension 14, and N/A for a single criterion, need the client's agreement —
+- N/A outside dimensions 14 and 15, and N/A for a single criterion, need the client's agreement —
   propose it, do not set it.
 
 ## Inputs
@@ -44,7 +44,8 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
    `model_version` first. Without one, or with 1, it is a version 1 file: run
    `python3 tools/maturity.py --migrate maturity.yml`, re-score the dimensions it marks, and
    score only against the version 2 table, with `model_version: 2` and an `id` on every
-   dimension. Never read a version 1 number against the version 2 table.
+   dimension. Never read a version 1 number against the version 2 table. A baseline without
+   dimension 15 (older, or migrated): decide it by item 11, adding `id: ai_llm_systems`.
 2. For each dimension, read its levels in the model and find the highest level fully shown by
    evidence: a confirmed finding, an inventory row, a gap row, a query. A level shown for part
    of the scope is `partial`, with the coverage written out.
@@ -72,6 +73,10 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
     stable series, a heartbeat is not anomaly detection, deploy windows never removed from a
     user SLI, four weeks of history is a starting window and not level 3, no cost called small
     before the spend is attributed.
+11. **Dimension 15** (N/A where no function in scope uses a language model) follows
+    [llm-observability.md](../../method/llm-observability.md): no level 4 on an evaluator
+    checked without failure cases, or unevaluated answers counted as good; no level 5 on
+    detection alone; a hosted model is scored.
 
 ## Output
 
@@ -92,6 +97,7 @@ travel with it as files at a stated commit, cited, not reprinted.
 - [ ] No overall number anywhere.
 - [ ] Every provisional level names the finding it waits on; every re-read is a dated entry.
 - [ ] Dimension 9 is read against the support mode the owner stated, or marked not confirmed.
+- [ ] Dimension 15 decided (item 11); the template's placeholder reason replaced.
 - [ ] The check at the end of each rule file holds.
 
 ## What the person confirms

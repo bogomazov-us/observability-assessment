@@ -1,0 +1,5 @@
+model_version: 2
+scope: {journeys: [checkout], services: [checkout]}
+dimensions:
+  - {number: 7, id: slos, status: scored, level: 2, evidence: [{type: export, ref: SLO list}], confidence: high}
+  - {number: 15, id: ai_llm_systems, status: na, reason: no function in scope is served by a language model}

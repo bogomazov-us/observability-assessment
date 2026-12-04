@@ -63,8 +63,52 @@ chk fail-types.yml
   && grep -q 'dimension 2: M08' <<<"$err" && grep -q 'dimension 2: M09' <<<"$err" && ! grep -q Traceback <<<"$err" \
   && echo "✓ strict integers; the evidence and confidence caps read partial_level" || { echo "✗ types: $err"; fail=1; }
 
-# Template: the 14 numbers and ids (placeholders aside)
-python3 - "$here/../maturity.py" "$here/../../templates/maturity.yml" <<'PY' && echo "✓ template: 14 numbers with their ids, model_version 2" || { echo "✗ template ids"; fail=1; }
+# Dimension 15 (optional, added within version 2): absent is valid, present is checked like the others
+grep -q 'number: 15' "$fx/v2-pass.yml" && { echo "✗ v2-pass.yml should leave dimension 15 out"; fail=1; }
+"$tool" --check "$fx/v2-pass.yml" 2>/dev/null && echo "✓ 15: a version 2 file without dimension 15 passes" || { echo "✗ 15 absent"; fail=1; }
+out="$("$tool" "$fx/v2-15-scored.yml" 2>&1)" && grep -q '^| 15 AI and LLM system observability | 4 |' <<<"$out" && ! grep -q 'W0' <<<"$out" \
+  && echo "✓ 15: scored, in the profile" || { echo "✗ 15 scored: $out"; fail=1; }
+chk v2-15-na.yml; [ $code -eq 0 ] && ! grep -q ' W01 ' <<<"$err" && echo "✓ 15: N/A without agreed_by, no W01 (optional)" || { echo "✗ 15 N/A: exit $code, $err"; fail=1; }
+chk warn-W01.yml; grep -q ' W01 N/A outside optional dimensions 14, 15:' <<<"$err" && echo "✓ W01 names both optional dimensions" || { echo "✗ W01 text: $err"; fail=1; }
+chk fail-15-id-M17.yml; [ $code -eq 1 ] && grep -q " M17 every dimension of model version 2 carries its id: 'ai_llm_systems' for dimension 15" <<<"$err" \
+  && echo "✓ M17: dimension 15 with another dimension's id" || { echo "✗ 15 M17: $err"; fail=1; }
+chk fail-M02.yml; grep -q ' M02 number must be 1-15' <<<"$err" && echo "✓ M02: version 2 runs to 15" || { echo "✗ M02 range: $err"; fail=1; }
+mig="$("$tool" --migrate "$fx/v1-W02.yml" 2>/dev/null)"
+python3 -c 'import sys,yaml; d=yaml.safe_load(sys.stdin); n=[x["number"] for x in d["dimensions"]]; sys.exit(0 if n and 15 not in n else 1)' <<<"$mig" \
+  && echo "✓ migrate: dimension 15 not in the migrated dimensions (absent, not assessed)" || { echo "✗ migrate wrote dimension 15"; fail=1; }
+f15="$(mktemp)"; awk '{print} /^dimensions:$/ {print "  - {number: 15, status: na, reason: none}"}' "$fx/v1-W02.yml" > "$f15"
+set +e; err="$("$tool" --check "$f15" 2>&1)"; code=$?; set -e; rm -f "$f15"
+[ $code -eq 1 ] && grep -q 'dimension 15: M02 number must be 1-12' <<<"$err" && echo "✓ 15 in an implicit version 1 file is M02" || { echo "✗ v1 with 15: exit $code, $err"; fail=1; }
+f15="$(mktemp)"; awk '{print} /^dimensions:$/ {print "  - {number: 15, status: na, reason: none, agreed_by: sponsor}"}' "$fx/sre-pass.yml" > "$f15"
+set +e; err="$("$tool" --check "$f15" 2>&1)"; code=$?; set -e; rm -f "$f15"
+[ $code -eq 1 ] && grep -q 'dimension 15: M02 number must be 1-10' <<<"$err" && echo "✓ 15 in an SRE file is M02" || { echo "✗ sre with 15: exit $code, $err"; fail=1; }
+out="$("$tool" "$fx/v2-15-not-scored.yml" 2>&1)" && grep -q '^| 15 AI and LLM system observability | not scored | no read access to the evaluation store yet |' <<<"$out" \
+  && grep -q '^\*\*Distribution:\*\* 1 dimension at 2, 1 not scored$' <<<"$out" && echo "✓ 15: not_scored is valid and shown" || { echo "✗ 15 not_scored: $out"; fail=1; }
+out="$("$tool" "$here/../../example/maturity.yml")"
+! grep -q '^| 15 ' <<<"$out" && ! grep -q 'AI and LLM' <<<"$out" && grep -q '^\*\*Distribution:\*\* 1 dimension at 1, 4 at 2, 8 not scored$' <<<"$out" \
+  && echo "✓ 15: an older version 2 profile without 15 gets no new row; distribution unchanged" || { echo "✗ older v2 profile changed"; fail=1; }
+for f in warn-W04-15.yml warn-W04-2.yml; do
+  chk "$f"; n="$(sed -n 's/.*dimension: \([0-9]*\),.*/\1/p' "$fx/$f")"
+  [ $code -eq 0 ] && grep -q "na_criteria\[0\]: W04 a criterion N/A refers to dimension $n, which the file does not list" <<<"$err" \
+    && echo "✓ W04 (warning, exit 0): a criterion N/A on dimension $n, absent from the file" || { echo "✗ W04 $f: exit $code, $err"; fail=1; }
+done
+w04err="$(mktemp)"; set +e; out="$("$tool" "$fx/warn-W04-2.yml" 2>"$w04err")"; code=$?; set -e
+if [ $code -eq 0 ] && grep -q 'na_criteria\[0\]: W04 ' "$w04err" && ! grep -q 'W04' <<<"$out" \
+   && grep -q '^\*\*Criteria N/A:\*\* 2 Telemetry coverage: level 4: profiling — managed service with no code to profile (platform owner, kick-off)$' <<<"$out" \
+   && ! grep -q '^| 2 ' <<<"$out" && grep -q '^\*\*Distribution:\*\* 1 dimension at 2$' <<<"$out"; then
+  echo "✓ W04 rendering: exit 0, warning on stderr, the agreed exclusion under Criteria N/A, no row for dimension 2, distribution unchanged"
+else echo "✗ W04 rendering: exit $code, $(cat "$w04err"), $out"; fail=1; fi
+rm -f "$w04err"
+chk v2-pass.yml; [ $code -eq 0 ] && ! grep -q ' W04 ' <<<"$err" && echo "✓ W04 not raised when the criterion's dimension is listed" || { echo "✗ W04 positive: $err"; fail=1; }
+set +e; err="$("$tool" --pair "$fx/pair-obs-v1.yml" "$fx/pair-sre-ref15.yml" 2>&1)"; code=$?; set -e
+[ $code -eq 1 ] && grep -q 'dimension 5: P02 refers_to observability/ai_llm_systems is not a dimension of observability version 1' <<<"$err" \
+  && echo "✓ pair: observability/ai_llm_systems against a version 1 file is P02" || { echo "✗ pair 15 v1: exit $code, $err"; fail=1; }
+set +e; err="$("$tool" --pair "$fx/pair-obs.yml" "$fx/pair-sre-ref15.yml" 2>&1)"; code=$?; set -e
+[ $code -eq 1 ] && grep -q 'dimension 5: P02 refers_to observability/15, which is not scored in' <<<"$err" \
+  && echo "✓ pair: a reference to 15 where the version 2 file leaves it out is P02" || { echo "✗ pair 15 absent: exit $code, $err"; fail=1; }
+
+# Template: the 15 numbers and ids (placeholders aside)
+python3 - "$here/../maturity.py" "$here/../../templates/maturity.yml" <<'PY' && echo "✓ template: 15 numbers with their ids, model_version 2" || { echo "✗ template ids"; fail=1; }
 import importlib.util, sys, yaml
 spec = importlib.util.spec_from_file_location("m", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 d = yaml.safe_load(open(sys.argv[2]))

@@ -10,7 +10,7 @@
 # evidence:   type is export | query | trace | code | config | interview | document; above level 2
 #             at least one must be tool evidence (export, query, trace, code, config)
 # confidence: high | medium | low (low caps the score at 2)
-# not_scored / na: a reason, no level. N/A outside dimension 14 also records agreed_by.
+# not_scored / na: a reason, no level. N/A outside dimensions 14 and 15 (optional) also records agreed_by.
 # na_criteria: a single criterion that does not apply (rule 5), with the client's agreement.
 
 model_version: 2
@@ -109,6 +109,10 @@ dimensions:
     id: operational_analytics
     status: na
     reason: "[the client does not intend to use it]"
+  - number: 15                        # AI and LLM system observability (optional; absent = not assessed)
+    id: ai_llm_systems
+    status: not_scored                # until applicability is decided: scored where a function in scope
+    reason: "[applicability not yet decided]"  # uses a language model, na (agreed) where none does
 
 na_criteria:                          # optional (rule 5): a criterion that does not apply to the scope
   - dimension: 2

@@ -1,0 +1,5 @@
+model_version: 2
+scope: {journeys: [support question], services: [assistant, retrieval]}
+dimensions:
+  - {number: 4, id: error_semantics, status: scored, level: 3, evidence: [{type: code, ref: finish-reason mapping}], confidence: high}
+  - {number: 15, id: ai_llm_systems, status: scored, level: 4, evidence: [{type: query, ref: 7-day span query on model calls}, {type: export, ref: evaluation results by template version}], confidence: medium}
