@@ -134,6 +134,16 @@ for l in "report f1.md" "evidence f2.md" "report f3.md"; do
   line "$l"; pk
   refused "embeds a resource" || ko "resource '$l': exit $code: $out"
 done; ok "a report or evidence source that embeds a resource is refused"
+# an image written into the source as a data: URL is text, not a resource; another data: type is
+png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+svg="$(printf '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><text y="9">S</text></svg>' | base64 | tr -d '\n')"
+printf '# Fig\n\nL-01.\n\n![slo](data:image/png;base64,%s)\n\n<img alt="d" src="data:image/svg+xml;base64,%s">\n' "$png" "$svg" > "$E/f4.md"
+printf '# Fig\n\n<img src="data:text/html,x">\n' > "$E/f5.md"
+line "evidence f4.md"; pk
+[ $code -eq 0 ] && ! grep -q "embeds a resource" <<<"$out" && ok "a data: image written into the source is not a resource" || ko "data image: exit $code: $out"
+rm -rf "$T/out"
+line "evidence f5.md"; pk
+refused "embeds a resource" && ok "a data: URL of another type is" || ko "data html: exit $code: $out"
 line "report f1.md"; stub grep 'case "$1" in -Eiq) exit 2 ;; esac'
 PATH="$STUBS:$PATH" pk; rm "$STUBS/grep"
 refused "could not be scanned for embedded resources" && ok "a resource scan that fails is a refusal" || ko "scan fail: exit $code: $out"
@@ -172,7 +182,7 @@ G rm -rq eng/sre; state ready_for_delivery; commit "observability alone"
 # The build itself needs the PDF tools.
 for t in pandoc weasyprint pdftotext pdffonts; do
   command -v "$t" >/dev/null && continue
-  [ -n "${KIT_REQUIRE_PDF_TOOLS:-}" ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS is set"; exit 1; }
+  [ "${KIT_REQUIRE_PDF_TOOLS:-0}" != 0 ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS=$KIT_REQUIRE_PDF_TOOLS"; exit 1; }
   echo "- skipped: package build: $t not found (needs pandoc, weasyprint, pdftotext, pdffonts)"; exit $fail
 done
 state none; printf '%s' "$MAN0" > "$E/manifest.txt"; commit "draft"; c="$(G rev-parse --short HEAD)"; pk --draft

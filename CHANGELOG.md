@@ -3,6 +3,21 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **Images in a report:** a figure written into the source as a `data:` image (PNG, JPEG, GIF,
+  WebP or SVG, up to 5 MB decoded) renders; `tools/render-pdf.py` decodes it itself, and
+  `tools/package.sh` takes it as text, not a resource. An image file, any other `data:` type and
+  anything an embedded SVG asks for are still refused, and the build still stops on them.
+- **Deliver is a playbook step** (13, week 6): the final build and `tools/package.sh` after the
+  sponsor's acceptance. `tools/README.md` lists `package.sh` and `render-pdf.py`.
+- **`KIT_REQUIRE_PDF_TOOLS=0` means not required:** unset, empty or 0 lets the PDF tests skip
+  when a PDF tool is missing; any other value (CI sets 1) fails. Before, any value, 0 included,
+  required the tools. Tested in `tools/tests/test_pdf_tools_env.sh`.
+- **CI runs the tool tests on Python 3.10 (Ubuntu) and on macOS** as well, without the PDF tools.
+  The tool pages say Python 3.10+, as CONTRIBUTING and the README already did (PyYAML 6.0.4
+  needs it).
+
 ## 0.20.0 — 2026-12-04
 
 The observability maturity model, version 2: the telemetry pipeline gets its own dimension, data

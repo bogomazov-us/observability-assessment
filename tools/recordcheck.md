@@ -25,7 +25,7 @@ given is not guessed: the run prints a note that those references are "not verif
 passes nothing in its place. `--findings` defaults to the folder of the first file.
 
 Exit 0: clean (notes allowed). Exit 1: violations, one line each on standard error as
-`file:line: RULE message`. Exit 2: a file cannot be read. Needs Python 3.9+.
+`file:line: RULE message`. Exit 2: a file cannot be read. Needs Python 3.10+.
 
 ## Rules
 

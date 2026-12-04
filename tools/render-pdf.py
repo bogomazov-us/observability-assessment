@@ -4,11 +4,14 @@
 
     render-pdf.py OUT.pdf IN.html [STYLE.css ...]
 
-The HTML and the style sheets are read by this script and handed to WeasyPrint as text. Every
-other resource the document asks for (an image, an SVG <image>, a style sheet, a font, a file:,
-http: or data: URL) is refused: WeasyPrint gets no bytes from the file system or the network
-through the document. When the document asked for anything, the exit is 1, with one line per
-URL, so a report cannot carry a file it does not list. The PDF is written beside OUT and moved
+The HTML and the style sheets are read by this script and handed to WeasyPrint as text. An
+image written into the source itself, a data: URL of type image/png, image/jpeg, image/gif,
+image/webp or image/svg+xml, base64 or plain, up to 5 MB decoded, is decoded here: its bytes are
+part of the listed text. Every other resource the document asks for (an image file, an SVG
+<image> of a file, a style sheet, a font, a file:, http: or any other data: URL, and anything an
+embedded SVG asks for) is refused: WeasyPrint gets no bytes from the file system or the network
+through the document. When the document asked for anything refused, the exit is 1, with one line
+per URL, so a report cannot carry a file it does not list. The PDF is written beside OUT and moved
 into place only on success, with the mode a new file gets under the umask. Once the temporary
 file is created, a failure while reading, rendering or publishing, a refused resource or an
 exception (exit 1), leaves no PDF at OUT, an earlier one included, and no partial file, as far
@@ -16,9 +19,30 @@ as the file system lets it be removed. A failure before that, such as the tempor
 being created in OUT's folder, leaves OUT as it was; a removal that fails is an error of its
 own. Exit 2: usage, or WeasyPrint cannot be imported. Used by tools/report-pdf.sh; tests: tools/tests/test_report_pdf.sh.
 """
+import base64
 import os
+import re
 import sys
 import tempfile
+import urllib.parse
+
+DATA_IMAGE = re.compile(r"data:(image/(?:png|jpeg|gif|webp|svg\+xml))(;base64)?,(.*)", re.S | re.I)
+DATA_IMAGE_MAX = 5 * 1024 * 1024
+
+
+def data_image(url):
+    """The bytes and type of an image written into the source as a data: URL, or None."""
+    m = DATA_IMAGE.fullmatch(url)
+    if not m:
+        return None
+    try:
+        body = (base64.b64decode(m.group(3), validate=True) if m.group(2)
+                else urllib.parse.unquote_to_bytes(m.group(3)))
+    except ValueError:
+        return None
+    if len(body) > DATA_IMAGE_MAX:
+        return None
+    return {"string": body, "mime_type": m.group(1).lower()}
 
 
 def main(argv):
@@ -36,6 +60,9 @@ def main(argv):
     asked = []
 
     def refuse(url, *args, **kwargs):
+        image = data_image(url)
+        if image is not None:
+            return image
         asked.append(url)
         raise ValueError(f"render-pdf.py loads no resource: {url}")
 

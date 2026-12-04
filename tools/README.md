@@ -1,7 +1,7 @@
 # Tools
 
 Small, read-only helpers for the steps of the method that are mechanical. They speed up
-collection and checking; they never replace the evidence rule. Python 3.9+ with PyYAML, bash.
+collection and checking; they never replace the evidence rule. Python 3.10+ with PyYAML, bash.
 The kit is tool-agnostic: it names classes of capability, never a product.
 
 | Tool | Use it | Doc |
@@ -10,6 +10,8 @@ The kit is tool-agnostic: it names classes of capability, never a product.
 | Estate export by object class | Week one: what to export from whatever monitoring tool the client runs | [collect.md](collect.md) |
 | `tools/speclint.py` | Blueprint: check the chain function → signal → SLO → alert → runbook before each review round | [speclint.md](speclint.md) |
 | `tools/assessment-pdf.sh` | Each accepted stage: rebuild the assessment report and the evidence bundle from a manifest of stage sources, sections chosen per file; ids in the report must resolve in the bundle | [report.md](../method/report.md) |
+| `tools/package.sh` | Delivery: build the hand-over from one commit, the two PDFs and the manifest's `deliver` files with SHA256SUMS, in a folder and a zip; refuses working files, embedded resources, and a final package whose state or summary does not pass | [report.md](../method/report.md), "Final build" |
+| `tools/render-pdf.py` | Called by `report-pdf.sh`: render HTML to PDF loading no resource the document asks for (a `data:` image written into the source excepted); a failed render leaves no PDF | its header |
 | `tools/report-pdf.sh` | Every stage: build a stage report or its evidence bundle into a PDF with one style (`tools/report.css`) and check that every cited id reaches its text; the renderer (`tools/render-pdf.py`) loads no resource a source points at | [stage-report.md](../templates/stage-report.md) |
 | `tools/agent/init-engagement.sh` | Once per engagement: set up the engagement repository for the agent stages (instructions for the agent with the paths filled in, state file, facts ledger, decision register; skills optional) | [agent/setup.md](agent/setup.md) |
 | `tools/agent/prompt.sh` | Each agent stage: assemble the stage's task prompt with the rule files it names | [agent/README.md](agent/README.md) |

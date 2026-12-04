@@ -129,8 +129,9 @@ decision.
    `--draft` builds at any state and always marks the version draft; a draft of an accepted
    engagement keeps its summary as it is. No source on any manifest line may be a working file
    (hidden, scratch, progress, reviews, exports, `__MACOSX`), outside the folder, or a link,
-   and a report or evidence source does not embed an image, an HTML resource or a CSS `url()`:
-   a figure is handed over on a `deliver` line. The renderer loads no resource a source points
+   and a report or evidence source does not embed an image file, an HTML resource or a CSS
+   `url()`: a figure is handed over on a `deliver` line, or written into the source as a `data:`
+   image (PNG, JPEG, GIF, WebP or SVG, up to 5 MB), which is part of the listed text. The renderer loads no resource a source points
    at, so such a source stops the build even when the scan misses it. Nothing else leaves: not the folder, not a copy
    of the repository.
 

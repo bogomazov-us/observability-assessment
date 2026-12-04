@@ -5,11 +5,11 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 # The PDF build needs pandoc, weasyprint and poppler; without them the test says so and skips,
-# unless KIT_REQUIRE_PDF_TOOLS is set (CI), where a missing tool is a failure.
+# unless KIT_REQUIRE_PDF_TOOLS is set to anything but 0 (CI sets 1), where a missing tool is a failure.
 pdf_tools() {
   local t; for t in pandoc weasyprint pdftotext pdffonts; do
     command -v "$t" >/dev/null && continue
-    [ -n "${KIT_REQUIRE_PDF_TOOLS:-}" ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS is set"; return 2; }
+    [ "${KIT_REQUIRE_PDF_TOOLS:-0}" != 0 ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS=$KIT_REQUIRE_PDF_TOOLS"; return 2; }
     echo "- skipped: $1: $t not found (needs pandoc, weasyprint, pdftotext, pdffonts)"; return 1
   done
 }

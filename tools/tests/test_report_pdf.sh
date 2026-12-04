@@ -6,11 +6,11 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tool="$here/../report-pdf.sh"
 # The PDF build needs pandoc, weasyprint and poppler; without them the test says so and skips,
-# unless KIT_REQUIRE_PDF_TOOLS is set (CI), where a missing tool is a failure.
+# unless KIT_REQUIRE_PDF_TOOLS is set to anything but 0 (CI sets 1), where a missing tool is a failure.
 pdf_tools() {
   local t; for t in pandoc weasyprint pdftotext pdffonts; do
     command -v "$t" >/dev/null && continue
-    [ -n "${KIT_REQUIRE_PDF_TOOLS:-}" ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS is set"; return 2; }
+    [ "${KIT_REQUIRE_PDF_TOOLS:-0}" != 0 ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS=$KIT_REQUIRE_PDF_TOOLS"; return 2; }
     echo "- skipped: $1: $t not found (needs pandoc, weasyprint, pdftotext, pdffonts)"; return 1
   done
 }
@@ -107,6 +107,23 @@ for f in svg img; do
     || { echo "✗ a source with an $f resource: exit $c: $out"; exit 1; }
 done
 echo "✓ the renderer loads no resource a source points at (SVG image, HTML img); the build stops"
+# An image written into the source as a data: URL is part of the text and renders; a data: URL of
+# another type, an oversized one, or an embedded SVG that asks for a file is refused.
+png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+svg_ok="$(printf '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><text x="0" y="20">DATA_SVG_MARKER</text></svg>' | base64 | tr -d '\n')"
+svg_bad="$(printf '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><image href="%s" width="300" height="40"/></svg>' "$tmp/secret.svg" | base64 | tr -d '\n')"
+printf '# Fig\n\nL-01.\n\n![slo](data:image/png;base64,%s)\n\n<img alt="d" src="data:image/svg+xml;base64,%s">\n' "$png" "$svg_ok" > "$tmp/res/data.md"
+set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/data.pdf" "$tmp/res/data.md" 2>&1)"; c=$?; set -e
+[ $c -eq 0 ] && [ -s "$tmp/res/data.pdf" ] && pdftotext "$tmp/res/data.pdf" - | grep -q DATA_SVG_MARKER \
+  || { echo "✗ data: images (PNG, SVG) should render: exit $c: $out"; exit 1; }
+printf '# Fig\n\nL-01.\n\n<img src="data:image/svg+xml;base64,%s">\n' "$svg_bad" > "$tmp/res/data-svg-file.md"
+printf '# Fig\n\nL-01.\n\n<img src="data:text/html,SYNTHETIC">\n' > "$tmp/res/data-html.md"
+for f in data-svg-file data-html; do
+  set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/$f.pdf" "$tmp/res/$f.md" 2>&1)"; c=$?; set -e
+  [ $c -eq 1 ] && grep -q "asks for a resource, and none is loaded" <<<"$out" && [ ! -e "$tmp/res/$f.pdf" ] \
+    || { echo "✗ $f should be refused: exit $c: $out"; exit 1; }
+done
+echo "✓ data: images in the source render (PNG, SVG); other data: types and an SVG that asks for a file are refused"
 # A render that fails leaves no PDF and no partial file; an earlier PDF at OUT is not kept when
 # the new document asks for a resource.
 mkdir -p "$tmp/part"; printf 'old\n' > "$tmp/part/out.pdf"

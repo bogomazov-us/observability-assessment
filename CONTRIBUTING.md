@@ -44,5 +44,5 @@ version.
 
 `scripts/ci-install.sh` pins the versions CI uses for the other tools. Without pandoc, weasyprint
 or poppler the tests that build a PDF say "skipped" and the rest run; with
-`KIT_REQUIRE_PDF_TOOLS=1`, as in CI, a missing one fails. The PDF scripts check for their tools
+`KIT_REQUIRE_PDF_TOOLS=1` (as in CI; any value but empty or 0), a missing one fails. The PDF scripts check for their tools
 before they start and name the missing ones.
