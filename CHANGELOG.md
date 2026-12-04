@@ -18,10 +18,12 @@ GitHub are taken from the section of the tagged version.
   named by the commit. Only the files it reads are taken from the commit, blob by blob: the
   manifest, its sources, the state files and the decision register. It refuses an uncommitted
   change, a source, state file or register that is not a regular committed file, a working
-  file or raw export on any manifest line, a report or evidence source that embeds a resource,
+  file or raw export on any manifest line, a report or evidence source that embeds a resource (and the renderer, `tools/render-pdf.py`,
+  loads no resource a source points at, so such a source stops any report build),
   a deliver path under SHA256SUMS or a built PDF's name, a final package without the summary or
-  whose summary fails G21, and an acceptance record before `ready_for_delivery` or failing G18
-  (in a combined engagement, both files). `--draft` builds at any state and always marks the
+  whose summary fails G21 or does not open the report, and an acceptance record before
+  `ready_for_delivery` or failing G18 (in a combined engagement, both files, and no acceptance on
+  the SRE file; every recorded answer with a known actor). `--draft` builds at any state and always marks the
   version. The zip is checked against SHA256SUMS; an existing package is replaced only with
   `--replace`, and put back if the new one cannot be put in place. `tools/stagegate.py
   acceptance` is the check it runs. `tools/assessment-pdf.sh` accepts `deliver` lines and

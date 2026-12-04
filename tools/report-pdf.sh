@@ -16,6 +16,8 @@
 # is the id — every cited E- id resolves to an entry here or in an --external file (another
 # stage's report, not rendered), no entry id is repeated, and each entry states its window
 # ("Checked at" or "window"), "Result" and "Limits" (for a table: those columns, filled).
+# The PDF is rendered by tools/render-pdf.py, which loads no resource a source points at (an
+# image, an SVG <image>, a style sheet, a URL): a source that asks for one stops the build.
 # Needs pandoc, weasyprint, pdftotext, pdffonts, and Python 3 for the catalog check.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -68,7 +70,17 @@ pandoc "$TMP/src.md" -f gfm -t html5 -s $TOC --toc-depth=2 -M document-css=false
   [ -n "$LANDSCAPE" ] && printf '@page { size: A4 landscape; }\n'
 } > "$TMP/page.css"
 mkdir -p "$(dirname "$OUT")"
-weasyprint -q -s "$HERE/report.css" -s "$TMP/page.css" "$TMP/report.html" "$OUT"
+# WeasyPrint through tools/render-pdf.py, which loads no resource the document asks for: the
+# PDF holds the sources' text and the kit's style, and nothing a source points at.
+WPY=""
+for p in python3 "$(sed -n '1s/^#! *//p' "$(command -v weasyprint)")"; do
+  # shellcheck disable=SC2086 # a shebang such as "/usr/bin/env python3" is two words
+  [ -n "$p" ] && $p -c 'import weasyprint' 2>/dev/null && { WPY="$p"; break; }
+done
+[ -n "$WPY" ] || { echo "report-pdf.sh: no Python here imports weasyprint (python3, or the one the weasyprint command runs)" >&2; exit 2; }
+# shellcheck disable=SC2086
+$WPY "$HERE/render-pdf.py" "$OUT" "$TMP/report.html" "$HERE/report.css" "$TMP/page.css" \
+  || { echo "✗ $OUT not built"; exit 1; }
 
 FAIL=0
 # Form checks on the sources: no HTML for print effects; wide tables are named.

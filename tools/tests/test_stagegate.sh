@@ -1202,6 +1202,10 @@ st = [{"number": n, "status": "confirmed", "confirmed_by": "lead", "confirmed_on
 d = {"scope": {"decision_ref": "D-01", "access_granted_on": "2026-01-05"}, "stages": st,
      "questions": [{"id": "Q-01", "question": "x", "to": "owner", "blocks": [3], "answer_ref": "D-06",
                     "answered_by": "lead" if extra == "provisional" else "product owner"}]}
+if extra == "noactor":
+    del d["questions"][0]["answered_by"]
+if extra == "sreacc":
+    d["acceptance"] = {"state": "technically_complete"}
 if kind != "-":
     d["scope"]["combined"] = True
 if kind == "sre":
@@ -1230,6 +1234,17 @@ accstate "$S" none sre provisional; run "$tool" acceptance "$A" "$S"
   && ok "acceptance: from validated on, a provisional SRE answer is refused" || ko "acc combined provisional: exit $code: $out"
 accstate "$S" none sre -; run "$tool" acceptance "$A" "$S"
 [ $code -eq 0 ] && [ "$out" = "acceptance ok: validated" ] && ok "acceptance: a combined engagement with both files sound" || ko "acc combined ok: exit $code: $out"
+accstate "$S" none sre sreacc; run "$tool" acceptance "$A" "$S"
+[ $code -eq 1 ] && grep -q "the SRE file of a combined engagement carries an acceptance record" <<<"$out" \
+  && ok "acceptance: an acceptance record on the combined SRE file is refused" || ko "acc sre record: exit $code: $out"
+accstate "$S" none sre noactor; run "$tool" acceptance "$A" "$S"
+[ $code -eq 1 ] && grep -q "validated, and sre Q-01 has no recorded actor" <<<"$out" \
+  && ok "acceptance: from validated on, an answer with no known actor is refused" || ko "acc noactor: exit $code: $out"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | x | product owner |\n' > "$T/acc/dec.md"
+run "$tool" acceptance "$A" "$S" --decisions "$T/acc/dec.md"
+[ $code -eq 0 ] && [ "$out" = "acceptance ok: validated" ] && ok "acceptance: the register supplies the actor" || ko "acc noactor register: exit $code: $out"
+accstate "$A" technically_complete - noactor; run "$tool" acceptance "$A"
+[ $code -eq 0 ] && [ "$out" = "acceptance ok: technically_complete" ] && ok "acceptance: before validated an unknown actor does not block" || ko "acc noactor tech: exit $code: $out"
 
 # G18: a client's approver given with a name and a role is not the lead; the lead in a compound is
 python3 -I - "$T/acc-accepted.yml" "$T/acc-by-ok.yml" "$T/acc-by-lead.yml" <<'PY2'

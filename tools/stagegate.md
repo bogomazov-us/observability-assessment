@@ -123,9 +123,11 @@ complete". That phrase is not a state in the file.
 with one line per finding (G18). The record is read as lint reads it, from the observability
 file, or from the SRE file when the SRE assessment is alone. In a combined engagement both files
 are given, each with `scope.combined: true`. Each has its six stages confirmed once a state is
-set, and from `validated` on neither has an answer that is still provisional. The two dates that
-record those checks on the observability file are not taken in place of the SRE file here,
-because the SRE file is read.
+set, and from `validated` on neither has an answer that is still provisional; the SRE file
+carries no acceptance record. The two dates that record those checks on the observability file
+are not taken in place of the SRE file here, because the SRE file is read. From `validated` on,
+every recorded answer, in either file, has a known actor (`answered_by`, or Decided by in
+`--decisions`): an answer whose actor is unknown cannot be told from a provisional one.
 
 Tests: `tools/tests/test_stagegate.sh` (a sound file passes; one fixture per rule fails; the
 gate opens and stays shut as the state says; `--since` catches edits, to review files too, in both layouts).

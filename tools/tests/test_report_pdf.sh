@@ -95,3 +95,15 @@ mkdir -p "$tmp/noid"; printf '# Note\n\nNo record is cited here.\n' > "$tmp/noid
 "$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/noid/n.pdf" "$tmp/noid/n.md" >/dev/null 2>&1 \
   || { echo "✗ a source that cites no id fails the build"; exit 1; }
 echo "✓ a source that cites no id builds"
+# The renderer loads nothing a source points at: an SVG image or an HTML img of an unlisted file
+# stops the build, and no PDF is left.
+mkdir -p "$tmp/res"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><text x="0" y="20">SYNTHETIC_MARKER</text></svg>\n' > "$tmp/secret.svg"
+printf '# Fig\n\nL-01.\n\n<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><image href="%s" width="300" height="40"/></svg>\n' "$tmp/secret.svg" > "$tmp/res/svg.md"
+printf '# Fig\n\nL-01.\n\n<img src="../secret.svg">\n' > "$tmp/res/img.md"
+for f in svg img; do
+  set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/$f.pdf" "$tmp/res/$f.md" 2>&1)"; c=$?; set -e
+  [ $c -eq 1 ] && grep -q "asks for a resource, and none is loaded: file://.*secret.svg" <<<"$out" && [ ! -e "$tmp/res/$f.pdf" ] \
+    || { echo "✗ a source with an $f resource: exit $c: $out"; exit 1; }
+done
+echo "✓ the renderer loads no resource a source points at (SVG image, HTML img); the build stops"

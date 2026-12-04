@@ -93,7 +93,9 @@ refused "decisions eng/decisions.md is not a regular file committed" && ok "a de
 state validated; commit "validated"; pk
 refused "acceptance.state is validated" && ok "before ready_for_delivery is refused" || ko "validated: exit $code: $out"
 state ready_for_delivery; printf '%s' "$MAN0" > "$E/manifest.txt"; commit "no summary"; pk
-refused "add 'report summary.md'" && ok "a final package without the summary is refused" || ko "no summary: exit $code: $out"
+refused "'report summary.md' is the first report line" && ok "a final package without the summary is refused" || ko "no summary: exit $code: $out"
+printf '%sreport    summary.md\n' "$MAN0" > "$E/manifest.txt"; commit "summary last"; pk
+refused "'report summary.md' is the first report line" && ok "a final package whose report does not open with the summary is refused" || ko "summary last: exit $code: $out"
 printf '%s' "$MAN" > "$E/manifest.txt"; commit "summary back"
 
 # the acceptance check fails closed: it must complete and say the state
@@ -207,6 +209,17 @@ PATH="$STUBS:$PATH" pk --replace; rm "$STUBS/mv"
 [ $code -eq 1 ] && grep -q "is back in place" <<<"$out" && [ "$(shasum -a 256 "$P.zip")" = "$before" ] && [ -f "$P/mark" ] \
   && [ -z "$(find "$T/out" -maxdepth 1 -name '.package*')" ] \
   && ok "a replacement that cannot be put in place puts the earlier package back" || ko "replace rollback: exit $code: $out"
+stub mv 'case "$*" in *.zip*.package-old.*) exit 1 ;; esac'
+PATH="$STUBS:$PATH" pk --replace; rm "$STUBS/mv"
+[ $code -eq 1 ] && grep -q "could not move the earlier .*zip aside; the earlier package, if any, is back in place" <<<"$out" \
+  && [ "$(shasum -a 256 "$P.zip")" = "$before" ] && [ -f "$P/mark" ] && [ -z "$(find "$T/out" -maxdepth 1 -name '.package*')" ] \
+  && ok "a replacement whose earlier zip cannot be moved aside puts the earlier folder back" || ko "aside fail: exit $code: $out"
+stub mv 'case "$*" in *.package-new.*/*.zip*|*.package-old.*/?*) exit 1 ;; esac'
+PATH="$STUBS:$PATH" pk --replace; rm "$STUBS/mv"
+B="$(find "$T/out" -maxdepth 1 -name '.package-old.*')"
+[ $code -eq 1 ] && grep -q "could not be put back and is kept in $B" <<<"$out" && [ -n "$B" ] \
+  && [ "$(cd "$B" && shasum -a 256 "$(basename "$P").zip" | cut -d' ' -f1)" = "${before%% *}" ] && [ -f "$B/$(basename "$P")/mark" ] \
+  && ok "when even the restore fails, the earlier package is kept in the named backup" || ko "restore fail: exit $code: $out"
 rm -rf "$T/out"
 state accepted; summary 1–6 "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" accepted; commit "accepted"
 c="$(G rev-parse --short HEAD)"; pk --draft
@@ -214,6 +227,12 @@ c="$(G rev-parse --short HEAD)"; pk --draft
   && ok "a draft of an accepted engagement keeps its summary, acceptance included" || ko "draft accepted: exit $code: $out"
 rm -rf "$T/out"
 state ready_for_delivery; summary 1–6 draft "ready for delivery"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><text x="0" y="20">SYNTHETIC_MARKER</text></svg>\n' > "$T/secret.svg"
+printf '# Fig\n\nText.\n\n<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><image href="%s" width="300" height="40"/></svg>\n' "$T/secret.svg" > "$E/fig.md"
+line "report fig.md"; pk
+refused "the report build failed" && grep -q "asks for a resource, and none is loaded: file://$T/secret.svg" <<<"$out" \
+  && ok "an inline SVG that points at an unlisted file stops the build, and nothing is published" || ko "svg: exit $code: $out"
+rm "$E/fig.md"
 printf 'report summary.md\nreport s1.md 1\ndeliver roadmap.md\n' > "$E/manifest.txt"; commit "no evidence"; pk
 refused "no evidence PDF" && ok "a package without the evidence bundle is refused" || ko "no evidence: exit $code: $out"
 summary 1–2 draft "ready for delivery"; printf '%s' "$MAN" > "$E/manifest.txt"; commit "stale summary"; pk

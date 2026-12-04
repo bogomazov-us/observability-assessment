@@ -741,7 +741,10 @@ def check_acceptance(states, rep, decisions=None):
     The record is the observability file's, or the SRE file's when the SRE assessment is alone. It
     passes G18 as lint reads it. In a combined engagement both files are given, each has its six
     stages confirmed, and from validated on neither has an answer that is still provisional: the
-    record's dates that say the other type was checked are not taken in place of that file.
+    record's dates that say the other type was checked are not taken in place of that file, and
+    the SRE file carries no acceptance of its own. From validated on, every recorded answer in
+    either file has a known actor (answered_by, or Decided by in the register): an answer whose
+    actor is unknown cannot be told from a provisional one.
     Returns the state ("unset" when there is none), or None when the record does not hold.
     """
     where = "acceptance"
@@ -765,6 +768,18 @@ def check_acceptance(states, rep, decisions=None):
         rep.error(where, "G18", e.split(" G18 ", 1)[-1])
     acc = authority.get("acceptance") if isinstance(authority.get("acceptance"), dict) else {}
     state = acc.get("state")
+    if obs and sre and sre[0].get("acceptance") is not None:
+        rep.error(where, "G18", "the SRE file of a combined engagement carries an acceptance record; "
+                                "acceptance is recorded on the observability file only")
+    if state in ACCEPTANCE_CLIENT:
+        for doc in docs:
+            kind = f"{doc.get('assessment', 'observability')} " if obs and sre else ""
+            unknown = [q["id"] for q in doc.get("questions") or [] if isinstance(q, dict)
+                       and is_text(q.get("id")) and is_text(q.get("answer_ref"))
+                       and question_actor(q, decisions) is None]
+            if unknown:
+                rep.error(where, "G18", f"{state}, and {kind}{', '.join(unknown)} has no recorded actor: "
+                                        "record answered_by, or give the decision register")
     if obs and sre:
         for doc in docs:
             kind = doc.get("assessment", "observability")

@@ -29,14 +29,17 @@
 #   and raw exports do not leave, through a PDF or as a file, even when listed;
 # - a report or evidence source that embeds a resource (a Markdown image, an HTML img, link,
 #   iframe, object, embed, source, video, audio, script or style tag, a CSS url() or @import):
-#   a PDF holds the listed text only; a figure is handed over on a deliver line;
+#   a PDF holds the listed text only; a figure is handed over on a deliver line. That scan is an
+#   early, readable refusal; the boundary is the renderer, tools/render-pdf.py, which loads no
+#   resource a document asks for (an SVG image included) and fails the build when one is asked;
 # - a deliver line with more than one path, a deliver path named twice, or one whose first part
 #   is SHA256SUMS or named like a built PDF (NAME-report-*.pdf, NAME-evidence-*.pdf);
-# - without --draft: no "report summary.md" line (the final report opens with the summary, and
-#   the summary check, G21, runs on it); or tools/stagegate.py acceptance does not complete with
+# - without --draft: "report summary.md" is not the first report line (the final report opens
+#   with the summary, and the summary check, G21, runs on it); or tools/stagegate.py acceptance does not complete with
 #   "acceptance ok: ready_for_delivery" or "acceptance ok: accepted". It reads engagement-state.yml
 #   beside the manifest, and sre/engagement-state.yml; a combined engagement needs both, each
-#   with six stages confirmed and, from validated on, no provisional answer;
+#   with six stages confirmed, the SRE file without an acceptance record and, from validated on,
+#   no provisional answer; from validated on every recorded answer has a known actor;
 # - the report build fails, including on G21, or it does not give both the report and the
 #   evidence PDF;
 # - NAME-VERSION or its zip already exists in DIR, unless --replace.
@@ -101,7 +104,7 @@ regular "$REL$MNAME" || refuse "the manifest $MNAME is not a regular file commit
 take "$REL$MNAME" "$MNAME"
 
 # The allowlist: every source a regular committed file in the folder, none a working file.
-DELIVER=(); SEEN="|"; SUMMARY=0
+DELIVER=(); SEEN="|"; SUMMARY=0; FIRST=""
 RESOURCE='!\[|<(img|link|iframe|object|embed|source|video|audio|script|style)[[:space:]>/]|url\(|@import'
 while read -r part file extra; do
   case "$part" in
@@ -124,11 +127,17 @@ while read -r part file extra; do
   regular "$REL$file" || refuse "$part $file is not a regular file committed at $COMMIT"
   [ -f "$SNAP/$file" ] || take "$REL$file" "$file"
   if [ "$part" != deliver ]; then
-    if grep -Eiq "$RESOURCE" "$SNAP/$file"; then
+    # An early, readable refusal; the renderer itself loads no resource (tools/render-pdf.py).
+    set +e; grep -Eiq "$RESOURCE" "$SNAP/$file"; g=$?; set -e
+    [ $g -le 1 ] || refuse "$part $file could not be scanned for embedded resources"
+    if [ $g -eq 0 ]; then
       grep -Ein "$RESOURCE" "$SNAP/$file" | head -3 >&2
       refuse "$part $file embeds a resource (an image, an HTML resource or a CSS url); a PDF holds the listed text only, and a figure goes on a deliver line"
     fi
-    [ "$part" != report ] || [ "$file" != summary.md ] || SUMMARY=1
+    if [ "$part" = report ]; then
+      [ -n "$FIRST" ] || FIRST="$file"
+      [ "$file" != summary.md ] || SUMMARY=1
+    fi
     continue
   fi
   case "${parts[0]}" in
@@ -156,7 +165,7 @@ else
 fi
 
 if [ $DRAFT -eq 0 ]; then
-  [ $SUMMARY -eq 1 ] || refuse "the final package opens with the summary: add 'report summary.md' to $MNAME (a draft may go without it)"
+  [ $SUMMARY -eq 1 ] && [ "$FIRST" = summary.md ] || refuse "the final package opens with the summary: 'report summary.md' is the first report line of $MNAME (a draft may go without it)"
   [ ${#STATES[@]} -gt 0 ] || refuse "no engagement state is committed beside the manifest; a package is built from ready_for_delivery on, or with --draft"
   set +e; acc="$(python3 "$HERE/stagegate.py" acceptance "${STATES[@]}" ${DEC[@]+"${DEC[@]}"} 2>&1)"; code=$?; set -e
   ok="$(sed -n 's/^acceptance ok: //p' <<<"$acc")"
@@ -222,6 +231,7 @@ fi
 STAGE="$(mktemp -d "$OUTDIR/.package-new.XXXXXX" 2>/dev/null)" || refuse "cannot write to $OUTDIR"
 mv "$TMP/$PKG" "$TMP/$PKG.zip" "$STAGE/" || refuse "cannot write the package to $OUTDIR"
 BACKUP="$(mktemp -d "$OUTDIR/.package-old.XXXXXX" 2>/dev/null)" || refuse "cannot write to $OUTDIR"
+# restore: move what was set aside back; on failure keep the backup and say where it is.
 restore() {
   local ok=0 x
   for x in "$PKG" "$PKG.zip"; do
@@ -229,16 +239,20 @@ restore() {
     rm -rf "${OUTDIR:?}/$x" 2>/dev/null || true
     mv "$BACKUP/$x" "$OUTDIR/" || ok=1
   done
-  if [ $ok -eq 0 ]; then rmdir "$BACKUP" 2>/dev/null || true
-  else echo "package: the earlier package is kept in $BACKUP; move it back by hand" >&2; fi
+  if [ $ok -eq 0 ]; then rmdir "$BACKUP" 2>/dev/null || true; return 0; fi
+  return 1
+}
+undone() {
+  if restore; then refuse "$1; the earlier package, if any, is back in place"
+  else refuse "$1; the earlier package could not be put back and is kept in $BACKUP: move it back by hand"; fi
 }
 for x in "$PKG" "$PKG.zip"; do
-  if [ -e "$OUTDIR/$x" ] && ! mv "$OUTDIR/$x" "$BACKUP/"; then restore; refuse "could not move the earlier $x aside; it is kept"; fi
+  if [ -e "$OUTDIR/$x" ] && ! mv "$OUTDIR/$x" "$BACKUP/"; then undone "could not move the earlier $x aside"; fi
 done
 for x in "$PKG" "$PKG.zip"; do
   if ! mv "$STAGE/$x" "$OUTDIR/"; then
     rm -rf "${OUTDIR:?}/$PKG" "$OUTDIR/$PKG.zip" 2>/dev/null || true
-    restore; refuse "could not move the package into $OUTDIR; the earlier one, if any, is back in place"
+    undone "could not move the package into $OUTDIR"
   fi
 done
 rm -rf "$BACKUP"

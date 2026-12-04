@@ -115,8 +115,9 @@ provider items in its own section.
          review rounds and OS metadata (hidden files, `__MACOSX`) are not on that list, and the
          tool refuses them on any manifest line, report and evidence included, so they reach
          neither a file nor a PDF. It reads only what is committed, file by file: an ignored
-         file does not exist for it, nothing it was not given is beside the PDF build, and a
-         source that embeds an image or another resource is refused.
+         file does not exist for it, nothing it was not given is beside the PDF build, and the
+         renderer loads no resource a source points at (an image, an SVG image, a style sheet,
+         a URL): a source that asks for one stops the build.
 
 ## Four options
 
