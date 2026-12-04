@@ -20,7 +20,12 @@
    prompt change, refresh them with `UPDATE_GOLDEN=1 tools/tests/test_prompt.sh`; the pull
    request says why the prompts changed.
 4. **A new file** goes into `scripts/files.sh`, under its part, or the guardrails fail;
-   `tools/tests/test_files.sh` checks the order rules.
+   `tools/tests/test_files.sh` checks the order rules. A field or value added to
+   `tools/maturity.py` or `tools/stagegate.py` goes into its schema in `schemas/` by hand, except
+   the maturity dimension tables, which `scripts/schema-fragments.py --write` regenerates.
+   `tools/tests/test_schemas.sh` catches a value set that differs from the tool's constant, and a
+   fixture the tool accepts that the schema refuses; it does not see a new field the tool reads
+   until a fixture or example uses it.
 5. **Release:** raise the version in the README status table, move the `Unreleased` entries of
    `CHANGELOG.md` under a heading for that version (the release notes are taken from it, and the
    guardrails fail without it), merge to `main`, then tag
@@ -38,6 +43,7 @@
 | The PDFs (`scripts/build.sh`, `tools/report-pdf.sh`) | pandoc, weasyprint, and poppler (`pdftotext`, `pdffonts`); `tools/render-pdf.py` imports weasyprint with `KIT_WEASYPRINT_PYTHON` when set, else `python3`, else the Python the `weasyprint` command runs (a pipx install) |
 | The guardrails | gitleaks (skipped locally when absent, required in CI) |
 | The lint (`scripts/lint.sh`) | shellcheck, ruff (skipped locally when absent, required in CI) |
+| The schema test (`tools/tests/test_schemas.sh`) | jsonschema, for tests only and not in `requirements.txt` (`pip install jsonschema`; CI pins 4.23.0). Without it the validation part is skipped, unless `KIT_REQUIRE_SCHEMA_TOOLS` is set to anything but 0, as CI sets it |
 
 Python 3.10 is the minimum: PyYAML 6.0.4 drops 3.8 and 3.9. CI and release install
 `requirements.txt` into a virtual environment (`python -m pip install -r requirements.txt`) and

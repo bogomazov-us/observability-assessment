@@ -25,19 +25,58 @@ not read that decision. A state file with errors blocks every stage.
 `file: where: RULE message`. Exit 2: the file or the revision cannot be read. Needs Python 3.10+
 and PyYAML; `--since` needs git and the file under version control.
 
+## Schema
+
+`schemas/engagement-state.schema.yml` is a JSON Schema (draft-07) written in YAML, for an editor
+to flag structural errors while typing. Three contracts, from the narrowest:
+
+- **The schema: the canonical document an editor checks.** Field names, types, the six stages
+  numbered with the integers 1–6 and their statuses, dates as `YYYY-MM-DD` with nothing around
+  them, hours, `harness` as a bare version, review and question fields with text that is not
+  blank, the acceptance states. Empty (`null`) is allowed where this tool reads it as absent:
+  the confirmation fields and `recheck` of a stage not confirmed, `answered_by` on an answer
+  recorded before the field existed (resumed with `--decisions`), the dates of `scope` and
+  `acceptance`. Unknown field names are refused.
+- **This tool: what is accepted, older records included.** It ignores unknown fields, strips the
+  spaces around a date or `harness`, reads `answered_by` from the register with `--decisions`,
+  and checks the gate rules that tie fields together (G05–G07, G10–G12, G16–G18, G21), which no
+  schema does. It is the authority.
+- **What draft-07 validation establishes.** Only the structure. Draft-07 takes `2.0` as the
+  integer 2, where this tool requires an integer stage number (G02, G09); a date's format is
+  checked only by a validator that checks formats.
+
+The acceptance date's key is written quoted, `'on':`. YAML 1.1, which this tool reads, takes a
+bare `on` as `true`, so the date is not seen and a client state fails G18. An editor reads YAML
+1.2, sees `on`, and does not flag the bare key. The template writes it quoted.
+`tools/tests/test_schemas.sh` runs a quoted and a bare key through this tool and the schema,
+and checks the template and the state files of this repository for a bare key written in block
+style or in a one-line acceptance mapping.
+
+The template names the schema on its first line,
+`# yaml-language-server: $schema=../schemas/engagement-state.schema.yml`, with the path relative
+to the file. `tools/agent/init-engagement.sh` rewrites the path so that it resolves from the
+engagement's copy. When the path from the copy to the kit has a space, the line only names the
+schema, because the language server reads the path up to the first space. A state file copied by
+hand keeps the template's path, which no longer resolves: correct it relative to the copy, or
+delete the line. An unquoted template placeholder such as `[YYYY-MM-DD]` is a one-item list and
+shows as an error until it is filled; a quoted one is text and is not flagged here (this tool
+refuses it where a value is required). `tools/tests/test_schemas.sh` keeps the schema's value
+sets equal to this tool's constants and validates the examples, the template and an explicit
+list of the files this tool accepts in its tests.
+
 ## Rules
 
 | ID | Check | Gate rule (tools/agent/README.md, "Gates") |
 |---|---|---|
 | G01 | A scope block records the agreement and the access | stage 1: scope agreed, read-only access granted |
-| G02 | All six stages listed, numbered 1–6 | one state per stage |
+| G02 | All six stages listed, numbered with the integers 1–6 (`true` and `1.0` are not stage 1) | one state per stage |
 | G03 | No stage listed twice | one state per stage |
 | G04 | Status is not_started, draft, handed_over, returned or confirmed | — |
 | G05 | A confirmed stage names who confirmed it, the date and the decision-register id; no other status carries them | an answer is recorded before any document cites it |
 | G06 | A stage is confirmed only when the stage before it is | a stage starts only on confirmed output of the stage before it |
 | G07 | No stage confirmed on a date before the stage before it | same |
 | G08 | A review has a date, who reviewed and the review file | a review appends a record |
-| G09 | A question has an id and the question, and the id is not listed twice; it blocks stages 1–6; its answer is a decision-register id | owner questions |
+| G09 | A question has an id and the question, and the id is not listed twice; it blocks stages 1–6, as integers; its answer is a decision-register id | owner questions |
 | G10 | No stage is confirmed while a question that blocks it is open | open questions that block a stage need answers |
 | G11 | With `--since`: reviews only grow; none edited or removed | a review never rewrites history |
 | G12 | With `--since`: a confirmation is not rewritten; re-opening a stage is a new decision. `answered_by` is not rewritten while `answer_ref` stays the same; supersede it with a new decision ref. The legacy exception is the first `answered_by` on an `answer_ref` that had none: with `--decisions` it must be that row's Decided by | a decision nobody can find is read as a proposal |

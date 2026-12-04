@@ -37,6 +37,43 @@ GitHub are taken from the section of the tagged version.
   an answer past level 2. **Privacy checklist:** a week-one question and a Blueprint rule for
   prompts and responses. **Stage 5 prompt:** how dimension 15 is scored, and deciding it for a
   baseline written before it existed.
+- **JSON Schemas for `maturity.yml` and `engagement-state.yml`** in `schemas/`, written in YAML,
+  so that an editor with the YAML language server (VS Code's YAML extension) flags a misspelled
+  field, an unknown status, a level outside 1–5, an unknown evidence type, a dimension name or a
+  version 2 id that does not match its number, or a blank required text while typing. The
+  templates and the examples name the schema on their first line
+  (`# yaml-language-server: $schema=…`); `tools/agent/init-engagement.sh` points the line of the
+  state file it writes at the kit. The schemas describe the canonical document and check
+  structure and values; `tools/maturity.py` and `tools/stagegate.py` stay the authority, accept
+  older and non-canonical records, and check the rules that tie fields together
+  (`tools/maturity.md` and `tools/stagegate.md`, "Schema", set out the three contracts).
+- **The maturity dimension tables of the schema are generated** from `tools/maturity.py` by
+  `scripts/schema-fragments.py --write`: a new dimension is a change to the tool's constant and a
+  regeneration.
+- **`tools/tests/test_schemas.sh`** compares every value set with the tools' constants (typed: 2
+  is not "2"), checks the generated tables, validates the examples, the templates (unquoted
+  placeholders aside) and an explicit list of the files the tools accept, and refuses broken
+  copies. Validation uses the `jsonschema` package (Draft7Validator, formats checked), a
+  test-only dependency that CI installs; it is not in `requirements.txt`. Without it the
+  validation part is skipped locally, unless `KIT_REQUIRE_SCHEMA_TOOLS` is set to anything but 0,
+  as CI sets it.
+- **`tools/stagegate.py` refuses a stage number that is not an integer:** `number: true` or
+  `1.0` was taken as stage 1, and `blocks: [true]` as blocking stage 1, because they compare
+  equal to 1. Now G02 and G09. A `blocks` entry that is a list or a mapping (`[[3]]`,
+  `[{stage: 3}]`), or `blocks` written as text, stopped `lint` and `check` with a Python
+  traceback; it is G09 now.
+- **`tools/agent/init-engagement.sh` writes each file whole or not at all:** a command that
+  failed used to leave an empty file, which the next run then kept as an existing state file.
+  Each file is written to a new temporary file beside it and renamed into place, so an
+  incomplete file is never published at the destination. The temporary file is removed on a
+  handled failure and on an interruption the script traps (EXIT, INT, TERM), where the
+  filesystem allows; SIGKILL or a crash can leave it behind as a hidden sibling. This holds for
+  one run at a time: two runs on the same repository are not coordinated.
+- **The acceptance date's key is written quoted, `'on':`,** in the template's comments and the
+  docs: YAML 1.1, which the tools read, takes a bare `on` as `true`, and the date is not seen.
+- Three maturity test fixtures wrote an evidence reference with an unquoted comma
+  (`ref: SLO list, empty`), which YAML reads as an extra field `empty`; the schema found it, and
+  the reference is quoted now.
 
 **Upgrading**
 
@@ -48,6 +85,13 @@ GitHub are taken from the section of the tagged version.
 - Version 2 files valid in 0.20.1 stay valid as they are. A `na_criteria` item for a dimension
   the file does not list now prints warning W04: add the dimension, or keep the exclusion where
   it is meaningful; it records a client decision, so do not drop it silently.
+- A state file whose stage `number` or `blocks` entry is `true`, `1.0` or another value that is
+  not an integer now fails G02 or G09. Check the original record (the decision register, the
+  commit that wrote it) for the stage that was meant, and write that integer; neither the tool
+  nor the schema guesses it.
+- The template and the examples have a new first line, `# yaml-language-server: $schema=…`. A
+  state file copied by hand keeps the template's path: correct it relative to the copy, or
+  delete the line (`tools/stagegate.md`, "Schema").
 
 ## 0.20.1 — 2026-12-04
 

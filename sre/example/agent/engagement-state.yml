@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../../schemas/engagement-state.schema.yml
 # Larkfield Grocer (fictional): the SRE engagement state on the day SRE stage 1 was confirmed.
 # Skeleton and field rules: templates/engagement-state.yml. Decision ids: the register in
 # sre/example/worked-example.md, continuing the observability sequence. Checked in CI by

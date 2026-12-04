@@ -58,6 +58,38 @@ observability number is read in the version of the paired observability file, so
 [sre/maturity-model.md](../sre/maturity-model.md) (the tool's `OVERLAPS`; `tools/tests/test_records.sh` checks they match).
 It prints no profile.
 
+## Schema
+
+`schemas/maturity.schema.yml` is a JSON Schema (draft-07) written in YAML, for an editor to flag
+structural errors while typing. Three contracts, from the narrowest:
+
+- **The schema: the canonical document an editor checks.** Field names, types, statuses, levels
+  1–5, evidence types, confidence, text that is not blank, the dimension numbers of the model and
+  version as integers, the name of each number when one is given, and each version 2 number with
+  its id. Empty (`null`) is allowed where the tool reads it as absent (a level, confidence,
+  `refers_to`, `agreed_by` or `na_criteria`). `refers_to` takes canonical values only: `sre/4`,
+  not `sre/04`. Unknown field names are refused. `v1_record`, written by `--migrate`, is an opaque
+  historical record whose fields are not checked.
+- **This tool: what is accepted, the records of earlier versions included.** It ignores unknown
+  fields, reads `sre/04` as `sre/4`, and checks the rules that tie fields together (M03,
+  M06–M09, M11, the pair rules), which no schema here does. It is the authority.
+- **What draft-07 validation establishes.** Only the structure. Draft-07 takes `2.0` as the
+  integer 2, where this tool requires an integer (M16); a format such as a date is checked only
+  by a validator that checks formats.
+
+The template and the examples name the schema on their first line,
+`# yaml-language-server: $schema=../schemas/maturity.schema.yml`, with the path relative to the
+file; the YAML language server (VS Code's YAML extension, and editors that use the server) reads
+a schema written in YAML. In a copy elsewhere, correct the path or delete the line. An unquoted
+template placeholder such as `[1-5]` is a one-item list and shows as an error until it is
+filled; a quoted one is text and is not flagged.
+
+The dimension tables of the schema are generated from this tool's `DIMENSIONS_V2`,
+`DIMENSIONS_V1` and `SRE_DIMENSIONS` by `scripts/schema-fragments.py --write`.
+`tools/tests/test_schemas.sh` fails when they differ, compares the schema's other value sets
+with this tool's constants, and validates the examples, the templates and an explicit list of
+the files this tool accepts in its tests.
+
 ## Rules
 
 | ID | Check | Scoring rule |

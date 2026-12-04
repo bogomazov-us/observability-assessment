@@ -34,6 +34,7 @@ jobs:
           python3 -m venv "${RUNNER_TEMP}/venv"
           export PATH="${RUNNER_TEMP}/venv/bin:${PATH}"
           python -m pip install -r requirements.txt
+          python -m pip install "jsonschema==4.23.0" # test-only: tools/tests/test_schemas.sh
           echo "${RUNNER_TEMP}/venv/bin" >> "$GITHUB_PATH"
           python -c 'import yaml; print("PyYAML", yaml.__version__)' || {
             echo "yaml cannot be imported" >&2
@@ -52,6 +53,7 @@ jobs:
       - name: Tool tests
         env:
           KIT_REQUIRE_PDF_TOOLS: '1' # the same mode as CI: a missing PDF tool fails
+          KIT_REQUIRE_SCHEMA_TOOLS: '1' # a missing jsonschema fails here instead of skipping
         run: scripts/test-tools.sh
 
       - name: Build PDF
