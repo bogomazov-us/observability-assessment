@@ -14,8 +14,8 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import dimrefs
 
-# The current observability count, from the table: ordinary current-count cases follow the model;
-# historical and stale examples stay literal
+# The current observability count, from the table (15 since 0.21.0): ordinary current-count cases
+# follow the model; historical and stale examples stay literal
 CUR = dimrefs.COUNT[2]
 CUR_WORD = {v: k for k, v in dimrefs.WORDS.items()}[CUR]
 
@@ -117,6 +117,12 @@ CASES = [
     ("Before release 0.21.0, the version 2 model had 14 dimensions.", "", None),
     ("Until 0.19.0 the model had 12 dimensions.", "", None),
     ("Before release 0.21.0, the model had 14 dimensions.", "", None),
+    ("The current model has 14 dimensions.", "", "count"),
+    # dimension 15 (added in 0.21.0): its name under its number, and under another
+    ("dimension 15, AI and LLM system observability", "", None),
+    ("AI and LLM system observability (dimension 15)", "", None),
+    ("dimension 14, AI and LLM system observability", "", "dimension"),
+    ("| 13 AI and LLM system observability | 2 |", "", "list"),
     # a release named without dating the count earlier, or "current", is not history
     ("Release 0.21.0 introduces a model with 12 dimensions.", "", "count"),
     ("After release 0.21.0, the current model has 12 dimensions.", "", "count"),
