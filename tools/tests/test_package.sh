@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Tests for tools/package.sh. Every refusal leaves the output folder absent: an uncommitted or
-# untracked change; a manifest or acceptance record that is ignored and not committed; a working
-# file or raw export on any manifest line, even committed; a path outside the folder, a symbolic
-# link, a pattern; a deliver line with two paths, twice, or named SHA256SUMS; an acceptance state
-# before ready_for_delivery or one that fails G18. With the PDF tools: a ready engagement packages
-# the two PDFs, the deliver files and SHA256SUMS; --draft always marks the version; a stale summary
-# (G21), a missing evidence bundle or a deliver file named as a PDF stops it; an existing package
-# is kept unless --replace, and kept when the replacement cannot be published.
+# untracked change; a manifest, state file or decision register that is not a regular committed
+# file; a working file or raw export on any manifest line, even committed; a path outside the
+# folder, a symbolic link, a pattern; a report or evidence source that embeds a resource; a
+# deliver line with two paths, twice, or under a name the package makes; a final package without
+# the summary; an acceptance state before ready_for_delivery, one that fails G18, a combined
+# engagement whose SRE file is not done, and an acceptance check that fails or says nothing. With
+# the PDF tools: a ready engagement packages the two PDFs, the deliver files and SHA256SUMS;
+# --draft always marks the version, and a draft of an accepted engagement keeps its summary; a
+# stale summary (G21) or a missing evidence bundle stops it; an existing package is kept unless
+# --replace, and kept when the replacement cannot be published or put in place.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tool="$here/../package.sh"
@@ -29,30 +32,40 @@ printf 'round\n' > "$E/reviews/stage-1.md"
 printf 'raw\n' > "$E/exports/raw.md"
 printf 'raw\n' > "$E/.scratch/export.csv"
 printf '.scratch/\nlocal-*\n' > "$E/.gitignore"
-# The state: six stages confirmed, the owner answered, acceptance as given.
-state() { python3 -I - "$E/engagement-state.yml" "$1" <<'PY'
+# The state: six stages confirmed, the owner answered, acceptance as given (recorded by the lead when
+# ready_for_delivery, else by the sponsor).
+state() { python3 -I - "${2:-$E/engagement-state.yml}" "$1" "${3:-}" <<'PY'
 import sys, yaml
 st = [{"number": n, "status": "confirmed", "confirmed_by": "lead", "confirmed_on": f"2026-02-0{n}",
        "decision_ref": f"D-2{n}", "reviews": []} for n in range(1, 7)]
 d = {"scope": {"decision_ref": "D-01", "access_granted_on": "2026-01-05"}, "stages": st,
      "questions": [{"id": "Q-01", "question": "x", "to": "owner", "blocks": [3], "answer_ref": "D-06",
                     "answered_by": "product owner"}]}
+if sys.argv[3]:  # sre, combined, with stage 6 in draft
+    d["assessment"] = "sre"; d["scope"]["combined"] = True; st[5]["status"] = "draft"
 if sys.argv[2] != "none":
-    d["acceptance"] = {"state": sys.argv[2], "on": "2026-03-01", "by": "lead", "decision_ref": "D-40"}
+    by = "lead" if sys.argv[2] == "ready_for_delivery" else "Sam Lee, sponsor"
+    d["acceptance"] = {"state": sys.argv[2], "on": "2026-03-01", "by": by, "decision_ref": "D-40"}
 yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
 PY
 }
-state ready_for_delivery
-MAN='report    s1.md  1
+summary() { printf '# Observability assessment — summary\n\nProject: Demo · Version: x · Date: 2026-03-01 · Stages accepted: %s ·\nDocument status: %s\nTargets and verdicts: the client'"'"'s\nAcceptance: %s\n\n## 1. Answer\n\nText.\n' "$@" > "$E/summary.md"; }
+state ready_for_delivery; summary 1–6 draft "ready for delivery"
+MAN0='report    s1.md  1
 evidence  s1.md  4 A
 deliver   roadmap.md
 '
+MAN="report    summary.md
+$MAN0"
 printf '%s' "$MAN" > "$E/manifest.txt"
 G init -q; commit one
 pk() { run "$tool" --manifest "$E/manifest.txt" --project Demo --out-dir "$T/out" "$@"; }
 # refused: exit 1, the message, and nothing written
 refused() { [ $code -eq 1 ] && grep -q -- "$1" <<<"$out" && [ ! -e "$T/out" ]; }
 line() { printf '%s%s\n' "$MAN" "$1" > "$E/manifest.txt"; commit "$1"; }
+# a command on PATH ahead of the real one: STUBS/NAME runs BODY, then the real command
+STUBS="$T/stubs"; mkdir -p "$STUBS"
+stub() { printf '#!/bin/sh\n%s\nexec %s "$@"\n' "$2" "$(command -v "$1")" > "$STUBS/$1"; chmod +x "$STUBS/$1"; }
 
 run "$tool" --manifest "$E/manifest.txt" --project Demo
 [ $code -eq 2 ] && ok "usage without --out-dir" || ko "usage: exit $code: $out"
@@ -67,13 +80,30 @@ G config --unset status.showUntrackedFiles; rm "$E/new.md"
 # what is not committed does not exist for the package
 mv "$E/manifest.txt" "$E/local-manifest.txt"; G rm -q --cached eng/manifest.txt; G commit -qm "manifest ignored"
 run "$tool" --manifest "$E/local-manifest.txt" --project Demo --out-dir "$T/out"
-refused "the manifest local-manifest.txt is not committed" && ok "an ignored manifest does not authorize a package" || ko "ignored manifest: exit $code: $out"
+refused "the manifest local-manifest.txt is not a regular file committed" && ok "an ignored manifest does not authorize a package" || ko "ignored manifest: exit $code: $out"
 mv "$E/local-manifest.txt" "$E/manifest.txt"; commit "manifest back"
 G rm -q --cached eng/engagement-state.yml; printf 'engagement-state.yml\n' >> "$E/.gitignore"; commit "state ignored"; pk
-refused "acceptance.state is none (no engagement state" && ok "a ready state that is ignored and not committed does not authorize a package" || ko "ignored state: exit $code: $out"
+refused "no engagement state is committed" && ok "a ready state that is ignored and not committed does not authorize a package" || ko "ignored state: exit $code: $out"
 sed -i.bak '/^engagement-state.yml$/d' "$E/.gitignore"; rm -f "$E/.gitignore.bak"; commit "state back"
+mv "$E/engagement-state.yml" "$E/state.yml"; ln -s state.yml "$E/engagement-state.yml"; commit "state linked"; pk
+refused "engagement-state.yml is not a regular file committed" && ok "a state file that is a symbolic link is refused" || ko "state link: exit $code: $out"
+rm "$E/engagement-state.yml"; mv "$E/state.yml" "$E/engagement-state.yml"; commit "state plain"
+pk --decisions eng/decisions.md
+refused "decisions eng/decisions.md is not a regular file committed" && ok "a decision register that is not committed is refused" || ko "decisions: exit $code: $out"
 state validated; commit "validated"; pk
-refused "acceptance.state is validated in engagement-state.yml" && ok "before ready_for_delivery is refused" || ko "validated: exit $code: $out"
+refused "acceptance.state is validated" && ok "before ready_for_delivery is refused" || ko "validated: exit $code: $out"
+state ready_for_delivery; printf '%s' "$MAN0" > "$E/manifest.txt"; commit "no summary"; pk
+refused "add 'report summary.md'" && ok "a final package without the summary is refused" || ko "no summary: exit $code: $out"
+printf '%s' "$MAN" > "$E/manifest.txt"; commit "summary back"
+
+# the acceptance check fails closed: it must complete and say the state
+stub python3 'case "$2" in acceptance) exit 3 ;; esac'
+PATH="$STUBS:$PATH" pk
+refused "could not be checked (exit 3)" && ok "an acceptance check that fails is a refusal" || ko "check exit 3: exit $code: $out"
+stub python3 'case "$2" in acceptance) exit 0 ;; esac'
+PATH="$STUBS:$PATH" pk
+refused "could not be checked (exit 0)" && ok "an acceptance check that says nothing is a refusal" || ko "check silent: exit $code: $out"
+rm "$STUBS/python3"
 
 # working files and raw exports, on any line, committed or not
 G add -f eng/.scratch/export.csv; G commit -qm "scratch forced in"
@@ -94,13 +124,27 @@ line "deliver road*.md"; pk
 refused "road\*.md is not a regular file" && ok "a path is literal, not a pattern" || ko "pattern: exit $code: $out"
 line "deliver roadmap.md extra"; pk
 refused "one path per deliver line" && ok "a deliver line takes one path" || ko "extra: exit $code: $out"
-printf 'x\n' > "$E/SHA256SUMS"; line "deliver SHA256SUMS"; pk
-refused "SHA256SUMS is the package's own" && ok "a deliver file named SHA256SUMS is refused" || ko "sums: exit $code: $out"
-rm "$E/SHA256SUMS"
-printf '%s' "$MAN" > "$E/manifest.txt"; printf 'deliver roadmap.md\n' >> "$E/manifest.txt"; commit "twice"; pk
+# a source that would pull in another file
+printf '# Fig\n\n![chart](roadmap.md)\n' > "$E/f1.md"
+printf '# Fig\n\n<IMG src="roadmap.md">\n' > "$E/f2.md"
+printf '# Fig\n\n<div style="background: url(roadmap.md)">x</div>\n' > "$E/f3.md"
+for l in "report f1.md" "evidence f2.md" "report f3.md"; do
+  line "$l"; pk
+  refused "embeds a resource" || ko "resource '$l': exit $code: $out"
+done; ok "a report or evidence source that embeds a resource is refused"
+rm "$E"/f[123].md
+mkdir -p "$E/SHA256SUMS"; printf 'x\n' > "$E/SHA256SUMS/x"
+cp "$E/roadmap.md" "$E/observability-assessment-report-x.pdf"
+mkdir -p "$E/demo-evidence-1.pdf"; printf 'x\n' > "$E/demo-evidence-1.pdf/y"
+for f in SHA256SUMS/x observability-assessment-report-x.pdf demo-evidence-1.pdf/y; do
+  line "deliver $f"; pk
+  refused "'${f%%/*}' is the name of a file the package makes" || ko "reserved '$f': exit $code: $out"
+done; ok "a deliver path under a name the package makes is refused"
+rm -r "$E/SHA256SUMS" "$E/observability-assessment-report-x.pdf" "$E/demo-evidence-1.pdf"
+printf '%sdeliver roadmap.md\n' "$MAN" > "$E/manifest.txt"; commit "twice"; pk
 refused "deliver roadmap.md is listed twice" && ok "a deliver path named twice is refused" || ko "twice: exit $code: $out"
 printf '%s' "$MAN" > "$E/manifest.txt"; state none; commit "unset"; pk
-refused "acceptance.state is none" && ok "an unset acceptance is refused" || ko "unset: exit $code: $out"
+refused "acceptance.state is unset" && ok "an unset acceptance is refused" || ko "unset: exit $code: $out"
 python3 -I - "$E/engagement-state.yml" <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1])); d["stages"][5]["status"] = "draft"
@@ -108,7 +152,17 @@ d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-03-01", "by": "lea
 yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
 PY
 commit "ready with stage 6 in draft"; pk
-refused "the acceptance record does not hold (G18)" && ok "an acceptance record that fails G18 is refused" || ko "G18: exit $code: $out"
+refused "the acceptance record does not hold" && grep -q "G18" <<<"$out" \
+  && ok "an acceptance record that fails G18 is refused" || ko "G18: exit $code: $out"
+mkdir -p "$E/sre"; state ready_for_delivery
+python3 -I - "$E/engagement-state.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["scope"]["combined"] = True
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PY
+state ready_for_delivery "$E/sre/engagement-state.yml" sre; commit "combined, SRE stage 6 in draft"; pk
+refused "the sre file has stages 1–5 confirmed" && ok "a combined engagement needs six confirmed stages in the SRE file too" || ko "combined: exit $code: $out"
+G rm -rq eng/sre; state ready_for_delivery; commit "observability alone"
 
 # The build itself needs the PDF tools.
 for t in pandoc weasyprint pdftotext pdffonts; do
@@ -116,12 +170,12 @@ for t in pandoc weasyprint pdftotext pdffonts; do
   [ -n "${KIT_REQUIRE_PDF_TOOLS:-}" ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS is set"; exit 1; }
   echo "- skipped: package build: $t not found (needs pandoc, weasyprint, pdftotext, pdffonts)"; exit $fail
 done
-c="$(G rev-parse --short HEAD)"; pk --draft
+state none; printf '%s' "$MAN0" > "$E/manifest.txt"; commit "draft"; c="$(G rev-parse --short HEAD)"; pk --draft
 [ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c-draft.zip" ] \
   && pdftotext "$T/out/observability-assessment-$c-draft/observability-assessment-report-$c-draft.pdf" - | grep -q "$c-draft" \
-  && ok "--draft builds before acceptance, the version reads COMMIT-draft" || ko "draft: exit $code: $out"
+  && ok "--draft builds before acceptance and without the summary, the version reads COMMIT-draft" || ko "draft: exit $code: $out"
 rm -rf "$T/out"
-state ready_for_delivery; commit "ready"; c="$(G rev-parse --short HEAD)"
+state ready_for_delivery; printf '%s' "$MAN" > "$E/manifest.txt"; commit "ready"; c="$(G rev-parse --short HEAD)"
 pk --draft
 [ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c-draft.zip" ] && [ ! -e "$T/out/observability-assessment-$c.zip" ] \
   && ok "--draft is a draft at ready_for_delivery too" || ko "draft ready: exit $code: $out"
@@ -134,7 +188,7 @@ observability-assessment-$c/observability-assessment-evidence-$c.pdf
 observability-assessment-$c/observability-assessment-report-$c.pdf
 observability-assessment-$c/roadmap.md"
 [ $code -eq 0 ] && [ "$(sort <<<"$list")" = "$want" ] && (cd "$P" && shasum -a 256 -c SHA256SUMS >/dev/null) \
-  && [ -z "$(find "$T/out" -maxdepth 1 -name '.package.*')" ] \
+  && [ -z "$(find "$T/out" -maxdepth 1 -name '.package*')" ] \
   && ok "ready_for_delivery packages the PDFs, the deliver files and SHA256SUMS, nothing else" \
   || ko "package: exit $code: $out; zip: $list"
 before="$(shasum -a 256 "$P.zip")"
@@ -145,16 +199,24 @@ chmod a-w "$T/out"; pk --replace; chmod u+w "$T/out"
 [ $code -eq 1 ] && [ "$(shasum -a 256 "$P.zip")" = "$before" ] && [ -f "$P/SHA256SUMS" ] \
   && ok "a replacement that cannot be published keeps the earlier package" || ko "replace fail: exit $code: $out"
 pk --replace
-[ $code -eq 0 ] && [ -f "$P.zip" ] && ok "--replace replaces it" || ko "replace: exit $code: $out"
+[ $code -eq 0 ] && [ -f "$P.zip" ] && [ -z "$(find "$T/out" -maxdepth 1 -name '.package*')" ] \
+  && ok "--replace replaces it" || ko "replace: exit $code: $out"
+before="$(shasum -a 256 "$P.zip")"; printf 'mark\n' > "$P/mark"
+stub mv 'case "$*" in *.package-new.*/*.zip*) exit 1 ;; esac'
+PATH="$STUBS:$PATH" pk --replace; rm "$STUBS/mv"
+[ $code -eq 1 ] && grep -q "is back in place" <<<"$out" && [ "$(shasum -a 256 "$P.zip")" = "$before" ] && [ -f "$P/mark" ] \
+  && [ -z "$(find "$T/out" -maxdepth 1 -name '.package*')" ] \
+  && ok "a replacement that cannot be put in place puts the earlier package back" || ko "replace rollback: exit $code: $out"
 rm -rf "$T/out"
-printf 'report s1.md 1\ndeliver roadmap.md\n' > "$E/manifest.txt"; commit "no evidence"; pk
+state accepted; summary 1–6 "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" accepted; commit "accepted"
+c="$(G rev-parse --short HEAD)"; pk --draft
+[ $code -eq 0 ] && pdftotext "$T/out/observability-assessment-$c-draft/observability-assessment-report-$c-draft.pdf" - | tr -s ' \n' '  ' | grep -q "accepted by Sam Lee" \
+  && ok "a draft of an accepted engagement keeps its summary, acceptance included" || ko "draft accepted: exit $code: $out"
+rm -rf "$T/out"
+state ready_for_delivery; summary 1–6 draft "ready for delivery"
+printf 'report summary.md\nreport s1.md 1\ndeliver roadmap.md\n' > "$E/manifest.txt"; commit "no evidence"; pk
 refused "no evidence PDF" && ok "a package without the evidence bundle is refused" || ko "no evidence: exit $code: $out"
-cp "$E/roadmap.md" "$E/observability-assessment-report-x.pdf"
-printf '%sdeliver observability-assessment-report-x.pdf\n' "$MAN" > "$E/manifest.txt"; commit "pdf name"; pk
-refused "is the name of a built PDF" && ok "a deliver file named as a built PDF is refused" || ko "pdf name: exit $code: $out"
-rm "$E/observability-assessment-report-x.pdf"
-printf '# Observability assessment — summary\n\nProject: Demo · Version: x · Date: 2026-03-01 · Stages accepted: 1–2 ·\nDocument status: draft\nTargets and verdicts: the client'"'"'s\nAcceptance: ready for delivery\n\n## 1. Answer\n\nText.\n' > "$E/summary.md"
-printf 'report summary.md\n%s' "$MAN" > "$E/manifest.txt"; commit "stale summary"; pk
-refused "rewrite it, then build" && grep -q "Stages accepted reads '1–2'" <<<"$out" \
+summary 1–2 draft "ready for delivery"; printf '%s' "$MAN" > "$E/manifest.txt"; commit "stale summary"; pk
+refused "the report build failed" && grep -q "Stages accepted reads '1–2'" <<<"$out" \
   && ok "a summary that disagrees with the state stops the package (G21)" || ko "G21: exit $code: $out"
 exit $fail

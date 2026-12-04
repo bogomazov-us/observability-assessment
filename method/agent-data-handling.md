@@ -114,8 +114,9 @@ provider items in its own section.
          ([report.md](report.md#closing-the-report)). Scratch, raw exports, progress logs,
          review rounds and OS metadata (hidden files, `__MACOSX`) are not on that list, and the
          tool refuses them on any manifest line, report and evidence included, so they reach
-         neither a file nor a PDF. It reads only what is committed: an ignored file does not
-         exist for it.
+         neither a file nor a PDF. It reads only what is committed, file by file: an ignored
+         file does not exist for it, nothing it was not given is beside the PDF build, and a
+         source that embeds an image or another resource is refused.
 
 ## Four options
 
