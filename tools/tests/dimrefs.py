@@ -175,6 +175,7 @@ def check_dimension_references(text, path="", forms=ALL_FORMS):
         ver = resolve(_versions(text[cb:ce]), _versions(segment))
         if ver != 1:
             why = ("the clause names more than one version: say which this name is" if ver == "ambiguous"
+                   else "version 1's name of dimension 11, attached here to the current version" if ver
                    else "version 1's name of dimension 11, not labelled version 1 in its clause")
             out.append((m.start(), "retired", m.group(0), why))
     for m in (COUNT_RE.finditer(text) if "count" in forms else ()):
