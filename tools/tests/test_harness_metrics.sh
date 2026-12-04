@@ -207,7 +207,13 @@ for c in "nolead:d['scope'].pop('lead', None); r1.update(by='Pat Lead'):unrecord
          "named:r1.update(by='pat  LEAD'):self          12" \
          "role:r1.update(by='engagement lead'):self          12" \
          "compound:r1.update(by='Pat Lead, Engagement Lead'):self          12" \
-         "compound-name:r1.update(by='Pat Lead, architect'):self          12"; do
+         "compound-name:r1.update(by='Pat Lead, architect'):self          12" \
+         "bracket-role:r1.update(by='Pat Lead (lead)'):self          12" \
+         "bracket-name:r1.update(by='architect (Pat Lead)'):self          12" \
+         "square-role:r1.update(by='Pat Lead [lead]'):self          12" \
+         "fullwidth-role:r1.update(by='Pat Lead\uff08lead\uff09'):self          12" \
+         "nfd-name:d['scope']['lead'] = 'Jos\u00e9 Lead'; r1.update(by='Jose\u0301 Lead'):self          12" \
+         "former-lead:d['scope'].update(lead='Bo New', former_leads=['Pat Lead']); r1.update(by='Pat Lead'):self          12"; do
   IFS=: read -r v code want <<<"$c"
   st="$(variant "doubt-$v" "$O" engagement-state.yml "$base; r2.update(prepared='person'); $code")"
   run "$tool" "$st"
@@ -216,6 +222,33 @@ for c in "nolead:d['scope'].pop('lead', None); r1.update(by='Pat Lead'):unrecord
   case $v in nolead|placeholder) r="the target cannot be read";; *) r="the target is read on this engagement as self";; esac
   grep -q "$r" <<<"$out" && ok "lead $v: ${r#the target }" || ko "lead $v read: $out"
 done
+# H10: a malformed scope is refused; reviews a person prepared are read as unrecorded (not self, not
+# independent), and the target is not read, whatever the classes
+for c in "scalar:d['scope'].update(lead='Bo New', former_leads='Pat Lead'); r1.update(by='Pat Lead')" \
+         "placeholder:d['scope'].update(lead='Bo New', former_leads=['Pat Lead', '[former lead]']); r1.update(by='Pat Lead')" \
+         "mapping:d['scope'].update(lead={'name': 'Pat Lead'}); r1.update(by='Pat Lead')" \
+         "scope-text:d['scope'] = 'Pat Lead'; r1.update(by='Pat Lead')"; do
+  v="${c%%:*}"; code_="${c#*:}"
+  st="$(variant "h10-$v" "$O" engagement-state.yml "$base; r2.update(prepared='person'); $code_")"
+  run "$tool" "$st"
+  [ $code -eq 1 ] && grep -q "scope: H10 " <<<"$out" && grep -q "^  independent    0 findings" <<<"$out" \
+    && ! grep -q "the target is read on this engagement" <<<"$out" \
+    && ok "H10 $v: refused, and the former lead's review is not independent" || ko "H10 $v: exit $code: $out"
+  set +e; "$tool" "$st" --json 2>/dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); c=r["findings"]["by_class"]
+assert c["unrecorded"]["findings"]==12 and c["self"]["findings"]==0 and c["independent"]["findings"]==0, {k: v["findings"] for k, v in c.items()}
+assert r["target_class"] is None and r["findings"]["target_readable"] is False'; jc=${PIPESTATUS[1]}; set -e
+  [ $jc -eq 0 ] && ok "H10 $v JSON: all 12 findings unrecorded, none self or independent, target not read" || ko "H10 $v JSON"
+done
+# H10 withholds the target even when every review is assisted (assisted needs no lead's name)
+st="$(variant h10-assisted "$O" engagement-state.yml "$base; d['scope'].update(former_leads='Pat Lead'); r1.update(prepared='person_with_assistant', assistant='Example Chat model-x'); r2.update(prepared='person_with_assistant', assistant='Example Chat model-x')")"
+run "$tool" "$st"
+[ $code -eq 1 ] && grep -q "scope: H10 " <<<"$out" && ! grep -q "the target is read on this engagement" <<<"$out" \
+  && grep -q "the target cannot be read on this engagement" <<<"$out" \
+  && ok "H10 all reviews assisted: exit 1, no readable-target line" || ko "H10 assisted: exit $code: $out"
+set +e; "$tool" "$st" --json 2>/dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); c=r["findings"]["by_class"]
+assert c["assisted"]["findings"]==12, c
+assert r["target_class"] is None and r["findings"]["target_readable"] is False'; jc=${PIPESTATUS[1]}; set -e
+[ $jc -eq 0 ] && ok "H10 all reviews assisted JSON: classes kept (12 assisted), target_class null, target_readable false" || ko "H10 assisted JSON"
 # proxy wording says nothing about identity: another reviewer "acting as reviewer" is not the lead
 st="$(variant proxy-other "$O" engagement-state.yml "$base; r2.update(prepared='person'); r1.update(by='Bo Reviewer, acting as reviewer')")"
 run "$tool" "$st"

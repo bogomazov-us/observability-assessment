@@ -23,6 +23,16 @@ it; a list repeated elsewhere is identical to the one here.
 never decided by the lead, a reviewer or an agent. If the lead answers one anyway, the state
 file records `answered_by` as the lead and `tools/stagegate.py` warns (W03). The summary then
 states that targets and verdicts are not yet the client's. The warning does not shut a gate.
+The same holds for an answer someone gave on the owner's behalf. The state file records who
+answered and in what capacity as `answered_by: {name, role}`, role owner, lead or delegate,
+and whose answer it is as `on_behalf_of` beside it. Only role owner without `on_behalf_of` is
+the client's own answer; anything else is provisional, and the report cannot reach validated
+until a new decision ref records the owner's own answer. Free text such as "Name (lead)" or
+"Name, on behalf of the sponsor" is still read, from its wording, and warns (W08) so that it is
+restated in the structured form ([stagegate.md](../tools/stagegate.md#who-answered-and-on-whose-behalf)).
+Restating changes how an answer is recorded, not who authorized it. When the lead changes during
+the engagement, the former lead's name goes into `scope.former_leads`, so that their answers
+stay the lead's.
 The lead confirming a stage is the lead's own role and is not that warning; `acting_as_owner:
 true` on the confirmation is the mark that the lead confirmed in the client's place. When the
 actor is a person's name rather than the role `lead`, `scope.lead` in the state file holds
@@ -31,7 +41,10 @@ that name, or the warning cannot see it. An unfilled `scope.lead` matches nobody
 An engagement whose questions already cite a `D-` id and do not yet record `answered_by`
 resumes with `tools/stagegate.py lint --decisions` on the decision register. Decided by on
 that row is the actor. The check does not guess one. A missing or placeholder cell is
-reconciled by hand. The first time `answered_by` is written for that same id is the migration;
+reconciled by hand. The first time `answered_by` is written for that same id, copied or
+restated as `{name, role}`, is the migration, run as `lint --since PREV --decisions
+decisions.md` so that it is checked against Decided by (without the register it is the
+person's reconciliation, not a verified identity);
 afterwards the actor changes only by a new decision ref
 ([stagegate.md](../tools/stagegate.md)).
 

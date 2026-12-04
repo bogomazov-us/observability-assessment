@@ -33,16 +33,27 @@
 #           stage's claims by another path before it was confirmed.
 # questions: owner questions that block a stage, asked in the format of
 #           templates/owner-questions.md. answer_ref is the decision-register id of the
-#           answer; absent while the question is open. answered_by is who answered (role or
-#           name), required with answer_ref and absent while open. A value still in square
+#           answer; absent while the question is open. answered_by is who answered, required
+#           with answer_ref and absent while open: preferably {name, role}, role owner (the
+#           owner, in their own name), lead (the engagement lead, in the client's place) or
+#           delegate (someone else, for the owner); free text (role or name) still works.
+#           on_behalf_of, beside it, names whose answer it is when someone answered for the
+#           owner; a delegate sets it. Role lead or delegate, or any on_behalf_of, is
+#           provisional: not the client's answer (W03), and no client acceptance state while
+#           it stands (G18). Free text that reads as a proxy warns (W08). A value still in square
 #           brackets is a placeholder and fails. When it is absent, resume with
 #           stagegate.py lint --decisions on the register (tools/stagegate.md); the check
 #           reads Decided by and does not guess. When answered_by is the lead, stagegate
-#           warns (W03): the answer is not the client's. Changing it later, with the same
-#           answer_ref, is a rewrite; a new decision ref supersedes it.
+#           warns (W03): the answer is not the client's. Changing it or on_behalf_of later, with
+#           the same answer_ref, is a rewrite (restating free text as {name, role} once, reading
+#           the same, is not); a new decision ref supersedes it.
 # lead:     under scope: the engagement lead's name; without it no review by name is classified. Set it when answered_by is a
 #           person's name; otherwise that name is not seen as the lead. The role "lead" is
 #           seen without it. A value still in square brackets is unfilled and matches nobody.
+#           former_leads, under scope: the names of leads replaced during the engagement, added
+#           when scope.lead changes; their answers and reviews stay the lead's for the whole
+#           engagement (G12, G17). Append-only under lint --since: a name recorded by
+#           mistake cannot be removed yet.
 # acting_as_owner: true on a confirmed stage when the lead confirmed in the client's place.
 #           The lead confirming a stage as lead is the lead's role and carries no mark and no
 #           warning. Set with the confirmation; a later edit is a rewrite (G12).
@@ -53,6 +64,7 @@ scope:
   decision_ref: "[decision-register id of the agreed scope]"
   access_granted_on: [YYYY-MM-DD]    # read-only access to the code and the client's tools; on the agent route, only after the data-handling decision (method/agent-data-handling.md)
   # lead: "[name of the engagement lead]"
+  # former_leads: ["[name of a lead replaced during the engagement]"]
 
 stages:
   - number: 1                        # Inventory
@@ -94,7 +106,8 @@ questions: []
 #    to: "[owner role]"
 #    blocks: [3]
 #    answer_ref: "[D-..]"            # absent while open
-#    answered_by: "[role or name]"   # with answer_ref; the lead means the answer is not the client's
+#    answered_by: {name: "[name or role]", role: owner}   # with answer_ref; owner | lead | delegate
+#    on_behalf_of: "[owner role]"    # only when someone answered for the owner; then provisional
 
 # acceptance: the report's state after the six stages. Absent until the lead sets it.
 # Confirming stage 6 does not set it, and scope.access_granted_on does not either.
