@@ -13,8 +13,8 @@ for a decision; once accepted, the hand-over follows it.
   "the decision", in the summary and in every chapter. A bare reference is misread by anyone
   checking the text against the register.
 - **Closing and acceptance** follow [Closing the report](../method/report.md#closing-the-report).
-- **Targets and verdicts.** When an owner question is still answered by the lead, the line
-  below reads "not yet the client's". A stage marked `acting_as_owner` is history: name it,
+- **Targets and verdicts.** When an owner answer is still provisional (given by the lead, or
+  by someone on an owner's behalf), the line below reads "not yet the client's". A stage marked `acting_as_owner` is history: name it,
   and it does not by itself keep that line. The lead confirming a stage as lead is not that
   warning.
 - **Checked.** The four header lines below are read against the engagement state by

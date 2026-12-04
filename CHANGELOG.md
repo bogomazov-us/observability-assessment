@@ -13,6 +13,13 @@ GitHub are taken from the section of the tagged version.
   `<!-- pending: stage N -->`, an error once that stage is confirmed; from `ready_for_delivery`
   on, no comment or placeholder is left. Prose is not read. `tools/assessment-pdf.sh` checks
   the summary however the manifest names it and builds only when the check ran and passed.
+- **The lead is found in a compound Decided by**: `stagegate.py` (W03, G18, W07) and
+  `harness-metrics.py` read `answered_by`, Decided by, `acceptance.by` and a reviewer in
+  comma-separated parts, each compared whole, so "Name, engagement lead" is the lead; a value equal
+  to a compound `scope.lead` as a whole is the lead too. An answer
+  given on someone else's behalf ("answering for the sponsor", "acting as owner"; not "not acting
+  for") is provisional for W03 and G18 whoever gave it, without making its actor the lead; review
+  classes read identity only. An exact match only had missed the case item 21 was written for.
 
 ## 0.18.2 — 2026-12-02
 

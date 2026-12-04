@@ -111,7 +111,8 @@ decision.
    value (G18) and warns when the stages are confirmed and the state is still unset (W04).
    The summary and the executive deck name the state the file holds, or "not yet technically
    complete" when it is unset. That phrase is not a state in the file. A client state is
-   refused while an owner question is still answered by the lead; `technically_complete` may
+   refused while an owner answer is still provisional (the lead's, or given on an owner's
+   behalf); `technically_complete` may
    stand then. A past `acting_as_owner` mark does not block the later states. Document status
    becomes accepted only when the state is `accepted`.
 5. **Final build.** Both PDFs are rebuilt with `tools/assessment-pdf.sh` from the merged commit

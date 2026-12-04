@@ -46,6 +46,10 @@ CONFIRMATION_OPTIONAL = ("rework_hours",)
 OWNER_MARK = ("acting_as_owner",)
 # answered_by is the lead when it is one of these roles, or equal to scope.lead.
 LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")
+# "answering for the sponsor", "acting for DevOps": an answer given in the owner's place.
+# An answer given on someone else's behalf: "answering for the sponsor", "acting as owner". "not acting
+# for" is not one. It says nothing about who the actor is (is_lead), only that the owner did not answer.
+PROXY = re.compile(r"(?<!\bnot )\b(answering|acting|answered|acted) (for|as)\b")
 RECHECK = ("done", "not_done")  # optional: the sample re-check by another path
 ASSESSMENTS = ("observability", "sre")  # absent: observability
 # Who prepared a review: a person alone, or a person working with an assistant (an AI tool),
@@ -95,7 +99,10 @@ def party(v):
 
 
 def is_lead(v, scope):
-    """True when v is the lead: the role, or the same name as scope.lead.
+    """True when v is the lead: v is scope.lead as a whole ("Ada Smith, architect" for that same
+    lead), or one whole comma-separated part of v is a lead role or scope.lead ("Name, engagement
+    lead"). Identity only: an answer for someone else
+    is provisional() without making its actor the lead.
 
     A scope.lead still in square brackets is unfilled and matches nobody. The lead
     confirming a stage as lead is a separate mark (acting_as_owner), not this.
@@ -103,12 +110,23 @@ def is_lead(v, scope):
     name = party(v)
     if not name:
         return False
-    if name in LEAD_ROLES:
-        return True
     named = party(scope.get("lead") if isinstance(scope, dict) else None)
-    if not named or (named.startswith("[") and named.endswith("]")):
-        return False
-    return name == named
+    if named and named.startswith("[") and named.endswith("]"):
+        named = ""
+    if named and name == named:
+        return True
+    parts = [party(x) for x in name.split(",")]
+    return any(x in LEAD_ROLES or (named and x == named) for x in parts)
+
+
+def on_behalf(v):
+    """True when v answers or acts for someone else ("Bo, acting for DevOps")."""
+    return bool(PROXY.search(party(v)))
+
+
+def provisional(v, scope):
+    """An answer that is not the owner's: given by the lead, or on an owner's behalf."""
+    return is_lead(v, scope) or on_behalf(v)
 
 
 def lead_named(scope):
@@ -398,12 +416,14 @@ def lint(doc, rep, decisions=None, conflicts=None):
                 elif recovered is None or not is_text(recovered) or is_placeholder(recovered):
                     rep.error(where, "G17", f"answered_by is absent and {ref} has no Decided by to recover. "
                                           "Reconcile by hand and set answered_by. The check does not guess an actor.")
-                elif is_lead(recovered, scope):
-                    rep.warn(where, "W03", "answered by the lead (Decided by on the register; answered_by is not in "
+                elif provisional(recovered, scope):
+                    who = "by the lead" if is_lead(recovered, scope) else "on an owner's behalf"
+                    rep.warn(where, "W03", f"answered {who} (Decided by on the register; answered_by is not in "
                                           "the state file yet), acting as owner: not the client's answer; "
                                           "the report states that targets and verdicts are not yet the client's")
-            elif is_lead(actor, scope):
-                rep.warn(where, "W03", "answered by the lead, acting as owner: not the client's answer; "
+            elif provisional(actor, scope):
+                who = "by the lead" if is_lead(actor, scope) else "on an owner's behalf"
+                rep.warn(where, "W03", f"answered {who}, acting as owner: not the client's answer; "
                                       "the report states that targets and verdicts are not yet the client's")
         elif "answered_by" in q:
             rep.error(where, "G17", "answered_by set while the question is open; remove it, or record the answer")
@@ -428,7 +448,8 @@ def question_actor(q, decisions):
 
 
 def outstanding_provisional(doc, decisions):
-    """Questions whose current actor is still the lead.
+    """Questions whose current answer is still provisional: given by the lead, or on an owner's
+    behalf.
 
     A superseded answer points at a new decision ref and a client actor, so it is not listed.
     acting_as_owner on a stage is history and is not an outstanding answer.
@@ -439,7 +460,7 @@ def outstanding_provisional(doc, decisions):
         if not isinstance(q, dict) or not is_text(q.get("id")):
             continue
         actor = question_actor(q, decisions)
-        if actor and is_lead(actor, scope):
+        if actor and provisional(actor, scope):
             out.append(q["id"])
     return out
 
@@ -526,8 +547,9 @@ def state_shape(states, rep, where):
         for e in shape.errors:
             bad(e.split(": ", 1)[1])
         acc = doc.get("acceptance", None)
-        if acc is not None and not (isinstance(acc, dict) and "state" in acc):
-            bad("acceptance is a mapping with a state")
+        if acc is not None and not (isinstance(acc, dict) and "state" in acc
+                                    and (acc["state"] is None or is_text(acc["state"]))):
+            bad("acceptance is a mapping with a state, the state a word")
         qs = doc.get("questions", [])
         if qs is not None and not (isinstance(qs, list) and all(isinstance(q, dict) and is_text(q.get("id")) for q in qs)):
             bad("questions is a list, each with an id")
@@ -547,8 +569,8 @@ def check_summary(path, states, rep, decisions=None):
     Stages accepted ("none", "1" or "1–N"; in a combined engagement "observability 1–N, SRE
     1–M"), the last stage confirmed in order; Document status, "draft" until acceptance.state is
     accepted, then "accepted by NAME, ROLE on DATE (REF)" with acceptance's by, date and ref;
-    Targets and verdicts, "not yet the client's" while any owner question in either file is still
-    answered by the lead, else "the client's", which a question with no recorded actor leaves
+    Targets and verdicts, "not yet the client's" while any owner answer in either file is still
+    provisional (the lead's, or given on an owner's behalf), else "the client's", which a question with no recorded actor leaves
     unconfirmed; Acceptance, the phrase for acceptance.state, read from the observability file.
     In the body a section not yet written is marked "<!-- pending: stage N -->" (or stages N–M,
     with "observability" or "SRE" first in a combined engagement); the mark is an error once
@@ -665,13 +687,13 @@ def check_summary(path, states, rep, decisions=None):
             rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads one of: {', '.join(TARGETS)}")
         elif lead and v.lower() != TARGETS[1]:
             rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads '{TARGETS[1]}' "
-                                    f"({', '.join(lead)} still answered by the lead)")
+                                    f"({', '.join(lead)} still provisional: the lead's, or given on an owner's behalf)")
         elif not lead and unknown and v.lower() == TARGETS[0]:
             rep.error(where, "G21", f"Targets and verdicts reads '{v}', and {', '.join(unknown)} has no recorded "
                                     "actor: record answered_by, or give the decision register (--decisions)")
         elif not lead and not unknown and v.lower() != TARGETS[0]:
             rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads '{TARGETS[0]}' "
-                                    "(no owner question is still answered by the lead)")
+                                    "(no owner answer is still provisional)")
 
     v = values.get("Acceptance")
     if v is not None and known_state and v.lower() != ACCEPTANCE_PHRASE[state]:
@@ -781,10 +803,10 @@ def lint_acceptance(doc, stages, rep, decisions=None):
         if missing_fields:
             rep.error("acceptance", "G18",
                       f"{state} without {', '.join(missing_fields)}: the date, who set it, and the decision-register id")
-        provisional = outstanding_provisional(doc, decisions)
-        if provisional:
+        pending = outstanding_provisional(doc, decisions)
+        if pending:
             rep.error("acceptance", "G18",
-                      f"outstanding provisional answer {provisional[0]} is still the lead's. "
+                      f"outstanding provisional answer {pending[0]} is still the lead's, or given on an owner's behalf. "
                       f"Supersede it with a new decision ref before {state}. technically_complete may stand while it does. "
                       "A past acting_as_owner mark does not block this state.")
         # validated and accepted are the client's authorization. ready_for_delivery is the lead's
