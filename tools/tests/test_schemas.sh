@@ -271,7 +271,8 @@ mat, sg = f"{root}/tools/maturity.py", f"{root}/tools/stagegate.py"
 fx = f"{root}/tools/tests/fixtures"
 EXPECTED = {
     "maturity --check": ["pair-fail-P01", "pair-fail-P02", "pair-obs-v1", "pair-obs-v2-stale", "pair-obs", "pair-sre-v1",
-                         "pair-sre", "sre-pass", "sre-warn-W01", "v1-W02", "v2-pass", "warn-W01"],
+                         "pair-sre", "pair-sre-ref15", "sre-pass", "sre-warn-W01", "v1-W02", "v2-pass",
+                         "v2-15-na", "v2-15-not-scored", "v2-15-scored", "warn-W01", "warn-W04-15", "warn-W04-2"],
     "maturity --migrate": ["pair-obs-v1", "v1-W02"],
     "stagegate lint": ["ok-stage3"],
 }
