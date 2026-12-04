@@ -3,7 +3,10 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.20.1 — 2026-12-04
+
+Small fixes from the external review of 0.19.0: figures can be written into a report, delivery
+is a playbook step, and the tool tests run on the oldest supported Python and on macOS.
 
 - **Images in a report:** a figure written into the source as a base64 `data:` PNG or JPEG
   renders, from Markdown or from HTML. `tools/render-pdf.py` decodes it in full with Pillow and
@@ -27,6 +30,13 @@ GitHub are taken from the section of the tagged version.
   `KIT_REQUIRE_PDF_TOOLS=0` and the PDF tools' presence logged.
   The tool pages say Python 3.10+, as CONTRIBUTING and the README already did (PyYAML 6.0.4
   needs it).
+
+**Upgrading**
+
+- A report or evidence source with a Markdown image of a file used to build with only the alt
+  text; it now stops the build. Hand the figure over on a `deliver` line, or write it in as a
+  base64 `data:` PNG or JPEG.
+- `KIT_REQUIRE_PDF_TOOLS=0` no longer requires the PDF tools; set 1 where a missing tool must fail.
 
 ## 0.20.0 — 2026-12-04
 
