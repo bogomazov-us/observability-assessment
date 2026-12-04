@@ -99,8 +99,9 @@ def party(v):
 
 
 def is_lead(v, scope):
-    """True when v is the lead: the role, or the same name as scope.lead, as one whole
-    comma-separated part ("Name, engagement lead"). Identity only: an answer for someone else
+    """True when v is the lead: v is scope.lead as a whole ("Ada Smith, architect" for that same
+    lead), or one whole comma-separated part of v is a lead role or scope.lead ("Name, engagement
+    lead"). Identity only: an answer for someone else
     is provisional() without making its actor the lead.
 
     A scope.lead still in square brackets is unfilled and matches nobody. The lead
@@ -112,6 +113,8 @@ def is_lead(v, scope):
     named = party(scope.get("lead") if isinstance(scope, dict) else None)
     if named and named.startswith("[") and named.endswith("]"):
         named = ""
+    if named and name == named:
+        return True
     parts = [party(x) for x in name.split(",")]
     return any(x in LEAD_ROLES or (named and x == named) for x in parts)
 

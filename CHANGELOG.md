@@ -7,7 +7,8 @@ GitHub are taken from the section of the tagged version.
 
 - **The lead is found in a compound Decided by**: `stagegate.py` (W03, G18, W07) and
   `harness-metrics.py` read `answered_by`, Decided by, `acceptance.by` and a reviewer in
-  comma-separated parts, each compared whole, so "Name, engagement lead" is the lead. An answer
+  comma-separated parts, each compared whole, so "Name, engagement lead" is the lead; a value equal
+  to a compound `scope.lead` as a whole is the lead too. An answer
   given on someone else's behalf ("answering for the sponsor", "acting as owner"; not "not acting
   for") is provisional for W03 and G18 whoever gave it, without making its actor the lead; review
   classes read identity only. An exact match only had missed the case item 21 was written for.

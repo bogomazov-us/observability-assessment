@@ -912,7 +912,52 @@ d["acceptance"]["by"] = "Sam Lee, sponsor"; yaml.safe_dump(d, open(sys.argv[2], 
 d["acceptance"]["by"] = "Ada Smith, architect"; yaml.safe_dump(d, open(sys.argv[3], "w"), sort_keys=False)
 PY2
 run "$tool" lint "$T/acc-by-ok.yml"
-! grep -q "G18" <<<"$out" && ok "G18 a named client approver with a role is accepted" || ko "G18 by ok: $out"
+[ $code -eq 0 ] && ! grep -q "G18" <<<"$out" && ok "G18 a named client approver with a role is accepted" || ko "G18 by ok: exit $code: $out"
 run "$tool" lint "$T/acc-by-lead.yml"
-grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "G18 the lead's name in a compound by is the lead" || ko "G18 by lead: $out"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "G18 the lead's name in a compound by is the lead" || ko "G18 by lead: exit $code: $out"
+
+# A compound scope.lead is the lead when the actor is that same whole value
+python3 -I - "$T/acc-accepted.yml" "$T" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["scope"]["lead"] = "Ada Smith, principal architect"
+q = yaml.safe_load(open(sys.argv[1]))
+d["acceptance"]["by"] = "Ada Smith, principal architect"
+yaml.safe_dump(d, open(sys.argv[2] + "/acc-by-lead-compound.yml", "w"), sort_keys=False)
+d["acceptance"]["state"] = "technically_complete"; d["acceptance"].pop("by")
+d["questions"][0]["answered_by"] = "Ada Smith, principal architect"
+yaml.safe_dump(d, open(sys.argv[2] + "/who-lead-compound.yml", "w"), sort_keys=False)
+PY2
+run "$tool" lint "$T/who-lead-compound.yml"
+[ $code -eq 0 ] && grep -q "W03 answered by the lead" <<<"$out" && ok "W03 a compound scope.lead matches the same whole actor" || ko "W03 lead compound: exit $code: $out"
+run "$tool" lint "$T/acc-by-lead-compound.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "G18 a compound scope.lead as by is the lead" || ko "G18 lead compound: exit $code: $out"
+
+# G18: an outstanding answer given on an owner's behalf, by someone who is not the lead, holds
+# back every client state; the owner's own answer, or the register's, decides it
+python3 -I - "$T/acc-accepted.yml" "$T" <<'PY2'
+import sys, yaml
+for st, by in (("validated", "product owner"), ("ready_for_delivery", "lead"), ("accepted", "sponsor")):
+    d = yaml.safe_load(open(sys.argv[1]))
+    d["acceptance"].update(state=st, by=by)
+    d["questions"][0]["answered_by"] = "Bo, acting for DevOps"
+    yaml.safe_dump(d, open(f"{sys.argv[2]}/proxy-{st}.yml", "w"), sort_keys=False)
+    d["questions"][0]["answered_by"] = "DevOps lead engineer, platform owner"
+    yaml.safe_dump(d, open(f"{sys.argv[2]}/owner-{st}.yml", "w"), sort_keys=False)
+    del d["questions"][0]["answered_by"]
+    yaml.safe_dump(d, open(f"{sys.argv[2]}/reg-{st}.yml", "w"), sort_keys=False)
+PY2
+ref="$(python3 -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["questions"][0]["answer_ref"])' "$T/acc-accepted.yml")"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| %s | x | Bo, acting for DevOps |\n' "$ref" > "$T/dec-proxy.md"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| %s | x | platform owner |\n' "$ref" > "$T/dec-owner.md"
+for st in validated ready_for_delivery accepted; do
+  run "$tool" lint "$T/proxy-$st.yml"
+  [ $code -eq 1 ] && grep -q "W03 answered on an owner's behalf" <<<"$out" && grep -q "G18.*still the lead's, or given on an owner's behalf" <<<"$out" \
+    || ko "G18 proxy $st: exit $code: $out"
+  run "$tool" lint "$T/reg-$st.yml" --decisions "$T/dec-proxy.md"
+  [ $code -eq 1 ] && grep -q "G18.*given on an owner's behalf" <<<"$out" || ko "G18 proxy register $st: exit $code: $out"
+  run "$tool" lint "$T/owner-$st.yml"
+  [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" || ko "G18 owner $st: exit $code: $out"
+  run "$tool" lint "$T/reg-$st.yml" --decisions "$T/dec-owner.md"
+  [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" || ko "G18 owner register $st: exit $code: $out"
+done; ok "G18 an outstanding answer on an owner's behalf holds back validated, ready_for_delivery and accepted, directly and from the register"
 exit $fail

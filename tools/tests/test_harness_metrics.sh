@@ -219,7 +219,18 @@ done
 # proxy wording says nothing about identity: another reviewer "acting as reviewer" is not the lead
 st="$(variant proxy-other "$O" engagement-state.yml "$base; r2.update(prepared='person'); r1.update(by='Bo Reviewer, acting as reviewer')")"
 run "$tool" "$st"
-grep -q "^  independent   10 findings" <<<"$out" && ok "a reviewer acting as reviewer is not the lead" || ko "proxy-other: $out"
+[ $code -eq 0 ] && grep -q "^  independent   10 findings" <<<"$out" && grep -q "^  self           2 findings" <<<"$out" \
+  && grep -q "the target is read on this engagement as self" <<<"$out" \
+  && ok "a reviewer acting as reviewer is not the lead" || ko "proxy-other: exit $code: $out"
+st="$(variant proxy-nolead "$O" engagement-state.yml "$base; r2.update(prepared='person'); d['scope'].pop('lead', None); r1.update(by='Bo Reviewer, acting as reviewer')")"
+run "$tool" "$st"
+[ $code -eq 0 ] && grep -q "^  unrecorded    10 findings" <<<"$out" && grep -q "^  independent    0 findings" <<<"$out" \
+  && grep -q "the target cannot be read" <<<"$out" \
+  && ok "without scope.lead a reviewer acting as reviewer stays unrecorded, not self" || ko "proxy-nolead: exit $code: $out"
+st="$(variant lead-compound "$O" engagement-state.yml "$base; r2.update(prepared='person'); d['scope']['lead'] = 'Pat Lead, principal architect'; r1.update(by='Pat Lead, principal architect')")"
+run "$tool" "$st"
+[ $code -eq 0 ] && grep -q "^  self          12 findings" <<<"$out" && grep -q "^  independent    0 findings" <<<"$out" \
+  && ok "a compound scope.lead matches the same whole reviewer: self" || ko "lead-compound: exit $code: $out"
 st="$(variant doubt-assist "$O" engagement-state.yml "$base; r1.update(assistant='Example Chat'); r2.update(prepared='person')")"
 run "$tool" "$st"
 [ $code -eq 1 ] && grep -q "stage 4 review 1: H08 prepared is person, or person_with_assistant" <<<"$out" \

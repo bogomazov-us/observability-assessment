@@ -80,7 +80,7 @@ def review_class(r, scope):
         return "unrecorded"
     lead = lead_name(scope)
     parts = [party(x) for x in by.split(",")]
-    if any(x in LEAD_ROLES or (lead and x == lead) for x in parts):
+    if (lead and by == lead) or any(x in LEAD_ROLES or (lead and x == lead) for x in parts):
         return "self"
     return "independent" if lead else "unrecorded"
 
