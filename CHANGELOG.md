@@ -3,7 +3,12 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.20.0 — 2026-12-04
+
+The observability maturity model, version 2: the telemetry pipeline gets its own dimension, data
+governance and cost are scored apart, and every dimension has a stable id. Version 1 files still
+check; `tools/maturity.py --migrate` moves them to version 2 without passing any old score off as
+a new one.
 
 - **Maturity model version 2: 14 dimensions, renumbered by meaning** (`method/maturity-model.md`).
   New: **3 Telemetry pipeline and signal quality** (loss, refused data, delivery lag, schema
@@ -39,8 +44,11 @@ GitHub are taken from the section of the tagged version.
   Framework and the Well-Architected pillars (`method/traceability.md`).
 - **Interview guide:** front end and mobile, security or data protection, the telemetry budget
   owner and the sponsor, each with the exports that take an answer past level 2.
+- **`tools/render-pdf.py` states the limit of its cleanup:** a failure after the temporary file is
+  created leaves no PDF at the output path; one before it, such as a temporary file that cannot
+  be created, leaves the output as it was.
 
-### Upgrading
+**Upgrading**
 
 - A `maturity.yml` without `model_version` still checks, as version 1, with a warning. Run
   `tools/maturity.py --migrate maturity.yml > maturity-v2.yml`, then re-score the dimensions it
@@ -58,10 +66,6 @@ GitHub are taken from the section of the tagged version.
 - An SRE file with `model_version` (any value) is refused (M16): remove the field.
 - From 0.19.0: G21 now blocks a summary that disagrees with the state; any resource a report
   asks for fails its PDF; acceptance from `validated` on needs a known actor.
-
-- **`tools/render-pdf.py` states the limit of its cleanup:** a failure after the temporary file is
-  created leaves no PDF at the output path; one before it, such as a temporary file that cannot
-  be created, leaves the output as it was.
 
 ## 0.19.0 — 2026-12-03
 
