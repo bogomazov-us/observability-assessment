@@ -13,10 +13,22 @@ for a decision; once accepted, the hand-over follows it.
   "the decision", in the summary and in every chapter. A bare reference is misread by anyone
   checking the text against the register.
 - **Closing and acceptance** follow [Closing the report](../method/report.md#closing-the-report).
-- **Targets and verdicts.** When an owner question is still answered by the lead, the line
-  below reads "not yet the client's". A stage marked `acting_as_owner` is history: name it,
+- **Targets and verdicts.** When an owner answer is still provisional (given by the lead, or
+  by someone on an owner's behalf), the line below reads "not yet the client's". A stage marked `acting_as_owner` is history: name it,
   and it does not by itself keep that line. The lead confirming a stage as lead is not that
   warning.
+- **Checked.** The four header lines below are read against the engagement state by
+  `tools/stagegate.py summary` (G21), and `tools/assessment-pdf.sh` does not build unless the
+  check ran and passed. Each line holds one value, once. Stages accepted reads `none`, `1` or
+  `1–N`; in a combined engagement `observability 1–N, SRE 1–M`. Document status reads `draft`
+  until the acceptance state is accepted, then `accepted by NAME, ROLE on YYYY-MM-DD (REF)`
+  as the acceptance record has it.
+- **A section not yet written** carries one mark, `<!-- pending: stage N -->` (or
+  `stages N–M`; in a combined engagement `pending: SRE stage N` or `observability stage N`),
+  and no other wording. Once that stage is confirmed the mark is a G21 error: the section is
+  written from the stage. From ready for delivery on, the summary has no comment and no
+  bracketed placeholder left. The check reads marks and brackets, not prose: whether section 1
+  still says what section 8 asks is the lead's read.
 - **Acceptance state.** The acceptance line names the engagement state's `acceptance.state`:
   technically complete, validated by the client's owners, ready for delivery, or accepted.
   When the state is unset, the line reads "not yet technically complete". That phrase is not

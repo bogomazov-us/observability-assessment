@@ -21,7 +21,9 @@ The warning does not accept or reject the report.
 
 Sources stay per stage, each fixed at its commit. At each accepted stage the lead adds its lines
 to `manifest.txt` in the working folder, rewrites `summary.md`, and builds both documents with
-`tools/assessment-pdf.sh`; after stage 6 that build is the final report. The manifest then:
+`tools/assessment-pdf.sh`, which first checks the summary against the engagement state and
+builds only when that check ran and passed ([stagegate G21](../tools/stagegate.md)); the decision
+register is `--decisions`, else `decisions.md` beside the manifest or at the repository root; after stage 6 that build is the final report. The manifest then:
 
 ```text
 report    summary.md
@@ -60,7 +62,7 @@ is a contract, the same as in the tool's header; a change to it is a change to b
 
 | Rule | Format |
 |---|---|
-| Line | Words separated by spaces: `report` or `evidence`, the source path relative to the manifest (no spaces), then the selectors, if any. Blank lines and lines starting with `#` are ignored |
+| Line | Words separated by spaces: `report` or `evidence`, the source path relative to the manifest (no spaces; written plainly, no leading `/` and no `.` or `..` part), then the selectors, if any. Blank lines and lines starting with `#` are ignored |
 | Type | `assessment observability` or `assessment sre`, anywhere, once per type. Without one: a path under `sre/` makes it SRE, any other observability, except the shared `summary.md`, `owner-questions.md` and `findings/` |
 | Order | Each line is one chapter of its document, in the order listed; a file may be listed on several lines |
 | Selection | No selector: the whole file. A selector takes each `## ` section whose heading starts with it, after an optional `Appendix `, as a whole word (`1` takes `## 1. Result`, not `## 10.`; `A` takes `## Appendix A.`), up to the next `## `, its `### ` subsections included. With selectors, text before the first `## ` is dropped |
@@ -109,7 +111,8 @@ decision.
    value (G18) and warns when the stages are confirmed and the state is still unset (W04).
    The summary and the executive deck name the state the file holds, or "not yet technically
    complete" when it is unset. That phrase is not a state in the file. A client state is
-   refused while an owner question is still answered by the lead; `technically_complete` may
+   refused while an owner answer is still provisional (the lead's, or given on an owner's
+   behalf); `technically_complete` may
    stand then. A past `acting_as_owner` mark does not block the later states. Document status
    becomes accepted only when the state is `accepted`.
 5. **Final build.** Both PDFs are rebuilt with `tools/assessment-pdf.sh` from the merged commit

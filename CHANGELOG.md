@@ -5,6 +5,14 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- **The summary is checked against the engagement state** (backlog item 28):
+  `tools/stagegate.py summary summary.md engagement-state.yml [sre/engagement-state.yml]` (G21)
+  reads the summary's four header lines, stages accepted, document status, targets and
+  verdicts, and acceptance, against the state (both files at once in a combined engagement,
+  with the decision register when given). A section not yet written carries
+  `<!-- pending: stage N -->`, an error once that stage is confirmed; from `ready_for_delivery`
+  on, no comment or placeholder is left. Prose is not read. `tools/assessment-pdf.sh` checks
+  the summary however the manifest names it and builds only when the check ran and passed.
 - **The lead is found in a compound Decided by**: `stagegate.py` (W03, G18, W07) and
   `harness-metrics.py` read `answered_by`, Decided by, `acceptance.by` and a reviewer in
   comma-separated parts, each compared whole, so "Name, engagement lead" is the lead; a value equal

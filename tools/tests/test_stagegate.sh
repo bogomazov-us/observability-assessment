@@ -904,6 +904,293 @@ run "$tool" lint "$T/sre-open.yml"
   && ! grep -q "set acceptance.state" <<<"$out" \
   && ok "combined SRE file points at the observability acceptance record" || ko "sre W04: exit $code: $out"
 
+# G21: tools/stagegate.py summary SUMMARY STATE [STATE]. ok-stage3: stages 1-2 confirmed, Q-01
+# answered by the owner, acceptance unset.
+summ() { printf '# Observability assessment — summary\n\nProject: Demo · Version: abc1234 · Date: 2026-01-20 · Stages accepted: %s ·\nDocument status: %s\nTargets and verdicts: %s\nAcceptance: %s\n\n## 1. Answer\n\nText.\n' "$1" "$2" "$3" "$4" > "$T/$5"; }
+g21() { run "$tool" summary "$@"; }
+summ "1–2" draft "the client's" "not yet technically complete" sum-ok.md
+g21 "$T/sum-ok.md" "$fx/ok-stage3.yml"
+[ $code -eq 0 ] && grep -q "^G21 ok: " <<<"$out" && ok "G21 a current summary passes, and says so" || ko "G21 current: exit $code: $out"
+for v in "1" "2" "2 only" "No stages accepted" "1–2–3" ""; do
+  summ "$v" draft "the client's" "not yet technically complete" sum-st.md
+  g21 "$T/sum-st.md" "$fx/ok-stage3.yml"
+  [ $code -eq 1 ] && grep -q "G21 " <<<"$out" || ko "G21 stages '$v' passed: $out"
+done; ok "G21 Stages accepted is none, 1 or 1–N, N the last stage confirmed"
+summ "1–2" draft "not yet the client's" "not yet technically complete" sum-targets.md
+g21 "$T/sum-targets.md" "$fx/ok-stage3.yml"
+[ $code -eq 1 ] && grep -q "G21 Targets and verdicts reads 'not yet the client's'; it reads 'the client's'" <<<"$out" \
+  && ok "G21 targets line against W03" || ko "G21 targets: exit $code: $out"
+g21 "$T/sum-ok.md" "$T/who-lead.yml"
+grep -q "G21 Targets and verdicts reads 'the client's'; it reads 'not yet the client's' (Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" \
+  && ok "G21 the lead's answer needs 'not yet the client's'" || ko "G21 lead answer: exit $code: $out"
+g21 "$T/sum-ok.md" "$T/who-proxy.yml"
+[ $code -eq 1 ] && grep -q "(Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" \
+  && ok "G21 an answer on an owner's behalf by someone else needs 'not yet the client's'" || ko "G21 proxy answer: exit $code: $out"
+python3 -I - "$fx/ok-stage3.yml" "$T/acc-list.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["acceptance"] = {"state": ["accepted"]}
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY2
+g21 "$T/sum-ok.md" "$T/acc-list.yml"
+[ $code -eq 1 ] && grep -q "G21 .*the state a word" <<<"$out" && ! grep -q "G21 ok" <<<"$out" \
+  && ok "G21 a state that is not a word is a finding, not a crash" || ko "G21 acc list: exit $code: $out"
+summ "1–2" draft "not yet the client's" "not yet technically complete" sum-proxy.md
+g21 "$T/sum-proxy.md" "$T/who-proxy.yml"
+[ $code -eq 0 ] && ok "G21 'not yet the client's' holds with an answer on an owner's behalf" || ko "G21 proxy not yet: exit $code: $out"
+summ "1–2" draft "the clients, mostly" "not yet technically complete" sum-tx.md
+g21 "$T/sum-tx.md" "$fx/ok-stage3.yml"
+grep -q "G21 Targets and verdicts reads 'the clients, mostly'; it reads one of" <<<"$out" && ok "G21 targets text is one of two values" || ko "G21 targets text: $out"
+# a known lead answer wins over an answer with no actor; an unknown actor alone leaves 'the client's' unconfirmed
+python3 -I - "$T/who-lead.yml" "$T/mixed.yml" "$fx/ok-stage3.yml" "$T/unknown.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["questions"].append({"id": "Q-03", "question": "x", "to": "owner", "blocks": [4], "answer_ref": "D-08"})
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+d = yaml.safe_load(open(sys.argv[3]))
+del d["questions"][0]["answered_by"]
+yaml.safe_dump(d, open(sys.argv[4], "w"), sort_keys=False)
+PY2
+g21 "$T/sum-ok.md" "$T/mixed.yml"
+grep -q "it reads 'not yet the client's' (Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" && ok "G21 a known lead answer is not hidden by an unknown actor" || ko "G21 mixed: $out"
+g21 "$T/sum-ok.md" "$T/unknown.yml"
+[ $code -eq 1 ] && grep -q "Q-01 has no recorded actor" <<<"$out" && ok "G21 an unknown actor does not confirm 'the client's'" || ko "G21 unknown: exit $code: $out"
+summ "1–2" draft "not yet the client's" "not yet technically complete" sum-notyet.md
+g21 "$T/sum-notyet.md" "$T/unknown.yml"
+[ $code -eq 0 ] && ok "G21 'not yet the client's' holds with an unknown actor" || ko "G21 unknown not yet: $out"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | Journeys | product owner |\n' > "$T/dec.md"
+g21 "$T/sum-ok.md" "$T/unknown.yml" --decisions "$T/dec.md"
+[ $code -eq 0 ] && ok "G21 the decision register supplies the actor" || ko "G21 decisions: exit $code: $out"
+summ "1–2" draft "the client's" "accepted" sum-acc.md
+g21 "$T/sum-acc.md" "$fx/ok-stage3.yml"
+[ $code -eq 1 ] && grep -q "G21 Acceptance reads 'accepted'; acceptance.state says 'not yet technically complete'" <<<"$out" \
+  && ok "G21 acceptance line against the state" || ko "G21 acceptance: exit $code: $out"
+g21 "$T/sum-ok.md" "$T/acc-access.yml"
+grep -q "acceptance.state 'access_granted' is not a state" <<<"$out" && ok "G21 an unknown acceptance state is reported" || ko "G21 bad state: $out"
+summ "[1–N]" draft "the client's | not yet the client's" "not yet technically complete" sum-tpl.md
+g21 "$T/sum-tpl.md" "$fx/ok-stage3.yml"
+[ $code -eq 1 ] && [ "$(grep -c ' G21 .*is not a value' <<<"$out")" -eq 2 ] \
+  && ok "G21 template values are not values" || ko "G21 template: exit $code: $out"
+printf '# Summary\n\nStages accepted: 1–2\n\n## 1. Answer\n' > "$T/sum-old.md"
+g21 "$T/sum-old.md" "$fx/ok-stage3.yml"
+[ $code -eq 1 ] && [ "$(grep -c "G21 the header has no" <<<"$out")" -eq 3 ] \
+  && ok "G21 a summary from an older template names the three missing lines" || ko "G21 old: exit $code: $out"
+{ printf '<!-- Stages accepted: 1–2 -->\n'; cat "$T/sum-ok.md"; } | sed 's/Stages accepted: 1–2 ·/Stages accepted: 1 ·/' > "$T/sum-hidden.md"
+g21 "$T/sum-hidden.md" "$fx/ok-stage3.yml"
+grep -q "Stages accepted reads '1'" <<<"$out" && ok "G21 a value in a comment is not read" || ko "G21 hidden: $out"
+sed 's/^Acceptance: .*/&\nAcceptance: accepted/' "$T/sum-ok.md" > "$T/sum-dup.md"
+g21 "$T/sum-dup.md" "$fx/ok-stage3.yml"
+grep -q "the header has 'Acceptance:' 2 times" <<<"$out" && ok "G21 a line twice is an error" || ko "G21 dup: $out"
+# document status: draft until accepted; at accepted, acceptance's by, date and ref
+summ "1–2" "accepted by S, sponsor on 2026-01-20 (D-30)" "the client's" "not yet technically complete" sum-docacc.md
+g21 "$T/sum-docacc.md" "$fx/ok-stage3.yml"
+grep -q "Document status reads 'accepted by S, sponsor on 2026-01-20 (D-30)'; it reads 'draft' until" <<<"$out" \
+  && ok "G21 document status accepted before acceptance" || ko "G21 doc accepted early: $out"
+summ "1–2" "garbage" "the client's" "not yet technically complete" sum-docx.md
+g21 "$T/sum-docx.md" "$fx/ok-stage3.yml"
+grep -q "Document status reads 'garbage'" <<<"$out" && ok "G21 document status is draft, not any text" || ko "G21 doc garbage: $out"
+summ "1–6" "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" "the client's" "accepted" sum-final.md
+run "$tool" lint "$T/acc-accepted.yml"; lc=$code
+g21 "$T/sum-final.md" "$T/acc-accepted.yml"
+[ $lc -eq 0 ] && [ $code -eq 0 ] && ok "G21 a valid accepted engagement and its summary pass" || ko "G21 final: lint $lc, exit $code: $out"
+summ "1–6" "accepted by Sam Lee, product owner on 2026-03-02 (D-41)" "the client's" "accepted" sum-wrong.md
+g21 "$T/sum-wrong.md" "$T/acc-accepted.yml"
+grep -q "acceptance has by 'sponsor', on 2026-03-01, decision_ref D-40" <<<"$out" \
+  && ok "G21 document status names acceptance's by, date and ref" || ko "G21 doc metadata: $out"
+summ "1–6" draft "the client's" "accepted" sum-draft6.md
+g21 "$T/sum-draft6.md" "$T/acc-accepted.yml"
+grep -q "Document status reads 'draft'; at accepted it reads" <<<"$out" && ok "G21 draft after acceptance" || ko "G21 draft6: $out"
+# pending marks
+summ "1–2" draft "the client's" "not yet technically complete" sum-pend.md
+printf '\n## 3. Gap\n\n<!-- pending: stage 2 -->\n\n## 4. Findings\n\n<!-- pending: stages 3–6 -->\n\n```\n<!-- pending: stage 1 -->\n```\n' >> "$T/sum-pend.md"
+g21 "$T/sum-pend.md" "$fx/ok-stage3.yml"
+[ $code -eq 1 ] && [ "$(grep -c 'G21 ' <<<"$out")" -eq 1 ] && grep -q "G21 line 14: a section is pending on stage 2, which is confirmed" <<<"$out" \
+  && ok "G21 a pending mark on a confirmed stage; a later one passes; code is not read" || ko "G21 pending: exit $code: $out"
+for m in "stage 99" "stages 6–3" "stage 6 because item 42 is open" "SRE stage 4"; do
+  summ "1–2" draft "the client's" "not yet technically complete" sum-pm.md; printf '\n## 3. Gap\n\n<!-- pending: %s -->\n' "$m" >> "$T/sum-pm.md"
+  g21 "$T/sum-pm.md" "$fx/ok-stage3.yml"
+  [ $code -eq 1 ] || ko "G21 pending '$m' passed: $out"
+done; ok "G21 a pending mark is stage N or stages N–M, 1 to 6, upwards, of this engagement"
+# from ready_for_delivery: no comment, no placeholder; links, ids, checkboxes, code pass
+python3 -I - "$T/acc-accepted.yml" "$T/acc-ready.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-03-01", "by": "lead", "decision_ref": "D-41"}
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY2
+summ "1–6" draft "the client's" "ready for delivery" sum-clean.md
+printf '\n## 8. Decision requested\n\nSee [the roadmap](roadmap.md), [E-101] and [D-12, D-14].\n\n- [ ] file W-01\n- [x] agree\n\nUse `[name]` and:\n\n```\n<!-- an example -->\n[Owner]\n```\n' >> "$T/sum-clean.md"
+g21 "$T/sum-clean.md" "$T/acc-ready.yml"
+[ $code -eq 0 ] && ok "G21 at ready_for_delivery: links, ids, checkboxes and code pass" || ko "G21 clean: exit $code: $out"
+summ "1–6" draft "the client's" "ready for delivery" sum-ready.md
+printf '\n<!-- written after stage 1 -->\n\n## 8. Decision requested\n\n[The decision, its options and\nthe deadline.] Owner: [Owner]. [TBD]\n' >> "$T/sum-ready.md"
+g21 "$T/sum-ready.md" "$T/acc-ready.yml"
+[ "$(grep -c 'G21 ' <<<"$out")" -eq 4 ] && grep -q "G21 line 12: a comment or pending mark is left at ready_for_delivery" <<<"$out" \
+  && grep -q "G21 line 16: '\[The decision, its options and the deadline.\]' is a placeholder" <<<"$out" \
+  && grep -q "'\[Owner\]' is a placeholder" <<<"$out" && grep -q "'\[TBD\]' is a placeholder" <<<"$out" \
+  && ok "G21 at ready_for_delivery: comments and placeholders, multiline and one word" || ko "G21 ready body: exit $code: $out"
+g21 "$T/sum-ready.md" "$fx/ok-stage3.yml"
+! grep -q "is left at\|is a placeholder" <<<"$out" && ok "G21 a draft may keep its comments" || ko "G21 draft body: $out"
+# combined: read against both files; targets across both; stages and pending marks per type
+python3 -I - "$fx/ok-stage3.yml" "$T/c-obs.yml" "$T/c-sre.yml" "$T/c-sre-lead.yml" "$T/c-obs-lead.yml" <<'PY2'
+import copy, sys, yaml
+b = yaml.safe_load(open(sys.argv[1])); b["scope"]["combined"] = True
+o = copy.deepcopy(b); yaml.safe_dump(o, open(sys.argv[2], "w"), sort_keys=False)
+s = copy.deepcopy(b); s["assessment"] = "sre"
+for st in s["stages"][2:4]:
+    st.update(status="confirmed", confirmed_by="lead", confirmed_on="2026-01-25", decision_ref="D-09", reviews=[])
+yaml.safe_dump(s, open(sys.argv[3], "w"), sort_keys=False)
+for src, dst in ((s, sys.argv[4]), (o, sys.argv[5])):
+    d = copy.deepcopy(src); d["scope"]["lead"] = "Alex Doe"; d["questions"][0]["answered_by"] = "engagement lead"
+    yaml.safe_dump(d, open(dst, "w"), sort_keys=False)
+PY2
+summ "observability 1–2, SRE 1–4" draft "the client's" "not yet technically complete" sum-c.md
+g21 "$T/sum-c.md" "$T/c-obs.yml" "$T/c-sre.yml"
+[ $code -eq 0 ] && ok "G21 combined: one summary, both files" || ko "G21 combined: exit $code: $out"
+g21 "$T/sum-c.md" "$T/c-sre.yml"
+grep -q "read against both state files" <<<"$out" && ok "G21 combined: one file is not enough" || ko "G21 combined one: $out"
+summ "observability 1–2, SRE 1–4" draft "not yet the client's" "not yet technically complete" sum-cn.md
+for pair in "c-obs c-sre the" "c-obs-lead c-sre not" "c-obs c-sre-lead not" "c-obs-lead c-sre-lead not"; do
+  set -- $pair; f="$T/sum-c.md"; [ "$3" = not ] && f="$T/sum-cn.md"
+  g21 "$f" "$T/$1.yml" "$T/$2.yml"; [ $code -eq 0 ] || ko "G21 combined targets $pair: $out"
+  o="$T/sum-cn.md"; [ "$3" = not ] && o="$T/sum-c.md"
+  g21 "$o" "$T/$1.yml" "$T/$2.yml"; [ $code -eq 1 ] || ko "G21 combined targets $pair (other value) passed"
+done; ok "G21 combined targets: 'not yet the client's' while either type has a lead answer"
+summ "1–4" draft "the client's" "not yet technically complete" sum-c1.md
+g21 "$T/sum-c1.md" "$T/c-obs.yml" "$T/c-sre.yml"
+grep -q "a combined engagement writes 'observability 1–N, SRE 1–M'" <<<"$out" && ok "G21 combined stages name both types" || ko "G21 combined stages: $out"
+cp "$T/sum-c.md" "$T/sum-cp.md"; printf '\n## 3. Gap\n\n<!-- pending: SRE stage 4 -->\n\n<!-- pending: observability stage 3 -->\n\n<!-- pending: stage 5 -->\n' >> "$T/sum-cp.md"
+g21 "$T/sum-cp.md" "$T/c-obs.yml" "$T/c-sre.yml"
+[ "$(grep -c 'G21 ' <<<"$out")" -eq 2 ] && grep -q "pending on sre stage 4, which is confirmed" <<<"$out" \
+  && grep -q "names observability or SRE" <<<"$out" && ok "G21 combined pending marks are read against their own type" || ko "G21 combined pending: $out"
+# a code fence closes on a longer fence of the same character; what follows is read
+for f in '```' '~~~'; do
+  summ "1–6" draft "the client's" "ready for delivery" sum-fence.md
+  printf '\n%s\nan example [name]\n%s%s\n\n## 8. Decision requested\n\n[Owner]\n\n<!-- pending: stage 2 -->\n' "$f" "$f" "${f:0:1}" >> "$T/sum-fence.md"
+  g21 "$T/sum-fence.md" "$T/acc-ready.yml"
+  grep -q "'\[Owner\]' is a placeholder" <<<"$out" && grep -q "pending on stage 2" <<<"$out" && ! grep -q "\[name\]" <<<"$out" \
+    || ko "G21 fence $f: $out"
+done; ok "G21 a longer closing fence ends the code block; the placeholder and mark after it are read"
+printf '    Stages accepted: 1–2\n' > "$T/ind"; { sed -n 1,3p "$T/sum-ok.md" | sed 's/ · Stages accepted: 1–2 ·/ ·/'; cat "$T/ind"; sed -n '4,$p' "$T/sum-ok.md"; } > "$T/sum-indent.md"
+g21 "$T/sum-indent.md" "$fx/ok-stage3.yml"
+grep -q "the header has no 'Stages accepted:' line" <<<"$out" && ok "G21 a header line indented as code is not read" || ko "G21 indent: $out"
+# acceptance identity: a whole name or role, not a part of one
+for who in "Sam Lee, assistant to the sponsor" "Sam Lee, not the sponsor" "Sam Lee, former sponsor" "Sponsorship Office, owner"; do
+  summ "1–6" "accepted by $who on 2026-03-01 (D-40)" "the client's" "accepted" sum-who.md
+  g21 "$T/sum-who.md" "$T/acc-accepted.yml"
+  grep -q "acceptance has by 'sponsor'" <<<"$out" || ko "G21 identity '$who' passed: $out"
+done; ok "G21 document status names acceptance's by as a whole part, not a substring"
+# the state G21 reads must be there: a malformed state is not certified
+printf '[]\n' > "$T/bad-root.yml"
+python3 -I - "$fx/ok-stage3.yml" "$T" <<'PY2'
+import copy, sys, yaml
+b = yaml.safe_load(open(sys.argv[1])); T = sys.argv[2]
+def out(name, d): yaml.safe_dump(d, open(f"{T}/{name}", "w"), sort_keys=False)
+d = copy.deepcopy(b); d["assessment"] = "security"; out("bad-type.yml", d)
+d = copy.deepcopy(b); d["stages"][2] = dict(d["stages"][1]); out("bad-dup.yml", d)
+d = copy.deepcopy(b); d["acceptance"] = {"on": "2026-03-01"}; out("bad-acc.yml", d)
+d = copy.deepcopy(b); d["questions"] = [{"question": "no id"}]; out("bad-q.yml", d)
+d = copy.deepcopy(b); d["assessment"] = "sre"; out("bad-sre-alone.yml", d)
+PY2
+for f in bad-root bad-type bad-dup bad-acc bad-q; do
+  g21 "$T/sum-ok.md" "$T/$f.yml"
+  [ $code -eq 1 ] && grep -q "the summary cannot be read against it" <<<"$out" && ! grep -q "G21 ok" <<<"$out" || ko "G21 malformed $f: exit $code: $out"
+done; ok "G21 a malformed state (root, type, stages, acceptance, questions) is not certified"
+g21 "$T/sum-ok.md" "$fx/ok-stage3.yml" "$T/bad-sre-alone.yml"
+grep -q "both carry scope.combined: true" <<<"$out" && ok "G21 two types together are declared combined" || ko "G21 undeclared pair: $out"
+g21 "$T/missing.md" "$fx/ok-stage3.yml"
+[ $code -eq 2 ] && ok "G21 an unreadable summary is exit 2" || ko "G21 unreadable: exit $code: $out"
+# combined: a valid spelling with a stale count; a valid accepted combined engagement
+summ "observability 1–2, SRE 1–2" draft "the client's" "not yet technically complete" sum-cst.md
+g21 "$T/sum-cst.md" "$T/c-obs.yml" "$T/c-sre.yml"
+grep -q "Stages accepted reads SRE '1–2', and the SRE state file has stages 1–4 confirmed" <<<"$out" && ok "G21 combined: a stale count per type" || ko "G21 combined stale: $out"
+python3 -I - "$T/acc-accepted.yml" "$T/ca-obs.yml" "$T/ca-sre.yml" <<'PY2'
+import copy, sys, yaml
+o = yaml.safe_load(open(sys.argv[1])); o["scope"]["combined"] = True
+o["acceptance"]["other_type_checked"] = "2026-03-01"
+yaml.safe_dump(o, open(sys.argv[2], "w"), sort_keys=False)
+s = copy.deepcopy(o); s["assessment"] = "sre"; del s["acceptance"]
+yaml.safe_dump(s, open(sys.argv[3], "w"), sort_keys=False)
+PY2
+summ "observability 1–6, SRE 1–6" "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" "the client's" "accepted" sum-ca.md
+g21 "$T/sum-ca.md" "$T/ca-obs.yml" "$T/ca-sre.yml"
+[ $code -eq 0 ] && ok "G21 combined: a valid accepted engagement passes, acceptance from the observability file" || ko "G21 combined accepted: exit $code: $out"
+sed 's/^Project: Demo/Project: [name]/' "$T/sum-clean.md" > "$T/sum-proj.md"
+g21 "$T/sum-proj.md" "$T/acc-ready.yml"
+grep -q "'\[name\]' is a placeholder" <<<"$out" && ok "G21 a header placeholder (Project: [name]) at delivery" || ko "G21 project: $out"
+# round four: a compound by matches whole; stage status and answer fields are values G21 reads
+python3 -I - "$T/acc-accepted.yml" "$T/acc-compound.yml" "$fx/ok-stage3.yml" "$T" <<'PY2'
+import copy, sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["acceptance"]["by"] = "Sam Lee, sponsor"
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+b = yaml.safe_load(open(sys.argv[3])); T = sys.argv[4]
+d = copy.deepcopy(b); d["stages"][0]["status"] = "conifrmed"; yaml.safe_dump(d, open(f"{T}/bad-status.yml", "w"), sort_keys=False)
+d = copy.deepcopy(b); d["questions"][0]["answer_ref"] = ["D-06"]; yaml.safe_dump(d, open(f"{T}/bad-ref.yml", "w"), sort_keys=False)
+d = copy.deepcopy(b); d["questions"][0]["answered_by"] = 7; yaml.safe_dump(d, open(f"{T}/bad-by.yml", "w"), sort_keys=False)
+PY2
+g21 "$T/sum-final.md" "$T/acc-compound.yml"
+[ $code -eq 0 ] && ok "G21 a compound acceptance.by matches the same compound" || ko "G21 compound by: exit $code: $out"
+summ "1–6" "accepted by Sam Lee, product owner on 2026-03-01 (D-40)" "the client's" "accepted" sum-po.md
+g21 "$T/sum-po.md" "$T/acc-compound.yml"
+grep -q "acceptance has by 'Sam Lee, sponsor'" <<<"$out" && ok "G21 a compound by does not match another role" || ko "G21 compound other: $out"
+summ "none" draft "the client's" "not yet technically complete" sum-none.md
+for f in bad-status bad-ref bad-by; do
+  g21 "$T/sum-none.md" "$T/$f.yml"
+  [ $code -eq 1 ] && grep -q "the summary cannot be read against it" <<<"$out" || ko "G21 $f: exit $code: $out"
+done; ok "G21 a stage status or answer field G21 reads must be a valid value"
+{ sed -n 1,3p "$T/sum-ok.md" | sed 's/ · Stages accepted: 1–2 ·/ ·/'; printf '\tStages accepted: 1–2\n'; sed -n '4,$p' "$T/sum-ok.md"; } > "$T/sum-tab.md"
+g21 "$T/sum-tab.md" "$fx/ok-stage3.yml"
+grep -q "the header has no 'Stages accepted:' line" <<<"$out" && ok "G21 a tab-indented header line is not read" || ko "G21 tab: $out"
+printf '\xff\xfe# bad\n' > "$T/sum-bin.md"
+g21 "$T/sum-bin.md" "$fx/ok-stage3.yml"
+[ $code -eq 2 ] && ok "G21 a summary that is not UTF-8 is exit 2" || ko "G21 utf8: exit $code: $out"
+# the assessment build: it checks the summary however the manifest names it, and stops unless the check passed
+mkdir -p "$T/build"; cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"; cp "$T/sum-targets.md" "$T/build/summary.md"
+build() { run "$here/../assessment-pdf.sh" --manifest "$T/build/manifest.txt" --project Demo --version abc1234 --out-dir "$T/build/out"; }
+for line in 'report summary.md' '  report   summary.md'; do
+  printf '%s\n' "$line" > "$T/build/manifest.txt"; build
+  [ $code -eq 1 ] && grep -q " G21 " <<<"$out" && grep -q "rewrite it, then build" <<<"$out" && [ ! -d "$T/build/out" ] \
+    || ko "build G21 '$line': exit $code: $out"
+done; ok "assessment build stops on a stale summary"
+mkdir -p "$T/build/sre"
+for line in 'report ./summary.md' 'report ././summary.md' 'report sre/../summary.md' 'report /summary.md' 'evidence ./x.md'; do
+  printf '%s\n' "$line" > "$T/build/manifest.txt"; build
+  [ $code -eq 2 ] && grep -q "write the path plainly" <<<"$out" && [ ! -d "$T/build/out" ] || ko "build path '$line': exit $code: $out"
+done; ok "a manifest path is written plainly: no other spelling of the summary passes"
+printf 'report summary.md 1\n' > "$T/build/manifest.txt"; build
+[ $code -eq 2 ] && grep -q "summary.md is listed whole" <<<"$out" && ok "a summary with selectors is refused" || ko "build sel: exit $code: $out"
+printf 'report summary.md\n' > "$T/build/manifest.txt"
+printf 'stages: [\n' > "$T/build/engagement-state.yml"; build
+[ $code -eq 1 ] && grep -q "could not be checked" <<<"$out" && ok "assessment build stops when the state cannot be read" || ko "build yaml: exit $code: $out"
+rm "$T/build/engagement-state.yml"; build
+[ $code -eq 1 ] && grep -q "no engagement state is beside the manifest" <<<"$out" && ok "assessment build stops with no state to check against" || ko "build nostate: exit $code: $out"
+cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"; cp "$T/sum-ok.md" "$T/build/summary.md"
+mkdir -p "$T/stub"; for t in pandoc weasyprint pdftotext pdffonts; do printf '#!/bin/sh\necho "$0" >> "%s/reached"\nexit 1\n' "$T" > "$T/stub/$t"; chmod +x "$T/stub/$t"; done
+PATH="$T/stub:$PATH" build
+[ -s "$T/reached" ] && ! grep -q " G21 " <<<"$out" && ok "assessment build reaches the PDF step with a current summary" || ko "build ok: exit $code: $out"
+# unrelated state findings do not stop it; the decision register beside the manifest is found
+python3 -I - "$T/unknown.yml" "$T/build/engagement-state.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); del d["scope"]["access_granted_on"]
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY2
+cp "$T/dec.md" "$T/build/decisions.md"; rm -f "$T/reached"
+run "$tool" lint "$T/build/engagement-state.yml"; lc=$code
+PATH="$T/stub:$PATH" build
+[ $lc -eq 1 ] && [ -s "$T/reached" ] && ok "assessment build: unrelated lint errors do not stop it, decisions.md supplies the actor" || ko "build dec: lint $lc, exit $code: $out"
+rm "$T/build/decisions.md"; rm -f "$T/reached"; PATH="$T/stub:$PATH" build
+[ $code -eq 1 ] && grep -q "Q-01 has no recorded actor" <<<"$out" && [ ! -s "$T/reached" ] && ok "assessment build: without the register the actor is unknown" || ko "build nodec: exit $code: $out"
+cp "$fx/ok-stage3.yml" "$T/build/engagement-state.yml"
+printf '#!/bin/sh
+exit 0
+' > "$T/stub/python3"; chmod +x "$T/stub/python3"
+PATH="$T/stub:$PATH" build
+[ $code -eq 1 ] && grep -q "could not be checked (exit 0)" <<<"$out" && [ ! -s "$T/reached" ] \
+  && ok "assessment build stops on exit 0 without 'G21 ok'" || ko "build silent ok: exit $code: $out"
+rm -f "$T/reached"; printf '#!/bin/sh\nexit 3\n' > "$T/stub/python3"; chmod +x "$T/stub/python3"
+PATH="$T/stub:$PATH" build
+[ $code -eq 1 ] && grep -q "could not be checked (exit 3)" <<<"$out" && [ ! -s "$T/reached" ] \
+  && ok "assessment build stops when the check does not run" || ko "build nopython: exit $code: $out"
+
 # G18: a client's approver given with a name and a role is not the lead; the lead in a compound is
 python3 -I - "$T/acc-accepted.yml" "$T/acc-by-ok.yml" "$T/acc-by-lead.yml" <<'PY2'
 import sys, yaml
