@@ -522,7 +522,7 @@ def range_end(v):
     return nums[-1]
 
 
-def state_shape(states, rep, where):
+def state_shape(states, rep, where, rule="G21"):
     """What G21 reads must be there and unambiguous: a mapping, a known assessment type, the six
     stages once each, acceptance absent or a mapping with a state, questions a list of mappings
     with an id. Other findings of the state file are lint's, not this check's."""
@@ -532,7 +532,8 @@ def state_shape(states, rep, where):
         def bad(msg):
             nonlocal ok
             ok = False
-            rep.error(where, "G21", f"{name}: {msg}; the summary cannot be read against it")
+            rep.error(where, rule, f"{name}: {msg}; " + ("the summary cannot be read against it" if rule == "G21"
+                                                          else "the acceptance cannot be read from it"))
         if not isinstance(doc, dict) or not doc:
             bad("not an engagement state")
             continue
@@ -732,6 +733,64 @@ def check_summary(path, states, rep, decisions=None):
                     or ID_LIST.match(inner) or inner.lower() in refs:
                 continue
             rep.error(where, "G21", f"line {line_of(text, m.start())}: '[{inner[:60]}]' is a placeholder left at {state}")
+
+
+def check_acceptance(states, rep, decisions=None):
+    """G18 for a package: the acceptance record holds, read from the commit's state files.
+
+    The record is the observability file's, or the SRE file's when the SRE assessment is alone. It
+    passes G18 as lint reads it. In a combined engagement both files are given, each has its six
+    stages confirmed, and from validated on neither has an answer that is still provisional: the
+    record's dates that say the other type was checked are not taken in place of that file, and
+    the SRE file carries no acceptance of its own. From validated on, every recorded answer in
+    either file has a known actor (answered_by, or Decided by in the register): an answer whose
+    actor is unknown cannot be told from a provisional one.
+    Returns the state ("unset" when there is none), or None when the record does not hold.
+    """
+    where = "acceptance"
+    if not state_shape(states, rep, where, "G18"):
+        return None
+    docs = [d for _, d in states]
+    obs = [d for d in docs if d.get("assessment", "observability") != "sre"]
+    sre = [d for d in docs if d.get("assessment") == "sre"]
+    combined = any((d.get("scope") or {}).get("combined") is True for d in docs)
+    if len(obs) > 1 or len(sre) > 1:
+        rep.error(where, "G18", "give one state file per assessment type")
+        return None
+    if (combined or (obs and sre)) and not (obs and sre and all((d.get("scope") or {}).get("combined") is True
+                                                               for d in docs)):
+        rep.error(where, "G18", "a combined engagement gives both state files, each with scope.combined: true")
+        return None
+    authority = obs[0] if obs else sre[0]
+    inner = Report("state")
+    lint_acceptance(authority, stages_by_number(authority, Report("state")), inner, decisions)
+    for e in inner.errors:
+        rep.error(where, "G18", e.split(" G18 ", 1)[-1])
+    acc = authority.get("acceptance") if isinstance(authority.get("acceptance"), dict) else {}
+    state = acc.get("state")
+    if obs and sre and sre[0].get("acceptance") is not None:
+        rep.error(where, "G18", "the SRE file of a combined engagement carries an acceptance record; "
+                                "acceptance is recorded on the observability file only")
+    if state in ACCEPTANCE_CLIENT:
+        for doc in docs:
+            kind = f"{doc.get('assessment', 'observability')} " if obs and sre else ""
+            unknown = [q["id"] for q in doc.get("questions") or [] if isinstance(q, dict)
+                       and is_text(q.get("id")) and is_text(q.get("answer_ref"))
+                       and question_actor(q, decisions) is None]
+            if unknown:
+                rep.error(where, "G18", f"{state}, and {kind}{', '.join(unknown)} has no recorded actor: "
+                                        "record answered_by, or give the decision register")
+    if obs and sre:
+        for doc in docs:
+            kind = doc.get("assessment", "observability")
+            done = confirmed_through(doc)
+            if state in ACCEPTANCE and done < 6:
+                rep.error(where, "G18", f"{state}, and the {kind} file has " +
+                          (f"stages 1–{done} confirmed" if done else "no stage confirmed") + ", not six")
+            pending = outstanding_provisional(doc, decisions)
+            if state in ACCEPTANCE_CLIENT and pending:
+                rep.error(where, "G18", f"{state}, and {kind} {pending[0]} is still provisional")
+    return None if rep.errors else (state or "unset")
 
 
 def lint_acceptance(doc, stages, rep, decisions=None):
@@ -1082,12 +1141,27 @@ def main():
     li.add_argument("--since", metavar="REV", help="also compare with the file at this git revision")
     li.add_argument("--decisions", metavar="FILE",
                     help="decision register; Decided by supplies a missing answered_by")
+    ac = sub.add_parser("acceptance", help="does the acceptance record hold? (G18, for a package)")
+    ac.add_argument("state", nargs="+", help="the state file; in a combined engagement both")
+    ac.add_argument("--decisions", metavar="FILE",
+                    help="decision register; Decided by supplies a missing answered_by")
     su = sub.add_parser("summary", help="does summary.md say what the state says? (G21)")
     su.add_argument("summary")
     su.add_argument("state", nargs="+", help="the state file; in a combined engagement both")
     su.add_argument("--decisions", metavar="FILE",
                     help="decision register; Decided by supplies a missing answered_by")
     a = ap.parse_args()
+
+    if a.cmd == "acceptance":
+        rep = Report(", ".join(a.state))
+        decisions, _ = load_decisions(a.decisions) if a.decisions else (None, None)
+        state = check_acceptance([(p, load(p)) for p in a.state], rep, decisions)
+        for line in rep.errors:
+            print(line, file=sys.stderr)
+        if rep.errors or state is None:
+            return 1
+        print(f"acceptance ok: {state}")
+        return 0
 
     if a.cmd == "summary":
         try:

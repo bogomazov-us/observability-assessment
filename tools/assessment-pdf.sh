@@ -17,8 +17,9 @@
 #   report      inventory.md   1 2 3 5   its sections 1, 2, 3 and 5
 #   evidence    inventory.md   4 A       its section 4 and Appendix A
 #   evidence    findings/F-001.md
+#   deliver     roadmap.md               handed over as it is by tools/package.sh; not built here
 #
-# - A line is whitespace-separated words: the document (report | evidence), the source path
+# - A line is whitespace-separated words: the document (report | evidence | deliver), the source path
 #   relative to the manifest's folder (no spaces), then the selectors, if any. Any other first
 #   word, an "assessment" value other than observability or sre, or a missing source is an
 #   error (exit 2), as is a manifest with no report line.
@@ -82,6 +83,7 @@ while read -r part file sel; do
     ''|\#*) continue ;;
     assessment) case "$file" in observability|sre) TYPES="$TYPES$file " ;; *) echo "manifest: assessment is observability or sre, not '$file'" >&2; exit 2 ;; esac; continue ;;
     report|evidence) ;;
+    deliver) [ -f "$BASE/$file" ] || { echo "manifest: missing source $file" >&2; exit 2; }; continue ;;  # tools/package.sh
     *) echo "manifest: unknown document '$part'" >&2; exit 2 ;;
   esac
   case "/$file/" in

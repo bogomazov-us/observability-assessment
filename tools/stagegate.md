@@ -10,6 +10,7 @@ tools/stagegate.py check engagement-state.yml N [--decisions FILE]
 tools/stagegate.py lint engagement-state.yml [--decisions FILE]
 tools/stagegate.py lint engagement-state.yml --since REV [--decisions FILE]
 tools/stagegate.py summary summary.md engagement-state.yml [sre/engagement-state.yml] [--decisions FILE]
+tools/stagegate.py acceptance engagement-state.yml [sre/engagement-state.yml] [--decisions FILE]
 ```
 
 `check` exits 0 and says the stage may start, or exits 1 with one line per reason it may not:
@@ -116,6 +117,17 @@ who recorded that the package is ready, and it may be the lead. An SRE file with
 warning names the observability file. An SRE-only engagement leaves `combined` unset and
 records acceptance on its own file. When the state is unset, the summary and the deck say "not yet technically
 complete". That phrase is not a state in the file.
+
+`acceptance` is the check `tools/package.sh` runs before a final package. It prints
+`acceptance ok: STATE` (`unset` when there is none) and exits 0 when the record holds, or exits 1
+with one line per finding (G18). The record is read as lint reads it, from the observability
+file, or from the SRE file when the SRE assessment is alone. In a combined engagement both files
+are given, each with `scope.combined: true`. Each has its six stages confirmed once a state is
+set, and from `validated` on neither has an answer that is still provisional; the SRE file
+carries no acceptance record. The two dates that record those checks on the observability file
+are not taken in place of the SRE file here, because the SRE file is read. From `validated` on,
+every recorded answer, in either file, has a known actor (`answered_by`, or Decided by in
+`--decisions`): an answer whose actor is unknown cannot be told from a provisional one.
 
 Tests: `tools/tests/test_stagegate.sh` (a sound file passes; one fixture per rule fails; the
 gate opens and stays shut as the state says; `--since` catches edits, to review files too, in both layouts).

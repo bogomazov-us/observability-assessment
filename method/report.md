@@ -63,6 +63,7 @@ is a contract, the same as in the tool's header; a change to it is a change to b
 | Rule | Format |
 |---|---|
 | Line | Words separated by spaces: `report` or `evidence`, the source path relative to the manifest (no spaces; written plainly, no leading `/` and no `.` or `..` part), then the selectors, if any. Blank lines and lines starting with `#` are ignored |
+| Hand-over | `deliver` and a path: a file handed to the client as it is (the roadmap, the spec set), packaged with the two PDFs by `tools/package.sh`. Not a chapter: one path per line, no selectors. On any line, report and evidence included, a path that is hidden, under `__MACOSX`, `scratch`, `progress`, `reviews` or `exports`, outside the manifest's folder, or not a regular committed file is refused by `tools/package.sh` even when listed |
 | Type | `assessment observability` or `assessment sre`, anywhere, once per type. Without one: a path under `sre/` makes it SRE, any other observability, except the shared `summary.md`, `owner-questions.md` and `findings/` |
 | Order | Each line is one chapter of its document, in the order listed; a file may be listed on several lines |
 | Selection | No selector: the whole file. A selector takes each `## ` section whose heading starts with it, after an optional `Appendix `, as a whole word (`1` takes `## 1. Result`, not `## 10.`; `A` takes `## Appendix A.`), up to the next `## `, its `### ` subsections included. With selectors, text before the first `## ` is dropped |
@@ -117,7 +118,21 @@ decision.
    becomes accepted only when the state is `accepted`.
 5. **Final build.** Both PDFs are rebuilt with `tools/assessment-pdf.sh` from the merged commit
    that carries the acceptance, the version in their footer. Earlier drafts are removed from
-   wherever the client reads the report, so only the accepted pair remains.
+   wherever the client reads the report, so only the accepted pair remains. What is handed over
+   is built by `tools/package.sh`: the two PDFs, the files on the manifest's `deliver` lines and
+   their SHA256SUMS. Only the files the package reads are taken from one commit: the manifest,
+   its sources, the state files and the decision register. A final package opens with the
+   summary (`report summary.md` is its first report line), so G21 runs on it, and is built only
+   from a `ready_for_delivery` or `accepted` record that passes G18, every recorded answer with
+   a known actor; in a combined engagement both state files have six confirmed stages and no
+   provisional answer from `validated` on, and only the observability file records acceptance.
+   `--draft` builds at any state and always marks the version draft; a draft of an accepted
+   engagement keeps its summary as it is. No source on any manifest line may be a working file
+   (hidden, scratch, progress, reviews, exports, `__MACOSX`), outside the folder, or a link,
+   and a report or evidence source does not embed an image, an HTML resource or a CSS `url()`:
+   a figure is handed over on a `deliver` line. The renderer loads no resource a source points
+   at, so such a source stops the build even when the scan misses it. Nothing else leaves: not the folder, not a copy
+   of the repository.
 
 A decision taken after acceptance changes the summary by a new version and a row in its changes
 table; the chapters get only a dated "Later" note.

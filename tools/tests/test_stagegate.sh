@@ -1191,6 +1191,61 @@ PATH="$T/stub:$PATH" build
 [ $code -eq 1 ] && grep -q "could not be checked (exit 3)" <<<"$out" && [ ! -s "$T/reached" ] \
   && ok "assessment build stops when the check does not run" || ko "build nopython: exit $code: $out"
 
+
+# acceptance: the check tools/package.sh runs (G18, both files in a combined engagement)
+mkdir -p "$T/acc/sre"
+accstate() { python3 -I - "$@" <<'PY2'
+import sys, yaml
+path, state, kind, extra = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+st = [{"number": n, "status": "confirmed", "confirmed_by": "lead", "confirmed_on": f"2026-02-0{n}",
+       "decision_ref": f"D-2{n}", "reviews": []} for n in range(1, 7)]
+d = {"scope": {"decision_ref": "D-01", "access_granted_on": "2026-01-05"}, "stages": st,
+     "questions": [{"id": "Q-01", "question": "x", "to": "owner", "blocks": [3], "answer_ref": "D-06",
+                    "answered_by": "lead" if extra == "provisional" else "product owner"}]}
+if extra == "noactor":
+    del d["questions"][0]["answered_by"]
+if extra == "sreacc":
+    d["acceptance"] = {"state": "technically_complete"}
+if kind != "-":
+    d["scope"]["combined"] = True
+if kind == "sre":
+    d["assessment"] = "sre"
+if state != "none" and kind != "sre":
+    d["acceptance"] = {"state": state, "on": "2026-03-01", "decision_ref": "D-40",
+                       "by": "lead" if state == "ready_for_delivery" else "Sam Lee, sponsor"}
+    if kind == "obs":
+        d["acceptance"].update(other_type_checked="2026-03-01", other_type_provisional_checked="2026-03-01")
+yaml.safe_dump(d, open(path, "w"), sort_keys=False)
+PY2
+}
+A="$T/acc/engagement-state.yml"; S="$T/acc/sre/engagement-state.yml"
+accstate "$A" ready_for_delivery - -; run "$tool" acceptance "$A"
+[ $code -eq 0 ] && [ "$out" = "acceptance ok: ready_for_delivery" ] && ok "acceptance: a sound record prints its state" || ko "acc ok: exit $code: $out"
+accstate "$A" none - -; run "$tool" acceptance "$A"
+[ $code -eq 0 ] && [ "$out" = "acceptance ok: unset" ] && ok "acceptance: no record reads unset" || ko "acc unset: exit $code: $out"
+run "$tool" acceptance "$fx/fail-G18.yml"
+[ $code -eq 1 ] && grep -q "G18" <<<"$out" && ! grep -q "acceptance ok" <<<"$out" && ok "acceptance: a record that fails G18 exits 1" || ko "acc G18: exit $code: $out"
+printf -- '- a list\n' > "$T/acc/list.yml"; run "$tool" acceptance "$T/acc/list.yml"
+[ $code -eq 1 ] && grep -q "G18.*not an engagement state" <<<"$out" && ok "acceptance: a file that is not a state exits 1" || ko "acc shape: exit $code: $out"
+accstate "$A" validated obs -; run "$tool" acceptance "$A"
+[ $code -eq 1 ] && grep -q "gives both state files" <<<"$out" && ok "acceptance: a combined engagement needs the SRE file too" || ko "acc combined one: exit $code: $out"
+accstate "$S" none sre provisional; run "$tool" acceptance "$A" "$S"
+[ $code -eq 1 ] && grep -q "validated, and sre Q-01 is still provisional" <<<"$out" \
+  && ok "acceptance: from validated on, a provisional SRE answer is refused" || ko "acc combined provisional: exit $code: $out"
+accstate "$S" none sre -; run "$tool" acceptance "$A" "$S"
+[ $code -eq 0 ] && [ "$out" = "acceptance ok: validated" ] && ok "acceptance: a combined engagement with both files sound" || ko "acc combined ok: exit $code: $out"
+accstate "$S" none sre sreacc; run "$tool" acceptance "$A" "$S"
+[ $code -eq 1 ] && grep -q "the SRE file of a combined engagement carries an acceptance record" <<<"$out" \
+  && ok "acceptance: an acceptance record on the combined SRE file is refused" || ko "acc sre record: exit $code: $out"
+accstate "$S" none sre noactor; run "$tool" acceptance "$A" "$S"
+[ $code -eq 1 ] && grep -q "validated, and sre Q-01 has no recorded actor" <<<"$out" \
+  && ok "acceptance: from validated on, an answer with no known actor is refused" || ko "acc noactor: exit $code: $out"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | x | product owner |\n' > "$T/acc/dec.md"
+run "$tool" acceptance "$A" "$S" --decisions "$T/acc/dec.md"
+[ $code -eq 0 ] && [ "$out" = "acceptance ok: validated" ] && ok "acceptance: the register supplies the actor" || ko "acc noactor register: exit $code: $out"
+accstate "$A" technically_complete - noactor; run "$tool" acceptance "$A"
+[ $code -eq 0 ] && [ "$out" = "acceptance ok: technically_complete" ] && ok "acceptance: before validated an unknown actor does not block" || ko "acc noactor tech: exit $code: $out"
+
 # G18: a client's approver given with a name and a role is not the lead; the lead in a compound is
 python3 -I - "$T/acc-accepted.yml" "$T/acc-by-ok.yml" "$T/acc-by-lead.yml" <<'PY2'
 import sys, yaml

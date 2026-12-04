@@ -109,7 +109,7 @@ are the SRE stages.
 | `sre/maturity.yml` (`model: sre`) | the person (provisional baseline); 5 | 5, 6, report |
 | `sre/stage-5-notes.md` | 5 | 6, report |
 | `sre/recommendations.md` | 6 | report |
-| `summary.md`, `manifest.txt` (every type; in the working folder itself) | the person, at each accepted stage | `tools/assessment-pdf.sh` |
+| `summary.md`, `manifest.txt` (every type; in the working folder itself) | the person, at each accepted stage | `tools/assessment-pdf.sh`; the hand-over, `tools/package.sh` |
 
 The spec is drafted here; the person takes the confirmed spec set to the client's
 `docs/observability/`.
