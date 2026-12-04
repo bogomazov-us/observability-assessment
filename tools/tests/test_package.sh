@@ -134,6 +134,9 @@ for l in "report f1.md" "evidence f2.md" "report f3.md"; do
   line "$l"; pk
   refused "embeds a resource" || ko "resource '$l': exit $code: $out"
 done; ok "a report or evidence source that embeds a resource is refused"
+line "report f1.md"; stub grep 'case "$1" in -Eiq) exit 2 ;; esac'
+PATH="$STUBS:$PATH" pk; rm "$STUBS/grep"
+refused "could not be scanned for embedded resources" && ok "a resource scan that fails is a refusal" || ko "scan fail: exit $code: $out"
 rm "$E"/f[123].md
 mkdir -p "$E/SHA256SUMS"; printf 'x\n' > "$E/SHA256SUMS/x"
 cp "$E/roadmap.md" "$E/observability-assessment-report-x.pdf"

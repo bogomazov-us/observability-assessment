@@ -7,12 +7,15 @@
 The HTML and the style sheets are read by this script and handed to WeasyPrint as text. Every
 other resource the document asks for (an image, an SVG <image>, a style sheet, a font, a file:,
 http: or data: URL) is refused: WeasyPrint gets no bytes from the file system or the network
-through the document. When the document asked for anything, the PDF is removed and the exit is
-1, with one line per URL, so a report cannot carry a file it does not list. Exit 2: usage, or
+through the document. When the document asked for anything, no PDF is left at OUT (an earlier
+one is removed) and the exit is 1, with one line per URL, so a report cannot carry a file it
+does not list. The PDF is written beside OUT and moved into place only on success, so a render
+that fails leaves no partial file. Exit 2: usage, or
 WeasyPrint cannot be imported. Used by tools/report-pdf.sh; tests: tools/tests/test_report_pdf.sh.
 """
 import os
 import sys
+import tempfile
 
 
 def main(argv):
@@ -37,12 +40,23 @@ def main(argv):
         with open(path, encoding="utf-8") as f:
             return f.read()
 
-    css = [weasyprint.CSS(string=text(s), url_fetcher=refuse) for s in styles]
-    # base_url is a name only: relative URLs resolve against it, and then reach refuse().
-    html = weasyprint.HTML(string=text(src), base_url=os.path.abspath(src), url_fetcher=refuse)
-    html.write_pdf(out, stylesheets=css)
+    # The PDF is written to a temporary file beside OUT and moved into place only when the
+    # rendering completed and asked for nothing: a failed render leaves no partial OUT.
+    fd, part = tempfile.mkstemp(prefix=".render-", suffix=".pdf", dir=os.path.dirname(os.path.abspath(out)))
+    os.close(fd)
+    try:
+        css = [weasyprint.CSS(string=text(s), url_fetcher=refuse) for s in styles]
+        # base_url is a name only: relative URLs resolve against it, and then reach refuse().
+        html = weasyprint.HTML(string=text(src), base_url=os.path.abspath(src), url_fetcher=refuse)
+        html.write_pdf(part, stylesheets=css)
+        if not asked:
+            os.replace(part, out)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
     if asked:
-        os.remove(out)
+        if os.path.exists(out):
+            os.remove(out)
         for url in dict.fromkeys(asked):
             print(f"render-pdf.py: the document asks for a resource, and none is loaded: {url[:200]}",
                   file=sys.stderr)

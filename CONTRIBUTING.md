@@ -33,7 +33,7 @@
 | For | Needs |
 |---|---|
 | The tools and their tests | bash, git, Python 3.10+ with PyYAML (`pip install -r requirements.txt`), jq |
-| The PDFs (`scripts/build.sh`, `tools/report-pdf.sh`) | pandoc, weasyprint, and poppler (`pdftotext`, `pdffonts`); `tools/render-pdf.py` imports weasyprint with `python3` or with the Python the `weasyprint` command runs (a pipx install) |
+| The PDFs (`scripts/build.sh`, `tools/report-pdf.sh`) | pandoc, weasyprint, and poppler (`pdftotext`, `pdffonts`); `tools/render-pdf.py` imports weasyprint with `KIT_WEASYPRINT_PYTHON` when set, else `python3`, else the Python the `weasyprint` command runs (a pipx install) |
 | The guardrails | gitleaks (skipped locally when absent, required in CI) |
 | The lint (`scripts/lint.sh`) | shellcheck, ruff (skipped locally when absent, required in CI) |
 

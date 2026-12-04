@@ -5,6 +5,10 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- **The PDF renderer, three fixes after review:** a render that fails leaves no PDF and no
+  partial file (`tools/render-pdf.py` writes beside the output and moves it into place only on
+  success); `KIT_WEASYPRINT_PYTHON` names the Python that imports weasyprint, a path with spaces
+  included; and a resource scan in `tools/package.sh` that cannot run is tested as a refusal.
 - **The summary is checked against the engagement state** (backlog item 28):
   `tools/stagegate.py summary summary.md engagement-state.yml [sre/engagement-state.yml]` (G21)
   reads the summary's four header lines, stages accepted, document status, targets and
