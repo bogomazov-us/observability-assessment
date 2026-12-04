@@ -107,3 +107,28 @@ for f in svg img; do
     || { echo "✗ a source with an $f resource: exit $c: $out"; exit 1; }
 done
 echo "✓ the renderer loads no resource a source points at (SVG image, HTML img); the build stops"
+# A render that fails leaves no PDF and no partial file; an earlier PDF at OUT is not kept when
+# the new document asks for a resource.
+mkdir -p "$tmp/part"; printf 'old\n' > "$tmp/part/out.pdf"
+set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/part/out.pdf" "$tmp/res/svg.md" 2>&1)"; c=$?; set -e
+[ $c -eq 1 ] && [ ! -e "$tmp/part/out.pdf" ] && [ -z "$(find "$tmp/part" -name '.render-*')" ] \
+  || { echo "✗ a refused render left a PDF or a partial file: exit $c: $out"; exit 1; }
+py=python3; python3 -c 'import weasyprint' 2>/dev/null || read -r -a py < <(sed -n '1s/^#! *//p' "$(command -v weasyprint)")
+printf '<p>\xff\xfe</p>\n' > "$tmp/part/bad.html"; printf 'old\n' > "$tmp/part/new.pdf"
+set +e; out="$("${py[@]}" "$here/../render-pdf.py" "$tmp/part/new.pdf" "$tmp/part/bad.html" 2>&1)"; c=$?; set -e
+[ $c -eq 1 ] && grep -q "the render failed, no PDF is left: UnicodeDecodeError" <<<"$out" && [ ! -e "$tmp/part/new.pdf" ] \
+  && [ -z "$(find "$tmp/part" -name '.render-*')" ] \
+  || { echo "✗ a render that raises left a PDF or a partial file: exit $c: $out"; exit 1; }
+echo "✓ a failed render, refused or raising, leaves no PDF (an earlier one removed) and no partial file"
+mode() { python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
+: > "$tmp/part/fresh"
+[ "$(mode "$tmp/noid/n.pdf")" = "$(mode "$tmp/part/fresh")" ] \
+  || { echo "✗ the PDF's mode $(mode "$tmp/noid/n.pdf") is not a new file's $(mode "$tmp/part/fresh")"; exit 1; }
+echo "✓ the PDF gets a new file's mode under the umask"
+# KIT_WEASYPRINT_PYTHON names the interpreter; a path with spaces holds
+mkdir -p "$tmp/py dir"; printf '#!/bin/sh\nexec %s "$@"\n' "${py[*]}" > "$tmp/py dir/python"; chmod +x "$tmp/py dir/python"
+KIT_WEASYPRINT_PYTHON="$tmp/py dir/python" "$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/part/sp.pdf" "$tmp/noid/n.md" >/dev/null 2>&1 \
+  && [ -f "$tmp/part/sp.pdf" ] || { echo "✗ KIT_WEASYPRINT_PYTHON with a space in its path"; exit 1; }
+set +e; out="$(KIT_WEASYPRINT_PYTHON="$tmp/none" "$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/part/x.pdf" "$tmp/noid/n.md" 2>&1)"; c=$?; set -e
+[ $c -eq 2 ] && grep -q "does not import weasyprint" <<<"$out" || { echo "✗ a KIT_WEASYPRINT_PYTHON that does not import weasyprint: exit $c: $out"; exit 1; }
+echo "✓ KIT_WEASYPRINT_PYTHON names the interpreter, a path with spaces included; a wrong one stops the build"

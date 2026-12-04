@@ -7,12 +7,16 @@
 The HTML and the style sheets are read by this script and handed to WeasyPrint as text. Every
 other resource the document asks for (an image, an SVG <image>, a style sheet, a font, a file:,
 http: or data: URL) is refused: WeasyPrint gets no bytes from the file system or the network
-through the document. When the document asked for anything, the PDF is removed and the exit is
-1, with one line per URL, so a report cannot carry a file it does not list. Exit 2: usage, or
+through the document. When the document asked for anything, the exit is 1, with one line per
+URL, so a report cannot carry a file it does not list. The PDF is written beside OUT and moved
+into place only on success, with the mode a new file gets under the umask. Any failure, a
+refused resource or an exception (exit 1), leaves no PDF at OUT, an earlier one included, and no
+partial file. Exit 2: usage, or
 WeasyPrint cannot be imported. Used by tools/report-pdf.sh; tests: tools/tests/test_report_pdf.sh.
 """
 import os
 import sys
+import tempfile
 
 
 def main(argv):
@@ -37,12 +41,34 @@ def main(argv):
         with open(path, encoding="utf-8") as f:
             return f.read()
 
-    css = [weasyprint.CSS(string=text(s), url_fetcher=refuse) for s in styles]
-    # base_url is a name only: relative URLs resolve against it, and then reach refuse().
-    html = weasyprint.HTML(string=text(src), base_url=os.path.abspath(src), url_fetcher=refuse)
-    html.write_pdf(out, stylesheets=css)
+    # The PDF is written to a temporary file beside OUT and moved into place only when the
+    # rendering completed and asked for nothing: a failed render leaves no partial OUT.
+    # Any failure, a refused resource or an exception, leaves no PDF at OUT: an earlier one is
+    # removed, so an old report is never taken for the one that failed. The PDF gets the mode a
+    # new file gets under the umask, not mkstemp's 0600.
+    fd, part = tempfile.mkstemp(prefix=".render-", suffix=".pdf", dir=os.path.dirname(os.path.abspath(out)))
+    os.close(fd)
+    umask = os.umask(0)
+    os.umask(umask)
+    done = False
+    try:
+        css = [weasyprint.CSS(string=text(s), url_fetcher=refuse) for s in styles]
+        # base_url is a name only: relative URLs resolve against it, and then reach refuse().
+        html = weasyprint.HTML(string=text(src), base_url=os.path.abspath(src), url_fetcher=refuse)
+        html.write_pdf(part, stylesheets=css)
+        if not asked:
+            os.chmod(part, 0o666 & ~umask)
+            os.replace(part, out)
+            done = True
+    except Exception as e:
+        print(f"render-pdf.py: the render failed, no PDF is left: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+        if not done and os.path.exists(out):
+            os.remove(out)
     if asked:
-        os.remove(out)
         for url in dict.fromkeys(asked):
             print(f"render-pdf.py: the document asks for a resource, and none is loaded: {url[:200]}",
                   file=sys.stderr)

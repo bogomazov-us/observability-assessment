@@ -72,14 +72,18 @@ pandoc "$TMP/src.md" -f gfm -t html5 -s $TOC --toc-depth=2 -M document-css=false
 mkdir -p "$(dirname "$OUT")"
 # WeasyPrint through tools/render-pdf.py, which loads no resource the document asks for: the
 # PDF holds the sources' text and the kit's style, and nothing a source points at.
-WPY=""
-for p in python3 "$(sed -n '1s/^#! *//p' "$(command -v weasyprint)")"; do
-  # shellcheck disable=SC2086 # a shebang such as "/usr/bin/env python3" is two words
-  [ -n "$p" ] && $p -c 'import weasyprint' 2>/dev/null && { WPY="$p"; break; }
-done
-[ -n "$WPY" ] || { echo "report-pdf.sh: no Python here imports weasyprint (python3, or the one the weasyprint command runs)" >&2; exit 2; }
-# shellcheck disable=SC2086
-$WPY "$HERE/render-pdf.py" "$OUT" "$TMP/report.html" "$HERE/report.css" "$TMP/page.css" \
+# The interpreter: KIT_WEASYPRINT_PYTHON when set, else python3, else the one the weasyprint
+# command's first line names (a pipx install). Each is an argument list, so a path with spaces
+# holds; a shebang is split on spaces ("/usr/bin/env python3"), so there set the variable.
+WPY=()
+wpy() { "$@" -c 'import weasyprint' 2>/dev/null && WPY=("$@"); }
+if [ -n "${KIT_WEASYPRINT_PYTHON:-}" ]; then
+  wpy "$KIT_WEASYPRINT_PYTHON" || { echo "report-pdf.sh: KIT_WEASYPRINT_PYTHON=$KIT_WEASYPRINT_PYTHON does not import weasyprint" >&2; exit 2; }
+else
+  wpy python3 || { read -r -a shebang < <(sed -n '1s/^#! *//p' "$(command -v weasyprint)"); [ ${#shebang[@]} -eq 0 ] || wpy "${shebang[@]}"; } || true
+fi
+[ ${#WPY[@]} -gt 0 ] || { echo "report-pdf.sh: no Python here imports weasyprint (python3, the one the weasyprint command runs, or set KIT_WEASYPRINT_PYTHON)" >&2; exit 2; }
+"${WPY[@]}" "$HERE/render-pdf.py" "$OUT" "$TMP/report.html" "$HERE/report.css" "$TMP/page.css" \
   || { echo "✗ $OUT not built"; exit 1; }
 
 FAIL=0
