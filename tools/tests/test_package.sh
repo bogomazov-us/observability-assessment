@@ -140,9 +140,17 @@ svg="$(printf '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><t
 printf '# Fig\n\nL-01.\n\n![slo](data:image/png;base64,%s)\n\n<img alt="d" src="data:image/svg+xml;base64,%s">\n' "$png" "$svg" > "$E/f4.md"
 printf '# Fig\n\n<img src="data:text/html,x">\n' > "$E/f5.md"
 line "evidence f4.md"; pk
-# the build that follows needs the PDF tools; without them only the scan is checked here
-if command -v pandoc >/dev/null && command -v weasyprint >/dev/null; then built=0; else built="$code"; fi
-[ "$code" -eq "$built" ] && ! grep -q "embeds a resource" <<<"$out" && ok "a data: image written into the source is not a resource" || ko "data image: exit $code: $out"
+# The scan passes it; the build that follows needs the PDF tools. With all four the package is
+# built; without them the one refusal allowed is the build naming the missing tools.
+have_pdf=1; for t in pandoc weasyprint pdftotext pdffonts; do command -v "$t" >/dev/null || have_pdf=0; done
+if [ $have_pdf -eq 1 ]; then
+  [ $code -eq 0 ] && ok "a data: image written into the source is not a resource; the package is built" \
+    || ko "data image: exit $code: $out"
+else
+  [ $code -eq 1 ] && ! grep -q "embeds a resource" <<<"$out" && grep -q "not found on PATH" <<<"$out" \
+    && ok "a data: image written into the source passes the scan (the build stops: no PDF tools here)" \
+    || ko "data image without PDF tools: exit $code: $out"
+fi
 rm -rf "$T/out"
 line "evidence f5.md"; pk
 refused "embeds a resource" && ok "a data: URL of another type is" || ko "data html: exit $code: $out"
