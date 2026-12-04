@@ -2,7 +2,8 @@
 """Maturity dimension references in prose, checked against the model tables of tools/maturity.py.
 
 Used by tools/tests/test_records.sh (on the repository) and tools/tests/test_dimrefs.sh (on a
-table of cases). Pure functions: text in, findings out.
+table of cases). The checks are pure functions, text in and findings out; check_repository
+reads the files.
 
 Supported reference forms, where N is a number and Name a dimension's name:
 
@@ -13,20 +14,31 @@ Supported reference forms, where N is a number and Name a dimension's name:
   table       "| N | Name |"
   paren       "Name (dimension N)", "Name (N)", "Name (observability N)"; the singular "SLO" too
   count       a statement of a model's total: "model, N dimensions", "N dimensions × 5 levels",
-              "N dimensions, 5 levels", "[N dimensions](…/maturity-model.md)"
+              "N dimensions, 5 levels", "[N dimensions](…/maturity-model.md)"; N in digits or as
+              ten to fifteen in words. The expected N is the size of that model's table.
   retired     version 1's name "Data governance and cost"
   overlap     "observability N" or "observability dimension N" on the SRE side: an overlap
-              dimension, and where the context names one overlap topic, that topic's number
+              dimension, and where the topic is named (a table row's first cell, else the clause
+              up to the number), that topic's number
 
-Not read: "6. SLOs" (a numbered list item), "dimensions 6 and 7: …", `refers_to: observability/6`
-(tools/maturity.py checks those in maturity files), and a bare number with no name.
+A reference is line-local: it does not run across a line break. Not read: "6. SLOs" (a numbered
+list item), "dimensions 6 and 7: …", `refers_to: observability/6` (tools/maturity.py checks those
+in maturity files), and a bare number with no name. The check covers these forms, not every
+reference.
 
-Qualifiers. "SRE" before "dimension" reads the SRE table; "observability" reads the
-observability table even when the name is an SRE one. A number is a version 1 one when
+Qualifiers on a numbered reference. "SRE" before "dimension" reads the SRE table; "observability"
+reads the observability table even when the name is an SRE one. A number is a version 1 one when
 "version 1" stands right before "dimension" ("version 1 dimension 11") or right after the number
 or the name ("dimension 6 in version 1", "SLOs (dimension 6) in version 1"); it is then checked
-against version 1, not let through. For the retired name and a count, "version 1" must be in the
-same clause (between ". ", "; ", "|" or a line break). An unqualified SRE name is read as SRE.
+against version 1, not let through. An unqualified SRE name is read as SRE.
+
+Qualifiers on a count or the retired name: the clause (between ". ", "; ", "|" or a line break)
+decides. One version ("version N", "current" for the current one) or one model named in the clause
+applies; with several, the one in the reference's own segment (from the last comma before it)
+applies ("Unlike version 1, the version 2 model has …"); with none attached, the reference is
+reported as ambiguous. No version named: the current one. The retired name needs version 1. A
+count in a clause that names a release ("release 0.21.0", "before 0.21.0", "until 0.19.0") is
+history and is not checked.
 """
 import os
 import re

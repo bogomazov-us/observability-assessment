@@ -47,20 +47,24 @@ GitHub are taken from the section of the tagged version.
 - **A check of dimension references in supported forms:** `tools/tests/dimrefs.py`, run by
   `tools/tests/test_records.sh` on every tracked Markdown and YAML file (`CHANGELOG.md`: the
   Unreleased section only, with examples in backticks skipped; not the maturity test fixtures).
-  Where a number stands with a dimension's name (`dimension 7, SLOs`, `dimension 7 (SLOs)`,
-  `| 7 SLOs |`, `**7 SLOs**`, `| 7 | SLOs |`, `Alert quality (dimension 8)`), it must be that
-  name's number in the model and version the text names: "SRE" reads the SRE table,
-  "observability" the observability one, and "version 1" (right before "dimension", or right after
-  the number or the name) the version 1 table, which checks the number rather than letting it
-  through. The version 1 name and a statement of a model's total count need "version 1" in the
-  same clause; the expected count comes from the tables, and other counts are left alone. Other
-  forms (`6. SLOs`, `dimensions 6 and 7`, a bare number) are not read: the check covers the
-  supported forms, not every reference.
+  Where a number stands with a dimension's name on one line (`dimension 7, SLOs`,
+  `dimension 7 (SLOs)`, `| 7 SLOs |`, `**7 SLOs**`, `| 7 | SLOs |`, `Alert quality (dimension 8)`),
+  it must be that name's number in the model and version the text names: "SRE" reads the SRE
+  table, "observability" the observability one, and "version 1" (right before "dimension", or right
+  after the number or the name) the version 1 table, which checks the number rather than letting
+  it through. The version 1 name and a statement of a model's total count (digits, or ten to
+  fifteen in words) take the version and model named in their clause; when a clause names more
+  than one, the one attached to them, else they are reported as ambiguous. The expected count is
+  the size of the model's table; a count as of a named release (`before 0.21.0`) is history and
+  not checked; other counts are left alone. Other forms (`6. SLOs`, `dimensions 6 and 7`, a bare
+  number) are not read: the check covers the supported forms, not every reference.
 - **The cross-model check reads the version too:** `observability N` on the SRE side is checked
-  against the version 1 overlaps when the number says version 1, and the golden SRE stage prompts
-  are read as well.
+  against the version 1 overlaps when the number says version 1; the topic is read from the table
+  row's first cell, else from the clause; the golden SRE stage prompts are read as well.
 - **`tools/tests/test_dimrefs.sh`** keeps the checker honest: a table of right, stale, version 1,
-  SRE and non-reference cases, each stale case caught by the form named for it.
+  SRE, comparative and non-reference cases; each form is turned off in turn and its own cases
+  must then go unreported. It also covers the CHANGELOG rule, the fixture exclusion, a tracked
+  non-UTF-8 file of another kind, and the walk outside a git checkout.
 
 **Upgrading**
 
