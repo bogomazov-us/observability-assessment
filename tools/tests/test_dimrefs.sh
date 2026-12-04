@@ -177,7 +177,7 @@ with tempfile.TemporaryDirectory() as tmp:
         n, found = dimrefs.check_repository(tmp)
     if (n, [x[0] for x in found]) != (1, ["doc.md"]) or "not a git checkout" not in err.getvalue():
         print(f"✗ walk outside git: {n} files, {found}, stderr {err.getvalue()!r}"); fail = 1
-    git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=tester"]
     subprocess.run(git + ["init", "-q"], check=True)
     subprocess.run(git + ["add", "image.png", "doc.md"], check=True)
     subprocess.run(git + ["commit", "-qm", "t"], check=True)
