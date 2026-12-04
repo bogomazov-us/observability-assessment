@@ -150,7 +150,8 @@ import glob
 over_v2 = {o for _, o, _, _ in c.get("OVERLAPS")}
 topic_words = {7: r"\bSLOs?\b", 8: r"\balert", 9: r"\bincident", 11: r"\breleases?\b"}
 assert set(topic_words) == over_v2, "topic_words must name every version 2 overlap dimension"
-files = glob.glob(f"{root}/sre/**/*.md", recursive=True) + [f"{root}/method/traceability.md"]
+files = (glob.glob(f"{root}/sre/**/*.md", recursive=True) + [f"{root}/method/traceability.md"]
+         + glob.glob(f"{root}/tools/tests/fixtures/prompts/sre-*.md"))
 stale = []
 for f in files:
     for i, line in enumerate(open(f).read().splitlines(), 1):
@@ -169,6 +170,71 @@ for f in files:
 if stale:
     print("✗ observability numbers outside the version 2 overlaps, or not their topic's counterpart:\n  " + "\n  ".join(stale)); fail = 1
 else:
-    print(f"✓ SRE pages and traceability: observability numbers are version 2 overlap dimensions; where one topic is named, its counterpart ({len(files)} files)")
+    print(f"✓ SRE pages, SRE prompts and traceability: observability numbers are version 2 overlap dimensions; where one topic is named, its counterpart ({len(files)} files)")
+
+# Observability dimension numbers across the repository (Markdown, prompts, YAML): where a
+# number stands with an observability dimension's name, it is that name's version 2 number;
+# version 1's "Data governance and cost" and a 12-dimension count are not used. The number
+# itself may be a version 1 one when it says so: "version 1 dimension N", or N followed by
+# "version 1" ("dimension 6 in version 1", "11 (model version 1)"). Left out: CHANGELOG.md
+# (history) and tools/tests/fixtures/maturity/ (test data, v1-model.yml frozen). SRE names are
+# matched too, so an SRE row is not read as an observability one.
+v1_after = re.compile(r"\W{0,3}(?:in |of )?(?:the )?(?:model )?version 1\b", re.I)
+v1_before = re.compile(r"version 1\W{0,3}(?:observability\s+)?(?:dimensions?\s+)?$", re.I)
+obs_no = {name.lower(): n for n, (name, _) in c.get("DIMENSIONS_V2").items()}
+obs_no["data governance and protection"] = 12
+sre_names = {name.lower() for name in c.get("SRE_DIMENSIONS").values()}
+alt = "|".join(re.escape(x).replace(r"\ ", r"\s+") for x in sorted(set(obs_no) | sre_names, key=len, reverse=True))
+named_patterns = (
+    # "dimension 12, telemetry data governance and protection", "dimension 7 (SLOs)"
+    re.compile(rf"\bdimensions?\s+(?P<n>\d{{1,2}})(?:,|:|\s+—|\s+\()?\s+(?P<name>{alt})\b", re.I),
+    # "| 7 SLOs |", "Block the next step: 4 Error semantics; 6 Business outcome data"
+    re.compile(rf"(?:^|\|[ \t]*|;[ \t]+|:[ \t]+|,[ \t]+)(?P<n>\d{{1,2}})[ \t]+(?P<name>{alt})\b", re.M | re.I),
+    # "| 7 | SLOs |"
+    re.compile(rf"^\|[ \t]*(?P<n>\d{{1,2}})[ \t]*\|[ \t]*(?P<name>{alt})[ \t]*(?:\(|\|)", re.M | re.I),
+    # "Alert quality (dimension 8)", "Incident response (observability 9)"
+    re.compile(rf"(?P<name>{alt})\s+\((?:maturity\s+|observability\s+)?(?:dimensions?\s+)?(?P<n>\d{{1,2}})\b", re.I),
+)
+retired = (
+    (re.compile(r"data governance and cost", re.I), "version 1's name of dimension 11"),
+    (re.compile(r"\b(?:12|twelve)[ -]dimensions?\b", re.I), "the version 1 count"),
+)
+skip_dirs = {".git", "node_modules"}
+scanned, wrong = [], []
+for d, subdirs, names in os.walk(root):
+    subdirs[:] = sorted(x for x in subdirs if x not in skip_dirs)
+    rel_d = os.path.relpath(d, root)
+    if rel_d.replace(os.sep, "/").startswith("tools/tests/fixtures/maturity"):
+        continue
+    for fn in sorted(names):
+        rel_f = os.path.normpath(os.path.join(rel_d, fn)).replace(os.sep, "/")
+        if not fn.endswith((".md", ".yml", ".yaml")) or rel_f == "CHANGELOG.md":
+            continue
+        scanned.append(rel_f)
+        text = open(os.path.join(d, fn), encoding="utf-8").read()
+        line_of = lambda pos: text.count("\n", 0, pos) + 1
+        def says_v1(start, end):
+            return bool(v1_after.match(text, end) or v1_before.search(text[max(0, start - 30):start]))
+        for pat in named_patterns:
+            for m in pat.finditer(text):
+                name = re.sub(r"\s+", " ", m.group("name")).lower()
+                n = int(m.group("n"))
+                if name in sre_names or obs_no[name] == n:
+                    continue
+                if says_v1(m.start("n"), m.end("n")) or re.search(r"\bSRE\s+$", text[max(0, m.start() - 6):m.start()]):
+                    continue
+                said = re.sub(r"\s+", " ", m.group(0).strip(" |"))
+                wrong.append(f"{rel_f}:{line_of(m.start())}: '{said}': "
+                             f"{m.group('name')} is dimension {obs_no[name]} in version 2")
+        for pat, why in retired:
+            for m in pat.finditer(text):
+                window = text[max(0, m.start() - 60):m.end() + 60]
+                if not re.search(r"version 1\b", window, re.I):
+                    wrong.append(f"{rel_f}:{line_of(m.start())}: '{m.group(0)}': {why}, not labelled version 1")
+if wrong:
+    print("✗ observability dimensions named with a number or name that is not version 2's (label a deliberate one 'version 1'):\n  "
+          + "\n  ".join(wrong)); fail = 1
+else:
+    print(f"✓ Observability dimension numbers match their version 2 names; version 1 names and counts are labelled ({len(scanned)} files)")
 sys.exit(fail)
 PY
