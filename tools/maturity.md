@@ -22,10 +22,11 @@ Python 3.9+ and PyYAML.
 N/A records `agreed_by`).
 
 `model_version:` the observability model version. 2 is current: dimensions 1–14, 14 optional,
-each with an `id` the tool checks against its number. Absent or 1: the 12 dimensions of
-version 1 (12 optional), checked with warning W02. `--migrate` prints a version 2 file by the
+each with its `id`, required and checked against the number. Absent or 1: the 12 dimensions
+of version 1 (12 optional), checked with warning W02; no ids and no `na_criteria` there. `--migrate` checks the version 1 file and its result and prints a version 2 file by the
 table in [maturity-model.md, "Model versions"](../method/maturity-model.md#model-versions): new
-and re-scored dimensions come out `not_scored` with the version 1 score in the reason; comments
+and re-scored dimensions come out `not_scored` with the version 1 score in the reason and the
+version 1 entry under `v1_record`; comments
 are not kept; free text and references in other files are not rewritten. It refuses a version 2
 file.
 
@@ -50,19 +51,20 @@ It prints no profile.
 | M05 | A scored level is an integer 1–5 | 2 |
 | M06 | Partial has the coverage written out and a partial level above the scored one | 2 partial |
 | M07 | Every score names its evidence; level 1 names the search that came back empty | 3 evidence per score; 4 |
-| M08 | Above level 2 at least one piece of tool evidence: export, query, trace, code, config | 3 |
-| M09 | Low confidence with a level above 2 | 6 confidence |
+| M08 | Above level 2 (the partial level included) at least one piece of tool evidence: export, query, trace, code, config | 3 |
+| M09 | Low confidence with a level, or partial level, above 2 | 6 confidence |
 | M10 | Confidence is high, medium or low | 6 |
 | M11 | Not scored and N/A carry a reason and no level | 4, 5 |
 | M12 | No overall number (`average`, `overall`, `score`) in the file | 7 no overall average |
 | M13 | Each evidence item has a known type and a reference | 3 |
 | M14 | `model` is observability or sre | dimensions table |
 | M15 | `refers_to` is `<other model>/<n or id>` with a dimension of that model | combined format |
-| M16 | `model_version` is 1 or 2 (observability); the SRE model has none | Model versions |
-| M17 | An `id` matches its number (version 2 only) | Model versions |
-| M18 | Each `na_criteria` item names the dimension, criterion, reason and `agreed_by` | 5 N/A |
+| M16 | `model_version` is the integer 1 or 2 (observability); the SRE model has none | Model versions |
+| M17 | Every version 2 dimension carries the id of its number; version 1 and SRE carry none | Model versions |
+| M18 | `na_criteria` only in version 2; each item names the dimension, criterion, reason and `agreed_by` | 5 N/A |
 | P01 | `--pair`: an overlap topic is scored in both files (except releases, scored in both) | combined format |
 | P02 | `--pair`: `refers_to` points at a dimension not scored in the other file, or not in its version | combined format |
+| P03 | `--pair`: a dimension of an overlap topic refers to anything but the topic's counterpart in the paired version | combined format |
 | W01 | Warning: N/A without `agreed_by` outside an optional dimension (observability 14; version 1: 12) | 5 the client agrees |
 | W02 | Warning: an observability file of model version 1 | Model versions |
 | W03 | Warning (`--pair`): an SRE file refers to observability by number, not id | Model versions |

@@ -19,11 +19,20 @@ GitHub are taken from the section of the tagged version.
   an entitlement; a single criterion may be N/A with the client's agreement (`na_criteria`).
 - **Stable ids and model versions in `maturity.yml`:** `model_version: 2` and an `id` per
   dimension. `tools/maturity.py` checks version 1 files against the version 1 table (warning
-  W02), checks ids (M16, M17, M18 for `na_criteria`), reads `refers_to` by id
-  (`observability/slos`), and `--migrate` writes a version 2 file: new and re-scored dimensions
-  come out not scored, with the version 1 score as a note only.
+  W02), requires the id on every version 2 dimension (M17), accepts `model_version` and
+  dimension numbers as integers only (M16, M02), allows `na_criteria` in version 2 only (M18),
+  applies the evidence and confidence caps to the partial level too (M08, M09), and reads
+  `refers_to` by id (`observability/slos`). `--migrate` checks the version 1 file and its result
+  and writes a version 2 file: new and re-scored dimensions come out not scored, the version 1
+  score in the reason and the version 1 entry under `v1_record`, never as a version 2 score;
+  version 1 dimension 11 becomes two not-scored dimensions, N/A included.
 - **Combined format:** the overlaps are now observability 7, 8, 9 and 11; SRE files refer to
-  observability by id (warning W03 for a number).
+  observability by id (warning W03 for a number), and a reference that lands on another topic's
+  dimension is an error (P03).
+- **Stage 5 prompts:** the observability prompt migrates a version 1 baseline before scoring and
+  ends on `model_version: 2`; the SRE prompt leaves the observability fields out of its file.
+- **Evidence examples** for dimensions 3, 12 and 13, and a finding names an observability
+  dimension by id or with the model version.
 - **Traceability** to OpenTelemetry, the CNCF Observability Whitepaper, Web Vitals, the FinOps
   Framework and the Well-Architected pillars (`method/traceability.md`).
 - **Interview guide:** front end and mobile, security or data protection, the telemetry budget

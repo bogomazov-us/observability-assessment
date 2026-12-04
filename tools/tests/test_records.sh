@@ -131,5 +131,32 @@ for label, doc_value, code in (("Observability dimensions and ids", want_v2, c.g
         print(f"✗ {label}: method/maturity-model.md {doc_value} != maturity.py {code}"); fail = 1
     else:
         print(f"✓ {label} = maturity.py (method/maturity-model.md)")
+# Version 1 is frozen: DIMENSIONS_V1 and OVERLAPS_V1 against a fixture that is never edited
+import json
+frozen = json.load(open(f"{root}/tools/tests/fixtures/maturity/v1-model.json"))
+fd = {int(k): v for k, v in frozen["dimensions"].items()}
+fo = tuple(tuple(x) for x in frozen["overlaps"])
+for label, want, got in (("Version 1 dimensions", fd, c.get("DIMENSIONS_V1")), ("Version 1 overlaps", fo, c.get("OVERLAPS_V1"))):
+    if want != got:
+        print(f"✗ {label}: frozen fixture {want} != maturity.py {got}"); fail = 1
+    else:
+        print(f"✓ {label} = the frozen fixture")
+
+# Cross-model references: where the SRE side names an observability dimension by number, the
+# number is an overlap dimension of version 2 (7, 8, 9, 11), unless the text says version 1
+import glob
+over_v2 = {o for _, o, _, _ in c.get("OVERLAPS")}
+files = glob.glob(f"{root}/sre/**/*.md", recursive=True) + [f"{root}/method/traceability.md"]
+stale = []
+for f in files:
+    for i, line in enumerate(open(f).read().splitlines(), 1):
+        for m in re.finditer(r"observability (?:dimension )?(\d+)(?![\d–-])", line):
+            tail = line[m.end():m.end() + 40]
+            if int(m.group(1)) not in over_v2 and "version 1" not in tail:
+                stale.append(f"{os.path.relpath(f, root)}:{i}: {m.group(0)}")
+if stale:
+    print("✗ observability numbers outside the version 2 overlaps:\n  " + "\n  ".join(stale)); fail = 1
+else:
+    print(f"✓ SRE pages and traceability name only version 2 overlap dimensions of observability ({len(files)} files)")
 sys.exit(fail)
 PY

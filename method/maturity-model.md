@@ -86,7 +86,8 @@ criterion where code-level profiling does not apply (a managed service, a vendor
 objective states its boundary, denominator, window and how retries and duplicates are counted.
 Exact producer-to-storage count equality is not required: controlled probes or another stated
 reconciliation method count. Level 5 is not lost while a violation is open within its agreed
-remediation window.
+remediation window; an overdue or unowned one loses it. Where no violation occurred, a
+controlled test shows the detection and remediation.
 
 **Dimension 5, asynchronous work.** Message, job or business-transaction identifiers count as
 linkage where a request does not run as one synchronous trace. Correlation is shown on
@@ -106,7 +107,8 @@ real-user event to the backend is scored in 5.
 Not collecting the data at all meets level 4 without a redaction step. The planted-data test
 uses synthetic values, never real personal data or credentials; it shows representative
 coverage of the signals and destinations, not that nothing could ever escape. Level 5 is not
-lost while an exception is open within its agreed remediation window.
+lost while an exception is open within its agreed remediation window; an overdue or unowned one
+loses it. Where no exception occurred, a controlled test shows the detection and remediation.
 
 **Dimension 13, boundary.** State what the spend includes: licences, collectors, transport and
 egress, storage, queries. Bundled pricing may be allocated by a stated model; exact cost per
@@ -159,6 +161,19 @@ itself; the level is re-read and the change recorded as a dated entry, not overw
 most dimensions for the least effort (typically: error classification, correlation ID, per-function
 alerts with owners, a release check).
 
+**Evidence examples** (fictional; the shape of the evidence, not targets):
+
+- **3 at level 4.** A 30-day reconciliation query on checkout traces: 1,000,000 spans generated,
+  100,000 intended after 10 % head sampling, 99,000 received, so 1 % unexpected loss against a
+  2 % objective; p99 delivery lag 24 s against 60 s; 98 % of sampled spans carry the required
+  attributes; an active-series query per service against its limit, with the alert rule.
+- **12 at level 4.** The collector's redaction and drop configuration; a test that sends a
+  synthetic card number and a synthetic token through each tier-1 signal and shows neither in
+  any destination; the platform's access-audit export for the log index of a tier-1 service.
+- **13 at level 5.** A billing export allocated to signals and teams by a written rule; the
+  decision record that cut debug-log retention from 30 to 7 days; before and after: spend down,
+  tier-1 trace coverage, unexpected loss and the governance retention rule unchanged.
+
 ## Model versions
 
 `templates/maturity.yml` records `model_version: 2` and, per dimension, its number and id. A
@@ -182,10 +197,15 @@ checked against the version 1 table with a warning. Any other version is refused
 | `telemetry_cost` | 13 | 11, split | not scored; the version 1 score kept as a note only |
 | `operational_analytics` | 14 | 12 | carried, N/A included |
 
-`tools/maturity.py --migrate old.yml > new.yml` writes a version 2 file by this table: a
-re-scored or new dimension becomes `not_scored` with the reason and the version 1 score in its
-note, never as a version 2 score. A partial score counts by its higher level. The migration
-refuses a version 2 file.
+`tools/maturity.py --migrate old.yml > new.yml` writes a version 2 file by this table. It
+checks the version 1 file first and the result after, and prints nothing if either fails; it
+refuses a version 2 file. A re-scored or new dimension becomes `not_scored`, with the reason
+naming the version 1 score; the version 1 entry (level, coverage, evidence, confidence) is kept
+under `v1_record` for the re-scoring, never as a version 2 score. A partial score counts by its
+higher level. Version 1 dimension 11 becomes two `not_scored` dimensions whatever it was, N/A
+included: applicability is decided for 12 and 13 apart. `blocks_next_step` stays on a
+dimension mapped one to one and is dropped from 12 and 13, with the version 1 flag in the
+reason. `na_criteria` belong to version 2; a version 1 file carries none.
 
 What the migration does not rewrite: free text (`moves_fastest`, findings, roadmap, report) and
 references from other files. A reference to version 1 dimension 11 is not given to 12 or 13

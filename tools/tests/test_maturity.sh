@@ -43,13 +43,78 @@ m="$(mktemp)"; printf '%s\n' "$mig" > "$m"
 got="$(python3 -c 'import sys,yaml; d=yaml.safe_load(open(sys.argv[1])); print(d["model_version"], " ".join("%s:%s:%s" % (x["number"], x["id"], x["status"]) for x in d["dimensions"]))' "$m")"
 want="2 3:pipeline_signal_quality:not_scored 4:error_semantics:scored 8:alert_quality:not_scored 10:outside_in:not_scored 12:data_governance:not_scored 13:telemetry_cost:not_scored 14:operational_analytics:na"
 [ "$got" = "$want" ] && echo "✓ migrate: numbers, ids, re-scored and split dimensions" || { echo "✗ migrate: $got"; fail=1; }
-grep -q "version 1 dimension 7 was 4" "$m" && grep -q "version 1 score 3, a note only" "$m" \
+grep -q "version 1 dimension 7 was 4, a note only" "$m" && grep -q "version 1: 3, a note only" "$m" \
   && echo "✓ migrate: the v1 score kept as a note only" || { echo "✗ migrate notes"; fail=1; }
 "$tool" --check "$m" 2>/dev/null && echo "✓ migrate: the output passes the check" || { echo "✗ migrate output fails the check"; fail=1; }
 set +e; "$tool" --migrate "$m" >/dev/null 2>&1; code=$?; set -e
 [ $code -eq 2 ] && echo "✓ migrate: refuses a v2 file" || { echo "✗ migrate v2: exit $code"; fail=1; }
 rm -f "$m"
 mig="$("$tool" --migrate "$here/../../example/maturity.yml" 2>/dev/null || true)"; [ -z "$mig" ] && echo "✓ migrate: the v2 example is refused" || { echo "✗ migrate example"; fail=1; }
+
+# Stricter checks (review of model v2)
+chk() { set +e; err="$("$tool" --check "$fx/$1" 2>&1)"; code=$?; set -e; }
+chk missing-id-M17.yml; [ $code -eq 1 ] && grep -q " M17 every dimension of model version 2 carries its id: 'alert_quality'" <<<"$err" \
+  && echo "✓ M17: a v2 dimension without its id" || { echo "✗ M17 missing id: $err"; fail=1; }
+chk v1-na-criteria.yml; [ $code -eq 1 ] && grep -q ' M18 na_criteria come with model_version: 2' <<<"$err" \
+  && echo "✓ M18: no na_criteria in a v1 file" || { echo "✗ M18 v1: $err"; fail=1; }
+chk fail-version-float.yml; [ $code -eq 1 ] && grep -q ' M16 ' <<<"$err" && echo "✓ M16: model_version 2.0 refused" || { echo "✗ M16 float: $err"; fail=1; }
+chk fail-types.yml
+[ $code -eq 1 ] && grep -q 'dimension True: M02' <<<"$err" && grep -q 'na_criteria\[0\]: M18' <<<"$err" \
+  && grep -q 'dimension 2: M08' <<<"$err" && grep -q 'dimension 2: M09' <<<"$err" && ! grep -q Traceback <<<"$err" \
+  && echo "✓ strict integers; the evidence and confidence caps read partial_level" || { echo "✗ types: $err"; fail=1; }
+
+# Template: the 14 numbers and ids (placeholders aside)
+python3 - "$here/../maturity.py" "$here/../../templates/maturity.yml" <<'PY' && echo "✓ template: 14 numbers with their ids, model_version 2" || { echo "✗ template ids"; fail=1; }
+import importlib.util, sys, yaml
+spec = importlib.util.spec_from_file_location("m", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+d = yaml.safe_load(open(sys.argv[2]))
+assert d["model_version"] == 2
+assert [(x["number"], x["id"]) for x in d["dimensions"]] == sorted(m.IDS.items())
+PY
+
+# Migration across every changed-level boundary, explicit model_version: 1 (python drives the tool)
+python3 - "$tool" <<'PY' || fail=1
+import subprocess, sys, tempfile, yaml, os
+tool = sys.argv[1]; bad = 0
+def run(dims, extra=None):
+    doc = {"model_version": 1, "scope": {"journeys": ["j"], "services": ["s"]}, "dimensions": dims}
+    doc.update(extra or {})
+    with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+        yaml.safe_dump(doc, f); path = f.name
+    p = subprocess.run([tool, "--migrate", path], capture_output=True, text=True); os.unlink(path)
+    return p.returncode, (yaml.safe_load(p.stdout) if p.returncode == 0 else None), p.stderr
+def ev(level):
+    return [{"type": "export" if level > 2 else "interview", "ref": f"E-{level}"}]
+def by(new, n):
+    return next(x for x in new["dimensions"] if x["number"] == n)
+for v1, v2, first in ((2, 2, 4), (4, 5, 4), (7, 8, 4), (9, 10, 3)):
+    for level in (first - 1, first):
+        rc, new, err = run([{"number": v1, "status": "scored", "level": level, "evidence": ev(level),
+                             "confidence": "high", "blocks_next_step": True}])
+        x = by(new, v2) if rc == 0 else None
+        if level < first:
+            ok = x and x["status"] == "scored" and x["level"] == level and x["evidence"] == ev(level)
+        else:
+            ok = (x and x["status"] == "not_scored" and "level" not in x and x.get("blocks_next_step") is True
+                  and x["v1_record"]["evidence"] == ev(level) and x["v1_record"]["number"] == v1)
+        print(("✓" if ok else "✗") + f" migrate v1 {v1} level {level} -> v2 {v2}: {'carried' if level < first else 're-scored, v1 evidence kept'}")
+        bad |= not ok
+rc, new, _ = run([{"number": 9, "status": "partial", "level": 2, "partial_level": 3, "coverage": "level 3 on 1 of 2",
+                   "evidence": ev(3), "confidence": "high"}])
+ok = rc == 0 and by(new, 10)["status"] == "not_scored"; bad |= not ok
+print(("✓" if ok else "✗") + " migrate: a partial score counts by its partial level")
+rc, new, _ = run([{"number": 11, "status": "na", "reason": "no telemetry spend of its own", "agreed_by": "sponsor",
+                   "blocks_next_step": True}])
+ok = rc == 0 and all(by(new, n)["status"] == "not_scored" and "blocks_next_step" not in by(new, n)
+                     and by(new, n)["v1_record"]["agreed_by"] == "sponsor" for n in (12, 13))
+bad |= not ok
+print(("✓" if ok else "✗") + " migrate: v1 11 N/A becomes two not_scored dimensions, the agreement kept as a note")
+sys.exit(1 if bad else 0)
+PY
+set +e; out="$("$tool" --migrate "$fx/v1-dup.yml" 2>/tmp/mig.err)"; code=$?; set -e
+[ $code -eq 1 ] && [ -z "$out" ] && grep -q ' M03 ' /tmp/mig.err && echo "✓ migrate: an invalid v1 file is refused, nothing printed" \
+  || { echo "✗ migrate invalid: exit $code, $(cat /tmp/mig.err)"; fail=1; }
+rm -f /tmp/mig.err
 
 # model: sre (tools/maturity.md, "Models")
 out="$("$tool" "$fx/sre-pass.yml")" || { echo "✗ sre: expected exit 0"; fail=1; }
@@ -73,6 +138,12 @@ set +e; err="$("$tool" --pair "$fx/pair-obs-v1.yml" "$fx/pair-sre-v1.yml" 2>&1)"
 set +e; err="$("$tool" --pair "$fx/pair-obs-v1.yml" "$fx/pair-sre.yml" 2>&1)"; code=$?; set -e
 [ $code -eq 1 ] && grep -q ' P02 refers_to observability/slos is not a dimension of observability version 1' <<<"$err" \
   && echo "✓ pair: an id against a v1 file is P02" || { echo "✗ pair id v1: exit $code, $err"; fail=1; }
+set +e; err="$("$tool" --pair "$fx/pair-obs-v2-stale.yml" "$fx/pair-sre-v1.yml" 2>&1)"; code=$?; set -e
+[ $code -eq 1 ] && grep -q 'dimension 2: P03 refers_to observability/6: for this topic the counterpart is observability/slos' <<<"$err" \
+  && grep -q 'dimension 3: P03 refers_to observability/7: for this topic the counterpart is observability/alert_quality' <<<"$err" \
+  && echo "✓ P03: a v1 number against a migrated file points at the wrong topic" || { echo "✗ P03: exit $code, $err"; fail=1; }
+set +e; err="$("$tool" --pair "$fx/fail-version-float.yml" "$fx/pair-sre.yml" 2>&1)"; code=$?; set -e
+[ $code -eq 1 ] && ! grep -q Traceback <<<"$err" && echo "✓ pair: a bad model_version is an error, not a crash" || { echo "✗ pair bad version: $err"; fail=1; }
 set +e; "$tool" --pair "$fx/pair-obs.yml" "$fx/fail-M15.yml" 2>/dev/null; code=$?; set -e
 [ $code -eq 2 ] && echo "✓ pair: two observability files exit 2" || { echo "✗ pair same model: exit $code"; fail=1; }
 

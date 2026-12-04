@@ -113,6 +113,10 @@ def is_text(v):
     return isinstance(v, str) and v.strip() != ""
 
 
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def model_of(doc):
     return doc.get("model", "observability") if isinstance(doc, dict) else "observability"
 
@@ -120,7 +124,7 @@ def model_of(doc):
 def version_of(doc):
     """The observability model version: absent or 1 -> 1, 2 -> 2; anything else -> None."""
     v = doc.get("model_version", 1) if isinstance(doc, dict) else 1
-    return v if v in VERSIONED and not isinstance(v, bool) else None
+    return v if is_int(v) and v in VERSIONED else None
 
 
 def tables(doc):
@@ -164,7 +168,7 @@ def check(doc, rep):
             continue
         n = d.get("number")
         where = f"dimension {n}"
-        if n not in table:
+        if not is_int(n) or n not in table:
             rep.error(where, "M02", f"number must be 1-{len(table)}")
             continue
         if "name" in d and d["name"] != table[n]:
@@ -173,11 +177,10 @@ def check(doc, rep):
             rep.error(where, "M03", "dimension listed twice")
             continue
         seen.add(n)
-        if "id" in d:
-            if ids is None:
-                rep.error(where, "M17", "ids come with model_version: 2 (this file is version 1 or the SRE model)")
-            elif d["id"] != ids[n]:
-                rep.error(where, "M17", f"id must be '{ids[n]}' for dimension {n}")
+        if ids is None and "id" in d:
+            rep.error(where, "M17", "ids come with model_version: 2 (this file is version 1 or the SRE model)")
+        elif ids is not None and d.get("id") != ids[n]:
+            rep.error(where, "M17", f"every dimension of model version 2 carries its id: '{ids[n]}' for dimension {n}")
 
         ref = d.get("refers_to")
         if ref is not None and parse_ref(ref, model) is None:
@@ -227,23 +230,27 @@ def check(doc, rep):
             types.append(e["type"])
         if not ev:
             rep.error(where, "M07", "every score names its evidence; level 1 names the search that came back empty")
-        if level > 2 and not any(t in TOOL_EVIDENCE for t in types):
+        top = d.get("partial_level") if status == "partial" and is_int(d.get("partial_level")) else level
+        if top > 2 and not any(t in TOOL_EVIDENCE for t in types):
             rep.error(where, "M08", "above level 2 needs tool evidence (export, query, trace, code, config); interviews and documents cap at 2")
 
         conf = d.get("confidence")
         if conf not in CONFIDENCE:
             rep.error(where, "M10", "confidence must be high, medium or low")
-        elif conf == "low" and level > 2:
+        elif conf == "low" and top > 2:
             rep.error(where, "M09", "low confidence caps the score at 2")
         valid.append(d)
 
     na_c = doc.get("na_criteria") if isinstance(doc, dict) else None
-    if na_c is not None:
+    if na_c is not None and ids is None:
+        rep.error("na_criteria", "M18", "na_criteria come with model_version: 2 (scoring rule 5); "
+                  "the SRE model and version 1 record N/A per dimension")
+    elif na_c is not None:
         if not isinstance(na_c, list):
             rep.error("na_criteria", "M18", "na_criteria must be a list")
             na_c = []
         for j, c in enumerate(na_c):
-            ok = (isinstance(c, dict) and c.get("dimension") in table
+            ok = (isinstance(c, dict) and is_int(c.get("dimension")) and c.get("dimension") in table
                   and all(is_text(c.get(k)) for k in ("criterion", "reason", "agreed_by")))
             if not ok:
                 rep.error(f"na_criteria[{j}]", "M18", "a criterion N/A names the dimension number, the criterion, "
@@ -276,6 +283,18 @@ def scored(dims):
     return {d["number"] for d in dims if d.get("status") in ("scored", "partial")}
 
 
+def overlap_target(model, number, ref, v):
+    """When a dimension of an overlap topic refers to the other model, the reference must be the
+    topic's counterpart in that version: returns the expected '<model>/<n>' if it is not."""
+    if not ref:
+        return None
+    for _, o, s, _ in (OVERLAPS if v == 2 else OVERLAPS_V1):
+        mine, other = (s, ("observability", o)) if model == "sre" else (o, ("sre", s))
+        if number == mine and ref[0] == other[0] and ref[1] != other[1]:
+            return f"{other[0]}/{IDS[other[1]] if other[0] == 'observability' and v == 2 else other[1]}"
+    return None
+
+
 def check_pair(files, rep):
     """files: {model: (path, valid dimensions, report)} for observability and sre."""
     obs, sre = scored(files["observability"][1]), scored(files["sre"][1])
@@ -297,6 +316,12 @@ def check_pair(files, rep):
             if model == "sre" and ref and ref[0] == "observability" and raw.split("/")[1].isdigit():
                 own.warn(f"dimension {d['number']}", "W03", f"refers_to {raw} by number, read in observability "
                          f"version {v}: write the id (observability/{IDS[ref[1]] if v == 2 else '<id>'})")
+            want = overlap_target(model, d["number"], ref, v)
+            if want is not None:
+                own.error(f"dimension {d['number']}", "P03",
+                          f"refers_to {raw}: for this topic the counterpart is {want} (observability version {v}, "
+                          "overlap table in sre/maturity-model.md)")
+                continue
             if ref and ref[1] not in (obs if ref[0] == "observability" else sre):
                 own.error(f"dimension {d['number']}", "P02",
                           f"refers_to {ref[0]}/{ref[1]}, which is not scored in {files[ref[0]][0]}")
@@ -387,7 +412,8 @@ def v1_note(d):
 
 
 def migrate(doc):
-    """A version 2 observability file from a version 1 one ("Model versions"). Raises ValueError."""
+    """A version 2 observability file from a version 1 one ("Model versions"). Raises ValueError.
+    The caller checks the input and the output."""
     if model_of(doc) != "observability":
         raise ValueError("--migrate takes an observability file; the SRE model has one version")
     if version_of(doc) != 1:
@@ -395,7 +421,7 @@ def migrate(doc):
     out = {"model": doc["model"]} if "model" in doc else {}
     out["model_version"] = CURRENT_VERSION
     out.update({k: v for k, v in doc.items() if k not in ("model", "model_version", "dimensions")})
-    old = {d.get("number"): d for d in doc.get("dimensions") or [] if isinstance(d, dict)}
+    old = {d["number"]: d for d in doc.get("dimensions") or []}
     dims = []
     for n in sorted(DIMENSIONS):
         base = {"number": n, "id": IDS[n]}
@@ -406,22 +432,23 @@ def migrate(doc):
         d = old.get(v1)
         if d is None:
             continue
+        record = {k: v for k, v in d.items() if k not in ("number", "name", "id", "blocks_next_step")}
         if n in SPLIT:
-            if d.get("status") == "na":
-                dims.append({**base, **{k: v for k, v in d.items() if k not in ("number", "name", "id")}})
-                continue
-            was = (f"version 1 score {v1_note(d)}, a note only" if d.get("status") in ("scored", "partial")
-                   else f"version 1: {v1_note(d)}")
+            flag = "; it blocked the next step in version 1" if d.get("blocks_next_step") else ""
             dims.append({**base, "status": "not_scored",
                          "reason": f"re-score: version 1 dimension 11 (data governance and cost) was split into "
-                                   f"12 and 13; {was}"})
+                                   f"12 and 13; version 1: {v1_note(d)}, a note only{flag}",
+                         "v1_record": {"number": 11, **record}})
             continue
         top = d.get("partial_level") if d.get("status") == "partial" else d.get("level")
-        if n in CHANGED_FROM and d.get("status") in ("scored", "partial") and isinstance(top, int) \
-                and top >= CHANGED_FROM[n]:
-            dims.append({**base, "status": "not_scored",
-                         "reason": f"re-score: criteria changed from level {CHANGED_FROM[n]} in model version 2; "
-                                   f"version 1 dimension {v1} was {v1_note(d)}"})
+        if n in CHANGED_FROM and d.get("status") in ("scored", "partial") and top >= CHANGED_FROM[n]:
+            entry = {**base, "status": "not_scored",
+                     "reason": f"re-score: criteria changed from level {CHANGED_FROM[n]} in model version 2; "
+                               f"version 1 dimension {v1} was {v1_note(d)}, a note only",
+                     "v1_record": {"number": v1, **record}}
+            if d.get("blocks_next_step"):
+                entry["blocks_next_step"] = True
+            dims.append(entry)
             continue
         dims.append({**base, **{k: v for k, v in d.items() if k not in ("number", "name", "id")}})
     out["dimensions"] = dims
@@ -457,11 +484,29 @@ def main():
         loaded.append((path, doc))
     if a.migrate:
         path, doc = loaded[0]
-        try:
-            new = migrate(doc)
-        except ValueError as e:
-            print(f"{path}: {e}", file=sys.stderr)
-            return 2
+        if model_of(doc) != "observability" or version_of(doc) != 1:
+            try:
+                migrate(doc)
+            except ValueError as e:
+                print(f"{path}: {e}", file=sys.stderr)
+                return 2
+        src = Report(path)
+        check(doc, src)
+        if src.errors:
+            for e in src.errors:
+                print(e, file=sys.stderr)
+            print(f"{path}: not migrated: fix the version 1 file first", file=sys.stderr)
+            return 1
+        new = migrate(doc)
+        res = Report(f"{path} (migrated)")
+        check(new, res)
+        for w in res.warnings:
+            print(w, file=sys.stderr)
+        if res.errors:
+            for e in res.errors:
+                print(e, file=sys.stderr)
+            print(f"{path}: the migrated file does not pass the check; nothing printed", file=sys.stderr)
+            return 1
         print("# Migrated from model version 1 by tools/maturity.py --migrate; comments were not kept.\n"
               "# Re-score the dimensions marked 're-score'; free text (moves_fastest) and references in other\n"
               "# files are not rewritten (method/maturity-model.md, \"Model versions\").")
@@ -479,7 +524,7 @@ def main():
         rep = Report(path)
         files[model_of(doc)] = (path, check(doc, rep), rep, version_of(doc))
         reports.append(rep)
-    if a.pair:
+    if a.pair and not any(r.errors for r in reports):
         rep = Report(" + ".join(a.file))
         check_pair(files, rep)
         reports.append(rep)
