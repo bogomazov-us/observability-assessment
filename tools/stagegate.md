@@ -22,7 +22,7 @@ does not set `access_granted_on` until the data-handling decision is recorded
 not read that decision. A state file with errors blocks every stage.
 
 `lint` exits 0 when clean (warnings may be printed), 1 on rule violations, one line each as
-`file: where: RULE message`. Exit 2: the file or the revision cannot be read. Needs Python 3.9+
+`file: where: RULE message`. Exit 2: the file or the revision cannot be read. Needs Python 3.10+
 and PyYAML; `--since` needs git and the file under version control.
 
 ## Rules

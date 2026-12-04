@@ -156,13 +156,14 @@ check_gh() {
     if [ -r "$GIT_SSL_CAINFO" ]; then bundle="$GIT_SSL_CAINFO"
     else env_fail "GIT_SSL_CAINFO is set but not a readable CA bundle: $GIT_SSL_CAINFO"; fi
   fi
+  # macOS has no timeout(1); an empty runner is expanded with [@]+ (bash 3.2 and set -u)
   command -v timeout >/dev/null 2>&1 && runner=(timeout 20)
   set +e
   if [ -n "$bundle" ]; then
     err="$(SSL_CERT_FILE="$bundle" GIT_SSL_CAINFO="$bundle" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
-      "${runner[@]}" "$gh" api zen --hostname github.com 2>&1)"
+      ${runner[@]+"${runner[@]}"} "$gh" api zen --hostname github.com 2>&1)"
   else
-    err="$(GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 "${runner[@]}" "$gh" api zen --hostname github.com 2>&1)"
+    err="$(GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 ${runner[@]+"${runner[@]}"} "$gh" api zen --hostname github.com 2>&1)"
   fi
   rc=$?
   set -e

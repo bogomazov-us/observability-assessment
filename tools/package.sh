@@ -29,7 +29,9 @@
 #   and raw exports do not leave, through a PDF or as a file, even when listed;
 # - a report or evidence source that embeds a resource (a Markdown image, an HTML img, link,
 #   iframe, object, embed, source, video, audio, script or style tag, a CSS url() or @import):
-#   a PDF holds the listed text only; a figure is handed over on a deliver line. That scan is an
+#   a PDF holds the listed text only; a figure is handed over on a deliver line, or written into
+#   the source as a base64 data: PNG or JPEG (tools/render-pdf.py), which is part of the text: a
+#   Markdown image of one, or an img with only alt and src, is not refused here. That scan is an
 #   early, readable refusal; the boundary is the renderer, tools/render-pdf.py, which loads no
 #   resource a document asks for (an SVG image included) and fails the build when one is asked;
 # - a deliver line with more than one path, a deliver path named twice, or one whose first part
@@ -106,6 +108,9 @@ take "$REL$MNAME" "$MNAME"
 # The allowlist: every source a regular committed file in the folder, none a working file.
 DELIVER=(); SEEN="|"; SUMMARY=0; FIRST=""
 RESOURCE='!\[|<(img|link|iframe|object|embed|source|video|audio|script|style)[[:space:]>/]|url\(|@import'
+DATA_URL='data:image/(png|jpeg);base64,[A-Za-z0-9+/=]*'
+DATA_MD='!\[[^]]*\]\('"$DATA_URL"'\)'
+DATA_IMG='<img( alt="[^"<>]*" src="'"$DATA_URL"'"| src="'"$DATA_URL"'"( alt="[^"<>]*")?)[[:space:]]*/?>'
 while read -r part file extra; do
   case "$part" in
     ''|\#*|assessment) continue ;;
@@ -128,10 +133,12 @@ while read -r part file extra; do
   [ -f "$SNAP/$file" ] || take "$REL$file" "$file"
   if [ "$part" != deliver ]; then
     # An early, readable refusal; the renderer itself loads no resource (tools/render-pdf.py).
-    set +e; grep -Eiq "$RESOURCE" "$SNAP/$file"; g=$?; set -e
-    [ $g -le 1 ] || refuse "$part $file could not be scanned for embedded resources"
+    # An image written into the source (a data: URL) is text, not a resource: taken out first.
+    set +e; sed -E "s#$DATA_MD##g; s#$DATA_IMG##g" "$SNAP/$file" > "$TMP/scan"; sc=$?
+    grep -Eiq "$RESOURCE" "$TMP/scan"; g=$?; set -e
+    [ $sc -eq 0 ] && [ $g -le 1 ] || refuse "$part $file could not be scanned for embedded resources"
     if [ $g -eq 0 ]; then
-      grep -Ein "$RESOURCE" "$SNAP/$file" | head -3 >&2
+      grep -Ein "$RESOURCE" "$TMP/scan" | head -3 >&2
       refuse "$part $file embeds a resource (an image, an HTML resource or a CSS url); a PDF holds the listed text only, and a figure goes on a deliver line"
     fi
     if [ "$part" = report ]; then

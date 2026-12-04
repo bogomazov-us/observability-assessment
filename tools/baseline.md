@@ -15,7 +15,7 @@ tools/baseline.py --deploys deploys.csv --pages pages.csv --pages-from 2026-06-0
 Every input is optional, incidents included.
 
 Exit 0: printed. Exit 2: usage, an unreadable file, a time that is not ISO 8601 or has no
-offset, or an end time before its start (one line naming the file and row). Python 3.9+,
+offset, or an end time before its start (one line naming the file and row). Python 3.10+,
 standard library only.
 
 ## Columns

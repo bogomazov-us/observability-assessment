@@ -15,7 +15,7 @@ python3 tools/speclint.py docs/observability/observability-spec.yml
 python3 tools/speclint.py --strict --check-files docs/observability/observability-spec.yml
 ```
 
-Python 3.9 or later with PyYAML. One line per finding: `file: path.to.item: RULE severity:
+Python 3.10 or later with PyYAML. One line per finding: `file: path.to.item: RULE severity:
 message`. Exit 0 when clean (warnings allowed), 1 on findings, 2 when the file cannot be read
 or parsed. `--strict` fails on warnings too; `--check-files` checks that runbook paths exist,
 relative to the spec file.

@@ -14,7 +14,7 @@ tools/harness-metrics.py a/engagement-state.yml b/sre/engagement-state.yml   # c
 
 Exit 0: measured (some values may read "not measured"). Exit 1: the records break a rule below;
 the measures are still printed, the violations go to standard error as `where: RULE message`.
-Exit 2: the state file cannot be read. Needs Python 3.9+ and PyYAML. The first line names the
+Exit 2: the state file cannot be read. Needs Python 3.10+ and PyYAML. The first line names the
 git commit the inputs were read at, and says when an input has uncommitted changes, so a
 reported number can be traced to the records it came from.
 

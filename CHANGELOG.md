@@ -3,6 +3,31 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **Images in a report:** a figure written into the source as a base64 `data:` PNG or JPEG
+  renders, from Markdown or from HTML. `tools/render-pdf.py` decodes it in full with Pillow and
+  refuses it when it is not that format, is truncated, over 5 MiB or over 40 megapixels; an
+  image WeasyPrint fails to load stops the build too. SVG and every other `data:` type stay
+  refused. `tools/package.sh` takes such an image as text (a Markdown image, or an `img` with
+  only `alt` and `src`). No automated confidentiality check inspects the visible content of an
+  embedded image: a screenshot is reviewed by eye before it is committed (`method/report.md`, "Final build").
+- **A Markdown image of a file now stops the build:** `report-pdf.sh` used to strip it to its
+  alt text along with links; it now reaches the renderer, which refuses it.
+- **Deliver is a playbook step** (13, week 6): the final build and `tools/package.sh` after the
+  sponsor's acceptance. `tools/README.md` lists `package.sh` and `render-pdf.py`.
+- **`KIT_REQUIRE_PDF_TOOLS=0` means not required:** unset, empty or 0 lets the PDF tests skip
+  when a PDF tool is missing; any other value (CI sets 1) fails. Before, any value, 0 included,
+  required the tools. One helper, `tools/tests/pdf-tools.sh`, decides for the three PDF tests;
+  `tools/tests/test_pdf_tools_env.sh` runs each of them with no PDF tool on the PATH.
+- **`tools/agent/init-engagement.sh` on a Mac without `timeout`:** the GitHub preflight stopped
+  with "runner[@]: unbound variable" under the system bash 3.2; an empty runner now expands to
+  nothing. Found by the macOS run below.
+- **CI runs the tool tests on Python 3.10 (Ubuntu) and on macOS** as well, with
+  `KIT_REQUIRE_PDF_TOOLS=0` and the PDF tools' presence logged.
+  The tool pages say Python 3.10+, as CONTRIBUTING and the README already did (PyYAML 6.0.4
+  needs it).
+
 ## 0.20.0 — 2026-12-04
 
 The observability maturity model, version 2: the telemetry pipeline gets its own dimension, data

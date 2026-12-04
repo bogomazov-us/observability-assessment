@@ -13,7 +13,7 @@ tools/maturity.py --migrate old.yml > new.yml  # a model version 2 file from a v
 
 Exit 0: clean (warnings may be printed). Exit 1: rule violations, one line each as
 `file: dimension N: RULE message`. Exit 2: the file cannot be read or is not YAML. Needs
-Python 3.9+ and PyYAML.
+Python 3.10+ and PyYAML.
 
 ## Models
 

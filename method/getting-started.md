@@ -52,7 +52,7 @@ delivers": the [data request](../templates/data-request.md)'s "Needed by".
 | 3 | 3 Diagnose | 7 signals, 8 diagnose | 3 handed over and confirmed | — | Owner answers that block stages 3–4 |
 | 4 | 3 Diagnose; 4 Golden journey proof | 8 diagnose, 9 golden journey | 4 handed over before the preview; confirmed after it | Findings preview, which sends the verdict batch | Stage access and the developer, if the proof is in scope |
 | 5 | 4 Golden journey proof; 5 Executive roadmap | 9 demonstrated, 5 final maturity | 5 confirmed; 6 handed over with its confirmation batch | Proof demonstration; review round 1 | Verdicts on the batch |
-| 6 | 5 Executive roadmap | 11 report and roadmap, 12 baseline if continuing | 6 confirmed | Review round 2; read-out | The next-step decision |
+| 6 | 5 Executive roadmap | 11 report and roadmap, 12 baseline if continuing, 13 deliver after acceptance | 6 confirmed | Review round 2; read-out | The next-step decision |
 
 **Focused format, two to three weeks.** Every data-request item is needed in week 1. Skipped: the
 golden journey proof and its demonstration, the journey walk-through (journeys come from the
@@ -64,7 +64,7 @@ SRE and combined calendars: [sre/README.md](../sre/README.md#calendar).
 |---|---|---|---|
 | 1 | 1–4, 5 provisional | 1 confirmed; 2 handed over | Kick-off; 3–4 interviews |
 | 2 | 6–8 | 2 and 3 confirmed; 4 handed over | Findings preview |
-| 3 | 5 final, 11 | 4, 5 and 6 confirmed | Review round; read-out |
+| 3 | 5 final, 11, 13 | 4, 5 and 6 confirmed | Review round; read-out |
 
 | Meeting | With | Output |
 |---|---|---|

@@ -5,15 +5,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tool="$here/../report-pdf.sh"
-# The PDF build needs pandoc, weasyprint and poppler; without them the test says so and skips,
-# unless KIT_REQUIRE_PDF_TOOLS is set (CI), where a missing tool is a failure.
-pdf_tools() {
-  local t; for t in pandoc weasyprint pdftotext pdffonts; do
-    command -v "$t" >/dev/null && continue
-    [ -n "${KIT_REQUIRE_PDF_TOOLS:-}" ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS is set"; return 2; }
-    echo "- skipped: $1: $t not found (needs pandoc, weasyprint, pdftotext, pdffonts)"; return 1
-  done
-}
+# The PDF build needs pandoc, weasyprint and poppler (pdf_tools: skip, or fail in CI).
+# shellcheck source=tools/tests/pdf-tools.sh
+. "$here/pdf-tools.sh"
 pdf_tools "report PDF builds" || exit $(( $? == 2 ))
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 printf '# Stage 3 — gap\n\n## 1. Result\n\nG-01 rests on E-001 and L-07.\n\n| ID | Object | Result | Evidence |\n|---|---|---|---|\n| G-01 | `signal.name` | differs | E-001 |\n' > "$tmp/ok.md"
@@ -101,12 +95,61 @@ mkdir -p "$tmp/res"
 printf '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><text x="0" y="20">SYNTHETIC_MARKER</text></svg>\n' > "$tmp/secret.svg"
 printf '# Fig\n\nL-01.\n\n<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><image href="%s" width="300" height="40"/></svg>\n' "$tmp/secret.svg" > "$tmp/res/svg.md"
 printf '# Fig\n\nL-01.\n\n<img src="../secret.svg">\n' > "$tmp/res/img.md"
-for f in svg img; do
+printf '# Fig\n\nL-01.\n\n![fig](../secret.svg)\n' > "$tmp/res/mdimg.md"
+for f in svg img mdimg; do
   set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/$f.pdf" "$tmp/res/$f.md" 2>&1)"; c=$?; set -e
   [ $c -eq 1 ] && grep -q "asks for a resource, and none is loaded: file://.*secret.svg" <<<"$out" && [ ! -e "$tmp/res/$f.pdf" ] \
     || { echo "✗ a source with an $f resource: exit $c: $out"; exit 1; }
 done
-echo "✓ the renderer loads no resource a source points at (SVG image, HTML img); the build stops"
+echo "✓ the renderer loads no resource a source points at (SVG image, HTML img, Markdown image); the build stops"
+# An image written into the source as a base64 data: PNG or JPEG is part of the text: it is
+# embedded, from Markdown and from HTML alike, and a link to a file keeps only its text.
+# Anything else is refused and no PDF is left: an SVG or other data: type, base64 that does not
+# decode, bytes that are not an image, a truncated image, a type that does not match the bytes,
+# and more than 5 MiB. The images are 8x8 fictional pixels, built into the text.
+png="iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGOUkzvBgA0wYRUdtBIAz3YBFFtyrsEAAAAASUVORK5CYII="
+jpg="/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDHooorhPqD/9k="
+images() { pdfimages -list "$1" | tail -n +3 | wc -l | tr -d ' '; }
+printf '# Fig\n\nL-01. See [the roadmap](roadmap.md).\n\n![slo](data:image/png;base64,%s)\n' "$png" > "$tmp/res/md-png.md"
+printf '# Fig\n\nL-01.\n\n<img alt="d" src="data:image/jpeg;base64,%s">\n' "$jpg" > "$tmp/res/html-jpg.md"
+for f in md-png html-jpg; do
+  set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/$f.pdf" "$tmp/res/$f.md" 2>&1)"; c=$?; set -e
+  [ $c -eq 0 ] && [ "$(images "$tmp/res/$f.pdf")" -eq 1 ] || { echo "✗ $f: exit $c: $out"; exit 1; }
+done
+pdftotext "$tmp/res/md-png.pdf" - | grep -q "See the roadmap." || { echo "✗ a relative link should keep its text only"; exit 1; }
+bad() { printf '# Fig\n\nL-01.\n\n![x](data:%s)\n' "$2" > "$tmp/res/bad-$1.md"; }
+bad svg "image/svg+xml;base64,$(printf '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' | base64 | tr -d '\n')"
+bad gif "image/gif;base64,R0lGODlhAQABAAAAACw="
+bad plain "image/png,not-base64"
+bad b64 "image/png;base64,@@@@"
+bad notimage "image/png;base64,$(printf 'not an image' | base64)"
+bad truncated "image/png;base64,$(python3 -c 'import base64,sys; b=base64.b64decode(sys.argv[1]); print(base64.b64encode(b[:40]).decode())' "$png")"
+bad mismatch "image/jpeg;base64,$png"
+bad big "image/png;base64,$(python3 -c 'import base64,sys; b=base64.b64decode(sys.argv[1]); print(base64.b64encode(b + bytes(5*1024*1024)).decode())' "$png")"
+for f in svg gif plain b64 notimage truncated mismatch big; do
+  set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/bad-$f.pdf" "$tmp/res/bad-$f.md" 2>&1)"; c=$?; set -e
+  [ $c -eq 1 ] && grep -Eq "asks for a resource, and none is loaded|an image did not load" <<<"$out" && [ ! -e "$tmp/res/bad-$f.pdf" ] \
+    || { echo "✗ data: $f should be refused: exit $c: $out"; exit 1; }
+done
+echo "✓ data: PNG and JPEG are embedded (Markdown and HTML); SVG, GIF, plain, bad base64, not an image, truncated, mismatched and over 5 MiB are refused"
+# The size guards each decide: an image of exactly 5 MiB renders, one of 49 megapixels that
+# compresses small is refused before it is loaded.
+bound="$(python3 -c 'import base64,sys; b=base64.b64decode(sys.argv[1]); print(base64.b64encode(b + bytes(5*1024*1024 - len(b))).decode())' "$png")"
+printf '# Fig\n\nL-01.\n\n![x](data:image/png;base64,%s)\n' "$bound" > "$tmp/res/at-limit.md"
+set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/at-limit.pdf" "$tmp/res/at-limit.md" 2>&1)"; c=$?; set -e
+[ $c -eq 0 ] && [ "$(images "$tmp/res/at-limit.pdf")" -eq 1 ] || { echo "✗ an image of exactly 5 MiB should render: exit $c: $out"; exit 1; }
+python3 - "$tmp/res/pixels.md" <<'PY'
+import base64, struct, sys, zlib
+w = h = 7000  # 49 megapixels of grey zero, a few kilobytes compressed
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+raw = zlib.compress(b"\0" * ((w + 1) * h), 9)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
+open(sys.argv[1], "w").write("# Fig\n\nL-01.\n\n![x](data:image/png;base64,%s)\n" % base64.b64encode(png).decode())
+PY
+set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/pixels.pdf" "$tmp/res/pixels.md" 2>&1)"; c=$?; set -e
+[ $c -eq 1 ] && grep -q "over the 40000000 pixel limit" <<<"$out" && [ ! -e "$tmp/res/pixels.pdf" ] \
+  || { echo "✗ 49 megapixels should be refused: exit $c: $out"; exit 1; }
+echo "✓ size guards: exactly 5 MiB renders; 49 megapixels is refused before it is loaded"
 # A render that fails leaves no PDF and no partial file; an earlier PDF at OUT is not kept when
 # the new document asks for a resource.
 mkdir -p "$tmp/part"; printf 'old\n' > "$tmp/part/out.pdf"
@@ -120,6 +163,20 @@ set +e; out="$("${py[@]}" "$here/../render-pdf.py" "$tmp/part/new.pdf" "$tmp/par
   && [ -z "$(find "$tmp/part" -name '.render-*')" ] \
   || { echo "✗ a render that raises left a PDF or a partial file: exit $c: $out"; exit 1; }
 echo "✓ a failed render, refused or raising, leaves no PDF (an earlier one removed) and no partial file"
+# An image that passes the decoder but that WeasyPrint then fails to load still fails the
+# build: the decoder is replaced here by one that passes anything.
+printf '<p>x</p><img src="data:image/png;base64,AAAA">\n' > "$tmp/part/loadfail.html"
+set +e; out="$("${py[@]}" - "$here/../render-pdf.py" "$tmp/part/loadfail.pdf" "$tmp/part/loadfail.html" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("render", sys.argv[1]); m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m.data_image = lambda url: (({"string": b"not an image", "mime_type": "image/png"}, None) if url.startswith("data:") else (None, None))
+sys.exit(m.main(sys.argv[2:]))
+PY
+)"; c=$?; set -e
+[ $c -eq 1 ] && grep -q "an image did not load" <<<"$out" && [ ! -e "$tmp/part/loadfail.pdf" ] \
+  || { echo "✗ an image WeasyPrint fails to load should fail the build: exit $c: $out"; exit 1; }
+echo "✓ an image WeasyPrint fails to load fails the build, no PDF left"
 mode() { python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
 : > "$tmp/part/fresh"
 [ "$(mode "$tmp/noid/n.pdf")" = "$(mode "$tmp/part/fresh")" ] \

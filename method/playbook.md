@@ -40,6 +40,7 @@ takes it as an input.
 | 10 | — | Operating model | Blueprint and Implementation, not the assessment ([offerings.md](../offerings.md)) | — | `templates/spec-set/slo-alerts.md` |
 | 11 | 6 | Report and roadmap | In the format the buyer asked for; decision request on the last page; roadmap from the stage-6 plan, in sequence with effort ranges, no dates until the executor is known | Report, roadmap; optionally a living book behind the client's sign-in (lessons, cases) | `templates/report.md`, `templates/roadmap.md` |
 | 12 | 6 | Commitment baseline (if continuing) | Quantified deliverables and an explicit "not promised" list | Baseline | `templates/commitment-baseline.md` |
+| 13 | 6 | Deliver | After the sponsor's written acceptance: rebuild both PDFs from the merged commit that carries it (`tools/assessment-pdf.sh`), build the hand-over with `tools/package.sh` (the two PDFs, the `deliver` files, SHA256SUMS; refused unless the state is ready for delivery or accepted and the summary passes G21), and remove earlier drafts from wherever the client reads the report | Delivery package | [report.md](report.md), "Final build" |
 
 ## Working rules for the team
 

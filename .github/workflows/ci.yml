@@ -71,3 +71,37 @@ jobs:
           name: kit-pdf
           path: dist/*.pdf
           retention-days: 14
+
+  # The tool tests on the oldest Python the kit supports and on macOS, without the PDF tools:
+  # the PDF tests say "skipped" here and run in full in guardrails-and-build.
+  tools-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: '3.10'
+          - os: macos-15
+            python: '3.13'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python3 --version
+          bash --version | head -1
+
+      - name: Tool tests
+        env:
+          KIT_REQUIRE_PDF_TOOLS: '0' # PDF tests skip here when their tools are absent
+        run: |
+          for t in pandoc weasyprint pdftotext pdffonts; do
+            command -v "$t" >/dev/null && echo "PDF tool present: $t" || echo "PDF tool absent: $t"
+          done
+          scripts/test-tools.sh
