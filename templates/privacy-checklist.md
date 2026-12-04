@@ -50,7 +50,7 @@ never the matches.
 | Log bodies | Structured fields from an allow-list; no full objects dumped |
 | Retention | Per data type, written in `signals.md`; replays and raw logs shortest |
 | Access | Role-based; access to raw sessions and logs is limited and reviewed |
-| Prompts and responses | Not captured by default; where captured, redacted, in a restricted store with the shortest retention and logged access. System prompts, retrieved documents and tool arguments follow the same rule ([LLM and agent functions](../method/llm-observability.md)) |
+| Prompts and responses | Not captured by default; where captured, redacted, in a restricted store with the shortest retention and logged access. System prompts, retrieved documents and tool arguments follow the same rule ([AI and LLM systems](../method/llm-observability.md)) |
 | Residency | Storage and processing region as the client requires |
 | Deletion | How a deletion request reaches telemetry stores, or why it does not need to |
 | Test traffic | Synthetic users and test data only; never copies of production customers |

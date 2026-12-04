@@ -23,7 +23,7 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
   1 names the search that came back empty. A level nobody looked for is `not_scored`, never 1.
 - No overall number: no average, no total, no single score.
 - Every level is a proposal until the person sets it.
-- N/A outside dimension 14, and N/A for a single criterion, need the client's agreement —
+- N/A outside dimensions 14 and 15, and N/A for a single criterion, need the client's agreement —
   propose it, do not set it.
 
 ## Inputs
@@ -72,6 +72,11 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
     stable series, a heartbeat is not anomaly detection, deploy windows never removed from a
     user SLI, four weeks of history is a starting window and not level 3, no cost called small
     before the spend is attributed.
+11. **Dimension 15, when a function in scope is served by a language model,** is scored by
+    [llm-observability.md](../../method/llm-observability.md): a model-graded quality score
+    counts at level 4 only with its agreement with human review shown; what 15 owns is not
+    scored again in 2, 4, 5, 6, 7, 11, 12 or 13. With no such function, propose N/A or leave it
+    out.
 
 ## Output
 

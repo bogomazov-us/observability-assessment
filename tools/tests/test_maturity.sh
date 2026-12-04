@@ -63,8 +63,23 @@ chk fail-types.yml
   && grep -q 'dimension 2: M08' <<<"$err" && grep -q 'dimension 2: M09' <<<"$err" && ! grep -q Traceback <<<"$err" \
   && echo "✓ strict integers; the evidence and confidence caps read partial_level" || { echo "✗ types: $err"; fail=1; }
 
-# Template: the 14 numbers and ids (placeholders aside)
-python3 - "$here/../maturity.py" "$here/../../templates/maturity.yml" <<'PY' && echo "✓ template: 14 numbers with their ids, model_version 2" || { echo "✗ template ids"; fail=1; }
+# Dimension 15 (optional, added within version 2): absent is valid, present is checked like the others
+grep -q 'number: 15' "$fx/v2-pass.yml" && { echo "✗ v2-pass.yml should leave dimension 15 out"; fail=1; }
+"$tool" --check "$fx/v2-pass.yml" 2>/dev/null && echo "✓ 15: a version 2 file without dimension 15 passes" || { echo "✗ 15 absent"; fail=1; }
+out="$("$tool" "$fx/v2-15-scored.yml" 2>&1)" && grep -q '^| 15 AI and LLM system observability | 4 |' <<<"$out" && ! grep -q 'W0' <<<"$out" \
+  && echo "✓ 15: scored, in the profile" || { echo "✗ 15 scored: $out"; fail=1; }
+chk v2-15-na.yml; [ $code -eq 0 ] && ! grep -q ' W01 ' <<<"$err" && echo "✓ 15: N/A without agreed_by, no W01 (optional)" || { echo "✗ 15 N/A: exit $code, $err"; fail=1; }
+chk warn-W01.yml; grep -q ' W01 N/A outside optional dimensions 14, 15:' <<<"$err" && echo "✓ W01 names both optional dimensions" || { echo "✗ W01 text: $err"; fail=1; }
+chk fail-15-id-M17.yml; [ $code -eq 1 ] && grep -q " M17 every dimension of model version 2 carries its id: 'ai_llm_systems' for dimension 15" <<<"$err" \
+  && echo "✓ M17: dimension 15 with another dimension's id" || { echo "✗ 15 M17: $err"; fail=1; }
+chk fail-M02.yml; grep -q ' M02 number must be 1-15' <<<"$err" && echo "✓ M02: version 2 runs to 15" || { echo "✗ M02 range: $err"; fail=1; }
+mig="$("$tool" --migrate "$fx/v1-W02.yml" 2>/dev/null)"; grep -q 'ai_llm_systems' <<<"$mig" && { echo "✗ migrate wrote dimension 15"; fail=1; } || echo "✓ migrate: dimension 15 not written (absent, not assessed)"
+f15="$(mktemp)"; awk '{print} /^dimensions:$/ {print "  - {number: 15, status: na, reason: none}"}' "$fx/v1-W02.yml" > "$f15"
+set +e; err="$("$tool" --check "$f15" 2>&1)"; code=$?; set -e; rm -f "$f15"
+[ $code -eq 1 ] && grep -q 'dimension 15: M02 number must be 1-12' <<<"$err" && echo "✓ 15 is not a version 1 dimension" || { echo "✗ v1 with 15: exit $code, $err"; fail=1; }
+
+# Template: the 15 numbers and ids (placeholders aside)
+python3 - "$here/../maturity.py" "$here/../../templates/maturity.yml" <<'PY' && echo "✓ template: 15 numbers with their ids, model_version 2" || { echo "✗ template ids"; fail=1; }
 import importlib.util, sys, yaml
 spec = importlib.util.spec_from_file_location("m", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 d = yaml.safe_load(open(sys.argv[2]))

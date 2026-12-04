@@ -23,7 +23,8 @@ Report it as a profile, never as one number.
 4. **Not scored** when the evidence could not be obtained (no access, no answer in time). It is
    not level 1; it is a gap, and it goes into the findings with the reason.
 5. **N/A** when the dimension does not apply and the client agrees, with one sentence why
-   (for example dimension 14 when the client does not intend to use operational analytics).
+   (for example dimension 14 when the client does not intend to use operational analytics, or
+   dimension 15 when no function in scope is served by a language model).
    N/A dimensions are left out of the profile. **A single criterion** can be N/A the same way
    when it does not apply to the scope (profiling on a managed service, mobile criteria with no
    mobile app): one sentence why, agreed by the client, recorded in `na_criteria`. The
@@ -67,6 +68,7 @@ versions; see [Model versions](#model-versions).
 | 12 | Telemetry data governance and protection | Retention, sensitive data and access in telemetry unknown | Destinations, retention settings and sensitive-data classes (personal data, secrets, tokens) identified | Retention, collection and access rules set per signal and destination; effective configuration matches them | Rules enforced by controls (prevention, redaction, tokenisation, access); a planted-data test shows nothing prohibited reaches an unauthorised destination; access to sensitive telemetry logged | Violations detected automatically across telemetry paths; exceptions tracked through verified remediation |
 | 13 | Telemetry cost | Spend not identified | Total spend per billing period known, with the cost boundary stated | Spend allocated to signals and to services or teams by a documented method; the unallocated remainder visible | Spend forecast and tracked against an agreed budget; volume, sampling, retention and tiers adjusted on measured cost and stated requirements | Cost decisions use cost-to-value measures, keep coverage, quality and governance objectives, and their effect is measured |
 | 14 | Operational analytics (optional, N/A allowed) | None | Vendor anomaly detection on defaults | Anomaly detection tuned; correlation used | Assisted investigation with read-only tool access | Assisted remediation on proven alert quality |
+| 15 | AI and LLM system observability (optional, N/A allowed) | Model, retrieval and tool calls seen only as HTTP calls; answer quality known from complaints | Functions served by a model listed with their models, prompt templates, retrieval indexes and tools; quality reviewed by hand | Every model, retrieval and tool call of the tier-1 functions recorded and linked to its request, with model, token counts, finish reason and prompt template version; a quality signal (user feedback or sampled evaluation) collected | Sampled production answers evaluated by a stated evaluator, checked against human review, with sample rate and window; feedback and evaluation results linked to the request and split by prompt, model and index version; every prompt, model, index or tool change compared on an evaluation set before and on live signals after | Prompt, model and index changes gated on the evaluation set; drift in answer quality detected automatically and acted on |
 
 **What each dimension owns.** A topic that touches several dimensions is scored in each for a
 different claim, never twice for the same one:
@@ -77,10 +79,17 @@ different claim, never twice for the same one:
   them; **9** what happens after the notification.
 - **12** owns what may be collected, kept and seen; **13** what it costs. Retention is policy in
   12 and storage cost in 13; cardinality is stability in 3 and cost in 13.
+- **15** owns what is particular to functions served by a language model: the record of each
+  model, retrieval and tool call (model, tokens, finish reason, versions), how answer quality is
+  measured (feedback, evaluation and its evaluator), and the tracking and evaluation of prompt,
+  model, index and tool changes. The other dimensions keep their general criteria for these
+  functions: 2 and 5 count the calls as spans and links like any other, 4 classifies refusals,
+  filter blocks and tool failures, 6 holds the outcome per attempt with its quality score, 7 the
+  SLOs, 11 the release check of deploys, 12 the captured prompts and responses, 13 the spend on
+  stored content and evaluation.
 
-Functions served by a language model, a retrieval pipeline or an agent are scored within these
-dimensions, not in one of their own: [llm-observability.md](llm-observability.md) says how each
-reads for them.
+How to score dimension 15, and how the other dimensions read for functions served by a language
+model, a retrieval pipeline or an agent: [llm-observability.md](llm-observability.md).
 
 **Dimension 2, profiling.** The criterion is the capability to trace where time and resources
 go, not a continuous profiler. On-demand profiles or runtime diagnostics count. N/A for the
@@ -120,7 +129,15 @@ signal is not required. At level 5, decisions may lower, keep or raise spend; a 
 breaches a coverage, quality or governance objective is corrected or reversed, and the result
 verified.
 
+**Dimension 15, evaluation.** An evaluator is a rule, a model-graded check or a person. A
+model-graded score counts at level 4 only with its agreement with human review shown on a
+sample; without it, the score is a signal for level 3. A change "compared" at level 4 names the
+evaluation set, its size and the result per version. Capturing prompt or response text is not
+required at any level; where it is captured, dimension 12 rules on it.
+
 Dimension 14 is not required for reliable operations; score it only when the client wants it.
+Dimension 15 applies only where a function in scope is served by a language model; otherwise it
+is N/A, or left out of the file.
 
 **Dimension 9 is read against the agreed support mode.** Ask the hours of use and who is
 responsible in them (intake, question 17). A service used in working hours only, with
@@ -177,10 +194,19 @@ alerts with owners, a release check).
 - **13 at level 5.** A billing export allocated to signals and teams by a written rule; the
   decision record that cut debug-log retention from 30 to 7 days; before and after: spend down,
   tier-1 trace coverage, unexpected loss and the governance retention rule unchanged.
+- **15 at level 4.** A 7-day span query on the support assistant: every model, retrieval and tool
+  call carries model, token counts, finish reason and template version; 5 % of answers scored for
+  groundedness by a model-graded check that agreed with two reviewers on 92 of 100 sampled
+  answers; scores and user ratings joined to the request id, split by template version; the
+  change record of the last template change with the evaluation set of 300 questions run before
+  it and the live comparison after it.
 
 ## Model versions
 
-`templates/maturity.yml` records `model_version: 2` and, per dimension, its number and id. A
+`templates/maturity.yml` records `model_version: 2` and, per dimension, its number and id.
+Dimension 15 was added to version 2 in release 0.21.0. It is optional, and a version 2 file
+without it stays valid: absent means not assessed, and the profile does not show it. No version
+change and no migration: no score of an existing dimension changes. A
 file without `model_version`, or with `model_version: 1`, is a version 1 file: 12 dimensions,
 checked against the version 1 table with a warning. Any other version is refused.
 
@@ -200,6 +226,7 @@ checked against the version 1 table with a warning. Any other version is refused
 | `data_governance` | 12 | 11, split | not scored; the version 1 score kept as a note only |
 | `telemetry_cost` | 13 | 11, split | not scored; the version 1 score kept as a note only |
 | `operational_analytics` | 14 | 12 | carried, N/A included |
+| `ai_llm_systems` | 15 | — | added in 0.21.0, optional: absent means not assessed; not written by the migration |
 
 `tools/maturity.py --migrate old.yml > new.yml` writes a version 2 file by this table. It
 checks the version 1 file first and the result after, and prints nothing if either fails; it

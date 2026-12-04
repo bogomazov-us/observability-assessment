@@ -21,12 +21,13 @@ Python 3.10+ and PyYAML.
 (dimensions 1–10 of [sre/maturity-model.md](../sre/maturity-model.md); none optional, so every
 N/A records `agreed_by`).
 
-`model_version:` the observability model version. 2 is current: dimensions 1–14, 14 optional,
-each with its `id`, required and checked against the number. Absent or 1: the 12 dimensions
+`model_version:` the observability model version. 2 is current: dimensions 1–15, 14 and 15 optional,
+each with its `id`, required and checked against the number. Dimension 15 was added within
+version 2 (0.21.0): a file without it is valid, and absent means not assessed. Absent or 1: the 12 dimensions
 of version 1 (12 optional), checked with warning W02; no ids and no `na_criteria` there. `--migrate` checks the version 1 file and its result and prints a version 2 file by the
 table in [maturity-model.md, "Model versions"](../method/maturity-model.md#model-versions): new
 and re-scored dimensions come out `not_scored` with the version 1 score in the reason and the
-version 1 entry under `v1_record`; comments
+version 1 entry under `v1_record`; dimension 15 is not written; comments
 are not kept; free text and references in other files are not rewritten. It refuses a version 2
 file.
 
@@ -45,7 +46,7 @@ It prints no profile.
 | ID | Check | Scoring rule |
 |---|---|---|
 | M01 | Scope lists journeys and services | 1 Scope first |
-| M02 | Dimension number is in the model (1–14, version 1: 1–12, SRE 1–10); a name, if given, matches it | dimensions table |
+| M02 | Dimension number is in the model (1–15, version 1: 1–12, SRE 1–10); a name, if given, matches it | dimensions table |
 | M03 | No dimension listed twice | 7 the profile |
 | M04 | Status is scored, partial, not_scored or na | 2, 4, 5 |
 | M05 | A scored level is an integer 1–5 | 2 |
@@ -65,7 +66,7 @@ It prints no profile.
 | P01 | `--pair`: an overlap topic is scored in both files (except releases, scored in both) | combined format |
 | P02 | `--pair`: `refers_to` points at a dimension not scored in the other file, or not in its version | combined format |
 | P03 | `--pair`: a dimension of an overlap topic refers to anything but the topic's counterpart in the paired version | combined format |
-| W01 | Warning: N/A without `agreed_by` outside an optional dimension (observability 14; version 1: 12) | 5 the client agrees |
+| W01 | Warning: N/A without `agreed_by` outside an optional dimension (observability 14 and 15; version 1: 12) | 5 the client agrees |
 | W02 | Warning: an observability file of model version 1 | Model versions |
 | W03 | Warning (`--pair`): an SRE file refers to observability by number, not id | Model versions |
 
