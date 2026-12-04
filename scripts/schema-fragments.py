@@ -115,8 +115,14 @@ def main():
         print("schema-fragments: schemas/maturity.schema.yml is current")
         return 0
     if write:
-        with open(SCHEMA, "w", encoding="utf-8") as f:
-            f.write(head + BEGIN + new + END + tail)
+        tmp = f"{SCHEMA}.{os.getpid()}.tmp"  # a sibling, renamed over the schema: never half written
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(head + BEGIN + new + END + tail)
+            os.replace(tmp, SCHEMA)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
         print("schema-fragments: rewrote the generated block of schemas/maturity.schema.yml")
         return 0
     sys.stdout.writelines(difflib.unified_diff(old.splitlines(True), new.splitlines(True),

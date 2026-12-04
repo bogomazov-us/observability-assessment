@@ -136,7 +136,10 @@ if missing:
 else:
     ok("stagegate confirmation and harness fields are in the schema")
 
-# The acceptance date's key is written quoted wherever a state file is shown: a bare on is true to PyYAML.
+# A static guard on the acceptance date's key; the primary test is the compatibility case below
+# (quoted 'on' accepted, bare on refused, by the tool and the schema). Scope: the lines of
+# templates/*.yml and of every engagement-state.yml in the repository, commented or not, in block
+# style or in a one-line acceptance mapping; Markdown and other flow layouts are not read.
 import glob
 bare = [f"{os.path.relpath(f, root)}:{i}" for f in glob.glob(f"{root}/templates/*.yml") + glob.glob(f"{root}/**/engagement-state.yml", recursive=True)
         for i, line in enumerate(open(f), 1) if re.match(r"^[#\s]*(acceptance:\s*\{.*[{ ,])?on:\s", line)]
@@ -145,7 +148,8 @@ shown = yaml.safe_load("acceptance:\n" + re.sub(r"(?m)^# ", "", block[1])) if bl
 if bare or not shown or "on" not in shown["acceptance"] or True in shown["acceptance"]:
     ko(f"the acceptance date's key is written bare, or the template shows no quoted 'on': {bare or shown}")
 else:
-    ok("the template's acceptance block writes 'on' quoted, and no state file writes it bare")
+    ok("static guard: templates/*.yml and engagement-state.yml files write no bare on: key (block style, one-line "
+       "acceptance); the template's acceptance example writes 'on' quoted")
 
 DOCS = [("maturity", "example/maturity.yml"), ("maturity", "sre/example/maturity.yml"),
         ("engagement-state", "example/agent/engagement-state.yml"), ("engagement-state", "sre/example/agent/engagement-state.yml"),
@@ -184,7 +188,7 @@ if ! python3 -c 'import jsonschema' 2>/dev/null; then
   echo "- skipped: schema validation: jsonschema not installed (a test-only package: CONTRIBUTING.md, \"Requirements\")"; exit 0
 fi
 python3 - "$root" <<'PY'
-import copy, datetime, glob, os, re, subprocess, sys, tempfile
+import atexit, copy, datetime, glob, os, re, subprocess, sys, tempfile
 import yaml
 from jsonschema import Draft7Validator
 root = os.path.realpath(sys.argv[1])
@@ -215,14 +219,21 @@ def at(doc, path):
     return doc
 
 # ---- examples and templates ----
-def placeholder(doc, err, text):
-    """An unquoted [placeholder] of the template: a one-item list of a scalar, written as [x] in
-    the template's text, refused at its own place for its type or value."""
-    if err.validator not in ("type", "enum", "anyOf", "const", "pattern", "format"):
-        return False
-    v = at(plain(doc), err.absolute_path)
-    return (isinstance(v, list) and len(v) == 1 and isinstance(v[0], (str, int)) and not isinstance(v[0], bool)
-            and f"[{v[0]}]" in text)
+# The unquoted [placeholders] of each template, by path: a one-item list where a value goes. Only
+# these may fail; one that is no longer a placeholder fails too (the list is kept exact).
+SCORED = (0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)  # the template's scored and partial dimensions
+PLACEHOLDERS = {
+    "templates/maturity.yml": {("scope", "journeys", 0), ("scope", "services", 0), ("scope", "services", 1),
+                               ("dimensions", 1, "partial_level")}
+                              | {("dimensions", i, f) for i in SCORED for f in ("level", "confidence")},
+    "templates/engagement-state.yml": {("scope", "access_granted_on")},
+}
+def placeholder_paths(rel, doc):
+    bad = [p for p in PLACEHOLDERS[rel] if not (lambda v: isinstance(v, list) and len(v) == 1
+                                                and isinstance(v[0], (str, int)))(at(plain(doc), p))]
+    if bad:
+        ko(f"{rel}: listed as placeholders but not an unquoted [x] there: {sorted(bad, key=str)}")
+    return PLACEHOLDERS[rel]
 def sre_state(text):  # what tools/agent/init-engagement.sh writes for an SRE assessment
     return re.sub(r"(?m)^# assessment: observability .*$", "assessment: sre", text, count=1)
 for name, rel, template in (("maturity", "example/maturity.yml", False), ("maturity", "sre/example/maturity.yml", False),
@@ -234,13 +245,14 @@ for name, rel, template in (("maturity", "example/maturity.yml", False), ("matur
     if "SRE state" in rel:
         text = sre_state(text)
     doc = yaml.safe_load(text)
-    errs = [e for e in errors(name, doc) if not (template and placeholder(doc, e, text))]
+    allowed = placeholder_paths(rel.split(" (")[0], doc) if template else set()
+    errs = [e for e in errors(name, doc) if tuple(e.absolute_path) not in allowed]
     if "SRE state" in rel and doc.get("assessment") != "sre":
         ko(f"{rel}: no assessment: sre")
     elif errs:
         ko(f"{rel}: {show(errs)}")
     else:
-        ok(f"{rel} validates{' (unquoted placeholders aside)' if template else ''}")
+        ok(f"{rel} validates{f' (its {len(allowed)} listed placeholders aside)' if template else ''}")
 
 # ---- the tools accept these; the schemas must too (an explicit inventory) ----
 def run(*cmd):
@@ -263,7 +275,7 @@ for f in sorted(glob.glob(f"{fx}/stagegate/*.yml")):
 for k in EXPECTED:
     if sorted(found[k]) != sorted(EXPECTED[k]):
         ko(f"{k}: the fixtures the tool accepts changed: {sorted(set(found[k]) ^ set(EXPECTED[k]))}; update the inventory in this test")
-n = 0
+n, before = 0, fail
 for b in EXPECTED["maturity --check"]:
     e = errors("maturity", load(f"{fx}/maturity/{b}.yml")); n += 1
     if e: ko(f"fixtures/maturity/{b}.yml: maturity.py accepts it, the schema does not: {show(e)}")
@@ -274,10 +286,11 @@ for b in EXPECTED["maturity --migrate"]:
 for b in EXPECTED["stagegate lint"]:
     e = errors("engagement-state", load(f"{fx}/stagegate/{b}.yml")); n += 1
     if e: ko(f"fixtures/stagegate/{b}.yml: stagegate.py accepts it, the schema does not: {show(e)}")
-ok(f"{n} fixture files the tools accept (the inventory above, --migrate output included) validate")
+if fail == before:
+    ok(f"{n} fixture files the tools accept (the inventory above, --migrate output included) validate")
 
 # Compatibility cases: label, schema, tool arguments, document, the tool accepts, the schema accepts
-T = tempfile.mkdtemp()
+TMP = tempfile.TemporaryDirectory(); atexit.register(TMP.cleanup); T = TMP.name
 V2 = "model_version: 2\nscope: {journeys: [j], services: [s]}\n"
 STAGES = "".join(f"  - {{number: {n}, status: not_started, reviews: []}}\n" for n in range(2, 7))
 CONFIRMED = "".join(f"  - {{number: {n}, status: confirmed, confirmed_by: lead, confirmed_on: 2027-01-{10 + n}, "
@@ -337,6 +350,7 @@ def v1(d, name):  # the example as a version 1 file, dimension 1 renamed
     for x in d["dimensions"]: x.pop("id")
     d["dimensions"] = [x for x in d["dimensions"] if x["number"] <= 12]
     d["dimensions"][0]["name"] = name
+TOP = max(S["maturity"]["definitions"]["v2_number"]["enum"])  # the last version 2 dimension, from the schema the first part checked
 NA = lambda dim: [{"dimension": dim, "criterion": "c", "reason": "r", "agreed_by": "a"}]
 cases = [
     ("misspelled field", "maturity", broken(obs, lambda d: d["dimensions"][0].update(confidance="high"))),
@@ -350,7 +364,7 @@ cases = [
     ("version 2 id of another number", "maturity", broken(obs, lambda d: d["dimensions"][0].update(id="slos"))),
     ("version 2 name of another number", "maturity", broken(obs, lambda d: d["dimensions"][0].update(name="SLOs"))),
     ("version 2 without an id", "maturity", broken(obs, lambda d: d["dimensions"][0].pop("id"))),
-    ("version 2 number 15", "maturity", broken(obs, lambda d: d["dimensions"][0].update(number=15))),
+    ("version 2 number above the table", "maturity", broken(obs, lambda d: d["dimensions"][0].update(number=TOP + 1))),
     ("version 2 number true", "maturity", broken(obs, lambda d: d["dimensions"][0].update(number=True))),
     ("na_criteria dimension true", "maturity", broken(obs, lambda d: d.update(na_criteria=NA(True)))),
     ("na_criteria dimension 2.5", "maturity", broken(obs, lambda d: d.update(na_criteria=NA(2.5)))),
@@ -391,5 +405,41 @@ if missed:
     ko(f"broken copies the schemas accept: {', '.join(missed)}")
 else:
     ok(f"{len(cases)} broken copies of the examples are refused")
+# Key cases fail for the expected reason: the instance path, the keyword (None: a false schema),
+# and where it matters the branch (version selection) or the inner keyword (a date's format).
+elses = lambda n: lambda e: list(e.schema_path).count("else") == n
+inner = lambda kw: lambda e: any(c.validator == kw for c in e.context)
+EXPECT = {
+    "version 2 number above the table": (("dimensions", 0, "number"), "enum", None),
+    "version 2 number true": (("dimensions", 0, "number"), "type", None),
+    "level 6": (("dimensions", 0, "level"), "maximum", None),
+    "level true": (("dimensions", 0, "level"), "type", None),
+    "level 2.5": (("dimensions", 0, "level"), "type", None),
+    "version 2 id of another number": (("dimensions", 0, "id"), "const", elses(1)),
+    "version 2 name of another number": (("dimensions", 0, "name"), "const", elses(1)),
+    "version 1 with ids": (("dimensions", 0), None, elses(2)),
+    "version 1 name of another number": (("dimensions", 0, "name"), "const", elses(2)),
+    "SRE with an id": (("dimensions", 0), None, elses(0)),
+    "SRE name of another number": (("dimensions", 0, "name"), "const", elses(0)),
+    "SRE with model_version": ((), None, elses(0)),
+    "SRE number 11": (("dimensions", 0, "number"), "enum", elses(0)),
+    "stage 7": (("stages", 0, "number"), "enum", None),
+    "stage number true": (("stages", 0, "number"), "type", None),
+    "stage number 1.5": (("stages", 0, "number"), "type", None),
+    "question blocking true": (("questions", 0, "blocks", 0), "type", None),
+    "30 February (format: date)": (("scope", "access_granted_on"), "anyOf", inner("format")),
+    "date with a space before it": (("scope", "access_granted_on"), "anyOf", inner("pattern")),
+}
+byname = {label: (name, doc) for label, name, doc in cases}
+wrong = []
+for label, (path, keyword, check) in EXPECT.items():
+    errs = errors(*byname[label])
+    if not any(tuple(e.absolute_path) == path and e.validator == keyword and (check is None or check(e)) for e in errs):
+        wrong.append(f"{label}: expected {'.'.join(map(str, path)) or '(root)'} {keyword}; got "
+                     + "; ".join(f"{'.'.join(map(str, e.absolute_path)) or '(root)'} {e.validator}" for e in errs[:4]))
+if wrong:
+    ko("broken copies refused for another reason than expected:\n  " + "\n  ".join(wrong))
+else:
+    ok(f"{len(EXPECT)} key cases are refused at the expected path, by the expected keyword and branch")
 sys.exit(fail)
 PY

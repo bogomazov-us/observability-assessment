@@ -189,18 +189,27 @@ register() {  # register FLAG PATH COMMAND...: the kit's file when absent, unles
   esac
   local path="$2"; shift 2; put "$REPO/$path" keep "$@"
 }
+PART=""  # the temporary file put() is writing, removed if init stops before renaming it
+trap 'if [ -n "${PART:-}" ]; then rm -f "$PART"; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 put() {  # put TARGET keep|force COMMAND...: a "keep" file is never replaced, a "force" one with --force
   local target="$1" mode="$2"; shift 2
   if [ -e "$target" ]; then
     if [ "$mode" = keep ]; then say "kept ${target#$REPO/} (exists)"; return; fi
     if [ "$FORCE" = 0 ]; then say "kept ${target#$REPO/} (exists; --force replaces it)"; return; fi
   fi
-  # The whole file is prepared beside the target and moved into place: a command that fails
-  # leaves no partial file, which "keep" would otherwise preserve on the next run.
-  local part="$target.partial.$$"
+  # The whole file is prepared in a temporary file beside the target (mktemp: a new name, not
+  # guessed) and renamed into place, so a command that fails or is interrupted leaves no partial
+  # file for "keep" to preserve on the next run. One process at a time: two runs of init on the
+  # same repository are not coordinated.
   mkdir -p "$(dirname "$target")"
-  if ! "$@" > "$part"; then rm -f "$part"; echo "could not write ${target#$REPO/}" >&2; exit 1; fi
-  mv "$part" "$target"; say "wrote ${target#$REPO/}"
+  PART="$(mktemp "$(dirname "$target")/.$(basename "$target").XXXXXX")" || { echo "could not write ${target#$REPO/}" >&2; exit 1; }
+  chmod "$(printf '%o' $(( 0666 & ~0$(umask) )))" "$PART"  # mktemp makes 0600; keep the umask's mode
+  if ! "$@" > "$PART" || ! mv -f "$PART" "$target"; then
+    rm -f "$PART"; PART=""; echo "could not write ${target#$REPO/}" >&2; exit 1
+  fi
+  PART=""; say "wrote ${target#$REPO/}"
 }
 
 instructions() {

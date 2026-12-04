@@ -59,9 +59,14 @@ GitHub are taken from the section of the tagged version.
   as CI sets it.
 - **`tools/stagegate.py` refuses a stage number that is not an integer:** `number: true` or
   `1.0` was taken as stage 1, and `blocks: [true]` as blocking stage 1, because they compare
-  equal to 1. Now G02 and G09.
+  equal to 1. Now G02 and G09. A `blocks` entry that is a list or a mapping (`[[3]]`,
+  `[{stage: 3}]`), or `blocks` written as text, stopped `lint` and `check` with a Python
+  traceback; it is G09 now.
 - **`tools/agent/init-engagement.sh` writes each file whole or not at all:** a command that
   failed used to leave an empty file, which the next run then kept as an existing state file.
+  Each file is written to a new temporary file beside it and renamed into place; a failure or an
+  interruption removes it. This holds for one run at a time: two runs on the same repository
+  are not coordinated.
 - **The acceptance date's key is written quoted, `'on':`,** in the template's comments and the
   docs: YAML 1.1, which the tools read, takes a bare `on` as `true`, and the date is not seen.
 - Three maturity test fixtures wrote an evidence reference with an unquoted comma
@@ -78,6 +83,13 @@ GitHub are taken from the section of the tagged version.
 - Version 2 files valid in 0.20.1 stay valid as they are. A `na_criteria` item for a dimension
   the file does not list now prints warning W04: add the dimension, or keep the exclusion where
   it is meaningful; it records a client decision, so do not drop it silently.
+- A state file whose stage `number` or `blocks` entry is `true`, `1.0` or another value that is
+  not an integer now fails G02 or G09. Check the original record (the decision register, the
+  commit that wrote it) for the stage that was meant, and write that integer; neither the tool
+  nor the schema guesses it.
+- The template and the examples have a new first line, `# yaml-language-server: $schema=…`. A
+  state file copied by hand keeps the template's path: correct it relative to the copy, or
+  delete the line (`tools/stagegate.md`, "Schema").
 
 ## 0.20.1 — 2026-12-04
 

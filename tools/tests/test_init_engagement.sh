@@ -61,7 +61,7 @@ PY
 cmp -s <(tail -n +2 "$R/assessment/engagement-state.yml") <(tail -n +2 templates/engagement-state.yml) \
   && cmp -s "$R/risks.md" templates/risk-register.md && ok "no --assessment: templates copied as they are, but for the schema line" \
   || ko "no --assessment: a template copy differs"
-schema_line "$R/assessment/engagement-state.yml" && ok "state file: its schema line resolves to the kit from the engagement" \
+schema_line "$R/assessment/engagement-state.yml" && ok "state file: its schema line is a relative path that reaches the kit's schema file" \
   || ko "state file: the schema line does not resolve to schemas/engagement-state.schema.yml"
 grep -q "](" "$R/assessment/owner-questions.md" && links "$R/assessment/owner-questions.md" \
   && ok "owner questions: links resolve from the engagement" || ko "owner questions: a link breaks in the engagement"
@@ -148,7 +148,7 @@ S="$T/both"; mkdir -p "$S"; git -C "$S" init -q
 "$INIT" --repo "$S" --code "$T/code-a" --assessment sre >/dev/null
 [ -f "$S/assessment/sre/engagement-state.yml" ] && grep -qx "assessment: sre" "$S/assessment/sre/engagement-state.yml" \
   && ok "sre: state file names its type" || ko "sre: no state file, or no assessment: sre"
-schema_line "$S/assessment/sre/engagement-state.yml" && ok "sre: its schema line resolves to the kit from sre/" \
+schema_line "$S/assessment/sre/engagement-state.yml" && ok "sre: its schema line is a relative path that reaches the kit's schema file from sre/" \
   || ko "sre: the schema line does not resolve to schemas/engagement-state.schema.yml"
 python3 tools/stagegate.py lint "$S/assessment/sre/engagement-state.yml" >/dev/null 2>&1 \
   && ok "sre: state file passes the linter" || ko "sre: state file fails the linter"
@@ -307,7 +307,8 @@ rc=0; out="$("$INIT" --repo "$E" --code "$T/code-e" 2>&1)" || rc=$?
 grep -qx '# kept, no Allow line' "$E/AGENTS.md" && ok "a miss still keeps an instructions file that exists" \
   || ko "the kept instructions file was replaced"
 
-# The schema line from a kit whose path has '&', '|' and a backslash, or a space; a template
+# The schema line from a kit whose path has '&', '|' and a backslash, or a space: a filesystem test
+# (the relative path reaches the schema file); the language server's own resolution is not run. A template
 # without the line stops init before any state file is written.
 kit_copy() {  # kit_copy DIR: the kit's files (tracked and new, not ignored) copied to DIR
   mkdir -p "$1"; (cd "$KIT" && git ls-files -co --exclude-standard -z | xargs -0 tar cf -) | (cd "$1" && tar xf -)
@@ -316,7 +317,8 @@ K1="$T/kit&|\\x"; kit_copy "$K1"
 R1="$T/eng-odd"; mkdir -p "$R1"; git -C "$R1" init -q
 "$K1/tools/agent/init-engagement.sh" --repo "$R1" --code "$T/code-a" --assessment observability --assessment sre >/dev/null 2>&1 \
   && schema_line "$R1/assessment/engagement-state.yml" "$K1" && schema_line "$R1/assessment/sre/engagement-state.yml" "$K1" \
-  && ok "a kit path with &, | and a backslash: both schema lines resolve" || ko "kit path with &|\\: schema line"
+  && ok "a kit path with &, | and a backslash: both schema lines hold a relative path that reaches the schema file" \
+  || ko "kit path with &|\\: schema line"
 K2="$T/kit with space"; kit_copy "$K2"
 R2="$T/eng-space"; mkdir -p "$R2"; git -C "$R2" init -q
 "$K2/tools/agent/init-engagement.sh" --repo "$R2" --code "$T/code-a" >/dev/null 2>&1 \
@@ -330,7 +332,7 @@ K3="$T/kit-no-line"; kit_copy "$K3"; tail -n +2 templates/engagement-state.yml >
 R3="$T/eng-no-line"; mkdir -p "$R3"; git -C "$R3" init -q
 rc=0; out="$("$K3/tools/agent/init-engagement.sh" --repo "$R3" --code "$T/code-a" 2>&1)" || rc=$?
 [ "$rc" = 1 ] && grep -q "line 1 is not the schema line" <<<"$out" && [ ! -e "$R3/assessment/engagement-state.yml" ] \
-  && [ -z "$(find "$R3" -name '*.partial.*')" ] && ok "a template without the schema line: exit 1, no state file, nothing partial" \
+  && [ -z "$(find "$R3" -name '.engagement-state.yml.*')" ] && ok "a template without the schema line: exit 1, no state file, nothing partial" \
   || ko "template without the schema line: exit $rc: $out"
 rc=0; out="$("$K3/tools/agent/init-engagement.sh" --repo "$R3" --code "$T/code-a" 2>&1)" || rc=$?
 [ "$rc" = 1 ] && [ ! -e "$R3/assessment/engagement-state.yml" ] && ok "a second run does not keep an empty state file" \

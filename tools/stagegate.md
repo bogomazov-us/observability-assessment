@@ -47,8 +47,10 @@ to flag structural errors while typing. Three contracts, from the narrowest:
 
 The acceptance date's key is written quoted, `'on':`. YAML 1.1, which this tool reads, takes a
 bare `on` as `true`, so the date is not seen and a client state fails G18. An editor reads YAML
-1.2, sees `on`, and does not flag the bare key; the template writes it quoted, and
-`tools/tests/test_schemas.sh` checks that it does.
+1.2, sees `on`, and does not flag the bare key. The template writes it quoted.
+`tools/tests/test_schemas.sh` runs a quoted and a bare key through this tool and the schema,
+and checks the template and the state files of this repository for a bare key written in block
+style or in a one-line acceptance mapping.
 
 The template names the schema on its first line,
 `# yaml-language-server: $schema=../schemas/engagement-state.schema.yml`, with the path relative

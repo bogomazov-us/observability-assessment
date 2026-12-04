@@ -433,7 +433,7 @@ def lint(doc, rep, decisions=None, conflicts=None):
         elif "answered_by" in q:
             rep.error(where, "G17", "answered_by set while the question is open; remove it, or record the answer")
         for b in blocks if isinstance(blocks, list) else []:
-            if b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")):
+            if is_stage(b) and b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")):
                 rep.error(where, "G10", f"still open, but stage {b}, which it blocks, is confirmed")
     lint_acceptance(doc, stages, rep, decisions)
     return stages
@@ -930,7 +930,7 @@ def gate(doc, n, rep, decisions=None, conflicts=None):
             blocked.append(f"stage {n - 1} ({STAGES[n - 1]}) is marked confirmed, but its confirmation "
                            f"lacks one of {', '.join(CONFIRMATION)}")
     for q in doc.get("questions") or []:
-        if isinstance(q, dict) and n in (q.get("blocks") or []) and not is_text(q.get("answer_ref")):
+        if isinstance(q, dict) and isinstance(q.get("blocks"), list) and n in q["blocks"] and not is_text(q.get("answer_ref")):
             blocked.append(f"question {q.get('id')} is open and blocks stage {n}")
     return blocked
 
