@@ -34,14 +34,15 @@ One claim is scored once ([what each dimension owns](maturity-model.md#dimension
 
 | Claim | Scored in |
 |---|---|
-| Model, retrieval and tool calls recorded with model, tokens, finish reason and versions | 15 |
-| How answer quality is measured: feedback, evaluation, the evaluator and its agreement with human review | 15 |
-| Prompt, model, index and tool changes tracked and evaluated before and after | 15 |
-| The function's services and entry point covered; calls appear as spans | 2 |
-| Required attributes present on sampled telemetry; cardinality | 3 |
+| What each AI operation records: inference, retrieval, tool, orchestration, evaluation ([below](#what-each-ai-operation-records)) | 15 |
+| How answer quality is measured: the eligible population, the sampling method, the evaluator and its acceptance against human review | 15 |
+| Feedback and evaluation results that arrive later attributed to the outcome they judge | 15 |
+| Prompt, model, index and tool changes tracked and evaluated | 15 |
+| Whether the AI operations emit telemetry at all, against a stated denominator | 2 |
+| Whether that telemetry arrives whole and conforms to its schema; cardinality | 3 |
 | Refusals, filter blocks, rate limits, truncation and tool failures classified | 4 |
-| The request linked from the entry point to the downstream service a tool touched | 5 |
-| Outcome per attempt, with the quality score as one of its fields, used in SLIs | 6 |
+| The request linked from the entry point through the operations to the downstream service a tool touched | 5 |
+| Outcome per attempt, with its quality result as one field, used in SLIs | 6 |
 | Availability, latency and quality SLOs and their budgets | 7 |
 | Alerts on them; incidents of degraded answers; synthetic conversations | 8, 9, 10 |
 | The release check of a deploy | 11 |
@@ -90,9 +91,12 @@ token usage, and, on the model server, time to first token and time per output t
 of instructions, prompts, responses, tool definitions and retrieval queries is opt-in; the
 conventions mark these attributes as likely to hold sensitive data.
 
-Checked on 2026-12-04: every page of the conventions has status *Development*. The conventions
+Checked on 2026-12-04: the pages cited here (spans, metrics, token metrics, retrieval, tool
+execution, agent spans) have document status *Development*, and so do the `gen_ai` attributes
+they define; general attributes they reuse, such as the error type, are stable. The conventions
 moved out of the main semantic conventions to a repository of their own, whose first release,
-v0.1.0, is dated 2026-11-21. Names have changed between versions and may change again
+[v0.1.0](https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0), is
+dated 2026-11-21. Names have changed between versions and may change again
 ([traceability](traceability.md#ai-and-llm-systems-dimension-15)).
 
 How this enters a score:
@@ -103,39 +107,73 @@ How this enters a score:
   instrumentation library can rename attributes and break queries, dashboards and SLIs that
   read them; that is a release risk (dimension 11) and a schema check (dimension 3).
 
+## What each AI operation records
+
+Level 3 asks each operation type for its own semantics. The names are the client's or the
+conventions'; the content is what counts.
+
+| Operation | Records |
+|---|---|
+| Inference | The model requested and the model that responded; input and output token counts where the provider returns them; the finish reason; duration, and time to first token when the answer streams |
+| Retrieval | The index and its version; the number of results; duration; the outcome (results, empty, error) |
+| Tool call | The tool and its version; the result class (success, tool error, invalid arguments, refused); duration |
+| Orchestration | The prompt template or agent configuration version; the id of the run |
+| Evaluation | The evaluator and its version; the result (good, bad, not evaluated); the id of the outcome it judges |
+
 ## Dimension 15, level by level
 
-The levels are in the [model table](maturity-model.md#dimensions); this is what each asks for.
-The evidence examples are fictional; they show the shape of the evidence, not targets.
+The levels are in the [model table](maturity-model.md#dimensions), and the rules on the
+evaluator, the quality measurement, changes and level 5 are below it
+([maturity model](maturity-model.md#dimensions), "Dimension 15"). The evidence examples are
+fictional; they show the shape of the evidence, not targets.
 
-1. **Opportunistic.** Model, retrieval and tool calls are seen only as outgoing HTTP calls, if
-   at all. Answer quality is known from complaints.
+1. **Opportunistic.** AI operations are seen only as generic outgoing calls, if at all. Answer
+   quality is known from complaints.
 2. **Developing.** The functions served by a model are listed with their models, prompt
    templates, retrieval indexes and tools. Quality is reviewed by hand, now and then. An
    interview and an inventory reach this level.
-3. **Engaging.** Every model, retrieval and tool call of the tier-1 functions is recorded and
-   linked to its request, with the model requested and answered, token counts, the finish
-   reason and the prompt template version. A quality signal is collected: user feedback or an
-   evaluation of sampled answers. *Evidence:* a span query over a day showing the attributes
-   on every call; the feedback or evaluation store with request ids.
-4. **Sustainable.** Quality is measured. Sampled production answers are evaluated by a stated
-   evaluator (a rule, a model-graded check, a person) at a stated sample rate and window; a
-   model-graded check has its agreement with human review shown on a sample. Feedback and
-   evaluation results are linked to the request and split by prompt, model and index version.
-   Every prompt, model, index or tool change is compared on an evaluation set before and on
-   live signals after. *Evidence:* a 7-day span query on the support assistant with model,
-   tokens, finish reason and template version on every call; 5 % of answers scored for
-   groundedness by a model-graded check that agreed with two reviewers on 92 of 100 sampled
-   answers; scores and ratings joined to the request id by template version; the change record
-   of the last template change with its 300-question evaluation set before and the live
-   comparison after.
-5. **Transformative.** Prompt, model and index changes are gated on the evaluation set, and
-   drift in answer quality (a provider-side model update, a stale index) is detected
-   automatically and acted on. *Evidence:* the gate's configuration and a change it stopped;
-   the drift detection rule and the record of the last time it fired.
+3. **Engaging.** Each AI operation of the tier-1 functions records the semantics of its type
+   ([above](#what-each-ai-operation-records)). A quality signal is collected (user feedback or
+   an evaluation of sampled answers) and attributed to the outcome it judges, even when it
+   arrives hours later. Whether every operation emits telemetry is 2; whether the request is
+   linked through them is 5. *Evidence:* a span query over a day showing, per operation type,
+   the fields of the table; the feedback or evaluation store with the outcome id on each result.
+4. **Sustainable.** Answer quality is measured:
+   - the eligible population (which answers could be evaluated) and the sampling method are
+     stated; a rate and a window alone are not a representative sample, and user feedback
+     leans to the answers people react to;
+   - evaluated-good, evaluated-bad and unevaluated are counted apart; unevaluated never counts
+     as good; evaluation coverage is reported beside the result; a period with too small a
+     sample, or with the evaluator down, reads "insufficient data", not a pass;
+   - the evaluator's identity, version and rubric are recorded; a model-graded evaluator was
+     measured against human review on a representative sample that includes failure cases,
+     meets an acceptance criterion agreed for its use, and reports how many bad answers it
+     detects, not only overall agreement; disagreements and limits are written down; it is
+     revalidated when it changes materially;
+   - results are split by prompt, model, index and tool version;
+   - client-controlled changes are evaluated on an evaluation set before and compared live
+     after; provider changes that can be seen are detected, evaluated promptly and compared
+     live; where the provider exposes no revision, the score says so and behaviour is
+     monitored.
 
-A function whose provider changes the model behind a fixed name holds level 4 only if the model
-that answered is recorded on each call, so the change can be seen.
+   *Selected evidence* (not every criterion): the evaluator record of a model-graded
+   groundedness check, version and rubric, compared with two reviewers on 150 answers drawn
+   across question types, 40 of them bad, of which it flagged 34 against an acceptance
+   criterion of 32 agreed with the product owner; the week's report, 4,000 eligible answers,
+   280 sampled at random per day, 251 evaluated-good, 17 evaluated-bad, 12 unevaluated, split
+   by template, model and index version; the change records of a template change and an index
+   rebuild, each with the evaluation set before and the live comparison after; the alert that
+   saw the responding model change behind a fixed name, and the comparison run after it.
+5. **Transformative.** Client-controlled prompt, model, index and tool changes are gated on the
+   evaluation set; provider changes and drift in answer quality (a stale index, a new model
+   behind a fixed name) are detected automatically, and the response is controlled (pin,
+   fallback, rollback) and verified by the quality measurement after it. Detection alone does
+   not hold the level. *Evidence:* the gate's configuration and a change it stopped; the drift
+   rule, the record of its last firing, the action taken and the quality result after it; where
+   no real drift occurred, a controlled regression on a test path that shows the same chain.
+
+A hosted model is scored by the same levels. The change criteria are not N/A because the
+provider controls the model: they read by kind of change, as above.
 
 ## How the other dimensions read
 
@@ -143,8 +181,9 @@ that answered is recorded on each call, so the change can be seen.
 of the user's task: question answered from the sources, task completed, handed to a person
 when it should be. "The model returned text" is not a definition of success.
 *Level 4:* the function's row in the spec set names its signal (outcome per attempt), its SLI
-(share of attempts answered without a failure class and not flagged by the groundedness
-check) and its threshold.
+for availability (attempts without a failure class, over attempts) and for quality
+(evaluated-good over evaluated, in the eligible sample, with evaluation coverage reported
+apart), and their thresholds.
 
 **2 Telemetry coverage.** The function's services and entry point are covered like any
 other, and its model, retrieval and tool calls appear as spans, including calls a framework
@@ -196,18 +235,21 @@ person, abandoned, task completed. Quality signals enter here as outcome data:
   sources, relevance to the question, format;
 - hand-over to a person, and its reason.
 
-How the scores are produced, and whether they can be trusted, is 15; here they count as fields
-of the outcome record.
-*Level 4:* a per-attempt record with outcome, error class, ids, template and model version and,
-for the sampled share, the groundedness score; the SLI of dimension 7 is computed from it.
+How the results are produced, and whether they can be trusted, is 15; here they are fields of
+the outcome record, and each attempt reads evaluated-good, evaluated-bad or unevaluated.
+*Level 4:* a per-attempt record with outcome, error class, ids, template, model and index
+version and the quality result; the SLIs of dimension 7 are computed from it.
 
 **7 SLOs.** Three kinds of SLI fit these functions: availability (attempts without a failure
-class), latency (time to first token and total time, as percentiles), and quality (share of
-sampled answers that pass the groundedness check). For a quality SLI, state the sample size,
-the evaluator and the window; drift in answer quality then shows as budget burn.
-*Level 4:* SLOs on the assistant: 99 % of attempts without a failure class, 95 % with a first
-token within 2 s, 90 % of sampled answers grounded, over 28 days, with valid and good defined
-for each and the budgets tracked.
+class), latency (time to first token and total time, as percentiles), and quality. For the
+quality SLI, valid is the evaluated answers of the eligible sample and good the evaluated-good;
+unevaluated answers are in neither and are reported as evaluation coverage. A window whose
+sample is too small, or whose evaluator was down, has no quality reading; it is not counted as
+meeting the target. The sampling method, the evaluator and the minimum sample come from 15.
+*Level 4:* SLOs on the assistant over 28 days: 99 % of attempts without a failure class, 95 %
+with a first token within 2 s, 90 % of evaluated answers evaluated-good with at least 200
+evaluated a week, coverage reported beside it; valid and good defined for each, the budgets
+tracked.
 
 **8 Alert quality.** Read as for any function: burn-rate alerts on the SLOs above, with owner
 and runbook. Two cases are particular: a quota or rate-limit approach (the provider refuses

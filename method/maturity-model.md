@@ -68,7 +68,7 @@ versions; see [Model versions](#model-versions).
 | 12 | Telemetry data governance and protection | Retention, sensitive data and access in telemetry unknown | Destinations, retention settings and sensitive-data classes (personal data, secrets, tokens) identified | Retention, collection and access rules set per signal and destination; effective configuration matches them | Rules enforced by controls (prevention, redaction, tokenisation, access); a planted-data test shows nothing prohibited reaches an unauthorised destination; access to sensitive telemetry logged | Violations detected automatically across telemetry paths; exceptions tracked through verified remediation |
 | 13 | Telemetry cost | Spend not identified | Total spend per billing period known, with the cost boundary stated | Spend allocated to signals and to services or teams by a documented method; the unallocated remainder visible | Spend forecast and tracked against an agreed budget; volume, sampling, retention and tiers adjusted on measured cost and stated requirements | Cost decisions use cost-to-value measures, keep coverage, quality and governance objectives, and their effect is measured |
 | 14 | Operational analytics (optional, N/A allowed) | None | Vendor anomaly detection on defaults | Anomaly detection tuned; correlation used | Assisted investigation with read-only tool access | Assisted remediation on proven alert quality |
-| 15 | AI and LLM system observability (optional, N/A allowed) | Model, retrieval and tool calls seen only as HTTP calls; answer quality known from complaints | Functions served by a model listed with their models, prompt templates, retrieval indexes and tools; quality reviewed by hand | Every model, retrieval and tool call of the tier-1 functions recorded and linked to its request, with model, token counts, finish reason and prompt template version; a quality signal (user feedback or sampled evaluation) collected | Sampled production answers evaluated by a stated evaluator, checked against human review, with sample rate and window; feedback and evaluation results linked to the request and split by prompt, model and index version; every prompt, model, index or tool change compared on an evaluation set before and on live signals after | Prompt, model and index changes gated on the evaluation set; drift in answer quality detected automatically and acted on |
+| 15 | AI and LLM system observability (optional, N/A allowed) | AI operations seen only as generic calls; answer quality known from complaints | Functions served by a model listed with their models, prompt templates, retrieval indexes and tools; quality reviewed by hand | Each AI operation of the tier-1 functions records its own semantics (inference, retrieval, tool, orchestration); a quality signal (user feedback or sampled evaluation) collected and attributed to the outcome it judges | Answer quality measured on a defined eligible population and sampling method, evaluated-good, evaluated-bad and unevaluated counted apart; the evaluator identified, versioned and accepted against human review for its use; results split by prompt, model, index and tool version; client-controlled changes evaluated before and compared after; provider changes detected and compared | Client-controlled prompt, model, index and tool changes gated on evaluation; provider changes and drift detected automatically, with a controlled response verified by the quality measurement |
 
 **What each dimension owns.** A topic that touches several dimensions is scored in each for a
 different claim, never twice for the same one:
@@ -79,14 +79,17 @@ different claim, never twice for the same one:
   them; **9** what happens after the notification.
 - **12** owns what may be collected, kept and seen; **13** what it costs. Retention is policy in
   12 and storage cost in 13; cardinality is stability in 3 and cost in 13.
-- **15** owns what is particular to functions served by a language model: the record of each
-  model, retrieval and tool call (model, tokens, finish reason, versions), how answer quality is
-  measured (feedback, evaluation and its evaluator), and the tracking and evaluation of prompt,
-  model, index and tool changes. The other dimensions keep their general criteria for these
-  functions: 2 and 5 count the calls as spans and links like any other, 4 classifies refusals,
-  filter blocks and tool failures, 6 holds the outcome per attempt with its quality score, 7 the
-  SLOs, 11 the release check of deploys, 12 the captured prompts and responses, 13 the spend on
-  stored content and evaluation.
+- **15** owns what is particular to functions served by a language model: the semantics each AI
+  operation records (inference, retrieval, tool, orchestration, evaluation), how answer quality
+  is measured (feedback, evaluation, the evaluator, the eligible population), the attribution of
+  feedback and evaluation results that arrive later to the outcome they judge, and the tracking
+  and evaluation of prompt, model, index and tool changes. The other dimensions keep their
+  general criteria for these functions: 2 whether the AI operations emit telemetry, against its
+  denominator; 3 whether that telemetry arrives whole and conforms to its schema; 5 the request
+  linkage from the entry point through the operations; 4 the classes of refusals, filter blocks
+  and tool failures; 6 the outcome per attempt; 7 the SLOs, a quality SLI among them; 11 the
+  release check of deploys; 12 captured prompts and responses; 13 the spend on stored content
+  and evaluation.
 
 How to score dimension 15, and how the other dimensions read for functions served by a language
 model, a retrieval pipeline or an agent: [llm-observability.md](llm-observability.md).
@@ -129,11 +132,44 @@ signal is not required. At level 5, decisions may lower, keep or raise spend; a 
 breaches a coverage, quality or governance objective is corrected or reversed, and the result
 verified.
 
-**Dimension 15, evaluation.** An evaluator is a rule, a model-graded check or a person. A
-model-graded score counts at level 4 only with its agreement with human review shown on a
-sample; without it, the score is a signal for level 3. A change "compared" at level 4 names the
-evaluation set, its size and the result per version. Capturing prompt or response text is not
-required at any level; where it is captured, dimension 12 rules on it.
+**Dimension 15, evaluator.** An evaluator is a rule, a model-graded check or a person; its
+identity, version and rubric are recorded. A model-graded evaluator counts at level 4 only when
+its agreement with human review was measured on a representative sample that includes failure
+cases and meets an acceptance criterion agreed for its intended use; disagreements and
+limitations are recorded. For a pass/fail evaluator, report how many of the bad answers it
+detected, not only the overall agreement: an evaluator that passes everything agrees well on a
+sample of mostly good answers. The kit sets no universal percentage. The evaluator is
+revalidated when it changes materially (its model, rubric or prompt). Until then its scores are
+a level-3 signal.
+
+**Dimension 15, quality measurement.** State the eligible population (the answers that could
+be evaluated) and the sampling method. A rate and a window do not by themselves make a sample
+representative, and user feedback leans to the answers people react to. Count evaluated-good,
+evaluated-bad and unevaluated apart: unevaluated never counts as good, and evaluation coverage
+is reported beside the quality result, not inside it. When the sample falls short of its stated
+minimum, or the evaluator is unavailable, the result for that period is "insufficient data",
+not a pass.
+
+**Dimension 15, changes.** Three kinds, each with its own criteria:
+
+- *Client-controlled* (prompt template, model choice or pinned version, index, tool, checks):
+  level 4, evaluated on an evaluation set before and compared on live signals after; level 5,
+  gated on the evaluation.
+- *Provider change that can be seen* (the responding model or revision recorded on each call,
+  or announced): level 4, detected, evaluated promptly and compared live; level 5, detected
+  automatically, with a controlled response (pin, fallback, rollback of the prompt).
+- *Provider change with no revision exposed*: the score states the limitation; behaviour is
+  monitored (quality, refusal share, answer length, latency); level 5, drift detected
+  automatically and the response verified.
+
+A hosted model is scored by these rules; the change criteria are not N/A because the provider
+controls the model. Capturing prompt or response text is not required at any level; where it is
+captured, dimension 12 rules on it.
+
+**Dimension 15, level 5.** As in 3 and 12, detection alone does not hold it: the record shows
+the action taken and a quality measurement after it that verifies the effect. Where no real
+drift occurred, a controlled regression (a degraded prompt or index on a test path) shows the
+detection, the response and the verification.
 
 Dimension 14 is not required for reliable operations; score it only when the client wants it.
 Dimension 15 applies only where a function in scope is served by a language model; otherwise it
@@ -194,12 +230,17 @@ alerts with owners, a release check).
 - **13 at level 5.** A billing export allocated to signals and teams by a written rule; the
   decision record that cut debug-log retention from 30 to 7 days; before and after: spend down,
   tier-1 trace coverage, unexpected loss and the governance retention rule unchanged.
-- **15 at level 4.** A 7-day span query on the support assistant: every model, retrieval and tool
-  call carries model, token counts, finish reason and template version; 5 % of answers scored for
-  groundedness by a model-graded check that agreed with two reviewers on 92 of 100 sampled
-  answers; scores and user ratings joined to the request id, split by template version; the
-  change record of the last template change with the evaluation set of 300 questions run before
-  it and the live comparison after it.
+- **15, selected level-4 evidence** (not a fully evidenced score: a score names evidence for
+  every criterion of levels 2 to 4). A 7-day span query on the support assistant showing, per
+  operation type, the semantics the [guide](llm-observability.md#what-each-ai-operation-records)
+  lists, the responding model and index version included; the evaluator record: a model-graded
+  groundedness check, its version and rubric, compared with two reviewers on 150 answers drawn
+  across question types, 40 of them bad, of which it flagged 34 against an acceptance criterion
+  of 32 agreed with the product owner; the week's quality report: 4,000 eligible answers, 280
+  sampled at random per day, 251 evaluated-good, 17 evaluated-bad, 12 unevaluated (evaluator
+  timeout), shown apart and split by template, model and index version; the change records of a
+  template change and an index rebuild, each with the evaluation set before and the live
+  comparison after.
 
 ## Model versions
 

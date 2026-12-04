@@ -128,20 +128,29 @@ Pages checked on 2026-12-04:
   [pages on opentelemetry.io](https://opentelemetry.io/docs/specs/semconv/gen-ai/) now say the
   conventions have moved to the
   [semantic-conventions-genai repository](https://github.com/open-telemetry/semantic-conventions-genai),
-  whose first release, v0.1.0, is dated 2026-11-21. Every page there has status *Development*:
-  spans for inference, embeddings, retrieval, tool execution and agent invocation; metrics for
-  operation duration, token usage, and on the model server time to first token and time per
-  output token; capture of messages and instructions opt-in. Attribute and metric names have
+  whose first release,
+  [v0.1.0](https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0), is
+  dated 2026-11-21; read at that tag and on the main branch. The pages cited have document status
+  *Development*, as do the `gen_ai` attributes they define (general attributes they reuse, such
+  as the error type, are stable): spans for inference, embeddings, retrieval, tool execution and
+  agent invocation; metrics for operation duration, token usage, and on the model server time to
+  first token and time per output token; capture of messages and instructions opt-in. Attribute and metric names have
   changed between versions; the kit names capabilities, not attributes.
 - **NIST AI Risk Management Framework** (AI RMF 1.0, NIST AI 100-1, January 2023;
   [framework page](https://www.nist.gov/itl/ai-risk-management-framework), which says a
-  revision is under way). The measure function: MEASURE 2.4 (functionality and behaviour
-  monitored in production), 2.10 (privacy risk examined), 3.1 (risks tracked over time from
-  performance in deployed contexts) and 3.3 (feedback processes for end users). Its Generative
+  revision is under way). Subcategories read in the AI RMF Core, Table 3 of the
+  [publication](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf). The measure function:
+  MEASURE 2.1 (test sets, metrics and tools used in evaluation documented), 2.4 (functionality
+  and behaviour monitored in production), 2.10 (privacy risk examined), 2.13 (effectiveness of
+  the evaluation metrics and processes evaluated), 3.1 (risks tracked over time from
+  performance in deployed contexts), 3.3 (feedback processes for end users) and 4.2
+  (measurement results in deployment informed by domain experts, to validate that the system
+  performs as intended). They support the kit's evaluator rule; none of them sets its
+  acceptance criterion, which is agreed with the client. Its Generative
   AI Profile (NIST AI 600-1, July 2024) is named on the same page and not mapped here.
-- **OWASP Top 10 for LLM Applications**, 2026 edition, published 2026-08-04
-  ([publication page](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/); the list
-  itself read in the project's repository README). The item ids changed between the 2025 and
+- **OWASP Top 10 for LLM Applications**, 2026 edition, dated 3 August 2026 on its
+  [publication page](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/) (the
+  project's repository README, where the list itself was read, gives 4 August). The item ids changed between the 2025 and
   2026 editions, so items are cited by name; their pages were read in the canonical source of
   that repository. No item is about logging or monitoring as such. Misinformation recommends
   recording claims, evidence and outcomes; Unbounded Consumption recommends monitoring resource
@@ -150,7 +159,7 @@ Pages checked on 2026-12-04:
 
 | # | Dimension | Framework | Label |
 |---|---|---|---|
-| 15 | AI and LLM system observability | OpenTelemetry generative AI spans, metrics and agent spans; NIST AI RMF MEASURE 2.4, 3.1, 3.3; OWASP Misinformation | *extends*: the conventions name the calls and NIST asks for monitoring in production and feedback; the levels, the evaluator checked against human review and the evaluation of every prompt, model and index change are the kit's |
+| 15 | AI and LLM system observability | OpenTelemetry generative AI spans, metrics and agent spans; NIST AI RMF MEASURE 2.1, 2.4, 2.13, 3.1, 3.3, 4.2; OWASP Misinformation | *extends*: the conventions name the calls and NIST asks for monitoring in production and feedback; the levels, the evaluator checked against human review and the evaluation of every prompt, model and index change are the kit's |
 | 2 | Telemetry coverage | OpenTelemetry generative AI spans and metrics; NIST AI RMF MEASURE 2.4 | *extends*: coverage measured against a stated denominator of steps per request |
 | 3 | Telemetry pipeline and signal quality | OpenTelemetry generative AI conventions (status *Development*) | *adds*: the conventions define names; checking required attributes and a pinned convention version is the kit's |
 | 4 | Error semantics | OpenTelemetry generative AI spans (error type, finish reasons) | *extends*: refusals, filter blocks and truncation classified as outcomes, not only recorded |

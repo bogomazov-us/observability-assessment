@@ -31,8 +31,23 @@ version 1 entry under `v1_record`; dimension 15 is not written; comments
 are not kept; free text and references in other files are not rewritten. It refuses a version 2
 file.
 
+What a version 2 file says about the dimensions:
+
+| Term | Meaning |
+|---|---|
+| Catalog | The dimensions the model defines: 1–15 |
+| Optional | 14 and 15: they apply only where the client uses them (14) or a function in scope is served by a language model (15); their N/A needs no `agreed_by` |
+| Structurally valid file | A non-empty list of dimensions from the catalog, each listed once, each entry passing the rules below. The check has never required every dimension to be listed |
+| Older version 2 file | One written before 15 existed (0.21.0): valid as it is, with 15 absent |
+| Absent | Not in the file: not assessed. The profile shows nothing for it and no rule asks for it |
+| Assessed | In the file, with one of the four statuses |
+| Scored | `scored` or `partial`: a level with its evidence and confidence |
+| `not_scored` | Looked for, evidence not obtained: a gap with its reason, shown in the profile |
+| `na` | Does not apply, with the reason (and `agreed_by` outside 14 and 15); left out of the profile and listed under it |
+
 `na_criteria:` a criterion that does not apply to the scope (scoring rule 5): the dimension, the
-criterion, the reason and `agreed_by`. The profile lists them under the table.
+criterion, the reason and `agreed_by`; the dimension it names is listed in the file (M19). The
+profile lists them under the table.
 
 In the combined format a dimension may carry `refers_to: <other model>/<n or id>`, e.g.
 `refers_to: observability/alert_quality` or `refers_to: sre/4`: the topic is scored there. An
@@ -63,6 +78,7 @@ It prints no profile.
 | M16 | `model_version` is the integer 1 or 2 (observability); the SRE model has none, so any `model_version` in an SRE file is refused | Model versions |
 | M17 | Every version 2 dimension carries the id of its number; version 1 and SRE carry none | Model versions |
 | M18 | `na_criteria` only in version 2; each item names the dimension, criterion, reason and `agreed_by` | 5 N/A |
+| M19 | A `na_criteria` item names a dimension the file lists | 5 N/A |
 | P01 | `--pair`: an overlap topic is scored in both files (except releases, scored in both) | combined format |
 | P02 | `--pair`: `refers_to` points at a dimension not scored in the other file, or not in its version | combined format |
 | P03 | `--pair`: a dimension of an overlap topic refers to anything but the topic's counterpart in the paired version | combined format |
@@ -94,3 +110,5 @@ From the worked example's profile (`example/maturity.yml`), after the line
 - **What moves the score fastest:** the `moves_fastest` list, if given
 
 Tests: `tools/tests/test_maturity.sh` (the worked example passes; one fixture per rule fails; versions, migration, SRE and pair fixtures).
+The fixtures test the file's structure and rules, not whether the evidence named holds the
+level: that is the reviewer's reading against the model.

@@ -264,6 +264,9 @@ def check(doc, rep):
             if not ok:
                 rep.error(f"na_criteria[{j}]", "M18", "a criterion N/A names the dimension number, the criterion, "
                           "the reason and who on the client side agreed (agreed_by)")
+            elif c["dimension"] not in seen:
+                rep.error(f"na_criteria[{j}]", "M19", f"a criterion N/A refers to dimension {c['dimension']}, "
+                          "which the file does not list: add the dimension, or drop the exclusion")
 
     for k in ("average", "overall", "score"):
         if isinstance(doc, dict) and k in doc:
