@@ -37,6 +37,36 @@ GitHub are taken from the section of the tagged version.
   an answer past level 2. **Privacy checklist:** a week-one question and a Blueprint rule for
   prompts and responses. **Stage 5 prompt:** how dimension 15 is scored, and deciding it for a
   baseline written before it existed.
+- **Dimension references after maturity model version 2:** the repository was swept for
+  observability dimensions named by number or by their version 1 name. Three were stale and are
+  fixed: `tools/collect.md` still used the version 1 name `Data governance and cost` for
+  dimensions 12 and 13 (now the canonical names, with telemetry pipeline and signal quality as
+  3), `templates/maturity.yml` gave the 12-dimension count without saying version 1, and a
+  backlog lesson named a bare "dimension 4" from before the renumbering (now named by its topic).
+  Backlog item 31 now says that a validated inline `data:` PNG or JPEG image is allowed since 0.20.1.
+- **A check of dimension references in supported forms:** `tools/tests/dimrefs.py`, run by
+  `tools/tests/test_records.sh` on every tracked Markdown and YAML file (`CHANGELOG.md`: the
+  Unreleased section only, with examples in backticks skipped; not the maturity test fixtures).
+  Where a number stands with a dimension's name on one line (`dimension 7, SLOs`,
+  `dimension 7 (SLOs)`, `| 7 SLOs |`, `**7 SLOs**`, `| 7 | SLOs |`, `Alert quality (dimension 8)`),
+  it must be that name's number in the model and version the text names: "SRE" reads the SRE
+  table, "observability" the observability one, and "version 1" (right before "dimension", or right
+  after the number or the name) the version 1 table, which checks the number rather than letting
+  it through. The version 1 name and a statement of a model's total count (digits, or ten to
+  fifteen in words) take the version and model named in their clause; when a clause names more
+  than one, the one attached to them, else they are reported as ambiguous. The expected count is
+  the size of the model's table; a count dated before an earlier release (`before 0.21.0`,
+  `until 0.19.0`) is history and not checked unless its clause says "current"; other counts are
+  left alone. Outside a git repository the check walks the tree and says so; any other git
+  failure is an error. Other forms (`6. SLOs`, `dimensions 6 and 7`, a bare
+  number) are not read: the check covers the supported forms, not every reference.
+- **The cross-model check reads the version too:** `observability N` on the SRE side is checked
+  against the version 1 overlaps when the number says version 1; the topic is read from the table
+  row's first cell, else from the clause; the golden SRE stage prompts are read as well.
+- **`tools/tests/test_dimrefs.sh`** keeps the checker honest: a table of right, stale, version 1,
+  SRE, comparative and non-reference cases; each form is turned off in turn and its own cases
+  must then go unreported. It also covers the CHANGELOG rule, the fixture exclusion, a tracked
+  non-UTF-8 file of another kind, and the walk outside a git checkout.
 
 **Upgrading**
 
