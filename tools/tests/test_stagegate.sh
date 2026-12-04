@@ -24,7 +24,6 @@ done
 # Stage numbers are integers: true and 1.0 equal 1 as dict keys, and are refused (G02, G09)
 sed 's/{number: 1, status: confirmed/{number: true, status: confirmed/' "$fx/ok-stage3.yml" > "$T/num-bool.yml"
 sed 's/{number: 1, status: confirmed/{number: 1.0, status: confirmed/' "$fx/ok-stage3.yml" > "$T/num-float.yml"
-sed 's/blocks: \[4\]}/blocks: [true]}/' "$fx/ok-stage3.yml" > "$T/blocks-bool.yml"
 for v in bool float; do
   run "$tool" lint "$T/num-$v.yml"
   [ $code -eq 1 ] && grep -q "stages\[0\]: G02 number must be the integer 1–6" <<<"$out" \
@@ -36,11 +35,15 @@ for v in "true" "1.0" "[3]" "{stage: 3}" '"3"'; do
   [ $code -eq 1 ] && grep -q "question Q-02: G09 blocks must list stage numbers" <<<"$out" && ! grep -q Traceback <<<"$out" \
     && ok "G09 blocks: [$v] is refused, no traceback" || ko "blocks [$v]: exit $code: $out"
   run "$tool" check "$T/blocks-odd.yml" 4
-  [ $code -eq 1 ] && ! grep -q Traceback <<<"$out" && ok "check 4 with blocks: [$v]: blocked, no traceback" || ko "check blocks [$v]: exit $code: $out"
+  [ $code -eq 1 ] && grep -q "question Q-02: G09 blocks must list stage numbers" <<<"$out" && ! grep -q Traceback <<<"$out" \
+    && ok "check 4 with blocks: [$v]: G09, blocked, no traceback" || ko "check blocks [$v]: exit $code: $out"
 done
 sed 's/blocks: \[4\]}/blocks: "4"}/' "$fx/ok-stage3.yml" > "$T/blocks-text.yml"
-run "$tool" check "$T/blocks-text.yml" 4
-[ $code -eq 1 ] && grep -q "G09" <<<"$out" && ! grep -q Traceback <<<"$out" && ok "blocks as text: G09, no traceback" || ko "blocks text: exit $code: $out"
+for cmd in lint check; do
+  if [ "$cmd" = lint ]; then run "$tool" lint "$T/blocks-text.yml"; else run "$tool" check "$T/blocks-text.yml" 4; fi
+  [ $code -eq 1 ] && grep -q "question Q-02: G09 blocks must list stage numbers" <<<"$out" && ! grep -q Traceback <<<"$out" \
+    && ok "$cmd with blocks: \"4\" (text): G09, no traceback" || ko "$cmd blocks text: exit $code: $out"
+done
 run "$tool" check "$fx/ok-stage3.yml" 4
 [ $code -eq 1 ] && grep -q "question Q-02 is open and blocks stage 4" <<<"$out" && ok "blocks: [4] unchanged: still blocks stage 4" || ko "blocks [4]: exit $code: $out"
 

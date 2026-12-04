@@ -15,6 +15,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = os.path.join(ROOT, "schemas", "maturity.schema.yml")
@@ -115,10 +116,13 @@ def main():
         print("schema-fragments: schemas/maturity.schema.yml is current")
         return 0
     if write:
-        tmp = f"{SCHEMA}.{os.getpid()}.tmp"  # a sibling, renamed over the schema: never half written
+        # A new temporary file beside the schema (mkstemp: an unpredictable name, created
+        # exclusively), renamed over it: the schema is never half written.
+        fd, tmp = tempfile.mkstemp(prefix=".maturity.schema.", suffix=".tmp", dir=os.path.dirname(SCHEMA))
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(head + BEGIN + new + END + tail)
+            os.chmod(tmp, os.stat(SCHEMA).st_mode & 0o777)
             os.replace(tmp, SCHEMA)
         finally:
             if os.path.exists(tmp):

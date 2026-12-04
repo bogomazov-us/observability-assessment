@@ -64,9 +64,11 @@ GitHub are taken from the section of the tagged version.
   traceback; it is G09 now.
 - **`tools/agent/init-engagement.sh` writes each file whole or not at all:** a command that
   failed used to leave an empty file, which the next run then kept as an existing state file.
-  Each file is written to a new temporary file beside it and renamed into place; a failure or an
-  interruption removes it. This holds for one run at a time: two runs on the same repository
-  are not coordinated.
+  Each file is written to a new temporary file beside it and renamed into place, so an
+  incomplete file is never published at the destination. The temporary file is removed on a
+  handled failure and on an interruption the script traps (EXIT, INT, TERM), where the
+  filesystem allows; SIGKILL or a crash can leave it behind as a hidden sibling. This holds for
+  one run at a time: two runs on the same repository are not coordinated.
 - **The acceptance date's key is written quoted, `'on':`,** in the template's comments and the
   docs: YAML 1.1, which the tools read, takes a bare `on` as `true`, and the date is not seen.
 - Three maturity test fixtures wrote an evidence reference with an unquoted comma

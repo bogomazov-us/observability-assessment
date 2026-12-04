@@ -228,11 +228,14 @@ PLACEHOLDERS = {
                               | {("dimensions", i, f) for i in SCORED for f in ("level", "confidence")},
     "templates/engagement-state.yml": {("scope", "access_granted_on")},
 }
+def is_placeholder(v):  # [x] unquoted: a one-item list of text or a whole number; [true] is not one
+    return isinstance(v, list) and len(v) == 1 and isinstance(v[0], (str, int)) and not isinstance(v[0], bool)
+def not_placeholders(rel, doc):
+    return sorted((p for p in PLACEHOLDERS[rel] if not is_placeholder(at(plain(doc), p))), key=str)
 def placeholder_paths(rel, doc):
-    bad = [p for p in PLACEHOLDERS[rel] if not (lambda v: isinstance(v, list) and len(v) == 1
-                                                and isinstance(v[0], (str, int)))(at(plain(doc), p))]
+    bad = not_placeholders(rel, doc)
     if bad:
-        ko(f"{rel}: listed as placeholders but not an unquoted [x] there: {sorted(bad, key=str)}")
+        ko(f"{rel}: listed as placeholders but not an unquoted [x] there: {bad}")
     return PLACEHOLDERS[rel]
 def sre_state(text):  # what tools/agent/init-engagement.sh writes for an SRE assessment
     return re.sub(r"(?m)^# assessment: observability .*$", "assessment: sre", text, count=1)
@@ -254,6 +257,13 @@ for name, rel, template in (("maturity", "example/maturity.yml", False), ("matur
     else:
         ok(f"{rel} validates{f' (its {len(allowed)} listed placeholders aside)' if template else ''}")
 
+# Regression: [true] where a placeholder is listed is a value, not a placeholder, and is reported.
+t = load(f"{root}/templates/maturity.yml"); t["dimensions"][0]["level"] = [True]
+if not_placeholders("templates/maturity.yml", t) == [("dimensions", 0, "level")]:
+    ok("level: [true] at a listed placeholder path is not taken as a placeholder")
+else:
+    ko(f"level: [true] taken as a placeholder: {not_placeholders('templates/maturity.yml', t)}")
+
 # ---- the tools accept these; the schemas must too (an explicit inventory) ----
 def run(*cmd):
     return subprocess.run([sys.executable, *cmd], capture_output=True, text=True).returncode
@@ -266,6 +276,7 @@ EXPECTED = {
     "stagegate lint": ["ok-stage3"],
 }
 found = {k: [] for k in EXPECTED}
+section_failed = False  # this section's own failures, whatever came before
 for f in sorted(glob.glob(f"{fx}/maturity/*.yml")):
     b = os.path.basename(f)[:-4]
     if run(mat, "--check", f) == 0: found["maturity --check"].append(b)
@@ -274,19 +285,20 @@ for f in sorted(glob.glob(f"{fx}/stagegate/*.yml")):
     if run(sg, "lint", f) == 0: found["stagegate lint"].append(os.path.basename(f)[:-4])
 for k in EXPECTED:
     if sorted(found[k]) != sorted(EXPECTED[k]):
+        section_failed = True
         ko(f"{k}: the fixtures the tool accepts changed: {sorted(set(found[k]) ^ set(EXPECTED[k]))}; update the inventory in this test")
-n, before = 0, fail
+n = 0
 for b in EXPECTED["maturity --check"]:
     e = errors("maturity", load(f"{fx}/maturity/{b}.yml")); n += 1
-    if e: ko(f"fixtures/maturity/{b}.yml: maturity.py accepts it, the schema does not: {show(e)}")
+    if e: section_failed = True; ko(f"fixtures/maturity/{b}.yml: maturity.py accepts it, the schema does not: {show(e)}")
 for b in EXPECTED["maturity --migrate"]:
     out = subprocess.run([sys.executable, mat, "--migrate", f"{fx}/maturity/{b}.yml"], capture_output=True, text=True).stdout
     e = errors("maturity", yaml.safe_load(out)); n += 1
-    if e: ko(f"--migrate fixtures/maturity/{b}.yml: the output does not validate: {show(e)}")
+    if e: section_failed = True; ko(f"--migrate fixtures/maturity/{b}.yml: the output does not validate: {show(e)}")
 for b in EXPECTED["stagegate lint"]:
     e = errors("engagement-state", load(f"{fx}/stagegate/{b}.yml")); n += 1
-    if e: ko(f"fixtures/stagegate/{b}.yml: stagegate.py accepts it, the schema does not: {show(e)}")
-if fail == before:
+    if e: section_failed = True; ko(f"fixtures/stagegate/{b}.yml: stagegate.py accepts it, the schema does not: {show(e)}")
+if not section_failed:
     ok(f"{n} fixture files the tools accept (the inventory above, --migrate output included) validate")
 
 # Compatibility cases: label, schema, tool arguments, document, the tool accepts, the schema accepts
