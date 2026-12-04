@@ -140,7 +140,9 @@ svg="$(printf '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><t
 printf '# Fig\n\nL-01.\n\n![slo](data:image/png;base64,%s)\n\n<img alt="d" src="data:image/svg+xml;base64,%s">\n' "$png" "$svg" > "$E/f4.md"
 printf '# Fig\n\n<img src="data:text/html,x">\n' > "$E/f5.md"
 line "evidence f4.md"; pk
-[ $code -eq 0 ] && ! grep -q "embeds a resource" <<<"$out" && ok "a data: image written into the source is not a resource" || ko "data image: exit $code: $out"
+# the build that follows needs the PDF tools; without them only the scan is checked here
+if command -v pandoc >/dev/null && command -v weasyprint >/dev/null; then built=0; else built="$code"; fi
+[ "$code" -eq "$built" ] && ! grep -q "embeds a resource" <<<"$out" && ok "a data: image written into the source is not a resource" || ko "data image: exit $code: $out"
 rm -rf "$T/out"
 line "evidence f5.md"; pk
 refused "embeds a resource" && ok "a data: URL of another type is" || ko "data html: exit $code: $out"

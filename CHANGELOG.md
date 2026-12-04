@@ -14,6 +14,9 @@ GitHub are taken from the section of the tagged version.
 - **`KIT_REQUIRE_PDF_TOOLS=0` means not required:** unset, empty or 0 lets the PDF tests skip
   when a PDF tool is missing; any other value (CI sets 1) fails. Before, any value, 0 included,
   required the tools. Tested in `tools/tests/test_pdf_tools_env.sh`.
+- **`tools/agent/init-engagement.sh` on a Mac without `timeout`:** the GitHub preflight stopped
+  with "runner[@]: unbound variable" under the system bash 3.2; an empty runner now expands to
+  nothing. Found by the macOS run below.
 - **CI runs the tool tests on Python 3.10 (Ubuntu) and on macOS** as well, without the PDF tools.
   The tool pages say Python 3.10+, as CONTRIBUTING and the README already did (PyYAML 6.0.4
   needs it).
