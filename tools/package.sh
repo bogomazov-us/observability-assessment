@@ -30,8 +30,8 @@
 # - a report or evidence source that embeds a resource (a Markdown image, an HTML img, link,
 #   iframe, object, embed, source, video, audio, script or style tag, a CSS url() or @import):
 #   a PDF holds the listed text only; a figure is handed over on a deliver line, or written into
-#   the source as a data: image (PNG, JPEG, GIF, WebP or SVG; tools/render-pdf.py), which is part
-#   of the text and so not refused here. That scan is an
+#   the source as a base64 data: PNG or JPEG (tools/render-pdf.py), which is part of the text: a
+#   Markdown image of one, or an img with only alt and src, is not refused here. That scan is an
 #   early, readable refusal; the boundary is the renderer, tools/render-pdf.py, which loads no
 #   resource a document asks for (an SVG image included) and fails the build when one is asked;
 # - a deliver line with more than one path, a deliver path named twice, or one whose first part
@@ -108,9 +108,9 @@ take "$REL$MNAME" "$MNAME"
 # The allowlist: every source a regular committed file in the folder, none a working file.
 DELIVER=(); SEEN="|"; SUMMARY=0; FIRST=""
 RESOURCE='!\[|<(img|link|iframe|object|embed|source|video|audio|script|style)[[:space:]>/]|url\(|@import'
-DATA_TYPE='data:image/(png|jpeg|gif|webp|svg\+xml)[;,]'
-DATA_MD='!\[[^]]*\]\('"$DATA_TYPE"'[^)[:space:]]*\)'
-DATA_IMG='<img[[:space:]][^>]*src="'"$DATA_TYPE"'[^"]*"[^>]*>'
+DATA_URL='data:image/(png|jpeg);base64,[A-Za-z0-9+/=]*'
+DATA_MD='!\[[^]]*\]\('"$DATA_URL"'\)'
+DATA_IMG='<img( alt="[^"<>]*")? src="'"$DATA_URL"'"( alt="[^"<>]*")?[[:space:]]*/?>'
 while read -r part file extra; do
   case "$part" in
     ''|\#*|assessment) continue ;;

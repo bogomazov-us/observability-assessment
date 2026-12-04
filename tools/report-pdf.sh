@@ -17,7 +17,8 @@
 # stage's report, not rendered), no entry id is repeated, and each entry states its window
 # ("Checked at" or "window"), "Result" and "Limits" (for a table: those columns, filled).
 # The PDF is rendered by tools/render-pdf.py, which loads no resource a source points at (an
-# image, an SVG <image>, a style sheet, a URL): a source that asks for one stops the build.
+# image file, an SVG, a style sheet, a URL): a source that asks for one stops the build. The one
+# exception is a PNG or JPEG written into the source as a base64 data: URL (render-pdf.py).
 # Needs pandoc, weasyprint, pdftotext, pdffonts, and Python 3 for the catalog check.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -53,7 +54,8 @@ STAGE="${STAGE#[Ss]tage }"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 : > "$TMP/src.md"
 for f in "${FILES[@]}"; do
-  perl -pe 's/\[([^\]]+)\]\((?!https?:)[^)]*\)/$1/g' "$f" >> "$TMP/src.md"
+  # a link to anything but the web keeps its text; an image (![..](..)) is left to the renderer
+  perl -pe 's/(?<!!)\[([^\]]+)\]\((?!https?:)[^)]*\)/$1/g' "$f" >> "$TMP/src.md"
   printf '\n\n' >> "$TMP/src.md"
 done
 # The first heading of the sources is the title; the title block repeats it otherwise.
@@ -71,7 +73,8 @@ pandoc "$TMP/src.md" -f gfm -t html5 -s $TOC --toc-depth=2 -M document-css=false
 } > "$TMP/page.css"
 mkdir -p "$(dirname "$OUT")"
 # WeasyPrint through tools/render-pdf.py, which loads no resource the document asks for: the
-# PDF holds the sources' text and the kit's style, and nothing a source points at.
+# PDF holds the sources' text (data: PNG and JPEG images included) and the kit's style, and
+# nothing a source points at.
 # The interpreter: KIT_WEASYPRINT_PYTHON when set, else python3, else the one the weasyprint
 # command's first line names (a pipx install). Each is an argument list, so a path with spaces
 # holds; a shebang is split on spaces ("/usr/bin/env python3"), so there set the variable.

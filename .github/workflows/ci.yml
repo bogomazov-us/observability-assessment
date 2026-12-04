@@ -98,4 +98,10 @@ jobs:
           bash --version | head -1
 
       - name: Tool tests
-        run: scripts/test-tools.sh
+        env:
+          KIT_REQUIRE_PDF_TOOLS: '0' # PDF tests skip here when their tools are absent
+        run: |
+          for t in pandoc weasyprint pdftotext pdffonts; do
+            command -v "$t" >/dev/null && echo "PDF tool present: $t" || echo "PDF tool absent: $t"
+          done
+          scripts/test-tools.sh

@@ -135,10 +135,8 @@ for l in "report f1.md" "evidence f2.md" "report f3.md"; do
   refused "embeds a resource" || ko "resource '$l': exit $code: $out"
 done; ok "a report or evidence source that embeds a resource is refused"
 # an image written into the source as a data: URL is text, not a resource; another data: type is
-png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-svg="$(printf '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><text y="9">S</text></svg>' | base64 | tr -d '\n')"
-printf '# Fig\n\nL-01.\n\n![slo](data:image/png;base64,%s)\n\n<img alt="d" src="data:image/svg+xml;base64,%s">\n' "$png" "$svg" > "$E/f4.md"
-printf '# Fig\n\n<img src="data:text/html,x">\n' > "$E/f5.md"
+png="iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGOUkzvBgA0wYRUdtBIAz3YBFFtyrsEAAAAASUVORK5CYII="
+printf '# Fig\n\nL-01.\n\n![slo](data:image/png;base64,%s)\n\n<img alt="d" src="data:image/png;base64,%s">\n' "$png" "$png" > "$E/f4.md"
 line "evidence f4.md"; pk
 # The scan passes it; the build that follows needs the PDF tools. With all four the package is
 # built; without them the one refusal allowed is the build naming the missing tools.
@@ -152,8 +150,11 @@ else
     || ko "data image without PDF tools: exit $code: $out"
 fi
 rm -rf "$T/out"
-line "evidence f5.md"; pk
-refused "embeds a resource" && ok "a data: URL of another type is" || ko "data html: exit $code: $out"
+bad=0; for x in 'data:text/html,x' 'data:image/svg+xml;base64,PHN2Zy8+' "data:image/png;base64,$png\" style=\"background: url(roadmap.md)"; do
+  printf '# Fig\n\n<img src="%s">\n' "$x" > "$E/f5.md"
+  line "evidence f5.md"; pk
+  refused "embeds a resource" || { ko "data '$x': exit $code: $out"; bad=1; }
+done; [ $bad -eq 1 ] || ok "another data: type, an SVG, or an img with more than alt and src is a resource"
 line "report f1.md"; stub grep 'case "$1" in -Eiq) exit 2 ;; esac'
 PATH="$STUBS:$PATH" pk; rm "$STUBS/grep"
 refused "could not be scanned for embedded resources" && ok "a resource scan that fails is a refusal" || ko "scan fail: exit $code: $out"
@@ -189,12 +190,11 @@ state ready_for_delivery "$E/sre/engagement-state.yml" sre; commit "combined, SR
 refused "the sre file has stages 1–5 confirmed" && ok "a combined engagement needs six confirmed stages in the SRE file too" || ko "combined: exit $code: $out"
 G rm -rq eng/sre; state ready_for_delivery; commit "observability alone"
 
-# The build itself needs the PDF tools.
-for t in pandoc weasyprint pdftotext pdffonts; do
-  command -v "$t" >/dev/null && continue
-  [ "${KIT_REQUIRE_PDF_TOOLS:-0}" != 0 ] && { echo "✗ $t not found, and KIT_REQUIRE_PDF_TOOLS=$KIT_REQUIRE_PDF_TOOLS"; exit 1; }
-  echo "- skipped: package build: $t not found (needs pandoc, weasyprint, pdftotext, pdffonts)"; exit $fail
-done
+# The build itself needs the PDF tools (pdf_tools: skip, or fail in CI).
+# shellcheck source=tools/tests/pdf-tools.sh
+. "$here/pdf-tools.sh"
+pt=0; pdf_tools "package build" || pt=$?
+[ $pt -eq 0 ] || exit $(( fail || pt == 2 ))
 state none; printf '%s' "$MAN0" > "$E/manifest.txt"; commit "draft"; c="$(G rev-parse --short HEAD)"; pk --draft
 [ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c-draft.zip" ] \
   && pdftotext "$T/out/observability-assessment-$c-draft/observability-assessment-report-$c-draft.pdf" - | grep -q "$c-draft" \

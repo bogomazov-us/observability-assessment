@@ -130,9 +130,12 @@ decision.
    engagement keeps its summary as it is. No source on any manifest line may be a working file
    (hidden, scratch, progress, reviews, exports, `__MACOSX`), outside the folder, or a link,
    and a report or evidence source does not embed an image file, an HTML resource or a CSS
-   `url()`: a figure is handed over on a `deliver` line, or written into the source as a `data:`
-   image (PNG, JPEG, GIF, WebP or SVG, up to 5 MB), which is part of the listed text. The renderer loads no resource a source points
-   at, so such a source stops the build even when the scan misses it. Nothing else leaves: not the folder, not a copy
+   `url()`: a figure is handed over on a `deliver` line, or written into the source as a base64
+   `data:` PNG or JPEG (at most 5 MiB and 40 megapixels; the renderer decodes it in full and
+   refuses one that does not decode as its type), which is part of the listed text. Its pixels
+   are not read by any check: a screenshot is reviewed by eye for names, hosts, credentials and
+   personal data before it is committed, like any text, and its metadata stripped. The renderer loads no resource a source points
+   at (that image excepted), so such a source stops the build even when the scan misses it. Nothing else leaves: not the folder, not a copy
    of the repository.
 
 A decision taken after acceptance changes the summary by a new version and a row in its changes
