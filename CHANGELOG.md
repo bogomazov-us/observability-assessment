@@ -21,7 +21,9 @@ GitHub are taken from the section of the tagged version.
   dimension. `tools/maturity.py` checks version 1 files against the version 1 table (warning
   W02), requires the id on every version 2 dimension (M17), accepts `model_version` and
   dimension numbers as integers only (M16, M02), allows `na_criteria` in version 2 only (M18),
-  applies the evidence and confidence caps to the partial level too (M08, M09), and reads
+  applies the evidence and confidence caps to the partial level too in version 2 and SRE files
+  (M08, M09; version 1 files keep the rule they were written under), refuses any
+  `model_version` in an SRE file, and reads
   `refers_to` by id (`observability/slos`). `--migrate` checks the version 1 file and its result
   and writes a version 2 file: new and re-scored dimensions come out not scored, the version 1
   score in the reason and the version 1 entry under `v1_record`, never as a version 2 score;
@@ -49,6 +51,11 @@ GitHub are taken from the section of the tagged version.
 - An SRE file's `refers_to: observability/6` and `/7` become `observability/slos` and
   `observability/alert_quality`.
 - Profiles of different versions are not compared directly; migrate and re-score first.
+- An SRE file, or a version 2 file, with a partial level above 2 now needs tool evidence and
+  more than low confidence for that partial level (M08, M09). Add the tool evidence, or lower
+  the partial level to what the evidence carries. Version 1 files are not affected; `--migrate`
+  marks such a dimension for re-scoring.
+- An SRE file with `model_version` (any value) is refused (M16): remove the field.
 - From 0.19.0: G21 now blocks a summary that disagrees with the state; any resource a report
   asks for fails its PDF; acceptance from `validated` on needs a known actor.
 

@@ -109,12 +109,59 @@ ok = rc == 0 and all(by(new, n)["status"] == "not_scored" and "blocks_next_step"
                      and by(new, n)["v1_record"]["agreed_by"] == "sponsor" for n in (12, 13))
 bad |= not ok
 print(("✓" if ok else "✗") + " migrate: v1 11 N/A becomes two not_scored dimensions, the agreement kept as a note")
+# A version 1 partial keeps the rule it was written under: the cap reads the scored level only.
+# Migration takes it, and re-scores it when its partial level is above what version 2 allows.
+old_partial = {"number": 1, "status": "partial", "level": 2, "partial_level": 4, "coverage": "level 4 on 1 of 3",
+               "evidence": [{"type": "interview", "ref": "E-001"}], "confidence": "low"}
+rc, new, err = run([old_partial])
+x = by(new, 1) if rc == 0 else None
+ok = (x and x["status"] == "not_scored" and "M08" in x["reason"] and x["v1_record"]["partial_level"] == 4)
+bad |= not ok
+print(("✓" if ok else "✗") + " migrate: a v1 partial above the version 2 evidence cap is taken and re-scored, not refused")
+# Invalid input never migrates: exit 1, the rule named, nothing printed
+for label, dims, extra, rule in (
+        ("a dimension outside 1-12", [{"number": 13, "status": "not_scored", "reason": "r"}], None, "M02"),
+        ("an invalid score on a changed dimension",
+         [{"number": 7, "status": "scored", "level": 4, "evidence": ev(2), "confidence": "high"}], None, "M08"),
+        ("criterion N/A in a version 1 file", [{"number": 1, "status": "not_scored", "reason": "r"}],
+         {"na_criteria": [{"dimension": 1}]}, "M18")):
+    doc = {"model_version": 1, "scope": {"journeys": ["j"], "services": ["s"]}, "dimensions": dims}
+    doc.update(extra or {})
+    with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+        yaml.safe_dump(doc, f); path = f.name
+    p = subprocess.run([tool, "--migrate", path], capture_output=True, text=True); os.unlink(path)
+    ok = p.returncode == 1 and p.stdout == "" and f" {rule} " in p.stderr
+    bad |= not ok
+    print(("✓" if ok else "✗") + f" migrate refuses {label} ({rule}), nothing printed")
 sys.exit(1 if bad else 0)
 PY
-set +e; out="$("$tool" --migrate "$fx/v1-dup.yml" 2>/tmp/mig.err)"; code=$?; set -e
-[ $code -eq 1 ] && [ -z "$out" ] && grep -q ' M03 ' /tmp/mig.err && echo "✓ migrate: an invalid v1 file is refused, nothing printed" \
-  || { echo "✗ migrate invalid: exit $code, $(cat /tmp/mig.err)"; fail=1; }
-rm -f /tmp/mig.err
+mig_err="$(mktemp)"; trap 'rm -f "$mig_err"' EXIT
+set +e; out="$("$tool" --migrate "$fx/v1-dup.yml" 2>"$mig_err")"; code=$?; set -e
+[ $code -eq 1 ] && [ -z "$out" ] && grep -q ' M03 ' "$mig_err" && echo "✓ migrate: an invalid v1 file is refused, nothing printed" \
+  || { echo "✗ migrate invalid: exit $code, $(cat "$mig_err")"; fail=1; }
+
+# The partial-level cap (0.20.0): version 1 keeps its rule, version 2 and SRE apply the new one
+partial='- {number: 1, status: partial, level: 2, partial_level: 4, coverage: "level 4 on 1 of 3", evidence: [{type: interview, ref: E-001}], confidence: low}'
+for case in "1:0" "sre:1"; do
+  f="$(mktemp)"
+  if [ "${case%%:*}" = 1 ]; then printf 'model_version: 1\nscope: {journeys: [j], services: [s]}\ndimensions:\n%s\n' "$partial" > "$f"
+  else printf 'model: sre\nscope: {journeys: [j], services: [s]}\ndimensions:\n%s\n' "$partial" > "$f"; fi
+  set +e; err="$("$tool" --check "$f" 2>&1)"; code=$?; set -e; rm -f "$f"
+  want="${case##*:}"
+  if [ "$want" = 0 ] && [ $code -eq 0 ] && ! grep -q ' M08 ' <<<"$err"; then echo "✓ a version 1 partial is checked as it was written (the scored level)"
+  elif [ "$want" = 1 ] && [ $code -eq 1 ] && grep -q ' M08 ' <<<"$err" && grep -q ' M09 ' <<<"$err"; then echo "✓ sre: the partial level is capped (M08, M09)"
+  else echo "✗ partial cap ${case%%:*}: exit $code, $err"; fail=1; fi
+done
+
+# SRE: no model_version at all (M16), whatever its value
+for v in 1 true 1.0 2; do
+  f="$(mktemp)"; sed "1i\\
+model_version: $v
+" "$fx/sre-pass.yml" > "$f"
+  set +e; err="$("$tool" --check "$f" 2>&1)"; code=$?; set -e; rm -f "$f"
+  [ $code -eq 1 ] && grep -q ' M16 the SRE model has one version' <<<"$err" && echo "✓ sre: model_version: $v is M16" \
+    || { echo "✗ sre model_version $v: exit $code, $err"; fail=1; }
+done
 
 # model: sre (tools/maturity.md, "Models")
 out="$("$tool" "$fx/sre-pass.yml")" || { echo "✗ sre: expected exit 0"; fail=1; }

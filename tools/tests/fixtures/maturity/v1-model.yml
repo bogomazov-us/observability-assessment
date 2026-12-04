@@ -1,0 +1,31 @@
+# Frozen: the version 1 observability model as released up to 0.19.0. Never edit; tools/maturity.py's DIMENSIONS_V1 and OVERLAPS_V1 are checked against it.
+dimensions:
+  '1': Business-function model
+  '2': Telemetry coverage
+  '3': Error semantics
+  '4': Correlation
+  '5': Business outcome data
+  '6': SLOs
+  '7': Alert quality
+  '8': Incident response
+  '9': Outside-in checks
+  '10': Release observability
+  '11': Data governance and cost
+  '12': Operational analytics
+overlaps:
+- - SLOs
+  - 6
+  - 2
+  - observability
+- - Alerts
+  - 7
+  - 3
+  - observability
+- - Incidents
+  - 8
+  - 4
+  - sre
+- - Releases
+  - 10
+  - 6
+  - both

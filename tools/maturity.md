@@ -51,15 +51,15 @@ It prints no profile.
 | M05 | A scored level is an integer 1–5 | 2 |
 | M06 | Partial has the coverage written out and a partial level above the scored one | 2 partial |
 | M07 | Every score names its evidence; level 1 names the search that came back empty | 3 evidence per score; 4 |
-| M08 | Above level 2 (the partial level included) at least one piece of tool evidence: export, query, trace, code, config | 3 |
-| M09 | Low confidence with a level, or partial level, above 2 | 6 confidence |
+| M08 | Above level 2 (the partial level included; version 1 files: the scored level) at least one piece of tool evidence: export, query, trace, code, config | 3 |
+| M09 | Low confidence with a level, or partial level (version 1 files: the scored level only), above 2 | 6 confidence |
 | M10 | Confidence is high, medium or low | 6 |
 | M11 | Not scored and N/A carry a reason and no level | 4, 5 |
 | M12 | No overall number (`average`, `overall`, `score`) in the file | 7 no overall average |
 | M13 | Each evidence item has a known type and a reference | 3 |
 | M14 | `model` is observability or sre | dimensions table |
 | M15 | `refers_to` is `<other model>/<n or id>` with a dimension of that model | combined format |
-| M16 | `model_version` is the integer 1 or 2 (observability); the SRE model has none | Model versions |
+| M16 | `model_version` is the integer 1 or 2 (observability); the SRE model has none, so any `model_version` in an SRE file is refused | Model versions |
 | M17 | Every version 2 dimension carries the id of its number; version 1 and SRE carry none | Model versions |
 | M18 | `na_criteria` only in version 2; each item names the dimension, criterion, reason and `agreed_by` | 5 N/A |
 | P01 | `--pair`: an overlap topic is scored in both files (except releases, scored in both) | combined format |

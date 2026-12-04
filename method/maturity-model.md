@@ -202,7 +202,11 @@ checks the version 1 file first and the result after, and prints nothing if eith
 refuses a version 2 file. A re-scored or new dimension becomes `not_scored`, with the reason
 naming the version 1 score; the version 1 entry (level, coverage, evidence, confidence) is kept
 under `v1_record` for the re-scoring, never as a version 2 score. A partial score counts by its
-higher level. Version 1 dimension 11 becomes two `not_scored` dimensions whatever it was, N/A
+higher level. A version 1 file is checked by the rules it was written under: the evidence and
+confidence caps read the scored level, not the partial one. A partial dimension that would be
+carried but whose partial level is above what its evidence and confidence allow in version 2
+(rules 3 and 6) is re-scored the same way, so the original file never has to be edited to
+migrate. Version 1 dimension 11 becomes two `not_scored` dimensions whatever it was, N/A
 included: applicability is decided for 12 and 13 apart. `blocks_next_step` stays on a
 dimension mapped one to one and is dropped from 12 and 13, with the version 1 flag in the
 reason. `na_criteria` belong to version 2; a version 1 file carries none.

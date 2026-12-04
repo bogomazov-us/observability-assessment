@@ -144,10 +144,11 @@ def check(doc, rep):
     if model == "observability" and version_of(doc) is None:
         rep.error("model_version", "M16", f"model_version must be 1 or 2 (absent: 1), not {doc.get('model_version')!r}")
         return []
-    if model == "sre" and doc.get("model_version", 1) != 1:
+    if model == "sre" and isinstance(doc, dict) and "model_version" in doc:
         rep.error("model_version", "M16", "the SRE model has one version: leave model_version out")
         return []
     table, optional, ids = tables(doc)
+    ids_or_sre = ids is not None or model == "sre"
     if model == "observability" and ids is None:
         rep.warn("model_version", "W02", "model version 1 (12 dimensions): write a version 2 file with "
                  "tools/maturity.py --migrate (method/maturity-model.md, \"Model versions\")")
@@ -230,7 +231,10 @@ def check(doc, rep):
             types.append(e["type"])
         if not ev:
             rep.error(where, "M07", "every score names its evidence; level 1 names the search that came back empty")
-        top = d.get("partial_level") if status == "partial" and is_int(d.get("partial_level")) else level
+        # The partial level is capped too (0.20.0), in the current models; a version 1 file keeps the
+        # rule it was written under, so --migrate takes it as it was (method/maturity-model.md, "Model versions")
+        top = (d.get("partial_level") if status == "partial" and is_int(d.get("partial_level"))
+               and ids_or_sre else level)
         if top > 2 and not any(t in TOOL_EVIDENCE for t in types):
             rep.error(where, "M08", "above level 2 needs tool evidence (export, query, trace, code, config); interviews and documents cap at 2")
 
@@ -449,6 +453,15 @@ def migrate(doc):
             if d.get("blocks_next_step"):
                 entry["blocks_next_step"] = True
             dims.append(entry)
+            continue
+        if d.get("status") == "partial" and is_int(top) and top > 2 and (
+                d.get("confidence") == "low"
+                or not any(isinstance(e, dict) and e.get("type") in TOOL_EVIDENCE for e in d.get("evidence") or [])):
+            dims.append({**base, "status": "not_scored",
+                         "reason": f"re-score: the partial level {top} is above what its evidence and confidence carry "
+                                   f"in version 2 (rules M08, M09); version 1 dimension {v1} was {v1_note(d)}, a note only",
+                         "v1_record": {"number": v1, **record},
+                         **({"blocks_next_step": True} if d.get("blocks_next_step") else {})})
             continue
         dims.append({**base, **{k: v for k, v in d.items() if k not in ("number", "name", "id")}})
     out["dimensions"] = dims
