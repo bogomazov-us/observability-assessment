@@ -92,6 +92,13 @@ for f in warn-W04-15.yml warn-W04-2.yml; do
   [ $code -eq 0 ] && grep -q "na_criteria\[0\]: W04 a criterion N/A refers to dimension $n, which the file does not list" <<<"$err" \
     && echo "✓ W04 (warning, exit 0): a criterion N/A on dimension $n, absent from the file" || { echo "✗ W04 $f: exit $code, $err"; fail=1; }
 done
+w04err="$(mktemp)"; set +e; out="$("$tool" "$fx/warn-W04-2.yml" 2>"$w04err")"; code=$?; set -e
+if [ $code -eq 0 ] && grep -q 'na_criteria\[0\]: W04 ' "$w04err" && ! grep -q 'W04' <<<"$out" \
+   && grep -q '^\*\*Criteria N/A:\*\* 2 Telemetry coverage: level 4: profiling — managed service with no code to profile (platform owner, kick-off)$' <<<"$out" \
+   && ! grep -q '^| 2 ' <<<"$out" && grep -q '^\*\*Distribution:\*\* 1 dimension at 2$' <<<"$out"; then
+  echo "✓ W04 rendering: exit 0, warning on stderr, the agreed exclusion under Criteria N/A, no row for dimension 2, distribution unchanged"
+else echo "✗ W04 rendering: exit $code, $(cat "$w04err"), $out"; fail=1; fi
+rm -f "$w04err"
 chk v2-pass.yml; [ $code -eq 0 ] && ! grep -q ' W04 ' <<<"$err" && echo "✓ W04 not raised when the criterion's dimension is listed" || { echo "✗ W04 positive: $err"; fail=1; }
 set +e; err="$("$tool" --pair "$fx/pair-obs-v1.yml" "$fx/pair-sre-ref15.yml" 2>&1)"; code=$?; set -e
 [ $code -eq 1 ] && grep -q 'dimension 5: P02 refers_to observability/ai_llm_systems is not a dimension of observability version 1' <<<"$err" \
