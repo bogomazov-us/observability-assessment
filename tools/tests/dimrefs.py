@@ -36,9 +36,11 @@ Qualifiers on a count or the retired name: the clause (between ". ", "; ", "|" o
 decides. One version ("version N", "current" for the current one) or one model named in the clause
 applies; with several, the one in the reference's own segment (from the last comma before it)
 applies ("Unlike version 1, the version 2 model has …"); with none attached, the reference is
-reported as ambiguous. No version named: the current one. The retired name needs version 1. A
-count in a clause that names a release ("release 0.21.0", "before 0.21.0", "until 0.19.0") is
-history and is not checked.
+reported as ambiguous. The segment runs to the clause end, so a qualifier right after the
+reference is its own ("14 dimensions (version 2)"). No version named: the current one. The
+retired name needs version 1. A count in a clause that dates it before an earlier release
+("before 0.21.0", "until 0.19.0", "up to 0.20.1") is history and is not checked, unless the clause
+says "current". Model qualifiers ("SRE", "observability") are read in any case.
 """
 import os
 import re
@@ -100,7 +102,9 @@ def clause_bounds(text, start, end):
 
 
 VERSION_WORD = re.compile(r"\b(?:model[ \t]+)?version[ \t]+(?P<v>\d+)\b(?!\.\d)|\b(?P<cur>current)\b", re.I)
-RELEASE_WORD = re.compile(r"\b(?:release[ \t]+|before[ \t]+|until[ \t]+|up[ \t]+to[ \t]+)v?\d+\.\d+(?:\.\d+)?\b", re.I)
+# A count as of an earlier release: "before", "until" or "up to" a release number
+HISTORICAL = re.compile(r"\b(?:before|until|up[ \t]+to)[ \t]+(?:release[ \t]+)?v?\d+\.\d+(?:\.\d+)?\b", re.I)
+CURRENT = re.compile(r"\bcurrent\b", re.I)
 
 
 def _versions(s):
@@ -109,7 +113,7 @@ def _versions(s):
 
 def _models(s):
     out = set()
-    if re.search(r"\bSRE\b", s):
+    if re.search(r"\bSRE\b", s, re.I):
         out.add("sre")
     if re.search(r"\bobservability\b", s, re.I):
         out.add("observability")
@@ -183,9 +187,11 @@ def check_dimension_references(text, path="", forms=ALL_FORMS):
             continue  # not a statement of the model's total ("12 dimensions were scored")
         cb, ce = clause_bounds(text, m.start("n"), m.end())
         whole = text[cb:ce]
-        if RELEASE_WORD.search(whole):
-            continue  # a count as of a named release is history ("Before release 0.21.0, … 14 dimensions")
-        segment = text[max(cb, text.rfind(",", cb, m.start("n")) + 1):m.end()]
+        if HISTORICAL.search(whole) and not CURRENT.search(whole):
+            continue  # a count as of an earlier release is history ("Before release 0.21.0, … 14 dimensions")
+        # the segment: from the last comma before the count to the clause end, so a qualifier right
+        # after it ("14 dimensions (version 2)") is its own
+        segment = text[max(cb, text.rfind(",", cb, m.start("n")) + 1):ce]
         raw = m.group("n").lower()
         n = WORDS[raw] if raw in WORDS else int(raw)
         link = m.group("link") or ""
@@ -246,13 +252,20 @@ WALK_SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cach
 
 
 def repository_files(root):
-    """Tracked files (git ls-files). Outside a git checkout (an unpacked archive, or no git), every
-    file under root but WALK_SKIP, and says so on stderr. Inside one, a git error is an error."""
+    """Tracked files (git ls-files). Outside a git repository (git says "not a git repository", or
+    git is not installed: an unpacked archive), every file under root but WALK_SKIP, and says so on
+    stderr. Any other git failure, here or in ls-files, is an error (RuntimeError,
+    CalledProcessError)."""
     try:
-        inside = subprocess.run(["git", "-C", root, "rev-parse", "--is-inside-work-tree"],
-                                capture_output=True, text=True).stdout.strip() == "true"
-    except OSError:
-        inside = False
+        r = subprocess.run(["git", "-C", root, "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip() == "true":
+            inside = True
+        elif r.returncode != 0 and "not a git repository" in r.stderr:
+            inside = False
+        else:
+            raise RuntimeError(f"git rev-parse in {root}: exit {r.returncode}, {(r.stdout + r.stderr).strip()!r}")
+    except FileNotFoundError:
+        inside = False  # no git installed
     if inside:
         raw = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
         return sorted(f for f in raw.decode("utf-8", "surrogateescape").split("\0") if f)

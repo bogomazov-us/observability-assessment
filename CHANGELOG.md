@@ -55,8 +55,10 @@ GitHub are taken from the section of the tagged version.
   it through. The version 1 name and a statement of a model's total count (digits, or ten to
   fifteen in words) take the version and model named in their clause; when a clause names more
   than one, the one attached to them, else they are reported as ambiguous. The expected count is
-  the size of the model's table; a count as of a named release (`before 0.21.0`) is history and
-  not checked; other counts are left alone. Other forms (`6. SLOs`, `dimensions 6 and 7`, a bare
+  the size of the model's table; a count dated before an earlier release (`before 0.21.0`,
+  `until 0.19.0`) is history and not checked unless its clause says "current"; other counts are
+  left alone. Outside a git repository the check walks the tree and says so; any other git
+  failure is an error. Other forms (`6. SLOs`, `dimensions 6 and 7`, a bare
   number) are not read: the check covers the supported forms, not every reference.
 - **The cross-model check reads the version too:** `observability N` on the SRE side is checked
   against the version 1 overlaps when the number says version 1; the topic is read from the table

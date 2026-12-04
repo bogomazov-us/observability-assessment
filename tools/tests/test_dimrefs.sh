@@ -14,6 +14,11 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import dimrefs
 
+# The current observability count, from the table: ordinary current-count cases follow the model;
+# historical and stale examples stay literal
+CUR = dimrefs.COUNT[2]
+CUR_WORD = {v: k for k, v in dimrefs.WORDS.items()}[CUR]
+
 # (text, path, the form expected to report it, or None when nothing is reported)
 CASES = [
     # dimension form, every separator: right, then wrong
@@ -73,12 +78,12 @@ CASES = [
     ("Data governance and cost is scored here.", "", "retired"),
     ("Version 1 is obsolete. Data governance and cost is scored here.", "", "retired"),
     # counts of a model's total, keyed off the tables; other counts left alone
-    ("## Observability model, 14 dimensions (model version 2)", "", None),
-    ("| 14 dimensions × 5 levels |", "", None),
-    ("14 dimensions, 5 levels, each score justified", "", None),
+    (f"## Observability model, {CUR} dimensions (model version 2)", "", None),
+    (f"| {CUR} dimensions × 5 levels |", "", None),
+    (f"{CUR} dimensions, 5 levels, each score justified", "", None),
     ("In version 1 the model had 12 dimensions.", "", None),
     ("## SRE model, 10 dimensions", "", None),
-    ("| Model | [14 dimensions](../method/maturity-model.md) | [10 dimensions](maturity-model.md) |", "sre/README.md", None),
+    (f"| Model | [{CUR} dimensions](../method/maturity-model.md) | [10 dimensions](maturity-model.md) |", "sre/README.md", None),
     ("12 dimensions were scored in the first round.", "", None),
     ("The observability model has 12 dimensions.", "", "count"),
     ("Version 1 is obsolete. The current model has 12 dimensions.", "", "count"),
@@ -97,22 +102,33 @@ CASES = [
     ("version 1\ndimension 7, SLOs", "", None),
     # comparisons: the qualifier attached to the count or the name wins; both versions or both
     # models in one clause with none attached is reported
-    ("Unlike version 1, the version 2 model has 14 dimensions.", "", None),
+    (f"Unlike version 1, the version 2 model has {CUR} dimensions.", "", None),
     ("Unlike version 1, the version 2 model has 12 dimensions.", "", "count"),
     ("Unlike version 2, the version 1 model had 12 dimensions.", "", None),
-    ("The current model has 14 dimensions.", "", None),
+    (f"The current model has {CUR} dimensions.", "", None),
     ("Unlike version 1, version 2 uses Data governance and cost.", "", "retired"),
     ("Unlike version 2, version 1 used Data governance and cost.", "", None),
     ("Version 1 and version 2: the model has 14 dimensions.", "", "count"),
-    ("Unlike SRE, the observability model has 14 dimensions.", "", None),
+    (f"Unlike SRE, the observability model has {CUR} dimensions.", "", None),
     ("Unlike SRE, the observability model has 10 dimensions.", "", "count"),
     ("Unlike the observability model, the SRE model has 10 dimensions.", "", None),
     ("Unlike the observability model, the SRE model has 14 dimensions.", "", "count"),
     # a count as of a named release is history, not checked against the current catalog
     ("Before release 0.21.0, the version 2 model had 14 dimensions.", "", None),
     ("Until 0.19.0 the model had 12 dimensions.", "", None),
+    ("Before release 0.21.0, the model had 14 dimensions.", "", None),
+    # a release named without dating the count earlier, or "current", is not history
+    ("Release 0.21.0 introduces a model with 12 dimensions.", "", "count"),
+    ("After release 0.21.0, the current model has 12 dimensions.", "", "count"),
+    ("Before release 0.21.0 and still today, the current model has 12 dimensions.", "", "count"),
+    # a qualifier right after the count is its own
+    (f"Unlike version 1, the model has {CUR} dimensions (version 2).", "", None),
+    ("Unlike version 1, the model has 12 dimensions (version 2).", "", "count"),
+    # model qualifiers in any case
+    ("The sre model has 10 dimensions.", "", None),
+    ("The sre model has 12 dimensions.", "", "count"),
     # spelled-out counts
-    ("The observability model has fourteen dimensions.", "", None),
+    (f"The observability model has {CUR_WORD} dimensions.", "", None),
     ("The observability model has twelve dimensions.", "", "count"),
     ("The SRE model has ten dimensions.", "", None),
 ]
@@ -187,9 +203,21 @@ with tempfile.TemporaryDirectory() as tmp:
         n, found = dimrefs.check_repository(tmp)
     if (n, [x[0] for x in found]) != (1, ["doc.md"]) or err.getvalue():
         print(f"✗ git checkout: {n} files, {found}, stderr {err.getvalue()!r}"); fail = 1
+# An unexpected git failure is an error, not a walk: a root git cannot enter, and a .git directory
+for bad in (f"{sys.argv[1]}/no-such-directory", None):
+    with tempfile.TemporaryDirectory() as tmp:
+        if bad is None:
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            bad = f"{tmp}/.git"
+        try:
+            dimrefs.repository_files(bad)
+            print(f"✗ git failure in {bad}: walked instead of failing"); fail = 1
+        except (RuntimeError, subprocess.CalledProcessError):
+            pass
 if not fail:
     print(f"✓ dimension references: {len(CASES) + len(OVERLAP)} cases; each form, turned off, leaves its own cases "
           "unreported; CHANGELOG read in its Unreleased section; the fixture exclusion stops at the directory; "
-          "tracked files only, a non-UTF-8 file of another kind not read; the walk outside git says so")
+          "tracked files only, a non-UTF-8 file of another kind not read; the walk outside git says so; "
+          "another git failure is an error")
 sys.exit(fail)
 PY
