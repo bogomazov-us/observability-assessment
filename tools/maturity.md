@@ -58,6 +58,21 @@ observability number is read in the version of the paired observability file, so
 [sre/maturity-model.md](../sre/maturity-model.md) (the tool's `OVERLAPS`; `tools/tests/test_records.sh` checks they match).
 It prints no profile.
 
+## Schema
+
+`schemas/maturity.schema.yml` is a JSON Schema (draft-07) written in YAML, for an editor to flag
+structural errors while typing: field names, types, statuses, levels 1–5, evidence types,
+confidence, the dimension numbers of the model and version, and each version 2 number with its
+id. It does not check the rules that tie fields together (M03, M06–M09, M11, the pair rules);
+this tool does, and it is the authority. The template and the examples name it on their first
+line, `# yaml-language-server: $schema=../schemas/maturity.schema.yml`, with the path relative
+to the file; the YAML language server (VS Code's YAML extension, and editors that use the
+server) reads a schema written in YAML. In a copy elsewhere, correct the path or delete the
+line. A value still in square brackets shows as an error until it is filled; unknown field
+names are errors in the editor, not here. `tools/tests/test_schemas.sh` keeps the schema's
+values equal to this tool's constants, and checks that every file the tool accepts in its tests
+validates.
+
 ## Rules
 
 | ID | Check | Scoring rule |

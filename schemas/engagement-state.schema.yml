@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+# JSON Schema (draft-07), written in YAML, for an engagement state file
+# (templates/engagement-state.yml, observability or SRE). An editor with a YAML language server
+# reads it from the first line of the file:
+#   # yaml-language-server: $schema=../schemas/engagement-state.schema.yml
+# It checks structure and values only. tools/stagegate.py is the authority (rules: tools/stagegate.md).
+# tools/tests/test_schemas.sh keeps the values here equal to the tool's constants.
+$schema: http://json-schema.org/draft-07/schema#
+title: Engagement state file
+description: >-
+  Structure and values of an engagement state file: field names, types, stage numbers and
+  statuses, review and question fields, the acceptance states. It does not check the gate
+  rules that tie fields together (the order of confirmations, a confirmation by status, open
+  questions that block a stage, who answered, acceptance against the stages, history under
+  --since): run tools/stagegate.py, which is the authority. A value still in square brackets
+  is a template placeholder and shows as an error until it is filled.
+type: object
+additionalProperties: false
+required: [scope, stages]
+properties:
+  assessment:
+    description: Absent means observability.
+    enum: [observability, sre]
+  scope:
+    type: object
+    additionalProperties: false
+    properties:
+      decision_ref: {type: string, description: Decision-register id of the agreed scope.}
+      access_granted_on:
+        description: When read-only access was granted; on the agent route, after the data-handling decision.
+        $ref: '#/definitions/date'
+      lead: {type: string, description: The engagement lead's name.}
+      combined: {type: boolean, description: True when the engagement has both types.}
+  stages:
+    description: The six stages, each once.
+    type: array
+    minItems: 6
+    maxItems: 6
+    items: {$ref: '#/definitions/stage'}
+  questions:
+    type: [array, 'null']
+    items: {$ref: '#/definitions/question'}
+  acceptance:
+    description: The report's state after the six stages. The lead sets it; the agent never does.
+    type: [object, 'null']
+    additionalProperties: false
+    required: [state]
+    properties:
+      state: {enum: [technically_complete, validated, ready_for_delivery, accepted]}
+      'on':
+        description: Quote the key ('on') for tools/stagegate.py, whose YAML reader takes a bare on as true.
+        $ref: '#/definitions/date'
+      by: {type: string}
+      decision_ref: {type: string}
+      other_type_checked: {$ref: '#/definitions/date'}
+      other_type_provisional_checked: {$ref: '#/definitions/date'}
+definitions:
+  date:
+    description: YYYY-MM-DD
+    type: string
+    pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+  hours:
+    type: number
+    minimum: 0
+  stage:
+    type: object
+    additionalProperties: false
+    required: [number, status]
+    properties:
+      number: {enum: [1, 2, 3, 4, 5, 6]}
+      status:
+        description: The agent may set draft or handed_over; only the lead sets returned or confirmed.
+        enum: [not_started, draft, handed_over, returned, confirmed]
+      confirmed_by: {type: string}
+      confirmed_on: {$ref: '#/definitions/date'}
+      decision_ref: {type: string}
+      rework_hours: {$ref: '#/definitions/hours'}
+      acting_as_owner: {const: true}
+      harness:
+        description: The kit version the prompts came from, e.g. 0.18.0 or 0.18.0+1a2b3c4.
+        type: string
+        pattern: '^v?\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$'
+      agent: {type: string, description: "The agent's tool and model, with version."}
+      mixed_harness: {const: true}
+      recheck: {enum: [done, not_done]}
+      recheck_reason: {type: string}
+      reviews:
+        description: Appended, never edited or removed.
+        type: array
+        items: {$ref: '#/definitions/review'}
+  review:
+    type: object
+    additionalProperties: false
+    required: [date, by, file]
+    properties:
+      date: {$ref: '#/definitions/date'}
+      by: {type: string}
+      file: {type: string}
+      review_hours: {$ref: '#/definitions/hours'}
+      prepared: {enum: [person, person_with_assistant]}
+      assistant: {type: string, description: 'With person_with_assistant, the tool and model with its version.'}
+  question:
+    type: object
+    additionalProperties: false
+    required: [id, question]
+    properties:
+      id: {type: string}
+      question: {type: string}
+      to: {type: string}
+      blocks:
+        type: array
+        items: {enum: [1, 2, 3, 4, 5, 6]}
+      answer_ref: {type: [string, 'null'], description: Decision-register id of the answer; absent while open.}
+      answered_by: {type: string, description: Who answered; with answer_ref only.}

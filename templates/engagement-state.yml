@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../schemas/engagement-state.schema.yml
 # Engagement state: where each agent stage is, and what opened its gate.
 # Check with: tools/stagegate.py lint engagement-state.yml
 # Before a stage starts: tools/stagegate.py check engagement-state.yml N

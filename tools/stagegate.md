@@ -25,6 +25,20 @@ not read that decision. A state file with errors blocks every stage.
 `file: where: RULE message`. Exit 2: the file or the revision cannot be read. Needs Python 3.10+
 and PyYAML; `--since` needs git and the file under version control.
 
+## Schema
+
+`schemas/engagement-state.schema.yml` is a JSON Schema (draft-07) written in YAML, for an editor
+to flag structural errors while typing: field names, types, the six stages and their statuses,
+dates, hours, review and question fields, the acceptance states, the `harness` pattern. It does
+not check the gate rules that tie fields together (G05–G07, G10–G12, G16–G18, G21); this tool
+does, and it is the authority. The template names it on its first line,
+`# yaml-language-server: $schema=../schemas/engagement-state.schema.yml`, with the path relative
+to the file; `tools/agent/init-engagement.sh` rewrites the path so that it resolves from the
+engagement's copy. A value still in square brackets shows as an error until it is filled;
+unknown field names are errors in the editor, not here. Write the acceptance date's key
+quoted, `'on':`: the YAML reader of this tool reads a bare `on` as true, an editor does not.
+`tools/tests/test_schemas.sh` keeps the schema's values equal to this tool's constants.
+
 ## Rules
 
 | ID | Check | Gate rule (tools/agent/README.md, "Gates") |

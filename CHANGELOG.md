@@ -37,6 +37,20 @@ GitHub are taken from the section of the tagged version.
   an answer past level 2. **Privacy checklist:** a week-one question and a Blueprint rule for
   prompts and responses. **Stage 5 prompt:** how dimension 15 is scored, and deciding it for a
   baseline written before it existed.
+- **JSON Schemas for `maturity.yml` and `engagement-state.yml`** in `schemas/`, written in YAML,
+  so that an editor with the YAML language server (VS Code's YAML extension) flags a misspelled
+  field, an unknown status, a level outside 1–5, an unknown evidence type or a version 2 id that
+  does not match its number while typing. The templates and the examples name the schema on
+  their first line (`# yaml-language-server: $schema=…`); `tools/agent/init-engagement.sh`
+  points the line of the state file it writes at the kit. The schemas check structure and
+  values, not the rules that tie fields together: `tools/maturity.py` and `tools/stagegate.py`
+  stay the authority (`tools/maturity.md` and `tools/stagegate.md`, "Schema").
+  `tools/tests/test_schemas.sh` keeps their values equal to the tools' constants, validates the
+  examples and the templates (placeholders aside) and every file the tools accept in their
+  tests, with a minimal validator for the subset the schemas use: no new dependency.
+- Three maturity test fixtures wrote an evidence reference with an unquoted comma
+  (`ref: SLO list, empty`), which YAML reads as an extra field `empty`; the schema found it, and
+  the reference is quoted now.
 
 **Upgrading**
 

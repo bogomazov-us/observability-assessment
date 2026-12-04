@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../schemas/maturity.schema.yml
 # Larkfield Grocer (fictional): the maturity profile of example/worked-example.md, final at stage 5.
 # Check: tools/maturity.py example/maturity.yml (CI: tools/tests/test_example.sh).
 model_version: 2

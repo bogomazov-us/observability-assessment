@@ -245,7 +245,14 @@ link = lambda m: "](" + place(os.path.join(src, m[1]), dest) + ")"
 sys.stdout.write(re.sub(r"\]\((?![a-z]+:|#)([^)]+)\)", link, open(os.path.join(src, "owner-questions.md")).read()))
 PY
 }
-sre_state() { sed 's/^# assessment: observability .*$/assessment: sre/' "$KIT/templates/engagement-state.yml"; }
+state() {  # state DIR [sre]: the template, its schema line pointing at the kit's schema from DIR
+  local rel args
+  rel="$(python3 -c 'import os, sys; print(os.path.relpath(os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2])))' \
+    "$KIT/schemas/engagement-state.schema.yml" "$1")"
+  args=(-e "s|^\(# yaml-language-server: [$]schema=\).*\$|\1$rel|")
+  [ "${2:-}" = sre ] && args+=(-e 's/^# assessment: observability .*$/assessment: sre/')
+  sed "${args[@]}" "$KIT/templates/engagement-state.yml"
+}
 folders() {  # folders DIR NAME...: each folder with a .gitkeep, made only when absent
   local dir="$1" d; shift
   for d in "$@"; do
@@ -254,14 +261,14 @@ folders() {  # folders DIR NAME...: each folder with a .gitkeep, made only when 
 }
 
 put "$REPO/$NAME" force instructions
-if [ "$OBS" = 1 ]; then put "$REPO/$WORK/engagement-state.yml" keep cat "$KIT/templates/engagement-state.yml"; fi
+if [ "$OBS" = 1 ]; then put "$REPO/$WORK/engagement-state.yml" keep state "$REPO/$WORK"; fi
 put "$REPO/$WORK/owner-questions.md" keep questions
 # The folders of the path table in tools/agent/setup.md, "Artifact paths". Owner questions and
 # findings are shared by the types; the other root folders are observability's.
 if [ "$OBS" = 1 ]; then folders "$WORK" progress captures exports spec findings
 else folders "$WORK" findings; fi
 if has sre; then
-  put "$REPO/$WORK/sre/engagement-state.yml" keep sre_state
+  put "$REPO/$WORK/sre/engagement-state.yml" keep state "$REPO/$WORK/sre" sre
   folders "$WORK/sre" progress exports targets
 fi
 register facts "$FACTS" facts

@@ -49,9 +49,20 @@ PY
 }
 snapshot "$R" "$out" | diff - tools/tests/fixtures/init/default.md >/dev/null \
   && ok "no --assessment: output as pinned" || ko "no --assessment: output differs from fixtures/init/default.md"
-cmp -s "$R/assessment/engagement-state.yml" templates/engagement-state.yml \
-  && cmp -s "$R/risks.md" templates/risk-register.md && ok "no --assessment: templates copied as they are" \
+schema_line() {  # schema_line FILE: line 1 names the kit's state schema by a path relative to FILE
+  python3 - "$1" "$KIT/schemas/engagement-state.schema.yml" <<'PY'
+import os, re, sys
+f, want = sys.argv[1:]
+m = re.fullmatch(r"# yaml-language-server: \$schema=(\S+)\n", open(f).readline())
+sys.exit(0 if m and not os.path.isabs(m[1])
+         and os.path.realpath(os.path.join(os.path.dirname(f), m[1])) == os.path.realpath(want) else 1)
+PY
+}
+cmp -s <(tail -n +2 "$R/assessment/engagement-state.yml") <(tail -n +2 templates/engagement-state.yml) \
+  && cmp -s "$R/risks.md" templates/risk-register.md && ok "no --assessment: templates copied as they are, but for the schema line" \
   || ko "no --assessment: a template copy differs"
+schema_line "$R/assessment/engagement-state.yml" && ok "state file: its schema line resolves to the kit from the engagement" \
+  || ko "state file: the schema line does not resolve to schemas/engagement-state.schema.yml"
 grep -q "](" "$R/assessment/owner-questions.md" && links "$R/assessment/owner-questions.md" \
   && ok "owner questions: links resolve from the engagement" || ko "owner questions: a link breaks in the engagement"
 diff <(sed 's/](.*)/]()/g' templates/owner-questions.md) <(sed 's/](.*)/]()/g' "$R/assessment/owner-questions.md") >/dev/null \
@@ -137,6 +148,8 @@ S="$T/both"; mkdir -p "$S"; git -C "$S" init -q
 "$INIT" --repo "$S" --code "$T/code-a" --assessment sre >/dev/null
 [ -f "$S/assessment/sre/engagement-state.yml" ] && grep -qx "assessment: sre" "$S/assessment/sre/engagement-state.yml" \
   && ok "sre: state file names its type" || ko "sre: no state file, or no assessment: sre"
+schema_line "$S/assessment/sre/engagement-state.yml" && ok "sre: its schema line resolves to the kit from sre/" \
+  || ko "sre: the schema line does not resolve to schemas/engagement-state.schema.yml"
 python3 tools/stagegate.py lint "$S/assessment/sre/engagement-state.yml" >/dev/null 2>&1 \
   && ok "sre: state file passes the linter" || ko "sre: state file fails the linter"
 for d in progress exports targets; do [ -f "$S/assessment/sre/$d/.gitkeep" ] || ko "sre: no sre/$d/"; done
