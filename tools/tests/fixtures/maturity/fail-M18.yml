@@ -1,0 +1,5 @@
+model_version: 2
+scope: {journeys: [checkout], services: [checkout]}
+dimensions: [{number: 2, id: telemetry_coverage, status: scored, level: 3, evidence: [{type: trace, ref: controlled run}], confidence: high}]
+na_criteria:
+  - {dimension: 2, criterion: "level 4: profiling", reason: managed service}

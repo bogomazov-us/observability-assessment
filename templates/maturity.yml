@@ -1,13 +1,19 @@
 # Maturity scoring file. Check and print the profile with: tools/maturity.py maturity.yml
 # Rules: method/maturity-model.md, "Scoring rules". Rule IDs: tools/maturity.md.
 # model: observability                # default; sre for the SRE model (sre/maturity-model.md)
+# model_version: observability model version; 2 is current. Absent means 1 (12 dimensions):
+#             migrate such a file with tools/maturity.py --migrate (maturity-model.md, "Model versions").
+# id:         the dimension's id; it does not change between versions. refers_to may use it.
 #
 # status:     scored | partial | not_scored | na
 # level:      1-5; for partial, the level fully held, with partial_level the one held on some functions
 # evidence:   type is export | query | trace | code | config | interview | document; above level 2
 #             at least one must be tool evidence (export, query, trace, code, config)
 # confidence: high | medium | low (low caps the score at 2)
-# not_scored / na: a reason, no level. N/A outside dimension 12 also records agreed_by.
+# not_scored / na: a reason, no level. N/A outside dimension 14 also records agreed_by.
+# na_criteria: a single criterion that does not apply (rule 5), with the client's agreement.
+
+model_version: 2
 
 scope:                                # rule 1: written before any score
   journeys: [[journey]]
@@ -15,6 +21,7 @@ scope:                                # rule 1: written before any score
 
 dimensions:
   - number: 1                         # Business-function model
+    id: business_functions
     status: scored
     level: [1-5]
     coverage: "[functions the level holds for]"
@@ -26,6 +33,7 @@ dimensions:
     lowlights: "[optional]"
     blocks_next_step: false           # true on the up-to-three dimensions that block the next step
   - number: 2                         # Telemetry coverage
+    id: telemetry_coverage
     status: partial
     level: [2]
     partial_level: [3]
@@ -33,52 +41,80 @@ dimensions:
     evidence:
       - {type: trace, ref: "[controlled run, date]"}
     confidence: [medium]
-  - number: 3                         # Error semantics
+  - number: 3                         # Telemetry pipeline and signal quality
+    id: pipeline_signal_quality
     status: not_scored
     reason: "[why the evidence could not be obtained]"
-  - number: 4                         # Correlation
+  - number: 4                         # Error semantics
+    id: error_semantics
     status: scored
     level: [1-5]
     evidence: []
     confidence: [high]
-  - number: 5                         # Business outcome data
+  - number: 5                         # Correlation
+    id: correlation
     status: scored
     level: [1-5]
     evidence: []
     confidence: [high]
-  - number: 6                         # SLOs
+  - number: 6                         # Business outcome data
+    id: business_outcomes
     status: scored
     level: [1-5]
     evidence: []
     confidence: [high]
-  - number: 7                         # Alert quality
+  - number: 7                         # SLOs
+    id: slos
     status: scored
     level: [1-5]
     evidence: []
     confidence: [high]
-  - number: 8                         # Incident response
+  - number: 8                         # Alert quality
+    id: alert_quality
     status: scored
     level: [1-5]
     evidence: []
     confidence: [high]
-  - number: 9                         # Outside-in checks
+  - number: 9                         # Incident response
+    id: incident_response
     status: scored
     level: [1-5]
     evidence: []
     confidence: [high]
-  - number: 10                        # Release observability
+  - number: 10                        # Outside-in checks
+    id: outside_in
     status: scored
     level: [1-5]
     evidence: []
     confidence: [high]
-  - number: 11                        # Data governance and cost
+  - number: 11                        # Release observability
+    id: release_observability
     status: scored
     level: [1-5]
     evidence: []
     confidence: [high]
-  - number: 12                        # Operational analytics (optional)
+  - number: 12                        # Telemetry data governance and protection
+    id: data_governance
+    status: scored
+    level: [1-5]
+    evidence: []
+    confidence: [high]
+  - number: 13                        # Telemetry cost
+    id: telemetry_cost
+    status: scored
+    level: [1-5]
+    evidence: []
+    confidence: [high]
+  - number: 14                        # Operational analytics (optional)
+    id: operational_analytics
     status: na
     reason: "[the client does not intend to use it]"
+
+na_criteria:                          # optional (rule 5): a criterion that does not apply to the scope
+  - dimension: 2
+    criterion: "[level 4: profiling]"
+    reason: "[one sentence why, e.g. a managed service with no code to profile]"
+    agreed_by: "[who on the client side, where]"
 
 moves_fastest:                        # optional: the three or four actions that lift the most dimensions
   - "[action (dimensions it moves)]"

@@ -23,7 +23,8 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
   1 names the search that came back empty. A level nobody looked for is `not_scored`, never 1.
 - No overall number: no average, no total, no single score.
 - Every level is a proposal until the person sets it.
-- N/A outside dimension 12 needs the client's agreement — propose it, do not set it.
+- N/A outside dimension 14, and N/A for a single criterion, need the client's agreement —
+  propose it, do not set it.
 
 ## Inputs
 
@@ -39,7 +40,11 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
 ## Method
 
 1. Copy `templates/maturity.yml`, or start from the provisional baseline and re-score every
-   level in it; fill the scope: the journeys and services assessed.
+   level in it; fill the scope: the journeys and services assessed. Read the baseline's
+   `model_version` first. Without one, or with 1, it is a version 1 file: run
+   `python3 tools/maturity.py --migrate maturity.yml`, re-score the dimensions it marks, and
+   score only against the version 2 table, with `model_version: 2` and an `id` on every
+   dimension. Never read a version 1 number against the version 2 table.
 2. For each dimension, read its levels in the model and find the highest level fully shown by
    evidence: a confirmed finding, an inventory row, a gap row, a query. A level shown for part
    of the scope is `partial`, with the coverage written out.
@@ -55,14 +60,14 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
    *provisional*, and says which finding. When the verdict comes, re-read the level: it may
    change its scope, its confidence or the level itself. Record the change as a dated entry;
    do not overwrite the earlier reading.
-8. **Dimension 8 against the support mode.** Read incident response against the mode the owner
+8. **Dimension 9 against the support mode.** Read incident response against the mode the owner
    agreed. In a service used in working hours only, no off-hours on-call is the agreed mode,
    not a defect. When the owner has not answered, write "not confirmed by the evidence", never
    "no on-call".
 9. **Words within the evidence.** Partial telemetry is not coverage of a success criterion:
    write "with at least partial telemetry". No rules or dashboards for an SLO is "continuous
    computation and tracking not shown", not "nothing computes an SLO".
-10. **Dimension 12, when scored,** follows the sequence in the
+10. **Dimension 14, when scored,** follows the sequence in the
     [maturity model](../../method/maturity-model.md): inputs fixed and checked first, one or two
     stable series, a heartbeat is not anomaly detection, deploy windows never removed from a
     user SLI, four weeks of history is a starting window and not level 3, no cost called small
@@ -74,18 +79,19 @@ The stage report, `stage-5-notes.md`, follows [`stage-report.md`](../../template
 and its chain for this stage; the progress log, the decision register and the full spec
 travel with it as files at a stated commit, cited, not reprinted.
 
-1. `maturity.yml`, clean under `python3 tools/maturity.py --check maturity.yml`.
+1. `maturity.yml` with `model_version: 2`, clean under `python3 tools/maturity.py --check maturity.yml`
+   with no W02.
 2. `stage-5-notes.md`: per dimension, the level, the evidence that shows it, the evidence that
    stops the next level, and the confidence; the profile printed by `tools/maturity.py`.
 
 ## Self-check before handing over
 
-- [ ] `python3 tools/maturity.py --check maturity.yml` exits 0.
+- [ ] `python3 tools/maturity.py --check maturity.yml` exits 0 with no W02; the file says `model_version: 2`.
 - [ ] Every level names its evidence; every level 1 names the empty search.
 - [ ] No dimension is scored without having been looked for; those are `not_scored`.
 - [ ] No overall number anywhere.
 - [ ] Every provisional level names the finding it waits on; every re-read is a dated entry.
-- [ ] Dimension 8 is read against the support mode the owner stated, or marked not confirmed.
+- [ ] Dimension 9 is read against the support mode the owner stated, or marked not confirmed.
 - [ ] The check at the end of each rule file holds.
 
 ## What the person confirms

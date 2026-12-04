@@ -65,7 +65,7 @@ buyer who asked for a short, focused answer, keep to the cards that answer the q
   that verdict; this type's work joins the confirmed roadmap as new milestones after the last,
   without rewriting the confirmed ones.
 - **Milestones may hold items of both types;** each names the dimensions it moves with their
-  model ("observability dimension 7", "SRE dimension 6").
+  model ("observability dimension 8", "SRE dimension 6").
 - The summary carries this roadmap and decision request; the observability recommendations do
   not repeat them.
 

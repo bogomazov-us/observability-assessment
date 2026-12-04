@@ -1,0 +1,4 @@
+scope: {journeys: [checkout], services: [checkout]}
+dimensions:
+  - {number: 3, status: scored, level: 1, evidence: [{type: query, ref: first query}], confidence: high}
+  - {number: 3, status: scored, level: 3, evidence: [{type: code, ref: second query}], confidence: high}

@@ -97,7 +97,7 @@ The same harness runs on every release, against stage:
 5. Report pass or fail per claim, with the query output, into the release record.
 
 A failed claim blocks the release only where the client has made the release check a gate
-(maturity dimension 10, level 5); otherwise it is a finding for the firing review.
+(maturity dimension 11, level 5); otherwise it is a finding for the firing review.
 
 ## Measuring the harness
 

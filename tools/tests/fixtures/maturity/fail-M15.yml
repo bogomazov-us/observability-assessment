@@ -1,2 +1,3 @@
+model_version: 2
 scope: {journeys: [checkout], services: [checkout]}
-dimensions: [{number: 8, status: not_scored, reason: scored in the SRE profile, refers_to: sre/12}]
+dimensions: [{number: 8, id: alert_quality, status: not_scored, reason: scored in the SRE profile, refers_to: sre/12}]

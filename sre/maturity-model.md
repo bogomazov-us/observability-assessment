@@ -88,14 +88,15 @@ operational excellence pillars. The mapping orients a reader; it does not change
 
 A topic present in both models is scored once, in the dimension with the deeper criteria; the
 other profile says "see …" and adds only what is its own. The maturity calculator applies this
-table when both profiles are checked together.
+table when both profiles are checked together. Observability numbers are those of model version 2;
+an SRE file refers to them by id (`refers_to: observability/slos`).
 
 | Topic | Observability | SRE | Combined |
 |---|---|---|---|
-| SLOs | 6: SLIs and SLOs defined and measured | 2: error budget governs decisions | Scored in observability 6; SRE 2 adds the policy and the decisions only |
-| Alerts | 7 | 3 (light) | SRE 3 not scored; refers to observability 7 |
-| Incidents | 8 | 4 | Scored in SRE 4; observability 8 refers to it |
-| Releases | 10: a release proves its signals | 6: rollout, rollback, DORA | Different angles; both scored |
+| SLOs | 7: SLIs and SLOs defined and measured | 2: error budget governs decisions | Scored in observability 7; SRE 2 adds the policy and the decisions only |
+| Alerts | 8 | 3 (light) | SRE 3 not scored; refers to observability 8 |
+| Incidents | 9 | 4 | Scored in SRE 4; observability 9 refers to it |
+| Releases | 11: a release proves its signals | 6: rollout, rollback, DORA | Different angles; both scored |
 
 ## Example row
 

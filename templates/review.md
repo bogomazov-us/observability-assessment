@@ -139,7 +139,7 @@ misleads the buyer, or cannot be acted on. *Non-blocking*: wording, order, missi
 - [ ] No overall average; the three dimensions that block the next step are named.
 - [ ] A level set before its findings' verdicts is marked provisional and re-read by a dated
       entry.
-- [ ] Dimension 8 is read against the support mode the owner agreed; an unanswered question is
+- [ ] Dimension 9 is read against the support mode the owner agreed; an unanswered question is
       "not confirmed by the evidence", not "no on-call".
 - [ ] Wording stays within the evidence: "with at least partial telemetry", "continuous
       computation and tracking not shown".

@@ -18,7 +18,7 @@ Stands in for `sre/maturity-model.md` until that page exists: the dimension name
 
 | Topic | Observability | SRE | Combined |
 |---|---|---|---|
-| SLOs | 6: SLIs and SLOs defined and measured | 2: error budget governs decisions | Scored in observability 6; SRE 2 adds the policy and the decisions only |
-| Alerts | 7 | 3 (light) | SRE 3 not scored; refers to observability 7 |
-| Incidents | 8 | 4 | Scored in SRE 4; observability 8 refers to it |
-| Releases | 10: a release proves its signals | 6: rollout, rollback, DORA | Different angles; both scored |
+| SLOs | 7: SLIs and SLOs defined and measured | 2: error budget governs decisions | Scored in observability 7; SRE 2 adds the policy and the decisions only |
+| Alerts | 8 | 3 (light) | SRE 3 not scored; refers to observability 8 |
+| Incidents | 9 | 4 | Scored in SRE 4; observability 9 refers to it |
+| Releases | 11: a release proves its signals | 6: rollout, rollback, DORA | Different angles; both scored |

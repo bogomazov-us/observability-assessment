@@ -3,7 +3,7 @@
 Many clients already run anomaly detection, event correlation or assisted investigation — built
 in-house or part of their monitoring tool. The assessment builds on that work (playbook,
 principle 6); it does not compete with it or duplicate it. This checklist draws the line in
-week one and keeps it drawn in the Blueprint. Scores maturity dimension 12 when the client wants
+week one and keeps it drawn in the Blueprint. Scores maturity dimension 14 when the client wants
 it scored.
 
 ## Inventory — what the client has
@@ -64,7 +64,7 @@ with its owner before the findings preview ([calendar](../method/getting-started
 
 ## Findings and maturity
 
-Record what holds as findings with evidence. Dimension 12: vendor defaults only is level 2;
+Record what holds as findings with evidence. Dimension 14: vendor defaults only is level 2;
 tuned detection with correlation used is level 3; assisted investigation with read-only access
 is level 4; assisted remediation on proven alert quality is level 5. Mark it N/A when the client
 does not intend to use it, with one sentence why.

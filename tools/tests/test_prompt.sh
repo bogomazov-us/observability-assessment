@@ -90,6 +90,12 @@ grep -qF "a file not yet named by a review in the state file" "$R" && pass "seco
 grep -qF "stagegate.py check" "$R" && fail "second reading runs a gate check" || pass "second reading is not a stage: no gate check"
 grep -qF "tools/agent/review-findings.md" scripts/files.sh && pass "second reading is in the PDF" || fail "second reading not in scripts/files.sh"
 
+# stage 5 and the maturity model version (method/maturity-model.md, "Model versions")
+grep -qF "python3 tools/maturity.py --migrate maturity.yml" "$T/s5.md" && grep -qF "exits 0 with no W02; the file says \`model_version: 2\`" "$T/s5.md" \
+  && pass "observability stage 5 migrates a v1 baseline and ends on model_version 2" || fail "stage 5: no model-version transition"
+grep -qF "the \`id\` fields and \`na_criteria\` that belong to the observability model" "$T/sre5.md" \
+  && pass "SRE stage 5 leaves out the observability version, ids and na_criteria" || fail "sre stage 5: template fields not excluded"
+
 # golden files: any change to an assembled prompt is deliberate
 G=tools/tests/fixtures/prompts
 for n in 1 2 3 4 5 6; do

@@ -3,7 +3,9 @@
 # The status table in method/records.md lists, for each set a tool enforces, exactly the values
 # the tool accepts. Reads the table and the tools' constants (by parsing, not importing).
 # Also: maturity.py's SRE_DIMENSIONS and OVERLAPS match the tables of sre/maturity-model.md
-# (until that page exists, tools/tests/fixtures/maturity/sre-model.md, the PRD and brief tables).
+# (until that page exists, tools/tests/fixtures/maturity/sre-model.md, the PRD and brief tables),
+# and DIMENSIONS_V2, V1_TO_V2 and CHANGED_FROM match the dimension and model-version tables of
+# method/maturity-model.md.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 python3 - "$here/../.." <<'PY'
@@ -98,5 +100,75 @@ for name, doc_value, const in (("SRE dimensions", dims, "SRE_DIMENSIONS"), ("Ove
         print(f"✗ {name}: {rel} {doc_value} != maturity.py {const} {c.get(const)}"); fail = 1
     else:
         print(f"✓ {name} = maturity.py {const} ({rel})")
+# Observability model: the dimension table and the model-version table of method/maturity-model.md
+obs = open(f"{root}/method/maturity-model.md").read()
+def md_rows(text, head0):
+    out, on = [], False
+    for line in text.splitlines():
+        if line.startswith("|"):
+            cells = [x.strip() for x in line.strip().strip("|").split("|")]
+            if cells[0] == head0:
+                on = True; continue
+            if on and not set("".join(cells)) <= set("-: "):
+                out.append(cells)
+        else:
+            on = False
+    return out
+names = {int(r[0]): re.sub(r" \(optional.*\)$", "", r[1]) for r in md_rows(obs, "#") if r[0].isdigit()}
+vers = md_rows(obs, "Id")
+ids = {int(r[1]): r[0].strip("`") for r in vers}
+v1 = {}
+for r in vers:
+    for m in re.findall(r"\d+", r[2]):
+        v1.setdefault(int(m), []).append(int(r[1]))
+changed = {int(r[1]): int(re.search(r"from (\d)", r[3]).group(1)) for r in vers if "re-scored" in r[3]}
+c = constants("maturity.py", raw=True)
+want_v2 = {n: (names.get(n), ids.get(n)) for n in names}
+for label, doc_value, code in (("Observability dimensions and ids", want_v2, c.get("DIMENSIONS_V2")),
+                               ("Version 1 -> 2 map", {k: tuple(v) for k, v in v1.items()}, c.get("V1_TO_V2")),
+                               ("Re-scored from level", changed, c.get("CHANGED_FROM"))):
+    if doc_value != code:
+        print(f"✗ {label}: method/maturity-model.md {doc_value} != maturity.py {code}"); fail = 1
+    else:
+        print(f"✓ {label} = maturity.py (method/maturity-model.md)")
+# Version 1 is frozen: DIMENSIONS_V1 and OVERLAPS_V1 against a fixture that is never edited
+import yaml
+frozen = yaml.safe_load(open(f"{root}/tools/tests/fixtures/maturity/v1-model.yml"))
+fd = {int(k): v for k, v in frozen["dimensions"].items()}
+fo = tuple(tuple(x) for x in frozen["overlaps"])
+for label, want, got in (("Version 1 dimensions", fd, c.get("DIMENSIONS_V1")), ("Version 1 overlaps", fo, c.get("OVERLAPS_V1"))):
+    if want != got:
+        print(f"✗ {label}: frozen fixture {want} != maturity.py {got}"); fail = 1
+    else:
+        print(f"✓ {label} = the frozen fixture")
+
+# Cross-model references: where the SRE side names an observability dimension by number, the
+# number is an overlap dimension of version 2 (7, 8, 9, 11), unless the text says version 1.
+# Where its context (80 characters before it, a table row's name cell) names one overlap topic,
+# the number is that topic's counterpart.
+import glob
+over_v2 = {o for _, o, _, _ in c.get("OVERLAPS")}
+topic_words = {7: r"\bSLOs?\b", 8: r"\balert", 9: r"\bincident", 11: r"\breleases?\b"}
+assert set(topic_words) == over_v2, "topic_words must name every version 2 overlap dimension"
+files = glob.glob(f"{root}/sre/**/*.md", recursive=True) + [f"{root}/method/traceability.md"]
+stale = []
+for f in files:
+    for i, line in enumerate(open(f).read().splitlines(), 1):
+        for m in re.finditer(r"observability (?:dimension )?(\d+)(?![\d–-])", line):
+            tail = line[m.end():m.end() + 40]
+            if re.match(r"\W{0,3}(?:in |of )?(?:model )?version 1\b", tail):  # the number itself is a version 1 one
+                continue
+            n = int(m.group(1))
+            # the topic: the 80 characters before the number, and in a table row its name cell
+            cells = line.split("|")
+            context = line[max(0, m.start() - 80):m.start()] + (" " + cells[2] if line.startswith("|") and len(cells) > 2 else "")
+            named = {o for _, o, _, _ in c.get("OVERLAPS")
+                     if re.search(topic_words[o], context, re.I)}
+            if n not in over_v2 or (len(named) == 1 and n not in named):
+                stale.append(f"{os.path.relpath(f, root)}:{i}: {m.group(0)}")
+if stale:
+    print("✗ observability numbers outside the version 2 overlaps, or not their topic's counterpart:\n  " + "\n  ".join(stale)); fail = 1
+else:
+    print(f"✓ SRE pages and traceability: observability numbers are version 2 overlap dimensions; where one topic is named, its counterpart ({len(files)} files)")
 sys.exit(fail)
 PY

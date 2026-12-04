@@ -88,6 +88,9 @@ on every release; an allow-list diff).
 ## Findings and maturity
 
 Write each confirmed issue as a finding (`templates/finding.md`) with the query or setting as
-evidence. They score maturity dimension 11 (data governance and cost): personal data unknown is
-level 1; documented and scrubbed is level 3; managed per signal is level 4. A red flag on a
+evidence. They inform maturity dimension 12, telemetry data governance and protection (model version 2),
+scored cumulatively by the [maturity model](../method/maturity-model.md): level 3 needs
+collection, retention and access rules matched by the effective configuration; level 4 needs
+controls in place, a test with synthetic prohibited values, and auditable access. The checklist
+supports the score; it does not set it. A red flag on a
 tier-1 journey goes into the report's executive part.

@@ -1,0 +1,4 @@
+scope: {journeys: [checkout], services: [checkout]}
+dimensions: [{number: 9, status: scored, level: 3, evidence: [{type: export, ref: synthetic history}], confidence: high}]
+na_criteria:
+  - {dimension: 9, criterion: "level 4: two locations", reason: single private network, agreed_by: sponsor}

@@ -5,6 +5,60 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- **Maturity model version 2: 14 dimensions, renumbered by meaning** (`method/maturity-model.md`).
+  New: **3 Telemetry pipeline and signal quality** (loss, refused data, delivery lag, schema
+  conformance, cardinality limits). Version 1 dimension 11 is split into **12 Telemetry data
+  governance and protection** (personal data, secrets and tokens; implemented and tested
+  controls) and **13 Telemetry cost** (cost boundary, allocation, budget, cost-to-value
+  decisions). Criteria changed in 2 (profiling at level 4, where it applies), 5 (entry point
+  to downstream, real-user events included), 8 (burn-rate notification at level 4, or an
+  evidenced equivalent) and 10 (every tier-1 entry point; Core Web Vitals on the web; crashes,
+  hangs and start-up on mobile; representative locations instead of two). Notes under the table
+  set what each dimension owns and how each new criterion is evidenced.
+- **Scoring rules:** levels are cumulative in so many words; the interview cap is a ceiling, not
+  an entitlement; a single criterion may be N/A with the client's agreement (`na_criteria`).
+- **Stable ids and model versions in `maturity.yml`:** `model_version: 2` and an `id` per
+  dimension. `tools/maturity.py` checks version 1 files against the version 1 table (warning
+  W02), requires the id on every version 2 dimension (M17), accepts `model_version` and
+  dimension numbers as integers only (M16, M02), allows `na_criteria` in version 2 only (M18),
+  applies the evidence and confidence caps to the partial level too in version 2 and SRE files
+  (M08, M09; version 1 files keep the rule they were written under), refuses any
+  `model_version` in an SRE file, and reads
+  `refers_to` by id (`observability/slos`). `--migrate` checks the version 1 file and its result
+  and writes a version 2 file: new and re-scored dimensions come out not scored, the version 1
+  score in the reason and the version 1 entry under `v1_record`, never as a version 2 score;
+  version 1 dimension 11 becomes two not-scored dimensions, N/A included.
+- **Combined format:** the overlaps are now observability 7, 8, 9 and 11; SRE files refer to
+  observability by id (warning W03 for a number), and a reference that lands on another topic's
+  dimension is an error (P03).
+- **Stage 5 prompts:** the observability prompt migrates a version 1 baseline before scoring and
+  ends on `model_version: 2`; the SRE prompt leaves the observability fields out of its file.
+- **Evidence examples** for dimensions 3, 12 and 13, and a finding names an observability
+  dimension by id or with the model version.
+- **Traceability** to OpenTelemetry, the CNCF Observability Whitepaper, Web Vitals, the FinOps
+  Framework and the Well-Architected pillars (`method/traceability.md`).
+- **Interview guide:** front end and mobile, security or data protection, the telemetry budget
+  owner and the sponsor, each with the exports that take an answer past level 2.
+
+### Upgrading
+
+- A `maturity.yml` without `model_version` still checks, as version 1, with a warning. Run
+  `tools/maturity.py --migrate maturity.yml > maturity-v2.yml`, then re-score the dimensions it
+  marks: 3, 12 and 13 always; 2, 5 and 8 when they stood at 4 or 5; 10 at 3 or above.
+- Dimension numbers in findings, roadmaps, reports and targets are not rewritten: from 3 on they
+  move up by one (11 becomes 12 or 13, 12 becomes 14). A reference to version 1 dimension 11 is
+  decided by hand, governance or cost.
+- An SRE file's `refers_to: observability/6` and `/7` become `observability/slos` and
+  `observability/alert_quality`.
+- Profiles of different versions are not compared directly; migrate and re-score first.
+- An SRE file, or a version 2 file, with a partial level above 2 now needs tool evidence and
+  more than low confidence for that partial level (M08, M09). Add the tool evidence, or lower
+  the partial level to what the evidence carries. Version 1 files are not affected; `--migrate`
+  marks such a dimension for re-scoring.
+- An SRE file with `model_version` (any value) is refused (M16): remove the field.
+- From 0.19.0: G21 now blocks a summary that disagrees with the state; any resource a report
+  asks for fails its PDF; acceptance from `validated` on needs a known actor.
+
 - **`tools/render-pdf.py` states the limit of its cleanup:** a failure after the temporary file is
   created leaves no PDF at the output path; one before it, such as a temporary file that cannot
   be created, leaves the output as it was.

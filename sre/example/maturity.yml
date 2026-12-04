@@ -20,7 +20,7 @@ dimensions:
   - number: 2
     status: not_scored
     reason: "SLOs are scored in the observability profile; SRE adds the error-budget policy: none (G-06)"
-    refers_to: observability/6
+    refers_to: observability/slos
   - number: 3
     status: not_scored
     reason: not in scope (focused format)

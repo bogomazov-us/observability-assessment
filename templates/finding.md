@@ -17,7 +17,9 @@ window, method, result, limits).
 mis-measured, who is not told.
 
 **What follows.** The action, its owner, and which maturity dimension it moves. **Model:**
-observability or sre, the model that dimension belongs to.
+observability or sre, the model that dimension belongs to; for observability, name the
+dimension by its id or with the model version (`error_semantics`, or "dimension 4, model
+version 2"), so the reference survives a renumbering.
 
 **Closing criterion.** The observable result that closes the finding.
 

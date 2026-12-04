@@ -33,19 +33,19 @@ combined format's rules apply:
 - **Shared registers, one sequence each.** The SRE rows continue after the observability ones
   (to D-09, Q-04, R-02, O-11, F-009; REC-01 to REC-04, W-01 to W-12, V-01, V-02; M-1 to M-4).
   The observability rows are not repeated here.
-- **Overlaps scored once.** SLOs are scored in observability dimension 6 (level 1), so SRE
+- **Overlaps scored once.** SLOs are scored in observability dimension 7 (level 1), so SRE
   dimension 2 is not scored and refers to it:
 
   ```
   - number: 2
     status: not_scored
     reason: "SLOs are scored in the observability profile; SRE adds the error-budget policy: none (G-06)"
-    refers_to: observability/6
+    refers_to: observability/slos
   ```
 
   The SRE profile adds only the error-budget policy (G-06). Alerts (SRE 3) are out of scope in
   the focused format; incidents are scored here in SRE 4, and the SRE stage 5 notes propose
-  `refers_to: sre/4` for observability dimension 8, which they do not edit. Releases are
+  `refers_to: sre/4` for observability dimension 9, which they do not edit. Releases are
   scored in both, each from its own angle. The check, clean:
   `tools/maturity.py --pair example/maturity.yml sre/example/maturity.yml`.
 - **No referral to the other type.** The observability assessment is already part of the
@@ -144,7 +144,7 @@ gives them; the full files go to the evidence bundle (manifest lines
 | G-03 | dimension-wide | 6 Change safety | T-09 | One-step rolling deploy, no halt; rollback is a hand redeploy of the previous version | B-24 to B-26; E-108 | absent |
 | G-04 | dimension-wide | 4 Incidents and learning | T-11: level 4 | Severity levels, roles and postmortems in place; overdue action items not escalated | B-20, B-35; E-106 | partial |
 | G-05 | S-02 | 1 Service catalogue and criticality | D-12: checkout goes on without promotions | No timeout or fallback on the `promo-rules` call found | L-14; E-308 | absent |
-| G-06 | dimension-wide | 2 SLOs and error budgets | Error-budget policy (Q-08) | None; SLO definition and measurement: see observability 6 | E-309 | absent |
+| G-06 | dimension-wide | 2 SLOs and error budgets | Error-budget policy (Q-08) | None; SLO definition and measurement: see observability 7 | E-309 | absent |
 
 Absent 4, partial 2, implemented 0: 6 rows.
 
@@ -218,7 +218,7 @@ As a file: [maturity.yml](maturity.yml), checked by `tools/maturity.py`. Dimensi
 | Dimension | Level | Coverage | Evidence | Confidence |
 |---|---|---|---|---|
 | 1 Service catalogue and criticality | 2 (partial 3) | owners and paging routes for 6 of 7 services; tiers first agreed in this assessment | registry export; infrastructure as code | high |
-| 2 SLOs and error budgets | not scored | see observability 6; no error-budget policy | — | — |
+| 2 SLOs and error budgets | not scored | see observability 7; no error-budget policy | — | — |
 | 4 Incidents and learning | 3 | severity levels, roles, postmortems with dated action items | incident export; postmortems and tickets | high |
 | 6 Change safety | 2 | automated deploy; rollback by hand, no test on record | deploy export; pipeline configuration | high |
 | 9 Backup and disaster recovery | 2 | backups monitored; no restore in the window | backup job history; restore records | high |

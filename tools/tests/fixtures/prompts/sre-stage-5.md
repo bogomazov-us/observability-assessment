@@ -43,7 +43,9 @@ binds as if it were in this prompt.
 
 ## Method
 
-1. Copy `templates/maturity.yml` with `model: sre` and the ten SRE dimensions, or start from
+1. Copy `templates/maturity.yml` with `model: sre` and the ten SRE dimensions, leaving out
+   `model_version`, the `id` fields and `na_criteria` that belong to the observability model
+   (SRE N/A is per dimension, with `agreed_by`), or start from
    the provisional baseline and re-score every level in it; fill the scope: the tier-1
    services and the journeys they serve.
 2. **Focused format.** Dimensions 1, 2, 4, 6 and 9 are scored. Every other one is

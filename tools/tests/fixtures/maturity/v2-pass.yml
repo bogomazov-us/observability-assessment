@@ -1,0 +1,8 @@
+model_version: 2
+scope: {journeys: [checkout], services: [checkout]}
+dimensions:
+  - {number: 2, id: telemetry_coverage, status: scored, level: 3, evidence: [{type: trace, ref: controlled run}], confidence: high}
+  - {number: 13, id: telemetry_cost, status: scored, level: 2, evidence: [{type: export, ref: billing export}], confidence: high}
+  - {number: 14, id: operational_analytics, status: na, reason: client does not intend to use it}
+na_criteria:
+  - {dimension: 2, criterion: "level 4: profiling", reason: managed service with no code to profile, agreed_by: "platform owner, kick-off"}
