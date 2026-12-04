@@ -3,6 +3,12 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **`tools/render-pdf.py` states the limit of its cleanup:** a failure after the temporary file is
+  created leaves no PDF at the output path; one before it, such as a temporary file that cannot
+  be created, leaves the output as it was.
+
 ## 0.19.0 — 2026-12-03
 
 What goes to the client is now checked before it leaves: the summary against the engagement
