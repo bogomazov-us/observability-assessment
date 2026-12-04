@@ -159,7 +159,7 @@ Pages checked on 2026-12-04:
 
 | # | Dimension | Framework | Label |
 |---|---|---|---|
-| 15 | AI and LLM system observability | OpenTelemetry generative AI spans, metrics and agent spans; NIST AI RMF MEASURE 2.1, 2.4, 2.13, 3.1, 3.3, 4.2; OWASP Misinformation | *extends*: the conventions name the calls and NIST asks for monitoring in production and feedback; the levels, the evaluator checked against human review and the evaluation of every prompt, model and index change are the kit's |
+| 15 | AI and LLM system observability | OpenTelemetry generative AI spans, metrics and agent spans; NIST AI RMF MEASURE 2.1, 2.4, 2.13, 3.1, 3.3, 4.2; OWASP Misinformation | *extends*: the conventions name the calls and NIST asks for monitoring in production and feedback; the levels, the evaluator acceptance rule and the criteria for evaluating and responding to model-related changes are the kit's |
 | 2 | Telemetry coverage | OpenTelemetry generative AI spans and metrics; NIST AI RMF MEASURE 2.4 | *extends*: coverage measured against a stated denominator of steps per request |
 | 3 | Telemetry pipeline and signal quality | OpenTelemetry generative AI conventions (status *Development*) | *adds*: the conventions define names; checking required attributes and a pinned convention version is the kit's |
 | 4 | Error semantics | OpenTelemetry generative AI spans (error type, finish reasons) | *extends*: refusals, filter blocks and truncation classified as outcomes, not only recorded |

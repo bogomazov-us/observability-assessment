@@ -117,7 +117,7 @@ conventions'; the content is what counts.
 | Inference | The model requested and the model that responded; input and output token counts where the provider returns them; the finish reason; duration, and time to first token when the answer streams |
 | Retrieval | The index and its version; the number of results; duration; the outcome (results, empty, error) |
 | Tool call | The tool and its version; the result class (success, tool error, invalid arguments, refused); duration |
-| Orchestration | The prompt template or agent configuration version; the id of the run |
+| Orchestration | The prompt template or agent configuration version; the id of the run. The operations under it inherit these from this parent span |
 | Evaluation | The evaluator and its version; the result (good, bad, not evaluated); the id of the outcome it judges |
 
 ## Dimension 15, level by level
@@ -159,9 +159,11 @@ fictional; they show the shape of the evidence, not targets.
    *Selected evidence* (not every criterion): the evaluator record of a model-graded
    groundedness check, version and rubric, compared with two reviewers on 150 answers drawn
    across question types, 40 of them bad, of which it flagged 34 against an acceptance
-   criterion of 32 agreed with the product owner; the week's report, 4,000 eligible answers,
-   280 sampled at random per day, 251 evaluated-good, 17 evaluated-bad, 12 unevaluated, split
-   by template, model and index version; the change records of a template change and an index
+   criterion of 32 agreed with the product owner; the week's report, one window for every
+   figure: 4,000 eligible answers; 280 sampled at random, a sampling rate of 7.0 %; 268
+   evaluated, 95.7 % of the sample (12 unevaluated on an evaluator timeout); 6.7 % of the
+   eligible answers covered; among the evaluated, 251 good and 17 bad, 93.7 % good; each shown
+   apart and split by template, model and index version; the change records of a template change and an index
    rebuild, each with the evaluation set before and the live comparison after; the alert that
    saw the responding model change behind a fixed name, and the comparison run after it.
 5. **Transformative.** Client-controlled prompt, model, index and tool changes are gated on the
@@ -194,12 +196,14 @@ step the orchestration log says ran, so 97 % against the 200 stated as the denom
 latency breakdown of the slowest 5 % shows the time in a tool call to the order service.
 
 **3 Telemetry pipeline and signal quality.** Captured content is large: check size limits,
-truncation and dropped attributes on the path. Required attributes (model, token counts,
-finish reason, template version) are checked on sampled spans. Conversation ids, prompt text
-and document ids are never metric labels: they are cardinality without limit.
-*Level 4:* a query over a day of sampled model-call spans shows 99 % carry the required
-attributes against a 98 % objective; the collector's limit on attribute size, and the count
-of truncated spans with its alert.
+truncation and dropped attributes on the path. The required attributes are those of each
+operation type in [the table above](#what-each-ai-operation-records), checked on sampled spans
+of that type; an attribute may sit on the parent span (the template version on the
+orchestration span, not on every inference span). Conversation ids, prompt text and document
+ids are never metric labels: they are cardinality without limit.
+*Level 4:* a query over a day of sampled spans, per operation type, shows 99 % carry the
+attributes their type requires against a 98 % objective; the collector's limit on attribute
+size, and the count of truncated spans with its alert.
 
 **4 Error semantics.** The taxonomy names the outcomes particular to models and classifies
 each as expected, failure, caller defect, ambiguous or unknown:

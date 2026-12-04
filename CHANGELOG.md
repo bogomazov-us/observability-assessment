@@ -24,9 +24,10 @@ GitHub are taken from the section of the tagged version.
   first token, degraded answers as incidents, synthetic conversations, prompt and response
   capture, evaluation and stored content in telemetry cost.
 - **`tools/maturity.py`**: dimension 15 in the version 2 table, optional with 14 (no W01 for its
-  N/A; W01 names both); M02 runs to 15; `--migrate` does not write it. New rule M19: a
-  `na_criteria` item names a dimension the file lists. `tools/maturity.md` states what a file
-  says about each dimension (absent, assessed, scored, not scored, N/A). `templates/maturity.yml`
+  N/A; W01 names both); M02 runs to 15; `--migrate` does not write it. New warning W04: a
+  `na_criteria` item names a dimension the file does not list (a warning, so older files stay
+  valid; an error later only as an announced change, backlog item 35). `tools/maturity.md` states what a file
+  says about each dimension (listed, absent, assessed, scored, not scored, N/A). `templates/maturity.yml`
   lists 15 as `not_scored` until its applicability is decided.
 - **OpenTelemetry generative AI conventions** cited with their status, checked on 2026-12-04:
   *Development*, moved to a repository of their own. `method/traceability.md` traces dimension
@@ -44,8 +45,9 @@ GitHub are taken from the section of the tagged version.
   it N/A or leave it out.
 - A W01 message now reads "outside optional dimensions 14, 15"; a script matching the old text
   needs the new one.
-- A `na_criteria` item for a dimension the file does not list now fails (M19): add the
-  dimension, or drop the exclusion.
+- Version 2 files valid in 0.20.1 stay valid as they are. A `na_criteria` item for a dimension
+  the file does not list now prints warning W04: add the dimension, or keep the exclusion where
+  it is meaningful; it records a client decision, so do not drop it silently.
 
 ## 0.20.1 — 2026-12-04
 

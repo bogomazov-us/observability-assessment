@@ -236,9 +236,11 @@ alerts with owners, a release check).
   lists, the responding model and index version included; the evaluator record: a model-graded
   groundedness check, its version and rubric, compared with two reviewers on 150 answers drawn
   across question types, 40 of them bad, of which it flagged 34 against an acceptance criterion
-  of 32 agreed with the product owner; the week's quality report: 4,000 eligible answers, 280
-  sampled at random per day, 251 evaluated-good, 17 evaluated-bad, 12 unevaluated (evaluator
-  timeout), shown apart and split by template, model and index version; the change records of a
+  of 32 agreed with the product owner; the week's quality report, one
+  window for every figure: 4,000 eligible answers, 280 sampled at random (a sampling rate of
+  7.0 %), 268 evaluated (95.7 % of the sample; 12 unevaluated on an evaluator timeout), so 6.7 %
+  of the eligible answers covered; among the evaluated, 251 good and 17 bad, 93.7 % good; each
+  figure shown apart and split by template, model and index version; the change records of a
   template change and an index rebuild, each with the evaluation set before and the live
   comparison after.
 

@@ -87,8 +87,12 @@ out="$("$tool" "$fx/v2-15-not-scored.yml" 2>&1)" && grep -q '^| 15 AI and LLM sy
 out="$("$tool" "$here/../../example/maturity.yml")"
 ! grep -q '^| 15 ' <<<"$out" && ! grep -q 'AI and LLM' <<<"$out" && grep -q '^\*\*Distribution:\*\* 1 dimension at 1, 4 at 2, 8 not scored$' <<<"$out" \
   && echo "✓ 15: an older version 2 profile without 15 gets no new row; distribution unchanged" || { echo "✗ older v2 profile changed"; fail=1; }
-chk fail-M19.yml; [ $code -eq 1 ] && grep -q 'na_criteria\[0\]: M19 a criterion N/A refers to dimension 15, which the file does not list' <<<"$err" \
-  && echo "✓ M19: a criterion N/A on a dimension absent from the file" || { echo "✗ M19: $err"; fail=1; }
+for f in warn-W04-15.yml warn-W04-2.yml; do
+  chk "$f"; n="$(sed -n 's/.*dimension: \([0-9]*\),.*/\1/p' "$fx/$f")"
+  [ $code -eq 0 ] && grep -q "na_criteria\[0\]: W04 a criterion N/A refers to dimension $n, which the file does not list" <<<"$err" \
+    && echo "✓ W04 (warning, exit 0): a criterion N/A on dimension $n, absent from the file" || { echo "✗ W04 $f: exit $code, $err"; fail=1; }
+done
+chk v2-pass.yml; [ $code -eq 0 ] && ! grep -q ' W04 ' <<<"$err" && echo "✓ W04 not raised when the criterion's dimension is listed" || { echo "✗ W04 positive: $err"; fail=1; }
 set +e; err="$("$tool" --pair "$fx/pair-obs-v1.yml" "$fx/pair-sre-ref15.yml" 2>&1)"; code=$?; set -e
 [ $code -eq 1 ] && grep -q 'dimension 5: P02 refers_to observability/ai_llm_systems is not a dimension of observability version 1' <<<"$err" \
   && echo "✓ pair: observability/ai_llm_systems against a version 1 file is P02" || { echo "✗ pair 15 v1: exit $code, $err"; fail=1; }
