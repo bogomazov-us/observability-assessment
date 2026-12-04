@@ -146,6 +146,11 @@ def as_date(v):
     return None
 
 
+def is_stage(v):
+    """A stage number: the integer 1-6. True and 1.0 compare equal to 1 in a dict, and are not one."""
+    return isinstance(v, int) and not isinstance(v, bool) and v in STAGES
+
+
 def is_hours(v):
     """Hours: a finite, non-negative number. Absent is checked by the caller."""
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
@@ -172,8 +177,8 @@ def stages_by_number(doc, rep):
         return out
     for i, s in enumerate(stages):
         n = s.get("number") if isinstance(s, dict) else None
-        if n not in STAGES:
-            rep.error(f"stages[{i}]", "G02", f"number must be 1–6, got {n!r}")
+        if not is_stage(n):
+            rep.error(f"stages[{i}]", "G02", f"number must be the integer 1–6, got {n!r}")
             continue
         if n in out:
             rep.error(f"stage {n}", "G03", "listed twice")
@@ -393,8 +398,8 @@ def lint(doc, rep, decisions=None, conflicts=None):
             rep.error(where, "G09", "a question needs id and question")
             continue
         blocks = q.get("blocks", [])
-        if not isinstance(blocks, list) or any(b not in STAGES for b in blocks):
-            rep.error(where, "G09", f"blocks must list stage numbers 1–6, got {blocks!r}")
+        if not isinstance(blocks, list) or any(not is_stage(b) for b in blocks):
+            rep.error(where, "G09", f"blocks must list stage numbers, the integers 1–6, got {blocks!r}")
         if q.get("answer_ref") is not None and not is_text(q.get("answer_ref")):
             rep.error(where, "G09", "answer_ref is the decision-register id, or absent while open")
         scope = doc.get("scope") if isinstance(doc, dict) else {}

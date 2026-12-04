@@ -2,18 +2,21 @@
 # JSON Schema (draft-07), written in YAML, for a maturity scoring file (templates/maturity.yml).
 # An editor with a YAML language server reads it from the first line of the file:
 #   # yaml-language-server: $schema=../schemas/maturity.schema.yml
-# It checks structure and values only. tools/maturity.py is the authority (rules: tools/maturity.md).
-# tools/tests/test_schemas.sh keeps the values here equal to the tool's constants.
+# It checks structure and values only. tools/maturity.py is the authority (tools/maturity.md,
+# "Schema", says what each of the two establishes). The dimension tables between BEGIN and END
+# are generated from tools/maturity.py by scripts/schema-fragments.py; tools/tests/test_schemas.sh
+# checks them, and the other value sets, against the tool.
 $schema: http://json-schema.org/draft-07/schema#
 title: Maturity scoring file
 description: >-
-  Structure and values of a maturity scoring file: field names, types, statuses, levels 1-5,
-  evidence types, confidence, the dimension numbers of the model and version, and the id of
-  each number in observability model version 2. It does not check the scoring rules that tie
-  fields together (a level or a reason by status, partial above level, tool evidence above
-  level 2, the low-confidence cap, duplicates, the overlaps of a pair): run tools/maturity.py,
-  which is the authority. A value still in square brackets is a template placeholder and shows
-  as an error until it is filled.
+  Structure and values of a maturity scoring file, in its canonical form: field names, types,
+  statuses, levels 1-5, evidence types, confidence, the dimension numbers of the model and
+  version with their names, and the id of each number in observability model version 2. It
+  does not check the scoring rules that tie fields together (a level or a reason by status,
+  partial above level, tool evidence above level 2, the low-confidence cap, duplicates, the
+  overlaps of a pair): run tools/maturity.py, which is the authority. An unquoted template
+  placeholder such as [1-5] is a list and shows as an error until it is filled; a quoted one
+  is text and is not flagged.
 type: object
 additionalProperties: false
 required: [scope, dimensions]
@@ -22,7 +25,9 @@ properties:
     description: The dimension table. Absent means observability.
     enum: [observability, sre]
   model_version:
-    description: Observability model version; 2 is current. Absent means 1. The SRE model has none.
+    description: >-
+      Observability model version; 2 is current. Absent means 1. The SRE model has none.
+      Draft-07 takes 2.0 as the integer 2; tools/maturity.py refuses it (M16).
     type: integer
     enum: [1, 2]
   scope:
@@ -38,7 +43,7 @@ properties:
     minItems: 1
     items: {$ref: '#/definitions/dimension'}
   na_criteria:
-    description: Model version 2 only. A criterion that does not apply to the scope (scoring rule 5).
+    description: Model version 2 only. A criterion that does not apply to the scope (scoring rule 5). Empty means none.
     type: [array, 'null']
     items: {$ref: '#/definitions/na_criterion'}
   moves_fastest:
@@ -52,7 +57,7 @@ allOf:
     then:
       properties:
         model_version: false
-        na_criteria: false
+        na_criteria: {type: 'null'}
         dimensions: {items: {$ref: '#/definitions/sre_dimension'}}
     else:
       if:
@@ -63,15 +68,24 @@ allOf:
           dimensions: {items: {$ref: '#/definitions/v2_dimension'}}
       else:
         properties:
-          na_criteria: false
+          na_criteria: {type: 'null'}
           dimensions: {items: {$ref: '#/definitions/v1_dimension'}}
 definitions:
+  text:
+    description: Text with at least one character that is not a space.
+    type: string
+    pattern: '\S'
+  optional_text:
+    description: Text, or empty (null) where absence is allowed.
+    type: [string, 'null']
   names:
     type: array
     minItems: 1
-    items: {type: [string, number]}
+    items:
+      type: [string, number]
+      pattern: '\S'
   level:
-    type: integer
+    type: [integer, 'null']
     minimum: 1
     maximum: 5
   evidence:
@@ -82,7 +96,9 @@ definitions:
       type:
         description: Above level 2 at least one item is tool evidence (export, query, trace, code, config).
         enum: [export, query, trace, code, config, interview, document]
-      ref: {type: string, description: 'What, where, date.'}
+      ref:
+        description: 'What, where, date.'
+        $ref: '#/definitions/text'
   dimension:
     type: object
     additionalProperties: false
@@ -90,105 +106,163 @@ definitions:
     properties:
       number: {type: integer}
       id: {type: string}
-      name: {type: string}
+      name:
+        description: When given, the dimension's name in its model and version.
+        type: string
       status:
         description: 'scored and partial carry a level, evidence and confidence; not_scored and na a reason and no level.'
         enum: [scored, partial, not_scored, na]
       level: {$ref: '#/definitions/level'}
       partial_level: {$ref: '#/definitions/level'}
-      coverage: {type: string}
+      coverage: {$ref: '#/definitions/optional_text'}
       evidence:
         type: [array, 'null']
         items: {$ref: '#/definitions/evidence'}
       confidence:
-        description: Low caps the score at 2.
-        enum: [high, medium, low]
-      reason: {type: string}
-      agreed_by: {type: string}
+        description: Low caps the score at 2. Empty on a dimension not scored.
+        enum: [high, medium, low, null]
+      reason: {$ref: '#/definitions/optional_text'}
+      agreed_by: {$ref: '#/definitions/optional_text'}
       refers_to:
         description: 'Combined format: the topic is scored in the other model, as <model>/<number or id>.'
-        type: string
-      highlights: {type: string}
-      keep_an_eye_on: {type: string}
-      lowlights: {type: string}
-      blocks_next_step: {type: boolean}
+        type: [string, 'null']
+      highlights: {$ref: '#/definitions/optional_text'}
+      keep_an_eye_on: {$ref: '#/definitions/optional_text'}
+      lowlights: {$ref: '#/definitions/optional_text'}
+      blocks_next_step: {type: [boolean, 'null']}
       v1_record:
-        description: Written by tools/maturity.py --migrate, the version 1 entry of a re-scored dimension.
+        description: >-
+          Written by tools/maturity.py --migrate: the version 1 entry of a re-scored dimension,
+          kept as it was. An opaque historical record: its fields are not checked.
         type: object
-  # Observability model version 2. A dimension added to DIMENSIONS_V2 in tools/maturity.py is
-  # added here, in four places that tools/tests/test_schemas.sh names when they differ: its number
-  # in v2_number, its id in v2_id, its number/id pair below, and both in refers_to_observability.
-  v2_number:
-    enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
-  v2_id:
-    enum: [business_functions, telemetry_coverage, pipeline_signal_quality, error_semantics,
-           correlation, business_outcomes, slos, alert_quality, incident_response, outside_in,
-           release_observability, data_governance, telemetry_cost, operational_analytics]
-  v2_dimension:
-    required: [id]
-    properties:
-      number: {$ref: '#/definitions/v2_number'}
-      id: {$ref: '#/definitions/v2_id'}
-      refers_to: {$ref: '#/definitions/refers_to_sre'}
-    allOf:   # the id of each number
-      - if: {required: [number], properties: {number: {const: 1}}}
-        then: {properties: {id: {const: business_functions}}}       # Business-function model
-      - if: {required: [number], properties: {number: {const: 2}}}
-        then: {properties: {id: {const: telemetry_coverage}}}       # Telemetry coverage
-      - if: {required: [number], properties: {number: {const: 3}}}
-        then: {properties: {id: {const: pipeline_signal_quality}}}  # Telemetry pipeline and signal quality
-      - if: {required: [number], properties: {number: {const: 4}}}
-        then: {properties: {id: {const: error_semantics}}}          # Error semantics
-      - if: {required: [number], properties: {number: {const: 5}}}
-        then: {properties: {id: {const: correlation}}}              # Correlation
-      - if: {required: [number], properties: {number: {const: 6}}}
-        then: {properties: {id: {const: business_outcomes}}}        # Business outcome data
-      - if: {required: [number], properties: {number: {const: 7}}}
-        then: {properties: {id: {const: slos}}}                     # SLOs
-      - if: {required: [number], properties: {number: {const: 8}}}
-        then: {properties: {id: {const: alert_quality}}}            # Alert quality
-      - if: {required: [number], properties: {number: {const: 9}}}
-        then: {properties: {id: {const: incident_response}}}        # Incident response
-      - if: {required: [number], properties: {number: {const: 10}}}
-        then: {properties: {id: {const: outside_in}}}               # Outside-in checks
-      - if: {required: [number], properties: {number: {const: 11}}}
-        then: {properties: {id: {const: release_observability}}}    # Release observability
-      - if: {required: [number], properties: {number: {const: 12}}}
-        then: {properties: {id: {const: data_governance}}}          # Telemetry data governance and protection
-      - if: {required: [number], properties: {number: {const: 13}}}
-        then: {properties: {id: {const: telemetry_cost}}}           # Telemetry cost
-      - if: {required: [number], properties: {number: {const: 14}}}
-        then: {properties: {id: {const: operational_analytics}}}    # Operational analytics
-  v1_dimension:
-    description: Observability model version 1 (12 dimensions, no ids). Migrate with tools/maturity.py --migrate.
-    properties:
-      number: {enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]}
-      id: false
-      refers_to: {$ref: '#/definitions/refers_to_sre'}
-  sre_dimension:
-    properties:
-      number: {enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
-      id: false
-      refers_to: {$ref: '#/definitions/refers_to_observability'}
-  refers_to_observability:
-    description: Write the observability id, not its number (warning W03 under --pair).
-    enum: [observability/1, observability/2, observability/3, observability/4, observability/5,
-           observability/6, observability/7, observability/8, observability/9, observability/10,
-           observability/11, observability/12, observability/13, observability/14,
-           observability/business_functions, observability/telemetry_coverage,
-           observability/pipeline_signal_quality, observability/error_semantics,
-           observability/correlation, observability/business_outcomes, observability/slos,
-           observability/alert_quality, observability/incident_response, observability/outside_in,
-           observability/release_observability, observability/data_governance,
-           observability/telemetry_cost, observability/operational_analytics]
-  refers_to_sre:
-    enum: [sre/1, sre/2, sre/3, sre/4, sre/5, sre/6, sre/7, sre/8, sre/9, sre/10]
   na_criterion:
     type: object
     additionalProperties: false
     required: [dimension, criterion, reason, agreed_by]
     properties:
       dimension: {$ref: '#/definitions/v2_number'}
-      criterion: {type: string}
-      reason: {type: string}
-      agreed_by: {type: string}
+      criterion: {$ref: '#/definitions/text'}
+      reason: {$ref: '#/definitions/text'}
+      agreed_by: {$ref: '#/definitions/text'}
+  # BEGIN generated by scripts/schema-fragments.py from tools/maturity.py; do not edit by hand
+  v2_number:
+    type: integer
+    enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  v2_id:
+    type: string
+    enum: ["business_functions", "telemetry_coverage", "pipeline_signal_quality", "error_semantics",
+           "correlation", "business_outcomes", "slos", "alert_quality",
+           "incident_response", "outside_in", "release_observability", "data_governance",
+           "telemetry_cost", "operational_analytics"]
+  v2_dimension:
+    description: "Observability model version 2: every dimension carries the id of its number."
+    required: [id]
+    properties:
+      number: {$ref: '#/definitions/v2_number'}
+      id: {$ref: '#/definitions/v2_id'}
+      refers_to: {$ref: '#/definitions/refers_to_sre'}
+    allOf:   # each number with its name and id
+      - if: {required: [number], properties: {number: {const: 1}}}
+        then: {properties: {id: {const: "business_functions"}, name: {const: "Business-function model"}}}
+      - if: {required: [number], properties: {number: {const: 2}}}
+        then: {properties: {id: {const: "telemetry_coverage"}, name: {const: "Telemetry coverage"}}}
+      - if: {required: [number], properties: {number: {const: 3}}}
+        then: {properties: {id: {const: "pipeline_signal_quality"}, name: {const: "Telemetry pipeline and signal quality"}}}
+      - if: {required: [number], properties: {number: {const: 4}}}
+        then: {properties: {id: {const: "error_semantics"}, name: {const: "Error semantics"}}}
+      - if: {required: [number], properties: {number: {const: 5}}}
+        then: {properties: {id: {const: "correlation"}, name: {const: "Correlation"}}}
+      - if: {required: [number], properties: {number: {const: 6}}}
+        then: {properties: {id: {const: "business_outcomes"}, name: {const: "Business outcome data"}}}
+      - if: {required: [number], properties: {number: {const: 7}}}
+        then: {properties: {id: {const: "slos"}, name: {const: "SLOs"}}}
+      - if: {required: [number], properties: {number: {const: 8}}}
+        then: {properties: {id: {const: "alert_quality"}, name: {const: "Alert quality"}}}
+      - if: {required: [number], properties: {number: {const: 9}}}
+        then: {properties: {id: {const: "incident_response"}, name: {const: "Incident response"}}}
+      - if: {required: [number], properties: {number: {const: 10}}}
+        then: {properties: {id: {const: "outside_in"}, name: {const: "Outside-in checks"}}}
+      - if: {required: [number], properties: {number: {const: 11}}}
+        then: {properties: {id: {const: "release_observability"}, name: {const: "Release observability"}}}
+      - if: {required: [number], properties: {number: {const: 12}}}
+        then: {properties: {id: {const: "data_governance"}, name: {const: "Telemetry data governance and protection"}}}
+      - if: {required: [number], properties: {number: {const: 13}}}
+        then: {properties: {id: {const: "telemetry_cost"}, name: {const: "Telemetry cost"}}}
+      - if: {required: [number], properties: {number: {const: 14}}}
+        then: {properties: {id: {const: "operational_analytics"}, name: {const: "Operational analytics"}}}
+  v1_dimension:
+    description: "Observability model version 1: no ids. Migrate with tools/maturity.py --migrate."
+    properties:
+      number: {type: integer, enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]}
+      id: false
+      refers_to: {$ref: '#/definitions/refers_to_sre'}
+    allOf:   # each number with its name
+      - if: {required: [number], properties: {number: {const: 1}}}
+        then: {properties: {name: {const: "Business-function model"}}}
+      - if: {required: [number], properties: {number: {const: 2}}}
+        then: {properties: {name: {const: "Telemetry coverage"}}}
+      - if: {required: [number], properties: {number: {const: 3}}}
+        then: {properties: {name: {const: "Error semantics"}}}
+      - if: {required: [number], properties: {number: {const: 4}}}
+        then: {properties: {name: {const: "Correlation"}}}
+      - if: {required: [number], properties: {number: {const: 5}}}
+        then: {properties: {name: {const: "Business outcome data"}}}
+      - if: {required: [number], properties: {number: {const: 6}}}
+        then: {properties: {name: {const: "SLOs"}}}
+      - if: {required: [number], properties: {number: {const: 7}}}
+        then: {properties: {name: {const: "Alert quality"}}}
+      - if: {required: [number], properties: {number: {const: 8}}}
+        then: {properties: {name: {const: "Incident response"}}}
+      - if: {required: [number], properties: {number: {const: 9}}}
+        then: {properties: {name: {const: "Outside-in checks"}}}
+      - if: {required: [number], properties: {number: {const: 10}}}
+        then: {properties: {name: {const: "Release observability"}}}
+      - if: {required: [number], properties: {number: {const: 11}}}
+        then: {properties: {name: {const: "Data governance and cost"}}}
+      - if: {required: [number], properties: {number: {const: 12}}}
+        then: {properties: {name: {const: "Operational analytics"}}}
+  sre_dimension:
+    description: "SRE model (sre/maturity-model.md): no ids, no versions."
+    properties:
+      number: {type: integer, enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
+      id: false
+      refers_to: {$ref: '#/definitions/refers_to_observability'}
+    allOf:   # each number with its name
+      - if: {required: [number], properties: {number: {const: 1}}}
+        then: {properties: {name: {const: "Service catalogue and criticality"}}}
+      - if: {required: [number], properties: {number: {const: 2}}}
+        then: {properties: {name: {const: "SLOs and error budgets"}}}
+      - if: {required: [number], properties: {number: {const: 3}}}
+        then: {properties: {name: {const: "Monitoring and alerting (light)"}}}
+      - if: {required: [number], properties: {number: {const: 4}}}
+        then: {properties: {name: {const: "Incidents and learning"}}}
+      - if: {required: [number], properties: {number: {const: 5}}}
+        then: {properties: {name: {const: "On-call health"}}}
+      - if: {required: [number], properties: {number: {const: 6}}}
+        then: {properties: {name: {const: "Change safety"}}}
+      - if: {required: [number], properties: {number: {const: 7}}}
+        then: {properties: {name: {const: "Resilience architecture and testing"}}}
+      - if: {required: [number], properties: {number: {const: 8}}}
+        then: {properties: {name: {const: "Capacity and performance"}}}
+      - if: {required: [number], properties: {number: {const: 9}}}
+        then: {properties: {name: {const: "Backup and disaster recovery"}}}
+      - if: {required: [number], properties: {number: {const: 10}}}
+        then: {properties: {name: {const: "Operations model: readiness, ownership, toil"}}}
+  refers_to_observability:
+    description: "Canonical values only: a number without leading zeros, or the id; write the id (W03 under --pair)."
+    enum: [null, "observability/1", "observability/2", "observability/3", "observability/4",
+           "observability/5", "observability/6", "observability/7", "observability/8",
+           "observability/9", "observability/10", "observability/11", "observability/12",
+           "observability/13", "observability/14", "observability/business_functions",
+           "observability/telemetry_coverage", "observability/pipeline_signal_quality",
+           "observability/error_semantics", "observability/correlation",
+           "observability/business_outcomes", "observability/slos",
+           "observability/alert_quality", "observability/incident_response",
+           "observability/outside_in", "observability/release_observability",
+           "observability/data_governance", "observability/telemetry_cost",
+           "observability/operational_analytics"]
+  refers_to_sre:
+    description: "Canonical values only: an SRE dimension number without leading zeros."
+    enum: [null, "sre/1", "sre/2", "sre/3", "sre/4", "sre/5", "sre/6", "sre/7", "sre/8", "sre/9",
+           "sre/10"]
+  # END generated

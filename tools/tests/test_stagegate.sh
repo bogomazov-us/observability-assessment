@@ -21,6 +21,19 @@ for f in "$fx"/fail-G*.yml; do
   [ $code -eq 1 ] && grep -q " $rule " <<<"$out" && ok "$rule" || ko "$rule: exit $code: $out"
 done
 
+# Stage numbers are integers: true and 1.0 equal 1 as dict keys, and are refused (G02, G09)
+sed 's/{number: 1, status: confirmed/{number: true, status: confirmed/' "$fx/ok-stage3.yml" > "$T/num-bool.yml"
+sed 's/{number: 1, status: confirmed/{number: 1.0, status: confirmed/' "$fx/ok-stage3.yml" > "$T/num-float.yml"
+sed 's/blocks: \[4\]}/blocks: [true]}/' "$fx/ok-stage3.yml" > "$T/blocks-bool.yml"
+for v in bool float; do
+  run "$tool" lint "$T/num-$v.yml"
+  [ $code -eq 1 ] && grep -q "stages\[0\]: G02 number must be the integer 1–6" <<<"$out" \
+    && ok "G02 a stage number $v is refused" || ko "stage number $v: exit $code: $out"
+done
+run "$tool" lint "$T/blocks-bool.yml"
+[ $code -eq 1 ] && grep -q "question Q-02: G09 blocks must list stage numbers" <<<"$out" \
+  && ok "G09 blocks: true is not stage 1" || ko "blocks true: exit $code: $out"
+
 # assessment: absent is observability; observability and sre are accepted (G13 above: any other)
 for kind in observability sre; do
   { echo "assessment: $kind"; cat "$fx/ok-stage3.yml"; } > "$T/$kind.yml"

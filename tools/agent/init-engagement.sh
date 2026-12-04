@@ -195,7 +195,12 @@ put() {  # put TARGET keep|force COMMAND...: a "keep" file is never replaced, a 
     if [ "$mode" = keep ]; then say "kept ${target#$REPO/} (exists)"; return; fi
     if [ "$FORCE" = 0 ]; then say "kept ${target#$REPO/} (exists; --force replaces it)"; return; fi
   fi
-  mkdir -p "$(dirname "$target")"; "$@" > "$target"; say "wrote ${target#$REPO/}"
+  # The whole file is prepared beside the target and moved into place: a command that fails
+  # leaves no partial file, which "keep" would otherwise preserve on the next run.
+  local part="$target.partial.$$"
+  mkdir -p "$(dirname "$target")"
+  if ! "$@" > "$part"; then rm -f "$part"; echo "could not write ${target#$REPO/}" >&2; exit 1; fi
+  mv "$part" "$target"; say "wrote ${target#$REPO/}"
 }
 
 instructions() {
@@ -245,13 +250,29 @@ link = lambda m: "](" + place(os.path.join(src, m[1]), dest) + ")"
 sys.stdout.write(re.sub(r"\]\((?![a-z]+:|#)([^)]+)\)", link, open(os.path.join(src, "owner-questions.md")).read()))
 PY
 }
-state() {  # state DIR [sre]: the template, its schema line pointing at the kit's schema from DIR
-  local rel args
-  rel="$(python3 -c 'import os, sys; print(os.path.relpath(os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2])))' \
-    "$KIT/schemas/engagement-state.schema.yml" "$1")"
-  args=(-e "s|^\(# yaml-language-server: [$]schema=\).*\$|\1$rel|")
-  [ "${2:-}" = sre ] && args+=(-e 's/^# assessment: observability .*$/assessment: sre/')
-  sed "${args[@]}" "$KIT/templates/engagement-state.yml"
+state() {  # state DIR [sre]: the state template, its line 1 naming the kit's schema from DIR
+  python3 - "$KIT" "$1" "${2:-}" <<'PY'
+import os, re, sys
+kit, dest, kind = sys.argv[1:]
+src = os.path.join(kit, "templates", "engagement-state.yml")
+lines = open(src, encoding="utf-8").read().splitlines(True)
+prefix = "# yaml-language-server: $schema="
+if not lines or not lines[0].startswith(prefix):
+    sys.exit(f"{src}: line 1 is not the schema line ({prefix}...)")
+schema = os.path.join(kit, "schemas", "engagement-state.schema.yml")
+rel = os.path.relpath(os.path.realpath(schema), os.path.realpath(dest))  # relative: nothing machine-local
+# The YAML language server reads the path up to the first space and does not decode %20 in a
+# relative path, so a path with a space cannot be written: the line then only names the schema.
+lines[0] = ("# Schema: the kit's schemas/engagement-state.schema.yml; its path from here has a space,\n"
+            "# so no yaml-language-server line (tools/stagegate.md, \"Schema\").\n"
+            if any(c.isspace() for c in rel) else prefix + rel + "\n")
+text = "".join(lines)
+if kind == "sre":
+    text, n = re.subn(r"(?m)^# assessment: observability .*$", "assessment: sre", text, count=1)
+    if n != 1:
+        sys.exit(f"{src}: no '# assessment: observability' line to set to sre")
+sys.stdout.write(text)
+PY
 }
 folders() {  # folders DIR NAME...: each folder with a .gitkeep, made only when absent
   local dir="$1" d; shift
