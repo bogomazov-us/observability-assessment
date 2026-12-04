@@ -3,43 +3,47 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.19.0 — 2026-12-03
 
-- **The PDF renderer, three fixes after review:** a render that fails, on a refused resource or
-  an exception, leaves no PDF at the output path, an earlier one included, and no partial file
-  (`tools/render-pdf.py` writes beside the output and moves it into place only on success, with
-  a new file's mode under the umask); `KIT_WEASYPRINT_PYTHON` names the Python that imports weasyprint, a path with spaces
-  included; and a resource scan in `tools/package.sh` that cannot run is tested as a refusal.
-- **The summary is checked against the engagement state** (backlog item 28):
-  `tools/stagegate.py summary summary.md engagement-state.yml [sre/engagement-state.yml]` (G21)
-  reads the summary's four header lines, stages accepted, document status, targets and
-  verdicts, and acceptance, against the state (both files at once in a combined engagement,
-  with the decision register when given). A section not yet written carries
-  `<!-- pending: stage N -->`, an error once that stage is confirmed; from `ready_for_delivery`
-  on, no comment or placeholder is left. Prose is not read. `tools/assessment-pdf.sh` checks
-  the summary however the manifest names it and builds only when the check ran and passed.
+What goes to the client is now checked before it leaves: the summary against the engagement
+state, the package against an allowlist, and the acceptance record against who actually answered.
+
+- **The summary is checked against the engagement state** (backlog item 28): `tools/stagegate.py
+  summary summary.md engagement-state.yml [sre/engagement-state.yml]` (G21) reads the summary's
+  four header lines, stages accepted, document status, targets and verdicts, and acceptance,
+  against the state (both files at once in a combined engagement, with the decision register
+  when given). A section not yet written carries `<!-- pending: stage N -->`, an error once that
+  stage is confirmed; from `ready_for_delivery` on, no comment or placeholder is left. Prose is
+  not read. `tools/assessment-pdf.sh` checks the summary however the manifest names it and
+  builds only when the check ran and passed.
 - **`tools/package.sh` builds the hand-over from an allowlist** (backlog item 31): the two PDFs
   and the files on the manifest's new `deliver` lines, with SHA256SUMS, in a folder and a zip
   named by the commit. Only the files it reads are taken from the commit, blob by blob: the
   manifest, its sources, the state files and the decision register. It refuses an uncommitted
-  change, a source, state file or register that is not a regular committed file, a working
-  file or raw export on any manifest line, a report or evidence source that embeds a resource (and the renderer, `tools/render-pdf.py`,
-  loads no resource a source points at, so such a source stops any report build),
-  a deliver path under SHA256SUMS or a built PDF's name, a final package without the summary or
-  whose summary fails G21 or does not open the report, and an acceptance record before
-  `ready_for_delivery` or failing G18 (in a combined engagement, both files, and no acceptance on
-  the SRE file; every recorded answer with a known actor). `--draft` builds at any state and always marks the
-  version. The zip is checked against SHA256SUMS; an existing package is replaced only with
-  `--replace`, and put back if the new one cannot be put in place. `tools/stagegate.py
-  acceptance` is the check it runs. `tools/assessment-pdf.sh` accepts `deliver` lines and
-  leaves them to the package.
+  change, a source, state file or register that is not a regular committed file, a working file
+  or raw export on any manifest line, a report or evidence source that embeds a resource (and
+  the renderer, `tools/render-pdf.py`, loads no resource a source points at, so such a source
+  stops any report build), a deliver path under SHA256SUMS or a built PDF's name, a final
+  package without the summary or whose summary fails G21 or does not open the report, and an
+  acceptance record before `ready_for_delivery` or failing G18 (in a combined engagement, both
+  files, and no acceptance on the SRE file; every recorded answer with a known actor). `--draft`
+  builds at any state and always marks the version. The zip is checked against SHA256SUMS; an
+  existing package is replaced only with `--replace`, and put back if the new one cannot be put
+  in place. `tools/stagegate.py acceptance` is the check it runs. `tools/assessment-pdf.sh`
+  accepts `deliver` lines and leaves them to the package.
 - **The lead is found in a compound Decided by**: `stagegate.py` (W03, G18, W07) and
   `harness-metrics.py` read `answered_by`, Decided by, `acceptance.by` and a reviewer in
-  comma-separated parts, each compared whole, so "Name, engagement lead" is the lead; a value equal
-  to a compound `scope.lead` as a whole is the lead too. An answer
-  given on someone else's behalf ("answering for the sponsor", "acting as owner"; not "not acting
-  for") is provisional for W03 and G18 whoever gave it, without making its actor the lead; review
-  classes read identity only. An exact match only had missed the case item 21 was written for.
+  comma-separated parts, each compared whole, so "Name, engagement lead" is the lead; a value
+  equal to a compound `scope.lead` as a whole is the lead too. An answer given on someone else's
+  behalf ("answering for the sponsor", "acting as owner"; not "not acting for") is provisional
+  for W03 and G18 whoever gave it, without making its actor the lead; review classes read
+  identity only. An exact match only had missed the case item 21 was written for.
+- **Reports render without loading anything a source points at:** `tools/report-pdf.sh` renders
+  through `tools/render-pdf.py`, which refuses every resource a document asks for (an image, an
+  SVG image, a style sheet, any URL); a source that asks for one stops the build. A render that
+  fails leaves no PDF at the output path, an earlier one included, and no partial file; the PDF
+  gets a new file's mode. `KIT_WEASYPRINT_PYTHON` names the Python that imports weasyprint when
+  neither `python3` nor the `weasyprint` command's own one does.
 
 ## 0.18.2 — 2026-12-02
 
