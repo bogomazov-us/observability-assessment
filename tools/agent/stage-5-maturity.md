@@ -23,7 +23,8 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
   1 names the search that came back empty. A level nobody looked for is `not_scored`, never 1.
 - No overall number: no average, no total, no single score.
 - Every level is a proposal until the person sets it.
-- N/A outside dimension 12 needs the client's agreement — propose it, do not set it.
+- N/A outside dimension 14, and N/A for a single criterion, need the client's agreement —
+  propose it, do not set it.
 
 ## Inputs
 
@@ -55,14 +56,14 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
    *provisional*, and says which finding. When the verdict comes, re-read the level: it may
    change its scope, its confidence or the level itself. Record the change as a dated entry;
    do not overwrite the earlier reading.
-8. **Dimension 8 against the support mode.** Read incident response against the mode the owner
+8. **Dimension 9 against the support mode.** Read incident response against the mode the owner
    agreed. In a service used in working hours only, no off-hours on-call is the agreed mode,
    not a defect. When the owner has not answered, write "not confirmed by the evidence", never
    "no on-call".
 9. **Words within the evidence.** Partial telemetry is not coverage of a success criterion:
    write "with at least partial telemetry". No rules or dashboards for an SLO is "continuous
    computation and tracking not shown", not "nothing computes an SLO".
-10. **Dimension 12, when scored,** follows the sequence in the
+10. **Dimension 14, when scored,** follows the sequence in the
     [maturity model](../../method/maturity-model.md): inputs fixed and checked first, one or two
     stable series, a heartbeat is not anomaly detection, deploy windows never removed from a
     user SLI, four weeks of history is a starting window and not level 3, no cost called small
@@ -85,7 +86,7 @@ travel with it as files at a stated commit, cited, not reprinted.
 - [ ] No dimension is scored without having been looked for; those are `not_scored`.
 - [ ] No overall number anywhere.
 - [ ] Every provisional level names the finding it waits on; every re-read is a dated entry.
-- [ ] Dimension 8 is read against the support mode the owner stated, or marked not confirmed.
+- [ ] Dimension 9 is read against the support mode the owner stated, or marked not confirmed.
 - [ ] The check at the end of each rule file holds.
 
 ## What the person confirms

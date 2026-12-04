@@ -8,6 +8,7 @@ for the report. It never computes an average.
 tools/maturity.py maturity.yml            # check, then print the profile (Markdown)
 tools/maturity.py --check maturity.yml    # check only
 tools/maturity.py --pair obs.yml sre.yml  # combined format: check both files and their overlaps
+tools/maturity.py --migrate old.yml > new.yml  # a model version 2 file from a version 1 one
 ```
 
 Exit 0: clean (warnings may be printed). Exit 1: rule violations, one line each as
@@ -16,12 +17,25 @@ Python 3.9+ and PyYAML.
 
 ## Models
 
-`model:` names the dimension table: `observability` (the default, when absent; dimensions 1–12,
-12 optional) or `sre` (dimensions 1–10 of [sre/maturity-model.md](../sre/maturity-model.md); none
-optional, so every N/A records `agreed_by`).
+`model:` names the dimension table: `observability` (the default, when absent) or `sre`
+(dimensions 1–10 of [sre/maturity-model.md](../sre/maturity-model.md); none optional, so every
+N/A records `agreed_by`).
 
-In the combined format a dimension may carry `refers_to: <other model>/<n>`, e.g.
-`refers_to: observability/7`: the topic is scored there. `--pair` applies the overlap table of
+`model_version:` the observability model version. 2 is current: dimensions 1–14, 14 optional,
+each with an `id` the tool checks against its number. Absent or 1: the 12 dimensions of
+version 1 (12 optional), checked with warning W02. `--migrate` prints a version 2 file by the
+table in [maturity-model.md, "Model versions"](../method/maturity-model.md#model-versions): new
+and re-scored dimensions come out `not_scored` with the version 1 score in the reason; comments
+are not kept; free text and references in other files are not rewritten. It refuses a version 2
+file.
+
+`na_criteria:` a criterion that does not apply to the scope (scoring rule 5): the dimension, the
+criterion, the reason and `agreed_by`. The profile lists them under the table.
+
+In the combined format a dimension may carry `refers_to: <other model>/<n or id>`, e.g.
+`refers_to: observability/alert_quality` or `refers_to: sre/4`: the topic is scored there. An
+observability number is read in the version of the paired observability file, so write the id
+(warning W03 otherwise). `--pair` applies the overlap table of
 [sre/maturity-model.md](../sre/maturity-model.md) (the tool's `OVERLAPS`; `tools/tests/test_records.sh` checks they match).
 It prints no profile.
 
@@ -30,7 +44,7 @@ It prints no profile.
 | ID | Check | Scoring rule |
 |---|---|---|
 | M01 | Scope lists journeys and services | 1 Scope first |
-| M02 | Dimension number is in the model (1–12, SRE 1–10); a name, if given, matches it | dimensions table |
+| M02 | Dimension number is in the model (1–14, version 1: 1–12, SRE 1–10); a name, if given, matches it | dimensions table |
 | M03 | No dimension listed twice | 7 the profile |
 | M04 | Status is scored, partial, not_scored or na | 2, 4, 5 |
 | M05 | A scored level is an integer 1–5 | 2 |
@@ -43,30 +57,37 @@ It prints no profile.
 | M12 | No overall number (`average`, `overall`, `score`) in the file | 7 no overall average |
 | M13 | Each evidence item has a known type and a reference | 3 |
 | M14 | `model` is observability or sre | dimensions table |
-| M15 | `refers_to` is `<other model>/<n>` with a dimension of that model | combined format |
+| M15 | `refers_to` is `<other model>/<n or id>` with a dimension of that model | combined format |
+| M16 | `model_version` is 1 or 2 (observability); the SRE model has none | Model versions |
+| M17 | An `id` matches its number (version 2 only) | Model versions |
+| M18 | Each `na_criteria` item names the dimension, criterion, reason and `agreed_by` | 5 N/A |
 | P01 | `--pair`: an overlap topic is scored in both files (except releases, scored in both) | combined format |
-| P02 | `--pair`: `refers_to` points at a dimension not scored in the other file | combined format |
-| W01 | Warning: N/A without `agreed_by` outside an optional dimension (observability 12) | 5 the client agrees |
+| P02 | `--pair`: `refers_to` points at a dimension not scored in the other file, or not in its version | combined format |
+| W01 | Warning: N/A without `agreed_by` outside an optional dimension (observability 14; version 1: 12) | 5 the client agrees |
+| W02 | Warning: an observability file of model version 1 | Model versions |
+| W03 | Warning (`--pair`): an SRE file refers to observability by number, not id | Model versions |
 
 ## Output
 
-From the worked example's profile (`example/maturity.yml`):
+From the worked example's profile (`example/maturity.yml`), after the line
+`**Model:** observability, version 2` and the scope:
 
 | Dimension | Level | Coverage | Evidence | Confidence |
 |---|---|---|---|---|
 | 1 Business-function model | 2 | journeys listed, no functions | product wiki; interviews | medium |
 | 2 Telemetry coverage | not scored | extract only | — | — |
-| 3 Error semantics | 2 (partial 3) | classified on C1 only | `slots` and `payments` error handlers | high |
-| 5 Business outcome data | 2 | outcomes reconstructable from the orders database by hand | ad-hoc query | high |
-| 6 SLOs | 1 | none | SLO list, empty; no SLO in contracts or wiki | high |
-| 7 Alert quality | 2 | per-service 5xx alerts, no owners | alert export | high |
+| 4 Error semantics | 2 (partial 3) | classified on C1 only | `slots` and `payments` error handlers | high |
+| 6 Business outcome data | 2 | outcomes reconstructable from the orders database by hand | ad-hoc query | high |
+| 7 SLOs | 1 | none | SLO list, empty; no SLO in contracts or wiki | high |
+| 8 Alert quality | 2 | per-service 5xx alerts, no owners | alert export | high |
 
 (Rows for the other not-scored dimensions omitted here.) Below the table:
 
-- **Left out as N/A:** 12 Operational analytics — client does not intend to use it this year
-- **Distribution:** 1 dimension at 1, 4 at 2, 6 not scored
+- **Left out as N/A:** 14 Operational analytics — client does not intend to use it this year
+- **Criteria N/A:** the `na_criteria`, if any
+- **Distribution:** 1 dimension at 1, 4 at 2, 8 not scored
 - **Block the next step:** the dimensions marked `blocks_next_step`, or "none marked" — the
   tool does not choose them
 - **What moves the score fastest:** the `moves_fastest` list, if given
 
-Tests: `tools/tests/test_maturity.sh` (the worked example passes; one fixture per rule fails; SRE and pair fixtures).
+Tests: `tools/tests/test_maturity.sh` (the worked example passes; one fixture per rule fails; versions, migration, SRE and pair fixtures).

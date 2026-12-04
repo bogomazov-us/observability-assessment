@@ -37,7 +37,7 @@ criteria in the [model](../maturity-model.md).
 
 **Combined format.** T-04 cites the observability spec's SLO and has no definition here. The
 error-budget policy, SRE's own part, is Q-08 to the head of e-commerce and the head of
-engineering together. Dimension 2 has no target level here: observability 6 scores it.
+engineering together. Dimension 2 has no target level here: observability 7 scores it.
 
 ## Glossary
 

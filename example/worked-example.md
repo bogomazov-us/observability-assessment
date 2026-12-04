@@ -89,7 +89,7 @@ customers' cards being declined. The dashboard stays green.
 
 **What follows.** Ask the provider for the status after a timeout (D-07) and classify by the
 answer; emit the outcome per attempt; alert on failed and ambiguous attempts. Checkout tech
-lead, M-2. Moves dimension 3 from 2 to 3.
+lead, M-2. Moves dimension 4 from 2 to 3.
 
 **Closing criterion.** The first two rows of the acceptance evidence pass on stage.
 
@@ -100,7 +100,7 @@ write can be reported wrongly · proposed, absent, untested. *What we see:* if C
 answer after C2 approved, nothing records the attempt (code path, E-304, re-checked E-402).
 Reconciliation is said to be a weekly manual export (O-11, an assumption). *Limits:* how often
 it happens is not shown: nothing records it. *Why it matters:* money held without an order.
-*What follows:* the reconciliation job (checkout tech lead, M-2); dimension 5. *Closing
+*What follows:* the reconciliation job (checkout tech lead, M-2); dimension 6. *Closing
 criterion:* the acceptance row "Paid-but-not-placed is visible" passes. *Links:* G-04, R-02.
 
 **F-007 · The checkout dashboard measures page views, not orders.** confirmed, 2027-05-04,
@@ -108,24 +108,24 @@ tenant · P2: measurement is wrong for a function in scope · proposed, absent, 
 we see:* the success tile counts views of the confirmation page, so a cached page counts as a
 success (O-04, E-303, re-checked E-403). *Limits:* other dashboards not read. *Why it
 matters:* the 99.6 % is not a checkout success rate. *What follows:* the tile reads the SLI
-(observability engineer, M-3); dimension 6. *Closing criterion:* the tile matches the SLI query
+(observability engineer, M-3); dimension 7. *Closing criterion:* the tile matches the SLI query
 on the harness run. *Links:* G-03.
 
 ## Maturity profile (extract)
 
 Final at stage 5; the baseline set in phase 1 was provisional. As a file:
-[maturity.yml](maturity.yml), checked by `tools/maturity.py`.
+[maturity.yml](maturity.yml), checked by `tools/maturity.py`; maturity model version 2.
 
 | Dimension | Level | Coverage | Evidence | Confidence |
 |---|---|---|---|---|
 | 1 Business-function model | 2 | journeys listed, no functions | product wiki; interviews | medium |
-| 3 Error semantics | 2 (partial 3) | classified on C1 only | `slots` and `payments` error handlers | high |
-| 5 Business outcome data | 2 | outcomes reconstructable from the orders database by hand | ad-hoc query | high |
-| 6 SLOs | 1 | none | SLO export from the tool: empty; contracts and wiki: none | high |
-| 7 Alert quality | 2 | per-service 5xx alerts, no owners | alert export | high |
-| 12 Operational analytics | N/A | client does not intend to use it this year | sponsor, kick-off | — |
+| 4 Error semantics | 2 (partial 3) | classified on C1 only | `slots` and `payments` error handlers | high |
+| 6 Business outcome data | 2 | outcomes reconstructable from the orders database by hand | ad-hoc query | high |
+| 7 SLOs | 1 | none | SLO export from the tool: empty; contracts and wiki: none | high |
+| 8 Alert quality | 2 | per-service 5xx alerts, no owners | alert export | high |
+| 14 Operational analytics | N/A | client does not intend to use it this year | sponsor, kick-off | — |
 
-Block the next step: 3, 5 and 6.
+Block the next step: 4, 6 and 7.
 
 ## Error taxonomy (extract)
 

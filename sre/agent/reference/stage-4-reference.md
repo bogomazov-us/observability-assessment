@@ -81,11 +81,11 @@ names the dimension where the topic is scored:
 
 | Topic | Dimension named in *What follows* |
 |---|---|
-| Alerts | observability dimension 7 |
-| SLO definition and measurement | observability dimension 6 |
+| Alerts | observability dimension 8 |
+| SLO definition and measurement | observability dimension 7 |
 | Error-budget policy and the decisions it changed | SRE dimension 2 |
 | Incidents | SRE dimension 4 |
-| Releases | the angle of the finding: observability dimension 10 (a release proves its signals) or SRE dimension 6 (rollout, rollback, DORA) |
+| Releases | the angle of the finding: observability dimension 11 (a release proves its signals) or SRE dimension 6 (rollout, rollback, DORA) |
 
 ## Output
 

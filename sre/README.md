@@ -16,7 +16,7 @@ Paths are relative to the working folder; the calendar and estimation differ too
 | | Observability | SRE |
 |---|---|---|
 | Unit of scope | A tier-1 journey, decomposed into functions | A tier-1 service, its tier agreed in dimension 1 |
-| Model | [12 dimensions](../method/maturity-model.md) | [10 dimensions](maturity-model.md); monitoring light (dimension 3) |
+| Model | [14 dimensions](../method/maturity-model.md) | [10 dimensions](maturity-model.md); monitoring light (dimension 3) |
 | Stage 1 output | `inventory.md` | `sre/inventory.md`, `sre/service-catalogue.md`, `sre/baseline.md` |
 | Stage 2 output | `spec/observability-spec.yml`, `stage-2-notes.md` | `sre/target-model.md`, `sre/targets/reliability-targets.md` |
 | Stage 3 output | `stage-3-gap.md`: signal states, detection matrix | `sre/stage-3-gap.md`: each target against today, per service and dimension |

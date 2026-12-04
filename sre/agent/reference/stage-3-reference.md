@@ -17,10 +17,10 @@ Combined format, per the [overlap table](../../maturity-model.md#overlaps-in-the
 
 | Topic | This stage |
 |---|---|
-| SLOs | Rows for dimension 2 cover the error-budget policy and the decisions it changed only; SLO definition and measurement: "see observability 6" |
-| Alerts | No rows for dimension 3: "see observability 7" |
+| SLOs | Rows for dimension 2 cover the error-budget policy and the decisions it changed only; SLO definition and measurement: "see observability 7" |
+| Alerts | No rows for dimension 3: "see observability 8" |
 | Incidents | Dimension 4 is gapped here in full; the observability gap refers to it |
-| Releases | Dimension 6 is gapped here: rollout, rollback, DORA; the release signals stay with observability 10 |
+| Releases | Dimension 6 is gapped here: rollout, rollback, DORA; the release signals stay with observability 11 |
 
 Owner questions and findings share one sequence with the observability type; read the shared
 `owner-questions.md` before proposing one, so a question already asked is cited, not repeated.

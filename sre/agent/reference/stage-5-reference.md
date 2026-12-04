@@ -11,9 +11,9 @@ The [overlap table](../../maturity-model.md#overlaps-in-the-combined-format), as
 
 | SRE dimension | Entry |
 |---|---|
-| 2 | `not_scored` with `refers_to: observability/6`; the notes carry what SRE adds: the error-budget policy and the decisions it changed |
-| 3 | `not_scored` with `refers_to: observability/7` |
-| 4 | Scored here; propose `refers_to: sre/4` for observability dimension 8, which you do not edit |
+| 2 | `not_scored` with `refers_to: observability/slos`; the notes carry what SRE adds: the error-budget policy and the decisions it changed |
+| 3 | `not_scored` with `refers_to: observability/alert_quality` |
+| 4 | Scored here; propose `refers_to: sre/4` for observability dimension 9, which you do not edit |
 | 6 | Scored in both, each from its own angle |
 
 A level resting on a finding of the other type that still has no verdict is provisional; that

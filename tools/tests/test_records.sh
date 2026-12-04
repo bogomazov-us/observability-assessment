@@ -3,7 +3,9 @@
 # The status table in method/records.md lists, for each set a tool enforces, exactly the values
 # the tool accepts. Reads the table and the tools' constants (by parsing, not importing).
 # Also: maturity.py's SRE_DIMENSIONS and OVERLAPS match the tables of sre/maturity-model.md
-# (until that page exists, tools/tests/fixtures/maturity/sre-model.md, the PRD and brief tables).
+# (until that page exists, tools/tests/fixtures/maturity/sre-model.md, the PRD and brief tables),
+# and DIMENSIONS_V2, V1_TO_V2 and CHANGED_FROM match the dimension and model-version tables of
+# method/maturity-model.md.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 python3 - "$here/../.." <<'PY'
@@ -98,5 +100,36 @@ for name, doc_value, const in (("SRE dimensions", dims, "SRE_DIMENSIONS"), ("Ove
         print(f"✗ {name}: {rel} {doc_value} != maturity.py {const} {c.get(const)}"); fail = 1
     else:
         print(f"✓ {name} = maturity.py {const} ({rel})")
+# Observability model: the dimension table and the model-version table of method/maturity-model.md
+obs = open(f"{root}/method/maturity-model.md").read()
+def md_rows(text, head0):
+    out, on = [], False
+    for line in text.splitlines():
+        if line.startswith("|"):
+            cells = [x.strip() for x in line.strip().strip("|").split("|")]
+            if cells[0] == head0:
+                on = True; continue
+            if on and not set("".join(cells)) <= set("-: "):
+                out.append(cells)
+        else:
+            on = False
+    return out
+names = {int(r[0]): re.sub(r" \(optional.*\)$", "", r[1]) for r in md_rows(obs, "#") if r[0].isdigit()}
+vers = md_rows(obs, "Id")
+ids = {int(r[1]): r[0].strip("`") for r in vers}
+v1 = {}
+for r in vers:
+    for m in re.findall(r"\d+", r[2]):
+        v1.setdefault(int(m), []).append(int(r[1]))
+changed = {int(r[1]): int(re.search(r"from (\d)", r[3]).group(1)) for r in vers if "re-scored" in r[3]}
+c = constants("maturity.py", raw=True)
+want_v2 = {n: (names.get(n), ids.get(n)) for n in names}
+for label, doc_value, code in (("Observability dimensions and ids", want_v2, c.get("DIMENSIONS_V2")),
+                               ("Version 1 -> 2 map", {k: tuple(v) for k, v in v1.items()}, c.get("V1_TO_V2")),
+                               ("Re-scored from level", changed, c.get("CHANGED_FROM"))):
+    if doc_value != code:
+        print(f"✗ {label}: method/maturity-model.md {doc_value} != maturity.py {code}"); fail = 1
+    else:
+        print(f"✓ {label} = maturity.py (method/maturity-model.md)")
 sys.exit(fail)
 PY

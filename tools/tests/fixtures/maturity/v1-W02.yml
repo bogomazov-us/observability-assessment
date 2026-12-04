@@ -1,0 +1,7 @@
+scope: {journeys: [checkout], services: [checkout]}
+dimensions:
+  - {number: 11, status: scored, level: 3, evidence: [{type: config, ref: retention settings}], confidence: high}
+  - {number: 7, status: scored, level: 4, evidence: [{type: export, ref: alert export}], confidence: high}
+  - {number: 9, status: partial, level: 2, partial_level: 3, coverage: level 3 on 1 of 2 functions, evidence: [{type: export, ref: synthetic history}], confidence: high}
+  - {number: 3, status: scored, level: 3, evidence: [{type: code, ref: handler}], confidence: high, blocks_next_step: true}
+  - {number: 12, status: na, reason: client does not intend to use it, agreed_by: sponsor}

@@ -1,8 +1,9 @@
-# Traceability to Google SRE and DORA
+# Traceability to Google SRE, DORA and other frameworks
 
 **What is here:** each dimension of both maturity models traced to the closest chapter of Google's
 two SRE books and to the DORA metric it touches, with a label for how the kit relates to it; then
-what the kit adds of its own, and what the books cover that the kit does not. **Read it when:**
+the observability model traced to OpenTelemetry, the CNCF whitepaper, Web Vitals, FinOps and
+Well-Architected; what the kit adds of its own, and what the books cover that the kit does not. **Read it when:**
 a client asks how the kit relates to Google SRE or DORA, or you want the source practice behind a
 dimension.
 
@@ -51,22 +52,68 @@ The SRE model's own mapping to DORA and the AWS Well-Architected Framework is in
 | 9 | Backup and disaster recovery | Book ch. 26 *Data Integrity: What You Read Is What You Wrote* | None | *extends* | Both say a restore, not a backup, is the proof. The kit is more specific: a restore counts only from the backups the RPO relies on, and RTO and RPO are set per tier-1 service |
 | 10 | Operations model: readiness, ownership, toil | Book ch. 5 *Eliminating Toil*; Book ch. 30 *Embedding an SRE to Recover from Operational Overload*; Book ch. 32 *The Evolving SRE Engagement Model*; Workbook ch. 6 *Eliminating Toil*; Workbook ch. 18 *SRE Engagement Model* | None | *matches* | Readiness review, the 50% toil cap and support tied to meeting SLOs with handback come from the books. The kit holds them in one dimension; the books build a whole organisational model around them (see below) |
 
-## Observability model, 12 dimensions
+## Observability model, 14 dimensions (model version 2)
 
 | # | Dimension | Closest in Google SRE | DORA | Label | How the kit relates |
 |---|---|---|---|---|---|
 | 1 | Business-function model | Workbook ch. 2 *Implementing SLOs* (user journeys as the basis of SLIs); Workbook ch. 3 *SLO Engineering Case Studies* | None | *extends* | The books start SLIs from user journeys. The kit decomposes each journey into business functions with owners, and at level 5 keeps the model with the code |
-| 2 | Telemetry coverage | Book ch. 6 *Monitoring Distributed Systems*; Workbook ch. 4 *Monitoring* | None | *extends* | The books describe what to monitor. The kit measures coverage, the share of tier-1 calls linked end to end with the denominator stated, and makes it a release gate at level 5 |
-| 3 | Error semantics | Workbook ch. 2 *Implementing SLOs* (which events are valid and which are good) | None | *adds* | The books touch it only through what an SLI counts. The kit asks for a full taxonomy: expected, failure, caller defect, ambiguous, unknown, with refusals inside HTTP 200 recognised |
-| 4 | Correlation | Book ch. 12 *Effective Troubleshooting* (tracing in diagnosis) | None | *extends* | The books use tracing as a troubleshooting aid. The kit scores the linkage front end to service to downstream, and at level 5 its routine use, sampled in post-incident reviews |
-| 5 | Business outcome data | Workbook ch. 2 *Implementing SLOs* (SLIs from logs and processing data) | None | *adds* | Outcome, error class and ids per attempt, used in SLIs, is a kit criterion with no chapter of its own in the books |
-| 6 | SLOs | Book ch. 4 *Service Level Objectives*; Workbook ch. 2 *Implementing SLOs*; Workbook appendix A *Example SLO Document* | None | *matches* | SLOs on tier-1 functions, valid and good defined per SLI, budgets tracked: as the books describe. In the combined format the measured SLO is scored here, and SRE dimension 2 still scores the error-budget policy and the record that it changed a decision ([overlaps](../sre/maturity-model.md#overlaps-in-the-combined-format)) |
-| 7 | Alert quality | Book ch. 6 *Monitoring Distributed Systems* (every page actionable); Book ch. 10 *Practical Alerting*; Workbook ch. 5 *Alerting on SLOs* | None | *extends* | The books ask that every page be actionable. The kit measures the actionable share against an agreed target and requires an owner, a sample rule and a runbook per alert |
-| 8 | Incident response | Book ch. 14 *Managing Incidents*; Workbook ch. 9 *Incident Response* | Failed deployment recovery time, and only for a deployment that failed. Other incidents this dimension measures are outside the metric. In the combined format the measures sit in SRE dimension 4 | *matches* | Roles, severity levels and post-incident reviews match the books. Recovery time here is for incidents generally, not the DORA metric, except where the incident was caused by a deployment. In the combined format the dimension is not scored; SRE dimension 4 holds it |
-| 9 | Outside-in checks | Book ch. 6 *Monitoring Distributed Systems* (black-box monitoring); Workbook ch. 4 *Monitoring* (probers) | None | *extends* | Black-box probing is the books' practice. The kit extends it: a check per tier-1 journey from two locations, and real-user data tied to SLOs at the upper levels |
-| 10 | Release observability | Book ch. 8 *Release Engineering*; Workbook ch. 16 *Canarying Releases* (canary evaluation) | None as a measurement. A before-and-after signal comparison can inform a change-fail reading; the rate itself (deployments that need immediate intervention, over deployments) is SRE dimension 6 | *extends* | Canary evaluation compares signals before and after. The kit asks that every release prove its own signals against the spec, and gates the release at level 5. That comparison does not measure change fail rate |
-| 11 | Data governance and cost | Book ch. 6 *Monitoring Distributed Systems* (keeping monitoring simple and affordable) | None | *adds* | Retention, sampling, personal data and a telemetry budget per signal have no chapter in the books |
-| 12 | Operational analytics | Book ch. 6 *Monitoring Distributed Systems* (prefers simple, predictable rules); Book ch. 7 *The Evolution of Automation at Google* | None | *adds* | The books are wary of learned thresholds. The kit keeps the dimension optional and allows assisted remediation only on proven alert quality |
+| 2 | Telemetry coverage | Book ch. 6 *Monitoring Distributed Systems*; Workbook ch. 4 *Monitoring* | None | *extends* | The books describe what to monitor. The kit measures coverage, the share of tier-1 calls linked end to end with the denominator stated, and makes it a release gate at level 5. Profiling at level 4 is the kit's: the capability to trace hot spots to code, where it applies |
+| 3 | Telemetry pipeline and signal quality | Book ch. 6 *Monitoring Distributed Systems* (keeping monitoring simple and reliable) | None | *adds* | The books do not treat the telemetry pipeline as a practice of its own. Loss, delivery lag, schema conformance and cardinality limits are kit criteria; see the frameworks below for the OpenTelemetry Collector's own measures |
+| 4 | Error semantics | Workbook ch. 2 *Implementing SLOs* (which events are valid and which are good) | None | *adds* | The books touch it only through what an SLI counts. The kit asks for a full taxonomy: expected, failure, caller defect, ambiguous, unknown, with refusals inside HTTP 200 recognised |
+| 5 | Correlation | Book ch. 12 *Effective Troubleshooting* (tracing in diagnosis) | None | *extends* | The books use tracing as a troubleshooting aid. The kit scores the linkage from the entry point to service to downstream, real-user events included where they apply, and at level 5 its routine use, sampled in post-incident reviews |
+| 6 | Business outcome data | Workbook ch. 2 *Implementing SLOs* (SLIs from logs and processing data) | None | *adds* | Outcome, error class and ids per attempt, used in SLIs, is a kit criterion with no chapter of its own in the books |
+| 7 | SLOs | Book ch. 4 *Service Level Objectives*; Workbook ch. 2 *Implementing SLOs*; Workbook appendix A *Example SLO Document* | None | *matches* | SLOs on tier-1 functions, valid and good defined per SLI, budgets tracked: as the books describe. In the combined format the measured SLO is scored here, and SRE dimension 2 still scores the error-budget policy and the record that it changed a decision ([overlaps](../sre/maturity-model.md#overlaps-in-the-combined-format)) |
+| 8 | Alert quality | Book ch. 6 *Monitoring Distributed Systems* (every page actionable); Book ch. 10 *Practical Alerting*; Workbook ch. 5 *Alerting on SLOs* | None | *extends* | The books ask that every page be actionable. The kit measures the actionable share against an agreed target and requires an owner, a sample rule and a runbook per alert. Workbook ch. 5 recommends multiwindow, multi-burn-rate alerts; the kit accepts them or an evidenced equivalent at level 4 |
+| 9 | Incident response | Book ch. 14 *Managing Incidents*; Workbook ch. 9 *Incident Response* | Failed deployment recovery time, and only for a deployment that failed. Other incidents this dimension measures are outside the metric. In the combined format the measures sit in SRE dimension 4 | *matches* | Roles, severity levels and post-incident reviews match the books. Recovery time here is for incidents generally, not the DORA metric, except where the incident was caused by a deployment. In the combined format the dimension is not scored; SRE dimension 4 holds it |
+| 10 | Outside-in checks | Book ch. 6 *Monitoring Distributed Systems* (black-box monitoring); Workbook ch. 4 *Monitoring* (probers) | None | *extends* | Black-box probing is the books' practice. The kit extends it: a check per tier-1 entry point and journey from locations representative of users, real-user experience per channel (Core Web Vitals on the web; crashes, hangs and start-up on mobile), and results tied to SLOs at level 5 |
+| 11 | Release observability | Book ch. 8 *Release Engineering*; Workbook ch. 16 *Canarying Releases* (canary evaluation) | None as a measurement. A before-and-after signal comparison can inform a change-fail reading; the rate itself (deployments that need immediate intervention, over deployments) is SRE dimension 6 | *extends* | Canary evaluation compares signals before and after. The kit asks that every release prove its own signals against the spec, and gates the release at level 5. That comparison does not measure change fail rate |
+| 12 | Telemetry data governance and protection | None | None | *adds* | Retention, sensitive data in telemetry and access to it have no chapter in the books. See the security pillars below |
+| 13 | Telemetry cost | Book ch. 6 *Monitoring Distributed Systems* (keeping monitoring simple and affordable) | None | *adds* | A stated cost boundary, allocation per signal, a budget and cost-to-value decisions have no chapter in the books. See FinOps below |
+| 14 | Operational analytics | Book ch. 6 *Monitoring Distributed Systems* (prefers simple, predictable rules); Book ch. 7 *The Evolution of Automation at Google* | None | *adds* | The books are wary of learned thresholds. The kit keeps the dimension optional and allows assisted remediation only on proven alert quality |
+
+## Observability model and other frameworks
+
+Names and pages checked on 2026-12-04. A framework that supports a capability does not set the
+level the kit gives it: placing a criterion at a level is the kit's own decision. The labels are
+those above, read against the framework instead of the books.
+
+- **OpenTelemetry**: [signals](https://opentelemetry.io/docs/concepts/signals/) (traces, metrics,
+  logs, baggage; profiles still in development),
+  [context propagation](https://opentelemetry.io/docs/concepts/context-propagation/),
+  [semantic conventions](https://opentelemetry.io/docs/specs/semconv/) and their
+  [recording errors](https://opentelemetry.io/docs/specs/semconv/general/recording-errors/) page
+  (status: development), and the Collector's
+  [internal telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/) (accepted,
+  refused, send-failed and enqueue-failed items; exporter queue size and capacity).
+- **CNCF**: the TAG Observability [Observability Whitepaper](https://github.com/cncf/tag-observability/blob/main/whitepaper.md)
+  (v1.0, October 2023; the repository is archived). Cited for its sections on signals and on
+  correlating them; no level of the kit rests on it.
+- **Web Vitals**: [web.dev](https://web.dev/articles/vitals): LCP, INP and CLS, read at the 75th
+  percentile.
+- **FinOps Framework** ([framework](https://www.finops.org/framework/)): the domains Understand
+  Usage & Cost (allocation) and Quantify Business Value (forecasting, budgeting, unit economics).
+- **Well-Architected**: the pillars of the
+  [Azure framework](https://learn.microsoft.com/en-us/azure/well-architected/pillars) (reliability,
+  security, cost optimization, operational excellence, performance efficiency) and the AWS
+  Well-Architected Framework, whose pillars carry the same concerns. Pillar level only; best
+  practice ids are mapped for the SRE model, not here.
+
+| # | Dimension | Framework | Label |
+|---|---|---|---|
+| 1 | Business-function model | Well-Architected, operational excellence | *extends* |
+| 2 | Telemetry coverage | OpenTelemetry signals; CNCF whitepaper, signals | *extends*: coverage is measured against a stated denominator |
+| 3 | Telemetry pipeline and signal quality | OpenTelemetry Collector internal telemetry; semantic conventions | *extends*: the Collector exposes the measures; objectives for loss, lag and schema conformance are the kit's |
+| 4 | Error semantics | OpenTelemetry, recording errors | *extends*: the kit's taxonomy goes past error status (ambiguous outcomes, refusals inside HTTP 200) |
+| 5 | Correlation | OpenTelemetry context propagation; CNCF whitepaper, correlating signals | *matches* |
+| 6 | Business outcome data | Well-Architected, operational excellence | *adds* |
+| 7 | SLOs | Well-Architected, reliability | *matches* |
+| 8 | Alert quality | Google SRE Workbook ch. 5 (above) | *extends* |
+| 9 | Incident response | Well-Architected, operational excellence | *matches* |
+| 10 | Outside-in checks | Web Vitals | *extends*: the vitals are one channel's measure; the kit scores every in-scope channel |
+| 11 | Release observability | DORA (above); Well-Architected, operational excellence | *extends* |
+| 12 | Telemetry data governance and protection | Well-Architected, security | *extends*: the pillars protect data in general; the kit scores telemetry as a path for it |
+| 13 | Telemetry cost | FinOps Framework; Well-Architected, cost optimization | *extends*: applied to telemetry spend, with coverage and quality objectives kept |
+| 14 | Operational analytics | Well-Architected, operational excellence | *adds* |
 
 ## What the kit adds of its own
 
@@ -74,7 +121,7 @@ The SRE model's own mapping to DORA and the AWS Well-Architected Framework is in
 |---|---|---|---|---|
 | Evidence per score and a confidence per score; interviews and documents alone cap a score at level 2 | [maturity-model.md](maturity-model.md#scoring-rules), rules 3 and 6; [claims rules](../tools/agent/rules/claims.md) | The books are evidence-minded in postmortems but set no rule for what proves a capability | None | *adds* |
 | Not scored is not level 1 | [maturity-model.md](maturity-model.md#scoring-rules), rule 4 | No counterpart | None | *adds* |
-| DORA keys as a level criterion | [sre/maturity-model.md](../sre/maturity-model.md), dimension 6, level 4 | The books predate the DORA metrics; Workbook ch. 1 *How SRE Relates to DevOps* is the nearest bridge | The four keys gate SRE dimension 6 level 4 only. Deployment rework rate is recorded when the data allows and does not gate the level. Observability dimension 10 does not measure the keys | *adds* |
+| DORA keys as a level criterion | [sre/maturity-model.md](../sre/maturity-model.md), dimension 6, level 4 | The books predate the DORA metrics; Workbook ch. 1 *How SRE Relates to DevOps* is the nearest bridge | The four keys gate SRE dimension 6 level 4 only. Deployment rework rate is recorded when the data allows and does not gate the level. Observability dimension 11 does not measure the keys | *adds* |
 | Data-correctness defects as their own incident class, with a detection time | [sre/maturity-model.md](../sre/maturity-model.md), dimension 4 | Book ch. 26 *Data Integrity* covers the defects, not their measurement as incidents | None | *extends* |
 | A profile with no overall average | [maturity-model.md](maturity-model.md#scoring-rules), rule 7 | The books do not score maturity | None | *adds* |
 | Linkage to the AWS Well-Architected Framework | [sre/maturity-model.md](../sre/maturity-model.md#mapping-to-external-frameworks) | Outside the books | None | *adds* |
