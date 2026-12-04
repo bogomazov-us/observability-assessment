@@ -340,6 +340,20 @@ dump("who-placeholder.yml", ph)
 unscoped = yaml.safe_load(open(sys.argv[1]))
 unscoped["questions"][0]["answered_by"] = "Ada"
 dump("who-name-unscoped.yml", unscoped)
+for name, by in (("who-compound", "Ada Smith, Engagement Lead"),
+                 ("who-compound-named", "Ada, architect"),
+                 ("who-proxy", "Bo, acting for DevOps"),
+                 ("who-not-proxy", "Bo, not acting for the sponsor"),
+                 ("who-other-role", "Bo, platform owner"),
+                 ("who-part-name", "Adam, architect")):
+    d = yaml.safe_load(open(sys.argv[1]))
+    if name in ("who-compound-named", "who-part-name"):
+        d["scope"]["lead"] = "Ada"
+    d["questions"][0]["answered_by"] = by
+    dump(name + ".yml", d)
+d = yaml.safe_load(open(sys.argv[1]))
+del d["questions"][0]["answered_by"]
+dump("who-register.yml", d)
 ordinary = yaml.safe_load(open(sys.argv[1]))
 for s in ordinary["stages"]:
     if s.get("status") == "confirmed":
@@ -376,6 +390,22 @@ run "$tool" lint "$T/who-placeholder.yml"
 run "$tool" lint "$T/who-name-unscoped.yml"
 [ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
   && ok "a personal name without scope.lead is not treated as the lead" || ko "unscoped name: exit $code: $out"
+for v in who-compound who-compound-named; do
+  run "$tool" lint "$T/$v.yml"
+  [ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead" <<<"$out" \
+    && ok "W03 $v: the lead's role or name as one comma part, no proxy wording" || ko "W03 $v: exit $code: $out"
+done
+run "$tool" lint "$T/who-proxy.yml"
+[ $code -eq 0 ] && grep -q "question Q-01: W03 answered on an owner's behalf" <<<"$out" \
+  && ok "W03 an answer for someone else is provisional, and its actor is not called the lead" || ko "W03 proxy: exit $code: $out"
+for v in who-other-role who-not-proxy who-part-name; do
+  run "$tool" lint "$T/$v.yml"
+  [ $code -eq 0 ] && ! grep -q "W03" <<<"$out" || ko "no W03 $v: exit $code: $out"
+done; ok "an owner with a role, 'not acting for', a name containing the lead's are not provisional"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | Journeys | Ada Smith, engagement lead |\n' > "$T/dec-lead.md"
+run "$tool" lint "$T/who-register.yml" --decisions "$T/dec-lead.md"
+[ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead (Decided by on the register" <<<"$out" \
+  && ok "W03 a compound Decided by recovered from the register" || ko "W03 register: exit $code: $out"
 run "$tool" lint "$T/confirm-as-lead.yml"
 [ $code -eq 0 ] && [ -z "$out" ] && ok "the lead confirming a stage, as lead, does not warn" || ko "confirm as lead: exit $code: $out"
 run "$tool" lint "$T/acting.yml"
@@ -891,8 +921,22 @@ g21 "$T/sum-targets.md" "$fx/ok-stage3.yml"
 [ $code -eq 1 ] && grep -q "G21 Targets and verdicts reads 'not yet the client's'; it reads 'the client's'" <<<"$out" \
   && ok "G21 targets line against W03" || ko "G21 targets: exit $code: $out"
 g21 "$T/sum-ok.md" "$T/who-lead.yml"
-grep -q "G21 Targets and verdicts reads 'the client's'; it reads 'not yet the client's' (Q-01 still answered by the lead)" <<<"$out" \
+grep -q "G21 Targets and verdicts reads 'the client's'; it reads 'not yet the client's' (Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" \
   && ok "G21 the lead's answer needs 'not yet the client's'" || ko "G21 lead answer: exit $code: $out"
+g21 "$T/sum-ok.md" "$T/who-proxy.yml"
+[ $code -eq 1 ] && grep -q "(Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" \
+  && ok "G21 an answer on an owner's behalf by someone else needs 'not yet the client's'" || ko "G21 proxy answer: exit $code: $out"
+python3 -I - "$fx/ok-stage3.yml" "$T/acc-list.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["acceptance"] = {"state": ["accepted"]}
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY2
+g21 "$T/sum-ok.md" "$T/acc-list.yml"
+[ $code -eq 1 ] && grep -q "G21 .*the state a word" <<<"$out" && ! grep -q "G21 ok" <<<"$out" \
+  && ok "G21 a state that is not a word is a finding, not a crash" || ko "G21 acc list: exit $code: $out"
+summ "1–2" draft "not yet the client's" "not yet technically complete" sum-proxy.md
+g21 "$T/sum-proxy.md" "$T/who-proxy.yml"
+[ $code -eq 0 ] && ok "G21 'not yet the client's' holds with an answer on an owner's behalf" || ko "G21 proxy not yet: exit $code: $out"
 summ "1–2" draft "the clients, mostly" "not yet technically complete" sum-tx.md
 g21 "$T/sum-tx.md" "$fx/ok-stage3.yml"
 grep -q "G21 Targets and verdicts reads 'the clients, mostly'; it reads one of" <<<"$out" && ok "G21 targets text is one of two values" || ko "G21 targets text: $out"
@@ -907,7 +951,7 @@ del d["questions"][0]["answered_by"]
 yaml.safe_dump(d, open(sys.argv[4], "w"), sort_keys=False)
 PY2
 g21 "$T/sum-ok.md" "$T/mixed.yml"
-grep -q "it reads 'not yet the client's' (Q-01 still answered by the lead)" <<<"$out" && ok "G21 a known lead answer is not hidden by an unknown actor" || ko "G21 mixed: $out"
+grep -q "it reads 'not yet the client's' (Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" && ok "G21 a known lead answer is not hidden by an unknown actor" || ko "G21 mixed: $out"
 g21 "$T/sum-ok.md" "$T/unknown.yml"
 [ $code -eq 1 ] && grep -q "Q-01 has no recorded actor" <<<"$out" && ok "G21 an unknown actor does not confirm 'the client's'" || ko "G21 unknown: exit $code: $out"
 summ "1–2" draft "not yet the client's" "not yet technically complete" sum-notyet.md
@@ -1187,4 +1231,60 @@ accstate "$S" none sre provisional; run "$tool" acceptance "$A" "$S"
 accstate "$S" none sre -; run "$tool" acceptance "$A" "$S"
 [ $code -eq 0 ] && [ "$out" = "acceptance ok: validated" ] && ok "acceptance: a combined engagement with both files sound" || ko "acc combined ok: exit $code: $out"
 
+# G18: a client's approver given with a name and a role is not the lead; the lead in a compound is
+python3 -I - "$T/acc-accepted.yml" "$T/acc-by-ok.yml" "$T/acc-by-lead.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["scope"]["lead"] = "Ada Smith"
+d["acceptance"]["by"] = "Sam Lee, sponsor"; yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+d["acceptance"]["by"] = "Ada Smith, architect"; yaml.safe_dump(d, open(sys.argv[3], "w"), sort_keys=False)
+PY2
+run "$tool" lint "$T/acc-by-ok.yml"
+[ $code -eq 0 ] && ! grep -q "G18" <<<"$out" && ok "G18 a named client approver with a role is accepted" || ko "G18 by ok: exit $code: $out"
+run "$tool" lint "$T/acc-by-lead.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "G18 the lead's name in a compound by is the lead" || ko "G18 by lead: exit $code: $out"
+
+# A compound scope.lead is the lead when the actor is that same whole value
+python3 -I - "$T/acc-accepted.yml" "$T" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["scope"]["lead"] = "Ada Smith, principal architect"
+q = yaml.safe_load(open(sys.argv[1]))
+d["acceptance"]["by"] = "Ada Smith, principal architect"
+yaml.safe_dump(d, open(sys.argv[2] + "/acc-by-lead-compound.yml", "w"), sort_keys=False)
+d["acceptance"]["state"] = "technically_complete"; d["acceptance"].pop("by")
+d["questions"][0]["answered_by"] = "Ada Smith, principal architect"
+yaml.safe_dump(d, open(sys.argv[2] + "/who-lead-compound.yml", "w"), sort_keys=False)
+PY2
+run "$tool" lint "$T/who-lead-compound.yml"
+[ $code -eq 0 ] && grep -q "W03 answered by the lead" <<<"$out" && ok "W03 a compound scope.lead matches the same whole actor" || ko "W03 lead compound: exit $code: $out"
+run "$tool" lint "$T/acc-by-lead-compound.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "G18 a compound scope.lead as by is the lead" || ko "G18 lead compound: exit $code: $out"
+
+# G18: an outstanding answer given on an owner's behalf, by someone who is not the lead, holds
+# back every client state; the owner's own answer, or the register's, decides it
+python3 -I - "$T/acc-accepted.yml" "$T" <<'PY2'
+import sys, yaml
+for st, by in (("validated", "product owner"), ("ready_for_delivery", "lead"), ("accepted", "sponsor")):
+    d = yaml.safe_load(open(sys.argv[1]))
+    d["acceptance"].update(state=st, by=by)
+    d["questions"][0]["answered_by"] = "Bo, acting for DevOps"
+    yaml.safe_dump(d, open(f"{sys.argv[2]}/proxy-{st}.yml", "w"), sort_keys=False)
+    d["questions"][0]["answered_by"] = "DevOps lead engineer, platform owner"
+    yaml.safe_dump(d, open(f"{sys.argv[2]}/owner-{st}.yml", "w"), sort_keys=False)
+    del d["questions"][0]["answered_by"]
+    yaml.safe_dump(d, open(f"{sys.argv[2]}/reg-{st}.yml", "w"), sort_keys=False)
+PY2
+ref="$(python3 -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["questions"][0]["answer_ref"])' "$T/acc-accepted.yml")"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| %s | x | Bo, acting for DevOps |\n' "$ref" > "$T/dec-proxy.md"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| %s | x | platform owner |\n' "$ref" > "$T/dec-owner.md"
+for st in validated ready_for_delivery accepted; do
+  run "$tool" lint "$T/proxy-$st.yml"
+  [ $code -eq 1 ] && grep -q "W03 answered on an owner's behalf" <<<"$out" && grep -q "G18.*still the lead's, or given on an owner's behalf" <<<"$out" \
+    || ko "G18 proxy $st: exit $code: $out"
+  run "$tool" lint "$T/reg-$st.yml" --decisions "$T/dec-proxy.md"
+  [ $code -eq 1 ] && grep -q "G18.*given on an owner's behalf" <<<"$out" || ko "G18 proxy register $st: exit $code: $out"
+  run "$tool" lint "$T/owner-$st.yml"
+  [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" || ko "G18 owner $st: exit $code: $out"
+  run "$tool" lint "$T/reg-$st.yml" --decisions "$T/dec-owner.md"
+  [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" || ko "G18 owner register $st: exit $code: $out"
+done; ok "G18 an outstanding answer on an owner's behalf holds back validated, ready_for_delivery and accepted, directly and from the register"
 exit $fail
