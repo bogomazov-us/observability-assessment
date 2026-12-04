@@ -103,7 +103,7 @@ The PDF follows the same parts; there every method page sits under Method.
 |---|---|---|
 | Getting started | [getting-started.md](./method/getting-started.md) | The first assessment: what to copy, fill and hold; [offerings](./offerings.md), [estimation](./method/estimation.md) and [access before day one](./method/week-zero-access.md) |
 | Method | [playbook.md](./method/playbook.md) | The steps with their weeks; [records](./method/records.md), [report](./method/report.md), [lessons](./method/lessons.md), [agents and people](./method/agent-harness.md), [traceability to Google SRE and DORA](./method/traceability.md) |
-| Observability assessment | [maturity-model.md](./method/maturity-model.md) | 14 dimensions × 5 levels; the [worked example](./example/worked-example.md); the [specification set](./templates/spec-set/README.md) an assessment leaves behind |
+| Observability assessment | [maturity-model.md](./method/maturity-model.md) | 14 dimensions × 5 levels; the [worked example](./example/worked-example.md); the [specification set](./templates/spec-set/README.md) an assessment leaves behind; how the dimensions read for [LLM and agent functions](./method/llm-observability.md) |
 | SRE assessment | [sre/README.md](./sre/README.md) | Formats, calendar, estimation; the [10-dimension model](./sre/maturity-model.md); its worked example and templates |
 | Agent route | [tools/agent/](./tools/agent/) | The stage prompts, the rules every stage shares, [setup and paths](./tools/agent/setup.md), [client data on the agent route](./method/agent-data-handling.md) |
 | Tools | [tools/](./tools/) | Code scan and estate export, spec linter, maturity calculator, baseline numbers, the stage gate, report PDF |

@@ -78,6 +78,10 @@ different claim, never twice for the same one:
 - **12** owns what may be collected, kept and seen; **13** what it costs. Retention is policy in
   12 and storage cost in 13; cardinality is stability in 3 and cost in 13.
 
+Functions served by a language model, a retrieval pipeline or an agent are scored within these
+dimensions, not in one of their own: [llm-observability.md](llm-observability.md) says how each
+reads for them.
+
 **Dimension 2, profiling.** The criterion is the capability to trace where time and resources
 go, not a continuous profiler. On-demand profiles or runtime diagnostics count. N/A for the
 criterion where code-level profiling does not apply (a managed service, a vendor product).

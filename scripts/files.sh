@@ -29,6 +29,7 @@ KIT_FILES=(
 
   "PART: Observability assessment | The observability maturity model, a worked example and the specification set an assessment leaves behind."
   method/maturity-model.md
+  method/llm-observability.md
   example/worked-example.md
   example/agent/progress/stage-3.md
   example/agent/owner-questions.md

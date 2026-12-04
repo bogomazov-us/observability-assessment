@@ -3,6 +3,24 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **LLM and agent functions** (`method/llm-observability.md`): how to assess a business function
+  served by a language model, a retrieval pipeline or an agent. What is different about these
+  functions, what one traced request should show, and how each of the 14 dimensions reads for
+  them, with level-4 evidence examples: model outcomes in the error taxonomy (refusals, filter
+  blocks, rate limits, truncation, tool-call failures), quality signals as outcome data and SLI
+  inputs, time to first token, prompt and model versions as releases, prompt and response
+  capture under data governance, evaluation and content storage in telemetry cost. Scored within
+  the existing dimensions; the model version does not change (backlog item 34).
+- **OpenTelemetry generative AI conventions** cited with their status, checked on 2026-12-04:
+  *Development*, moved to a repository of their own. `method/traceability.md` traces the page to
+  them, to the measure function of the NIST AI Risk Management Framework and to the OWASP Top 10
+  for LLM Applications 2026.
+- **Interview guide:** a row for the owner of an AI or LLM feature, with the exports that take
+  an answer past level 2. **Privacy checklist:** a week-one question and a Blueprint rule for
+  prompts and responses.
+
 ## 0.20.1 — 2026-12-04
 
 Small fixes from the external review of 0.19.0: figures can be written into a report, delivery

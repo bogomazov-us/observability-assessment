@@ -15,6 +15,8 @@ finds the facts they need.
 - [ ] Is there a record of what the monitoring tools collect? When was it last reviewed?
 - [ ] How are deletion and access requests handled for data held in monitoring tools?
 - [ ] Who has access to the monitoring tools, and is access reviewed?
+- [ ] Does any feature send user text to a language model? Are prompts, responses, retrieved
+      documents or tool arguments recorded in telemetry, a tracing service or an evaluation store?
 
 ## Week one — check in the estate export
 
@@ -48,6 +50,7 @@ never the matches.
 | Log bodies | Structured fields from an allow-list; no full objects dumped |
 | Retention | Per data type, written in `signals.md`; replays and raw logs shortest |
 | Access | Role-based; access to raw sessions and logs is limited and reviewed |
+| Prompts and responses | Not captured by default; where captured, redacted, in a restricted store with the shortest retention and logged access. System prompts, retrieved documents and tool arguments follow the same rule ([LLM and agent functions](../method/llm-observability.md)) |
 | Residency | Storage and processing region as the client requires |
 | Deletion | How a deletion request reaches telemetry stores, or why it does not need to |
 | Test traffic | Synthetic users and test data only; never copies of production customers |
