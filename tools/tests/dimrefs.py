@@ -49,39 +49,70 @@ assert all({t for t, *_ in o} == set(TOPIC_WORDS) for o in OVERLAPS.values()), "
 
 
 def _alt(names):
-    return "|".join(re.escape(x).replace(r"\ ", r"\s+") for x in sorted(names, key=len, reverse=True))
+    return "|".join(re.escape(x).replace(r"\ ", r"[ \t]+") for x in sorted(names, key=len, reverse=True))
 
 
 _ALL = set(OBS[1]) | set(OBS[2]) | set(SRE)
 ALT = _alt(_ALL)
 ALT_SINGULAR = _alt(_ALL | {"slo"})
-QUAL = r"(?P<pre>(?:\b(?:model\s+version\s+1|version\s+1|SRE|observability(?:'s)?|maturity)\s+){0,3})"
-SEP = r"(?:\s*[,:]\s*|\s*\(\s*|\s*[—–]\s*|\s+-\s+|\s+)"
+# Line-local: a reference does not run across a line break (horizontal whitespace only)
+H = r"[ \t]"
+QUAL = rf"(?P<pre>(?:\b(?:model{H}+version{H}+1|version{H}+1|SRE|observability(?:'s)?|maturity){H}+){{0,3}})"
+SEP = rf"(?:{H}*[,:]{H}*|{H}*\({H}*|{H}*[—–]{H}*|{H}+-{H}+|{H}+)"
 V1_AFTER = re.compile(r"[^\w\n]{0,3}(?:in |of )?(?:the )?(?:model )?version 1\b", re.I)
 FORMS = (
-    ("dimension", re.compile(rf"{QUAL}\bdimensions?\s+(?P<n>\d{{1,2}})\b{SEP}(?P<name>{ALT_SINGULAR})\b", re.I)),
+    ("dimension", re.compile(rf"{QUAL}\bdimensions?{H}+(?P<n>\d{{1,2}})\b{SEP}(?P<name>{ALT_SINGULAR})\b", re.I)),
     ("list", re.compile(rf"(?:^[ \t]*(?:[-*+][ \t]+)?|\|[ \t]*|[;:,](?:\*\*|\*|_)?[ \t]+)(?:\*\*|\*|_)?(?P<n>\d{{1,2}})"
                         rf"(?:[ \t]*[—–-])?[ \t]+(?P<name>{ALT})\b", re.I | re.M)),
     ("table", re.compile(rf"^\|[ \t]*(?P<n>\d{{1,2}})[ \t]*\|[ \t]*(?P<name>{ALT})[ \t]*(?:\(|\|)", re.I | re.M)),
-    ("paren", re.compile(rf"(?P<name>{ALT_SINGULAR})\s*\(\s*{QUAL}(?:dimensions?\s+)?(?P<n>\d{{1,2}})(?=\s*[),;]|\s+in\b)",
+    ("paren", re.compile(rf"(?P<name>{ALT_SINGULAR}){H}*\({H}*{QUAL}(?:dimensions?{H}+)?(?P<n>\d{{1,2}})(?={H}*[),;]|{H}+in\b)",
                          re.I)),
 )
-RETIRED = re.compile(r"data\s+governance\s+and\s+cost", re.I)
-COUNT_RE = re.compile(r"(?P<pre>\bmodel\b[^.;\n|]{0,30}?)?(?P<lb>\[)?\b(?P<n>\d+) dimensions\b"
+RETIRED = re.compile(r"data[ \t]+governance[ \t]+and[ \t]+cost", re.I)
+WORDS = {"ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15}
+COUNT_RE = re.compile(rf"(?P<pre>\bmodel\b[^.;\n|]{{0,30}}?)?(?P<lb>\[)?\b(?P<n>\d+|{'|'.join(WORDS)}) dimensions\b"
                       r"(?P<post>\]\((?P<link>[^)\n]*maturity-model\.md[^)\n]*)\)| ×| x \d|,? \d+ levels)?", re.I)
-OVERLAP_RE = re.compile(r"(?P<pre>\bversion\s+1\s+)?\bobservability (?:dimension )?(?P<n>\d+)(?![\d–-])", re.I)
+OVERLAP_RE = re.compile(r"(?P<pre>\bversion[ \t]+1[ \t]+)?\bobservability (?:dimension )?(?P<n>\d+)(?![\d–-])", re.I)
 
 
-def clause(text, start, end):
+def clause_bounds(text, start, end):
     """The clause around [start, end): between '. ', '; ', '|' or a line break."""
     b = max(text.rfind("\n", 0, start), text.rfind("|", 0, start))
     for m in re.finditer(r"[.;!?](?=\s)", text[:start]):
-        b = max(b, m.end())
+        b = max(b, m.end() - 1)
     e = len(text)
     for m in re.compile(r"[.;!?](?=\s|$)|\||\n").finditer(text, end):
         e = m.start()
         break
-    return text[b + 1:e]
+    return b + 1, e
+
+
+VERSION_WORD = re.compile(r"\b(?:model[ \t]+)?version[ \t]+(?P<v>\d+)\b(?!\.\d)|\b(?P<cur>current)\b", re.I)
+RELEASE_WORD = re.compile(r"\b(?:release[ \t]+|before[ \t]+|until[ \t]+|up[ \t]+to[ \t]+)v?\d+\.\d+(?:\.\d+)?\b", re.I)
+
+
+def _versions(s):
+    return {2 if m.group("cur") else int(m.group("v")) for m in VERSION_WORD.finditer(s)}
+
+
+def _models(s):
+    out = set()
+    if re.search(r"\bSRE\b", s):
+        out.add("sre")
+    if re.search(r"\bobservability\b", s, re.I):
+        out.add("observability")
+    return out
+
+
+def resolve(found_in_clause, found_in_segment):
+    """The one qualifier that applies: the clause's, when it names one; when it names several, the
+    one in the reference's own segment (from the last comma before it); else 'ambiguous'; None
+    when the clause names none."""
+    if not found_in_clause:
+        return None
+    if len(found_in_clause) == 1:
+        return next(iter(found_in_clause))
+    return next(iter(found_in_segment)) if len(found_in_segment) == 1 else "ambiguous"
 
 
 def says_v1(text, pre, after_number, after_match):
@@ -108,11 +139,17 @@ def judge(n, name, pre, v1):
     return None if sre_n == n else f"{name} is SRE dimension {sre_n}"
 
 
-def check_dimension_references(text, path=""):
+ALL_FORMS = tuple(f for f, _ in FORMS) + ("retired", "count")
+
+
+def check_dimension_references(text, path="", forms=ALL_FORMS):
     """Findings [(offset, form, what was said, why)] for the forms above. path: its repository-relative
-    path, which tells an SRE page's link to its own model from one to the observability model."""
+    path, which tells an SRE page's link to its own model from one to the observability model.
+    forms: the forms read (all by default; the case table turns each off in turn)."""
     out, seen = [], set()
     for form, pat in FORMS:
+        if form not in forms:
+            continue
         for m in pat.finditer(text):
             n = int(m.group("n"))
             pre = m.groupdict().get("pre") or ""
@@ -120,20 +157,41 @@ def check_dimension_references(text, path=""):
             if why and m.start("n") not in seen:
                 seen.add(m.start("n"))
                 out.append((m.start(), form, re.sub(r"\s+", " ", m.group(0).strip(" |*")), why))
-    for m in RETIRED.finditer(text):
-        if not re.search(r"version\s+1\b", clause(text, m.start(), m.end()), re.I):
-            out.append((m.start(), "retired", m.group(0), "version 1's name of dimension 11, not labelled version 1 in its clause"))
-    for m in COUNT_RE.finditer(text):
+    for m in (RETIRED.finditer(text) if "retired" in forms else ()):
+        cb, ce = clause_bounds(text, m.start(), m.end())
+        segment = text[max(cb, text.rfind(",", cb, m.start()) + 1):ce]
+        ver = resolve(_versions(text[cb:ce]), _versions(segment))
+        if ver != 1:
+            why = ("the clause names more than one version: say which this name is" if ver == "ambiguous"
+                   else "version 1's name of dimension 11, not labelled version 1 in its clause")
+            out.append((m.start(), "retired", m.group(0), why))
+    for m in (COUNT_RE.finditer(text) if "count" in forms else ()):
         if not (m.group("pre") or m.group("post")):
             continue  # not a statement of the model's total ("12 dimensions were scored")
-        n = int(m.group("n"))
+        cb, ce = clause_bounds(text, m.start("n"), m.end())
+        whole = text[cb:ce]
+        if RELEASE_WORD.search(whole):
+            continue  # a count as of a named release is history ("Before release 0.21.0, … 14 dimensions")
+        segment = text[max(cb, text.rfind(",", cb, m.start("n")) + 1):m.end()]
+        raw = m.group("n").lower()
+        n = WORDS[raw] if raw in WORDS else int(raw)
         link = m.group("link") or ""
-        sre = bool(re.search(r"\bSRE\b", clause(text, m.start(), m.end()))) or (
-            bool(link) and "method/" not in link and path.startswith("sre/"))
-        if sre:
+        model = resolve(_models(whole), _models(segment))
+        if model is None and link:
+            model = "sre" if "method/" not in link and path.startswith("sre/") else "observability"
+        if model == "ambiguous":
+            out.append((m.start("n"), "count", m.group(0).strip(), "the clause names both models: say which this count is"))
+            continue
+        if model == "sre":
             want, label = COUNT["sre"], "the SRE model"
         else:
-            ver = 1 if re.search(r"version\s+1\b", clause(text, m.start("n"), m.end()), re.I) else 2
+            ver = resolve(_versions(whole), _versions(segment))
+            if ver == "ambiguous":
+                out.append((m.start("n"), "count", m.group(0).strip(), "the clause names more than one version: say which this count is"))
+                continue
+            ver = ver or 2
+            if ver not in COUNT:
+                continue  # a version this tool does not know
             want, label = COUNT[ver], f"observability version {ver}"
         if n != want:
             out.append((m.start("n"), "count", m.group(0).strip(), f"{label} has {want} dimensions"))
@@ -142,8 +200,9 @@ def check_dimension_references(text, path=""):
 
 def check_overlap_references(text):
     """Findings for "observability N" on the SRE side: N is an overlap dimension of the version the
-    text names (2 unless "version 1" qualifies the number), and where its context (80 characters
-    before it, a table row's name cell) names one overlap topic, that topic's number."""
+    text names (2 unless "version 1" qualifies the number), and where the topic is named, that
+    topic's number. The topic: in a table row, the row's first cell; else, or when that cell names
+    none, the clause up to the number."""
     out = []
     for m in OVERLAP_RE.finditer(text):
         n = int(m.group("n"))
@@ -152,9 +211,13 @@ def check_overlap_references(text):
         ls = text.rfind("\n", 0, m.start()) + 1
         le = text.find("\n", m.end())
         line = text[ls:le if le >= 0 else len(text)]
-        cells = line.split("|")
-        context = text[max(ls, m.start() - 80):m.start()] + (" " + cells[2] if line.startswith("|") and len(cells) > 2 else "")
-        named = {o for t, o, _, _ in over if re.search(TOPIC_WORDS[t], context, re.I)}
+
+        def topics(s):
+            return {o for t, o, _, _ in over if re.search(TOPIC_WORDS[t], s, re.I)}
+        named = topics(line.split("|")[1]) if line.startswith("|") and line.count("|") > 2 else set()
+        if not named:
+            cb, _ = clause_bounds(text, m.start(), m.end())
+            named = topics(text[cb:m.start()])
         numbers = {o for _, o, _, _ in over}
         if n not in numbers:
             out.append((m.start(), "overlap", m.group(0), f"not an overlap dimension of observability version {ver} {sorted(numbers)}"))
@@ -166,24 +229,38 @@ def check_overlap_references(text):
 EXCLUDED_DIRS = ("tools/tests/fixtures/maturity/",)  # test data; v1-model.yml is frozen
 
 
+WALK_SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
+
+
 def repository_files(root):
-    """Tracked files (git ls-files); every file under root when it is not a git checkout."""
+    """Tracked files (git ls-files). Outside a git checkout (an unpacked archive, or no git), every
+    file under root but WALK_SKIP, and says so on stderr. Inside one, a git error is an error."""
     try:
+        inside = subprocess.run(["git", "-C", root, "rev-parse", "--is-inside-work-tree"],
+                                capture_output=True, text=True).stdout.strip() == "true"
+    except OSError:
+        inside = False
+    if inside:
         raw = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
-        files = [f for f in raw.decode().split("\0") if f]
-    except (OSError, subprocess.CalledProcessError):
-        files = []
-        for d, subdirs, names in os.walk(root):
-            subdirs[:] = [x for x in subdirs if x != ".git"]
-            files += [os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/") for f in names]
+        return sorted(f for f in raw.decode("utf-8", "surrogateescape").split("\0") if f)
+    print(f"! {root} is not a git checkout: reading every file under it, {sorted(WALK_SKIP)} left out", file=sys.stderr)
+    files = []
+    for d, subdirs, names in os.walk(root):
+        subdirs[:] = sorted(x for x in subdirs if x not in WALK_SKIP)
+        files += [os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/") for f in names]
     return sorted(files)
+
+
+def should_scan(rel):
+    """Whether a repository-relative path is checked, decided before the file is read."""
+    return rel.endswith((".md", ".yml", ".yaml")) and not any(rel.startswith(d) for d in EXCLUDED_DIRS)
 
 
 def scanned_text(rel, text):
     """The text a file is checked on; None when it is not checked. CHANGELOG.md: the Unreleased
     section only (the released ones are history), with inline code spans blanked: an example
     quoted in backticks is not a reference. Offsets and line numbers are kept."""
-    if any(rel.startswith(d) for d in EXCLUDED_DIRS) or not rel.endswith((".md", ".yml", ".yaml")):
+    if not should_scan(rel):
         return None
     if rel != "CHANGELOG.md":
         return text
@@ -193,6 +270,22 @@ def scanned_text(rel, text):
     keep = re.sub(r"`[^`\n]*`", lambda c: " " * len(c.group(0)), m.group(0))
     blank = lambda s: re.sub(r"[^\n]", " ", s)  # noqa: E731
     return blank(text[:m.start()]) + keep + blank(text[m.end():])
+
+
+def check_repository(root, files=None):
+    """(files checked, findings [(path, line, form, what was said, why)]) over the repository.
+    Paths are filtered before a file is read, so a binary or non-UTF-8 file of another kind is
+    never decoded."""
+    files = repository_files(root) if files is None else files
+    checked, out = 0, []
+    for f in files:
+        if not should_scan(f) or not os.path.isfile(os.path.join(root, f)):
+            continue
+        with open(os.path.join(root, f), encoding="utf-8") as fh:
+            text = scanned_text(f, fh.read())
+        checked += 1
+        out += [(f, line_of(text, o), form, said, why) for o, form, said, why in check_dimension_references(text, f)]
+    return checked, out
 
 
 def line_of(text, pos):

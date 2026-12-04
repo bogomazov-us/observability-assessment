@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The dimension-reference checker (tools/tests/dimrefs.py) on a table of cases: correct references,
-# stale ones, deliberate version 1 ones, SRE ones and text that is not a reference. Each stale case
-# names the form that must catch it, and every form catches at least one case on its own, so a
-# form that stops matching, or a checker that finds nothing, fails here.
+# stale ones, deliberate version 1 ones, SRE ones, comparisons and text that is not a reference.
+# Each stale case names the form that must report it, and with all forms on, it is reported by
+# that form only. Then each form is turned off in turn: every case named for it must go
+# unreported, so no other form covers for it, and a form that stops matching fails here.
+# Also: the CHANGELOG section rule, the fixture exclusion, a tracked non-UTF-8 file of another
+# kind (never read), and the walk outside a git checkout.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 python3 - "$here" <<'PY'
@@ -86,6 +89,32 @@ CASES = [
     ("Rows for dimension 2 cover the error-budget policy only", "", None),
     ("SLO (99.9 % over 28 days)", "", None),
     ("6. SLOs are defined per function", "", None),
+    # line-local: a reference does not run across a line break
+    ("dimension 6\nSLOs are defined", "", None),
+    ("SLOs\n(dimension 6)", "", None),
+    ("| 6\nSLOs |", "", None),
+    ("Data governance\nand cost", "", None),
+    ("version 1\ndimension 7, SLOs", "", None),
+    # comparisons: the qualifier attached to the count or the name wins; both versions or both
+    # models in one clause with none attached is reported
+    ("Unlike version 1, the version 2 model has 14 dimensions.", "", None),
+    ("Unlike version 1, the version 2 model has 12 dimensions.", "", "count"),
+    ("Unlike version 2, the version 1 model had 12 dimensions.", "", None),
+    ("The current model has 14 dimensions.", "", None),
+    ("Unlike version 1, version 2 uses Data governance and cost.", "", "retired"),
+    ("Unlike version 2, version 1 used Data governance and cost.", "", None),
+    ("Version 1 and version 2: the model has 14 dimensions.", "", "count"),
+    ("Unlike SRE, the observability model has 14 dimensions.", "", None),
+    ("Unlike SRE, the observability model has 10 dimensions.", "", "count"),
+    ("Unlike the observability model, the SRE model has 10 dimensions.", "", None),
+    ("Unlike the observability model, the SRE model has 14 dimensions.", "", "count"),
+    # a count as of a named release is history, not checked against the current catalog
+    ("Before release 0.21.0, the version 2 model had 14 dimensions.", "", None),
+    ("Until 0.19.0 the model had 12 dimensions.", "", None),
+    # spelled-out counts
+    ("The observability model has fourteen dimensions.", "", None),
+    ("The observability model has twelve dimensions.", "", "count"),
+    ("The SRE model has ten dimensions.", "", None),
 ]
 # check_overlap_references: (text, expected form or None)
 OVERLAP = [
@@ -96,26 +125,34 @@ OVERLAP = [
     ("SLOs are scored in observability 6", "overlap"),
     ("SLOs were scored in observability 7 (version 1)", "overlap"),
     ("see observability 3", "overlap"),
+    # the topic: the row's first cell; in prose, the clause up to the number
+    ("Alerts were reviewed separately. See observability 7 for the error-budget policy.", None),
+    ("Alerts were reviewed; see observability 7 for the error budget.", None),
+    ("For alerts see observability 7.", "overlap"),
+    ("| SLOs | alerts are elsewhere; see observability 7 |", None),
+    ("| SLOs | see observability 8 |", "overlap"),
 ]
 
 fail = 0
-caught_alone = set()
 for text, path, want in CASES:
     got = dimrefs.check_dimension_references(text, path)
     forms = {f for _, f, _, _ in got}
     if (want is None and got) or (want is not None and forms != {want}):
         print(f"✗ {text!r}: expected {want or 'nothing'}, got {got or 'nothing'}"); fail = 1
-    elif want:
-        caught_alone.add(want)
+# Each form off in turn: its cases go unreported
+for form in dimrefs.ALL_FORMS:
+    mine = [(t, p) for t, p, w in CASES if w == form]
+    if not mine:
+        print(f"✗ no case for the form {form}"); fail = 1
+    others = tuple(f for f in dimrefs.ALL_FORMS if f != form)
+    for t, p in mine:
+        left = dimrefs.check_dimension_references(t, p, forms=others)
+        if left:
+            print(f"✗ with {form} off, {t!r} is still reported: {left}"); fail = 1
 for text, want in OVERLAP:
     got = dimrefs.check_overlap_references(text)
     if (want is None and got) or (want is not None and {f for _, f, _, _ in got} != {want}):
         print(f"✗ overlap {text!r}: expected {want or 'nothing'}, got {got or 'nothing'}"); fail = 1
-    elif want:
-        caught_alone.add(want)
-every = {f for f, _ in dimrefs.FORMS} | {"retired", "count", "overlap"}
-if caught_alone != every:
-    print(f"✗ forms that catch no case on their own: {sorted(every - caught_alone)}"); fail = 1
 
 # CHANGELOG.md: only the Unreleased section is read, and a quoted example in backticks is skipped
 log = ("# Changelog\n\n## Unreleased\n\n- `Data governance and cost` was renamed.\n- Data governance and cost.\n\n"
@@ -127,8 +164,32 @@ if [dimrefs.line_of(log, o) for o, *_ in got] != [6]:
 if dimrefs.scanned_text("tools/tests/fixtures/maturity/x.yml", "") is not None \
         or dimrefs.scanned_text("tools/tests/fixtures/maturity-schema/x.yml", "") is None:
     print("✗ fixture exclusion is not on the directory boundary"); fail = 1
+# The repository walk: a tracked non-UTF-8 file of another kind is never read; outside a git
+# checkout every file is read but .git and node_modules, and the walk says so
+import os, subprocess, tempfile, contextlib, io
+with tempfile.TemporaryDirectory() as tmp:
+    os.makedirs(f"{tmp}/node_modules")
+    open(f"{tmp}/image.png", "wb").write(b"\x89PNG\xff\xfe not utf-8")
+    open(f"{tmp}/doc.md", "w").write("Moves dimension 6, SLOs.\n")
+    open(f"{tmp}/node_modules/dep.md", "w").write("Moves dimension 6, SLOs.\n")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        n, found = dimrefs.check_repository(tmp)
+    if (n, [x[0] for x in found]) != (1, ["doc.md"]) or "not a git checkout" not in err.getvalue():
+        print(f"✗ walk outside git: {n} files, {found}, stderr {err.getvalue()!r}"); fail = 1
+    git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(git + ["init", "-q"], check=True)
+    subprocess.run(git + ["add", "image.png", "doc.md"], check=True)
+    subprocess.run(git + ["commit", "-qm", "t"], check=True)
+    open(f"{tmp}/untracked.md", "w").write("Moves dimension 6, SLOs.\n")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        n, found = dimrefs.check_repository(tmp)
+    if (n, [x[0] for x in found]) != (1, ["doc.md"]) or err.getvalue():
+        print(f"✗ git checkout: {n} files, {found}, stderr {err.getvalue()!r}"); fail = 1
 if not fail:
-    print(f"✓ dimension references: {len(CASES) + len(OVERLAP)} cases; every form catches a case on its own; "
-          "CHANGELOG read in its Unreleased section; the fixture exclusion stops at the directory")
+    print(f"✓ dimension references: {len(CASES) + len(OVERLAP)} cases; each form, turned off, leaves its own cases "
+          "unreported; CHANGELOG read in its Unreleased section; the fixture exclusion stops at the directory; "
+          "tracked files only, a non-UTF-8 file of another kind not read; the walk outside git says so")
 sys.exit(fail)
 PY

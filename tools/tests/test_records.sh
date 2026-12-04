@@ -152,7 +152,8 @@ cross = [f for f in files if f.endswith(".md") and (f.startswith("sre/") or f ==
          or re.fullmatch(r"tools/tests/fixtures/prompts/sre-[^/]*\.md", f))]
 stale = []
 for f in cross:
-    text = open(f"{root}/{f}", encoding="utf-8").read()
+    with open(f"{root}/{f}", encoding="utf-8") as fh:
+        text = fh.read()
     stale += [f"{f}:{dimrefs.line_of(text, o)}: '{said}': {why}" for o, _, said, why in dimrefs.check_overlap_references(text)]
 if stale:
     print("✗ observability numbers outside the overlaps, or not their topic's counterpart:\n  " + "\n  ".join(stale)); fail = 1
@@ -161,16 +162,8 @@ else:
 # Everywhere (tracked Markdown and YAML; CHANGELOG.md: the Unreleased section; not the maturity
 # fixtures): a number that stands with a dimension's name in a supported form is that name's number
 # in the model and version the text names; version 1's retired name and counts say version 1.
-wrong, scanned = [], 0
-for f in files:
-    if not os.path.isfile(f"{root}/{f}"):
-        continue
-    text = dimrefs.scanned_text(f, open(f"{root}/{f}", encoding="utf-8").read())
-    if text is None:
-        continue
-    scanned += 1
-    wrong += [f"{f}:{dimrefs.line_of(text, o)}: {form}: '{said}': {why}"
-              for o, form, said, why in dimrefs.check_dimension_references(text, f)]
+scanned, found = dimrefs.check_repository(root, files)
+wrong = [f"{f}:{line}: {form}: '{said}': {why}" for f, line, form, said, why in found]
 if wrong:
     print("✗ dimension references that do not match the model tables (supported forms: tools/tests/dimrefs.py):\n  " + "\n  ".join(wrong)); fail = 1
 else:
