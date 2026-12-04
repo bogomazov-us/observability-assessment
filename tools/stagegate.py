@@ -27,6 +27,10 @@ except ImportError:
     print("stagegate.py: PyYAML is required (pip install pyyaml)", file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from parties import PROXY_ROLES, is_lead, lead_names, normalize, parts_of  # noqa: E402
+from parties import is_placeholder as parties_placeholder, validate_scope  # noqa: E402
+
 STAGES = {
     1: "Inventory",
     2: "Target model",
@@ -44,12 +48,36 @@ CONFIRMATION_OPTIONAL = ("rework_hours",)
 # confirmation, so G12 treats a later edit as a rewrite. Absent means the lead confirmed
 # as lead, which is the lead's role and is not a warning.
 OWNER_MARK = ("acting_as_owner",)
-# answered_by is the lead when it is one of these roles, or equal to scope.lead.
-LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")
-# "answering for the sponsor", "acting for DevOps": an answer given in the owner's place.
-# An answer given on someone else's behalf: "answering for the sponsor", "acting as owner". "not acting
-# for" is not one. It says nothing about who the actor is (is_lead), only that the owner did not answer.
-PROXY = re.compile(r"(?<!\bnot )\b(answering|acting|answered|acted) (for|as)\b")
+# An answer given on someone else's behalf, in free text: "answering for the sponsor", "acting as
+# owner", "on behalf of the sponsor", "on the sponsor's behalf", "representing the sponsor",
+# "delegated by the CTO", "authorized by the sponsor", "proxy for DevOps". Not when "not" comes
+# right before it ("not acting for"). A small grammar, not a reading of meaning: "never acting
+# for" still reads as a proxy. It says nothing about who the actor is (is_lead).
+PROXY = re.compile(r"(?<!\bnot )\b(?:(?:answering|acting|answered|acted) (?:for|as)|on behalf of"
+                   r"|on \S[^,]*?'s behalf|representing|in place of|delegated (?:by|to|from)"
+                   r"|delegate (?:of|for)|authori[sz]ed by|proxy (?:for|of))\b")
+# A part that is someone's proxy: "sponsor's proxy", "the CTO's delegate".
+POSSESSIVE_PROXY = re.compile(r"(?P<p>.+)'s (?:proxy|delegate)")
+# The proxy wording that names whose answer it was, as one whole part after the actor.
+PRINCIPAL_FORMS = [re.compile(x) for x in (
+    r"(?:answering|acting|answered|acted) (?:for|as) (?P<p>.+)", r"on behalf of (?P<p>.+)",
+    r"on (?P<p>.+)'s behalf", r"representing (?P<p>.+)", r"in place of (?P<p>.+)",
+    r"delegated (?:by|from) (?P<p>.+)", r"delegate (?:of|for) (?P<p>.+)",
+    r"authori[sz]ed by (?P<p>.+)", r"proxy (?:for|of) (?P<p>.+)", r"(?P<p>.+)'s (?:proxy|delegate)")]
+DELEGATED_TO = re.compile(r"delegated to (?P<a>.+)")
+# A second part that is a role, which a "Name, ROLE" restatement may drop (G12). Kept small: any
+# other second part ("Smith, Alice", "Alice Smith (Bob Jones)") is kept in the name, whole.
+ROLE_PART = re.compile(r"(?:(?:product|service|system|business|data|technical|platform|process|risk) )?owner"
+                       r"|(?:executive )?sponsor|(?:the )?(?:engagement )?lead"
+                       r"|ceo|cto|cio|cfo|coo|cso|ciso|cdo|cpo|chro"
+                       r"|(?:head|director|vp) of \w[\w -]*|vp \w[\w -]*")
+# Free text whose authority is ambiguous, which only the structured form settles (W08).
+PROXY_HINT = re.compile(r"[()\[\]]|\bfor\b|\bbehalf\b|\bdelegat\w*|\bauthori[sz]\w*|\bproxy\b|\bdeputy\b"
+                        r"|\brepresent\w*")
+# The structured answer: answered_by: {name, role}, and on_behalf_of beside it on the question.
+# owner is the client's own answer; lead and delegate, or any on_behalf_of, are provisional.
+ANSWER_ROLES = ("owner", "lead", "delegate")
+ANSWER_KEYS = ("name", "role")
 RECHECK = ("done", "not_done")  # optional: the sample re-check by another path
 ASSESSMENTS = ("observability", "sre")  # absent: observability
 # Who prepared a review: a person alone, or a person working with an assistant (an AI tool),
@@ -84,49 +112,242 @@ def is_text(v):
 
 
 def is_placeholder(v):
-    """A template placeholder: the whole value is still in square brackets."""
-    if not is_text(v):
-        return False
-    s = v.strip()
-    return len(s) >= 2 and s.startswith("[") and s.endswith("]")
+    """A template placeholder: the whole value is still in square brackets, ASCII or full-width
+    (parties.is_placeholder)."""
+    return is_text(v) and parties_placeholder(v)
 
 
 def party(v):
-    """A role or a name, compared with case and surrounding space ignored."""
-    if not is_text(v):
-        return ""
-    return " ".join(v.strip().lower().split())
+    """A role or a name, normalized (parties.normalize): case, spacing, Unicode form and
+    separator width ignored."""
+    return normalize(v) if is_text(v) else ""
 
 
-def is_lead(v, scope):
-    """True when v is the lead: v is scope.lead as a whole ("Ada Smith, architect" for that same
-    lead), or one whole comma-separated part of v is a lead role or scope.lead ("Name, engagement
-    lead"). Identity only: an answer for someone else
-    is provisional() without making its actor the lead.
-
-    A scope.lead still in square brackets is unfilled and matches nobody. The lead
-    confirming a stage as lead is a separate mark (acting_as_owner), not this.
-    """
-    name = party(v)
-    if not name:
-        return False
-    named = party(scope.get("lead") if isinstance(scope, dict) else None)
-    if named and named.startswith("[") and named.endswith("]"):
-        named = ""
-    if named and name == named:
-        return True
-    parts = [party(x) for x in name.split(",")]
-    return any(x in LEAD_ROLES or (named and x == named) for x in parts)
+def strip_article(v):
+    return v[4:] if v.startswith("the ") else v
 
 
 def on_behalf(v):
-    """True when v answers or acts for someone else ("Bo, acting for DevOps")."""
-    return bool(PROXY.search(party(v)))
+    """True when free text says the answer was given for someone else: proxy wording (PROXY), a
+    part that is a proxy role ("Bo, delegate"), or a possessive one ("sponsor's proxy")."""
+    name = party(v)
+    if not name:
+        return False
+    if PROXY.search(name):
+        return True
+    return any(x in PROXY_ROLES or POSSESSIVE_PROXY.fullmatch(x) for x in parts_of(name))
 
 
-def provisional(v, scope):
-    """An answer that is not the owner's: given by the lead, or on an owner's behalf."""
-    return is_lead(v, scope) or on_behalf(v)
+def text_kind(v, scope):
+    """How free text reads: "lead", "proxy", or None for the owner's own answer."""
+    if is_lead(v, scope):
+        return "lead"
+    if on_behalf(v):
+        return "proxy"
+    return None
+
+
+def text_grammar(v, scope):
+    """The narrow grammar a free-text actor may be restated from automatically, or None.
+
+    Returns (actors, principal): the names the structured form may use for who answered, and
+    whose answer it was. Recognised: one part ("Bo Chen", "product owner"); "Name, ROLE" with
+    ROLE one more part in the small ROLE_PART list ("Alice Smith, product owner", "Ada Smith
+    (lead)"), restated as the first part or the whole text; any other two parts that are not
+    proxy wording ("Smith, Alice") only as the whole text; "Name, PROXY Principal" with PROXY one of PRINCIPAL_FORMS ("Bo, acting for
+    DevOps", "Bo (on behalf of the sponsor)", "Bo, on the sponsor's behalf"); and
+    "Principal, delegated to Name". The actor and the principal are each one whole part.
+    Anything else is not restated automatically.
+    """
+    parts = parts_of(v)
+    if len(parts) == 1:
+        if PROXY.search(parts[0]) or on_behalf(parts[0]):
+            return None
+        return ({parts[0]}, None)
+    if len(parts) != 2:
+        return None
+    first, second = parts
+    if PROXY.search(first) or on_behalf(first):
+        return None
+    m = DELEGATED_TO.fullmatch(second)
+    if m:
+        return ({m.group("a")}, first)
+    for form in PRINCIPAL_FORMS:
+        m = form.fullmatch(second)
+        if m:
+            return ({first}, m.group("p"))
+    if PROXY.search(second) or on_behalf(second):
+        return None
+    if ROLE_PART.fullmatch(second):
+        return ({first, party(v)}, None)
+    return ({party(v)}, None)
+
+
+def resolve_answer(q, scope, decisions=None, conflicts=frozenset()):
+    """Who answered a question, and how the answer reads. Side-effect free: lint, the acceptance
+    and summary checks and --since all read this one result.
+
+    Returns a dict:
+      answered  answer_ref is set
+      source    "state" (answered_by), "register" (Decided by, via --decisions) or None
+      value     the raw actor: text or {name, role}
+      actor     the normalized name of who answered, or None when none can be read
+      role      the structured role, or None for free text
+      principal the normalized on_behalf_of, or None
+      kind      None (the owner's own answer, final), "lead" or "proxy" (provisional)
+      missing   the G17 message when no actor can be read
+      errors    G17 messages: the answer contradicts itself or is malformed
+      hint      True when free text is ambiguous authority (W08)
+    """
+    conflicts = set(conflicts or ()) | set(getattr(decisions, "conflicts", ()))
+    a = {"answered": False, "source": None, "value": None, "actor": None, "role": None,
+         "principal": None, "kind": None, "missing": None, "errors": [], "hint": False}
+    if not isinstance(q, dict):
+        return a
+    a["answered"] = is_text(q.get("answer_ref"))
+    if not a["answered"]:
+        for k in ("answered_by", "on_behalf_of"):
+            if k in q:
+                a["errors"].append(f"{k} set while the question is open; remove it, or record the answer")
+        return a
+    by, obo = q.get("answered_by"), q.get("on_behalf_of")
+    if "on_behalf_of" in q:
+        if not is_text(obo) or is_placeholder(obo):
+            a["errors"].append(f"on_behalf_of names whose answer this is (a name or role); got {obo!r}")
+        else:
+            a["principal"] = party(obo)
+    if by is None or (isinstance(by, str) and not by.strip()):
+        ref = q.get("answer_ref")
+        recovered = decisions.get(ref) if isinstance(decisions, dict) else None
+        if ref in conflicts:
+            a["missing"] = (f"{ref} is in the register more than once, with different Decided by values. "
+                            "Reconcile the register. The check does not pick an actor.")
+        elif decisions is None:
+            a["missing"] = ("answered (answer_ref set) without answered_by. Resume an existing engagement "
+                            "with --decisions DECISIONS.md, which reads that row's Decided by, or reconcile "
+                            "by hand and set answered_by. The check does not guess an actor.")
+        elif recovered is None or not is_text(recovered) or is_placeholder(recovered):
+            a["missing"] = (f"answered_by is absent and {ref} has no Decided by to recover. "
+                            "Reconcile by hand and set answered_by. The check does not guess an actor.")
+        else:
+            a.update(source="register", value=recovered)
+    elif isinstance(by, str):
+        if is_placeholder(by):
+            a["missing"] = ("answered_by is still a template placeholder. Record who answered. "
+                            "An unfilled scope.lead is allowed; an answered question is not.")
+        else:
+            a.update(source="state", value=by)
+    elif isinstance(by, dict):
+        a.update(source="state", value=by)
+    else:
+        a["errors"].append(f"answered_by is text or {{name, role}}; got {by!r}")
+        return a
+    v = a["value"]
+    if v is None:
+        return a
+    if isinstance(v, dict):
+        extra = sorted(str(k) for k in v if k not in ANSWER_KEYS)
+        name, role = v.get("name"), v.get("role")
+        a["role"] = role
+        if extra:
+            a["errors"].append(f"answered_by has name and role only; got {', '.join(extra)}"
+                               + (". on_behalf_of goes beside answered_by, on the question" if "on_behalf_of" in v else ""))
+        if not is_text(name) or is_placeholder(name):
+            a["errors"].append(f"answered_by.name is who answered, a name or a role; got {name!r}")
+            a["kind"] = "proxy" if role != "lead" else "lead"
+            return a
+        a["actor"] = party(name)
+        leads = lead_names(scope)
+        if role not in ANSWER_ROLES:
+            a["errors"].append(f"answered_by.role is one of {', '.join(ANSWER_ROLES)}; got {role!r}")
+        elif role != "lead" and is_lead(name, scope):
+            a["errors"].append(f"answered_by.name is the lead and role is {role}. The lead answering "
+                               "is role lead: not the client's answer.")
+        elif role == "lead" and leads and a["actor"] not in leads:
+            a["errors"].append(f"answered_by.role is lead, and {name!r} is not scope.lead "
+                               f"({scope.get('lead')!r}) nor in scope.former_leads. Write the lead's name "
+                               "exactly as scope.lead has it.")
+        elif role == "delegate" and not a["principal"]:
+            a["errors"].append("answered_by.role is delegate without on_behalf_of: name whose answer it is")
+        elif role == "owner" and not a["principal"] and on_behalf(name):
+            a["errors"].append("answered_by.name reads as an answer on someone's behalf, and role is owner "
+                               "with no on_behalf_of. Record role delegate and on_behalf_of.")
+        if role == "lead" or is_lead(name, scope):
+            a["kind"] = "lead"
+        elif role != "owner" or a["principal"] or on_behalf(name):
+            a["kind"] = "proxy"
+        names = {a["actor"]}
+    else:
+        a["actor"] = party(v)
+        a["kind"] = text_kind(v, scope) or ("proxy" if a["principal"] else None)
+        a["hint"] = bool(on_behalf(v) or PROXY_HINT.search(party(v)))
+        g = text_grammar(v, scope)
+        names = g[0] if g else {a["actor"]} | set(parts_of(v)[:1])
+        if g and g[1] and a["principal"] and strip_article(g[1]) != strip_article(a["principal"]):
+            a["errors"].append(f"on_behalf_of {q.get('on_behalf_of')!r} is not the principal the text names "
+                               f"({g[1]!r}). Record one: answered_by: {{name, role}} with on_behalf_of.")
+    if a["principal"] and (a["principal"] in names or strip_article(a["principal"]) in
+                           {strip_article(n) for n in names}):
+        a["errors"].append("on_behalf_of names who answered; it names the one they answered for")
+    return a
+
+
+def answer_who(a):
+    return "by the lead" if a["kind"] == "lead" else "on an owner's behalf"
+
+
+def same_answer(old_q, old_scope, new_q, new_scope):
+    """None when the new answer says what the old one said, else why not.
+
+    A structured answer is kept as it is. Free text is kept, or restated once in the structured
+    form within text_grammar(): the structured name is exactly the actor, any on_behalf_of is
+    exactly the principal, and the role is what the text read under the scope in effect when it
+    was recorded. The reading under each file's own scope is compared by since_answers().
+    """
+    old_by, new_by = old_q.get("answered_by"), new_q.get("answered_by")
+    old_p, new_p = party(old_q.get("on_behalf_of")), party(new_q.get("on_behalf_of"))
+    if isinstance(old_by, dict):
+        if not (isinstance(new_by, dict) and party(old_by.get("name")) == party(new_by.get("name"))
+                and old_by.get("role") == new_by.get("role") and old_p == new_p):
+            return "a structured answer is kept as it is"
+    elif isinstance(new_by, dict) or new_p != old_p:
+        why = restatement(old_by, old_p, old_scope, new_by, new_p)
+        if why:
+            return why
+    elif party(old_by) != party(new_by):
+        return "the actor changed"
+    return None
+
+
+def restatement(old_text, old_p, old_scope, new_by, new_p):
+    """None when new_by and new_p restate the free text old_text within text_grammar()."""
+    g = text_grammar(old_text, old_scope)
+    if g is None:
+        return (f"{old_text!r} is not in the form that is restated automatically "
+                "(\"Name\", \"Name, role\", \"Name, acting for Principal\")")
+    actors, principal = g
+    if principal and old_p and strip_article(principal) != strip_article(old_p):
+        return (f"{old_text!r} names {principal!r} and on_behalf_of names {old_p!r}: which one is not "
+                "restated automatically")
+    principal = principal or old_p or None
+    kind = text_kind(old_text, old_scope) or ("proxy" if principal else None)
+    name = party(new_by.get("name")) if isinstance(new_by, dict) else party(new_by)
+    role = new_by.get("role") if isinstance(new_by, dict) else None
+    if isinstance(new_by, dict) and name not in actors:
+        return f"answered_by.name {new_by.get('name')!r} is not who answered in {old_text!r}"
+    if not isinstance(new_by, dict) and name != party(old_text):
+        return "the actor changed"
+    if (new_p or None) != (principal or None) and not (new_p and principal
+                                                       and strip_article(new_p) == strip_article(principal)):
+        return (f"on_behalf_of {new_p or None!r} is not whose answer {old_text!r} was"
+                + (f" ({principal!r})" if principal else ""))
+    if role is not None:
+        want = {"lead": ("lead",), "proxy": ("delegate",), None: ("owner",)}[kind]
+        if kind == "proxy" and principal is None:
+            return f"{old_text!r} names no principal to restate as on_behalf_of"
+        if role not in want:
+            return f"{old_text!r} reads as role {want[0]}, not {role}"
+    return None
 
 
 def lead_named(scope):
@@ -227,6 +448,12 @@ def is_rule(cells):
     return bool(cells) and set("".join(cells)) <= set("-: ")
 
 
+class Register(dict):
+    """The decision register: Decided by per id, and the ids whose actors disagree (conflicts).
+    One object, so every consumer of resolve_answer() reports a conflict the same way."""
+    conflicts = frozenset()
+
+
 def load_decisions(path):
     """Map each decision id to its Decided by cell, and the ids whose actors disagree.
 
@@ -241,7 +468,7 @@ def load_decisions(path):
     except OSError as e:
         print(f"stagegate.py: cannot read decisions {path}: {e}", file=sys.stderr)
         sys.exit(2)
-    out, conflicts, found = {}, set(), False
+    out, conflicts, found = Register(), set(), False
     for table in markdown_tables(text):
         header = split_row(table[0])
         low = [c.lower() for c in header]
@@ -267,6 +494,7 @@ def load_decisions(path):
     if not found:
         print(f"stagegate.py: {path} has no Decided by column", file=sys.stderr)
         sys.exit(2)
+    out.conflicts = conflicts
     return out, conflicts
 
 
@@ -383,6 +611,8 @@ def lint(doc, rep, decisions=None, conflicts=None):
 
     seen_questions = set()
     conflicts = conflicts or set()
+    for msg in scope_errors(doc.get("scope") if isinstance(doc, dict) else None):
+        rep.error("scope", "G17", msg)
     for i, q in enumerate(doc.get("questions") or [] if isinstance(doc, dict) else []):
         where = f"question {q.get('id', i + 1) if isinstance(q, dict) else i + 1}"
         if isinstance(q, dict) and is_text(q.get("id")):
@@ -398,35 +628,19 @@ def lint(doc, rep, decisions=None, conflicts=None):
         if q.get("answer_ref") is not None and not is_text(q.get("answer_ref")):
             rep.error(where, "G09", "answer_ref is the decision-register id, or absent while open")
         scope = doc.get("scope") if isinstance(doc, dict) else {}
-        if is_text(q.get("answer_ref")):
-            actor = q.get("answered_by")
-            if is_text(actor) and is_placeholder(actor):
-                rep.error(where, "G17", "answered_by is still a template placeholder. Record who answered. "
-                                      "An unfilled scope.lead is allowed; an answered question is not.")
-            elif not is_text(actor):
-                ref = q.get("answer_ref")
-                recovered = decisions.get(ref) if isinstance(decisions, dict) else None
-                if ref in conflicts:
-                    rep.error(where, "G17", f"{ref} is in the register more than once, with different Decided by "
-                                          "values. Reconcile the register. The check does not pick an actor.")
-                elif decisions is None:
-                    rep.error(where, "G17", "answered (answer_ref set) without answered_by. Resume an existing "
-                                          "engagement with --decisions DECISIONS.md, which reads that row's Decided by, "
-                                          "or reconcile by hand and set answered_by. The check does not guess an actor.")
-                elif recovered is None or not is_text(recovered) or is_placeholder(recovered):
-                    rep.error(where, "G17", f"answered_by is absent and {ref} has no Decided by to recover. "
-                                          "Reconcile by hand and set answered_by. The check does not guess an actor.")
-                elif provisional(recovered, scope):
-                    who = "by the lead" if is_lead(recovered, scope) else "on an owner's behalf"
-                    rep.warn(where, "W03", f"answered {who} (Decided by on the register; answered_by is not in "
-                                          "the state file yet), acting as owner: not the client's answer; "
-                                          "the report states that targets and verdicts are not yet the client's")
-            elif provisional(actor, scope):
-                who = "by the lead" if is_lead(actor, scope) else "on an owner's behalf"
-                rep.warn(where, "W03", f"answered {who}, acting as owner: not the client's answer; "
-                                      "the report states that targets and verdicts are not yet the client's")
-        elif "answered_by" in q:
-            rep.error(where, "G17", "answered_by set while the question is open; remove it, or record the answer")
+        ans = resolve_answer(q, scope, decisions, conflicts)
+        for msg in ([ans["missing"]] if ans["missing"] else []) + ans["errors"]:
+            rep.error(where, "G17", msg)
+        if ans["actor"] and ans["kind"]:
+            note = " (Decided by on the register; answered_by is not in the state file yet)" \
+                if ans["source"] == "register" else ""
+            rep.warn(where, "W03", f"answered {answer_who(ans)}{note}, acting as owner: not the client's answer; "
+                                  "the report states that targets and verdicts are not yet the client's")
+        if ans["hint"]:
+            field = "Decided by on the register" if ans["source"] == "register" else "answered_by"
+            rep.warn(where, "W08", f"ambiguous authority: {field} is free text ({ans['value']!r}) whose wording "
+                                  "is parsed, not understood. Record answered_by: {name, role: owner|lead|delegate}, "
+                                  "and on_behalf_of when someone answered for the owner.")
         for b in blocks if isinstance(blocks, list) else []:
             if b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")):
                 rep.error(where, "G10", f"still open, but stage {b}, which it blocks, is confirmed")
@@ -434,35 +648,48 @@ def lint(doc, rep, decisions=None, conflicts=None):
     return stages
 
 
-def question_actor(q, decisions):
-    """Who answered, from the state file or, when that is absent, from the register."""
-    actor = q.get("answered_by")
-    if is_text(actor) and not is_placeholder(actor):
-        return actor
-    if not isinstance(decisions, dict) or not is_text(q.get("answer_ref")):
-        return None
-    recovered = decisions.get(q.get("answer_ref"))
-    if is_text(recovered) and not is_placeholder(recovered):
-        return recovered
-    return None
+def answers(doc, decisions):
+    """(question id, resolve_answer result) for each question with an id, open or answered."""
+    scope = doc.get("scope") if isinstance(doc, dict) and isinstance(doc.get("scope"), dict) else {}
+    out = []
+    for q in doc.get("questions") or [] if isinstance(doc, dict) else []:
+        if isinstance(q, dict) and is_text(q.get("id")):
+            out.append((q["id"], resolve_answer(q, scope, decisions)))
+    return out
+
+
+def scope_errors(scope):
+    """G17 for the scope fields that say who the lead is (parties.validate_scope); every consumer
+    checks them, since a malformed one would silently change who is the lead."""
+    return validate_scope(scope)
+
+
+def unknown_reason(doc, decisions, qid):
+    """The resolver's reason a question has no actor, as lint reports it (one register object)."""
+    for i, a in answers(doc, decisions):
+        if i == qid:
+            return a["missing"] or "; ".join(a["errors"]) or "no actor"
+    return "no actor"
+
+
+def unknown_actors(doc, decisions):
+    """Answered questions with no actor that can be read: they cannot be told from provisional ones."""
+    return [qid for qid, a in answers(doc, decisions) if a["answered"] and not a["actor"]]
+
+
+def invalid_answers(doc, decisions):
+    """(question id, G17 message) for each answer that contradicts itself or is malformed."""
+    return [(qid, m) for qid, a in answers(doc, decisions) for m in a["errors"]]
 
 
 def outstanding_provisional(doc, decisions):
     """Questions whose current answer is still provisional: given by the lead, or on an owner's
-    behalf.
+    behalf (wording, role lead or delegate, or on_behalf_of).
 
     A superseded answer points at a new decision ref and a client actor, so it is not listed.
     acting_as_owner on a stage is history and is not an outstanding answer.
     """
-    scope = doc.get("scope") if isinstance(doc, dict) else {}
-    out = []
-    for q in doc.get("questions") or [] if isinstance(doc, dict) else []:
-        if not isinstance(q, dict) or not is_text(q.get("id")):
-            continue
-        actor = question_actor(q, decisions)
-        if actor and provisional(actor, scope):
-            out.append(q["id"])
-    return out
+    return [qid for qid, a in answers(doc, decisions) if a["actor"] and a["kind"]]
 
 
 ACCEPTANCE_PHRASE = {
@@ -522,7 +749,7 @@ def range_end(v):
     return nums[-1]
 
 
-def state_shape(states, rep, where, rule="G21"):
+def state_shape(states, rep, where, rule="G21", decisions=None):
     """What G21 reads must be there and unambiguous: a mapping, a known assessment type, the six
     stages once each, acceptance absent or a mapping with a state, questions a list of mappings
     with an id. Other findings of the state file are lint's, not this check's."""
@@ -556,9 +783,16 @@ def state_shape(states, rep, where, rule="G21"):
             bad("questions is a list, each with an id")
         elif isinstance(qs, list):
             for q in qs:
-                for k in ("answer_ref", "answered_by"):
-                    if k in q and q[k] is not None and not is_text(q[k]):
-                        bad(f"question {q['id']}: {k} is text, not {q[k]!r}")
+                for k in ("answer_ref", "answered_by", "on_behalf_of"):
+                    if k in q and q[k] is not None and not is_text(q[k]) \
+                            and not (k == "answered_by" and isinstance(q[k], dict)):
+                        bad(f"question {q['id']}: {k} is text" + (" or {name, role}" if k == "answered_by" else "")
+                            + f", not {q[k]!r}")
+            # the same actor routine as lint: an answer that contradicts itself (G17) is not read
+            for qid, msg in invalid_answers(doc, decisions):
+                bad(f"question {qid}: G17 {msg}")
+        for msg in scope_errors(doc.get("scope")):
+            bad(f"scope: G17 {msg}")
     return ok
 
 
@@ -585,7 +819,7 @@ def check_summary(path, states, rep, decisions=None):
     except OSError as e:
         rep.error(where, "G21", f"cannot read the summary: {e}")
         return
-    if not state_shape(states, rep, where):
+    if not state_shape(states, rep, where, decisions=decisions):
         return
     docs = [d for _, d in states]
     obs = [d for d in docs if d.get("assessment", "observability") != "sre"]
@@ -677,13 +911,13 @@ def check_summary(path, states, rep, decisions=None):
 
     v = values.get("Targets and verdicts")
     if v is not None:
-        lead, unknown = [], []
+        lead, unknown, why = [], [], ""
         for doc in docs:
             tag = f"{doc.get('assessment', 'observability')} " if combined else ""
             lead += [tag + q for q in outstanding_provisional(doc, decisions)]
-            unknown += [tag + q["id"] for q in doc.get("questions") or [] if isinstance(q, dict)
-                        and is_text(q.get("id")) and is_text(q.get("answer_ref"))
-                        and question_actor(q, decisions) is None]
+            ids = unknown_actors(doc, decisions)
+            unknown += [tag + q for q in ids]
+            why = why or (f" {tag}{ids[0]}: {unknown_reason(doc, decisions, ids[0])}" if ids else "")
         if v.lower() not in TARGETS:
             rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads one of: {', '.join(TARGETS)}")
         elif lead and v.lower() != TARGETS[1]:
@@ -691,7 +925,7 @@ def check_summary(path, states, rep, decisions=None):
                                     f"({', '.join(lead)} still provisional: the lead's, or given on an owner's behalf)")
         elif not lead and unknown and v.lower() == TARGETS[0]:
             rep.error(where, "G21", f"Targets and verdicts reads '{v}', and {', '.join(unknown)} has no recorded "
-                                    "actor: record answered_by, or give the decision register (--decisions)")
+                                    "actor: record answered_by, or give the decision register (--decisions)." + why)
         elif not lead and not unknown and v.lower() != TARGETS[0]:
             rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads '{TARGETS[0]}' "
                                     "(no owner answer is still provisional)")
@@ -748,7 +982,7 @@ def check_acceptance(states, rep, decisions=None):
     Returns the state ("unset" when there is none), or None when the record does not hold.
     """
     where = "acceptance"
-    if not state_shape(states, rep, where, "G18"):
+    if not state_shape(states, rep, where, "G18", decisions):
         return None
     docs = [d for _, d in states]
     obs = [d for d in docs if d.get("assessment", "observability") != "sre"]
@@ -774,12 +1008,11 @@ def check_acceptance(states, rep, decisions=None):
     if state in ACCEPTANCE_CLIENT:
         for doc in docs:
             kind = f"{doc.get('assessment', 'observability')} " if obs and sre else ""
-            unknown = [q["id"] for q in doc.get("questions") or [] if isinstance(q, dict)
-                       and is_text(q.get("id")) and is_text(q.get("answer_ref"))
-                       and question_actor(q, decisions) is None]
+            unknown = unknown_actors(doc, decisions)
             if unknown:
                 rep.error(where, "G18", f"{state}, and {kind}{', '.join(unknown)} has no recorded actor: "
-                                        "record answered_by, or give the decision register")
+                                        "record answered_by, or give the decision register. "
+                                        f"{unknown[0]}: {unknown_reason(doc, decisions, unknown[0])}")
     if obs and sre:
         for doc in docs:
             kind = doc.get("assessment", "observability")
@@ -875,6 +1108,11 @@ def lint_acceptance(doc, stages, rep, decisions=None):
             rep.error("acceptance", "G18",
                       f"by is the lead. {state} is authorized by the client. "
                       "ready_for_delivery is the record that the package is ready, and the lead may record it.")
+        elif state in ("validated", "accepted") and is_text(acc.get("by")) and on_behalf(acc.get("by")):
+            rep.error("acceptance", "G18",
+                      f"by reads as someone acting for the client ({acc.get('by')!r}). {state} is authorized by "
+                      "the client's owner in their own name; a delegate or proxy does not authorize it. "
+                      "ready_for_delivery may be recorded by the lead.")
     elif "on" in acc and acc.get("on") is not None:
         if as_date(acc.get("on")) is None:
             rep.error("acceptance", "G18", f"on is not a date (YYYY-MM-DD): {acc.get('on')!r}")
@@ -940,33 +1178,82 @@ def questions_by_id(doc):
 
 
 def since_answers(old_doc, new_doc, rev, rep, decisions):
-    """answered_by stays with its answer_ref. A new decision ref is how it is superseded.
+    """answered_by and on_behalf_of stay with their answer_ref. A new decision ref is how they are
+    superseded.
 
-    The legacy exception is the first time answered_by is written for an answer_ref that had
-    none. With --decisions that value must be the register's Decided by. Without it, the write
-    is the person's reconciliation and is not checked against a register the command did not get.
+    Each answer is read with the scope of its own file: the old one with the scope at REV, the
+    new one with the current scope, so replacing scope.lead does not turn the former lead's
+    answers into the owner's (list the former lead in scope.former_leads). Restating free text
+    once in the structured form is not a rewrite when it is within same_answer()'s narrow
+    grammar. The legacy exception is the first time answered_by is written for an answer_ref that
+    had none. With --decisions that value must be the register's Decided by, or restate it the
+    same way. Without it, the write is the person's reconciliation, not a verified identity. An
+    answered question does not disappear: deleting or renumbering it would skip this comparison.
     """
+    def scope_of(doc):
+        return doc.get("scope") if isinstance(doc, dict) and isinstance(doc.get("scope"), dict) else {}
+    old_scope, new_scope = scope_of(old_doc), scope_of(new_doc)
+    news = questions_by_id(new_doc)
     for qid, old in questions_by_id(old_doc).items():
-        new = questions_by_id(new_doc).get(qid)
-        if not isinstance(new, dict):
+        old_ref = old.get("answer_ref")
+        if not is_text(old_ref):
             continue
-        old_ref, new_ref = old.get("answer_ref"), new.get("answer_ref")
-        if not is_text(old_ref) or old_ref != new_ref:
+        where = f"question {qid}"
+        new = news.get(qid)
+        if not isinstance(new, dict):
+            rep.error(where, "G12", f"answered ({old_ref}) at {rev} and since removed or renumbered. An answered "
+                                  "question stays; a later answer is a new decision ref on the same question.")
+            continue
+        new_ref = new.get("answer_ref")
+        if not is_text(new_ref):
+            rep.error(where, "G12", f"answer_ref {old_ref} removed since {rev}. An answered question keeps a "
+                                  "decision ref; a later answer is a new, non-empty decision ref.")
+            continue
+        if old_ref != new_ref:
             continue
         old_by, new_by = old.get("answered_by"), new.get("answered_by")
-        where = f"question {qid}"
-        if is_text(old_by):
-            if party(old_by) != party(new_by):
-                rep.error(where, "G12", f"answered_by rewritten since {rev} while answer_ref is {old_ref}. "
-                                      "Supersede it with a new decision ref.")
-        elif is_text(new_by) and isinstance(decisions, dict):
+        old_obo = old.get("on_behalf_of")
+        found = None
+        if isinstance(old_by, dict) or is_text(old_by):
+            why = same_answer(old, old_scope, new, new_scope)
+            if why:
+                found = (f"answered_by rewritten since {rev} while answer_ref is {old_ref}: {why}. Supersede it "
+                         "with a new decision ref (a corrective decision), not by editing the answer.")
+        elif is_text(old_obo) and party(old_obo) != party(new.get("on_behalf_of")):
+            found = f"on_behalf_of rewritten since {rev} while answer_ref is {old_ref}. Supersede it with a new decision ref."
+        elif (isinstance(new_by, dict) or is_text(new_by)) and isinstance(decisions, dict):
             recovered = decisions.get(old_ref)
             if recovered is None or not is_text(recovered) or is_placeholder(recovered):
                 rep.error(where, "G17", f"adding answered_by for {old_ref} cannot be checked: the register has no "
                                       "Decided by. Reconcile by hand. The check does not guess an actor.")
-            elif party(recovered) != party(new_by):
-                rep.error(where, "G12", f"answered_by added since {rev} does not match Decided by on {old_ref}. "
-                                      "The migration copies that cell. It does not accept a different actor.")
+                continue
+            why = same_answer({**old, "answered_by": recovered}, old_scope, new, new_scope)
+            if why:
+                found = (f"answered_by added since {rev} does not match Decided by on {old_ref}: {why}. The "
+                         "migration copies that cell, or restates it as {name, role}; a different actor or "
+                         "authority is a new decision ref.")
+        if not found:
+            o = resolve_answer(old, old_scope, decisions)
+            n = resolve_answer(new, new_scope, decisions)
+            if o["actor"] and o["kind"] and n["actor"] and not n["kind"]:
+                found = (f"answer {old_ref} read as provisional ({answer_who(o)}) at {rev} and now reads as the "
+                         "owner's. Only a new decision ref records the owner's answer; a lead replaced since "
+                         "is listed in scope.former_leads.")
+        if found:
+            rep.error(where, "G12", found)
+
+
+def since_leads(old_doc, new_doc, rev, rep):
+    """The lead's names are append-only: every name that was the lead at REV (scope.lead and
+    scope.former_leads) is still the lead now, so a former lead's answers, reviews and acceptance
+    stay the lead's. Correcting a name recorded by mistake is not supported yet (backlog 38)."""
+    old_scope = old_doc.get("scope") if isinstance(old_doc, dict) and isinstance(old_doc.get("scope"), dict) else {}
+    new_scope = new_doc.get("scope") if isinstance(new_doc, dict) and isinstance(new_doc.get("scope"), dict) else {}
+    dropped = [n for n in lead_names(old_scope) if n not in lead_names(new_scope)]
+    if dropped:
+        rep.error("scope", "G12", f"{', '.join(dropped)} was the lead at {rev} and is no longer: a replaced lead "
+                                  "goes into scope.former_leads, and the lead's names only grow. Correcting a name "
+                                  "recorded by mistake is not supported yet (backlog 38).")
 
 
 def since_acceptance(old_doc, new_doc, rev, rep):
@@ -997,6 +1284,15 @@ def since_acceptance(old_doc, new_doc, rev, rep):
     new_ref = new.get("decision_ref")
     old_by = old.get("by") if isinstance(old, dict) else None
     ref_changed = is_text(new_ref) and new_ref != old_ref
+    old_scope = old_doc.get("scope") if isinstance(old_doc, dict) and isinstance(old_doc.get("scope"), dict) else {}
+    new_scope = new_doc.get("scope") if isinstance(new_doc.get("scope"), dict) else {}
+    new_by = new.get("by")
+    if (not ref_changed and new_state in ("validated", "accepted") and is_text(old_by) and is_text(new_by)
+            and party(old_by) == party(new_by) and (is_lead(old_by, old_scope) or on_behalf(old_by))
+            and not (is_lead(new_by, new_scope) or on_behalf(new_by))):
+        rep.error("acceptance", "G18", f"by {new_by!r} read as the lead or a proxy at {rev} and now reads as the "
+                                      f"client's, on the same decision ref: the lead's names changed, not who "
+                                      "authorized it. The client's authorization is a new decision ref.")
     old_on = as_date(old.get("on")) if isinstance(old, dict) else None
     new_on = as_date(new.get("on"))
     if old_on and new_on and new_on < old_on:
@@ -1078,6 +1374,7 @@ def since(doc, path, rev, rep, decisions=None):
             changed = [k for k in CONFIRMATION + CONFIRMATION_OPTIONAL + OWNER_MARK + DRAFTED if o.get(k) != s.get(k)]
             if changed:
                 rep.error(f"stage {n}", "G12", f"confirmation rewritten since {rev}: {', '.join(changed)}")
+    since_leads(old_doc, doc, rev, rep)
     since_answers(old_doc, doc, rev, rep, decisions)
     since_acceptance(old_doc, doc, rev, rep)
     recorded_reviews(old, d, rev, rep)

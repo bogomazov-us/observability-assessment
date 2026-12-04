@@ -50,22 +50,22 @@ questions:
     to: product owner
     blocks: [3]
     answer_ref: D-03
-    answered_by: product owner
+    answered_by: {name: product owner, role: owner}
   - id: Q-02
     question: Do card declines and basket changes count against the checkout SLI?
     to: head of e-commerce
     blocks: [3]
     answer_ref: D-04
-    answered_by: head of e-commerce
+    answered_by: {name: head of e-commerce, role: owner}
   - id: Q-03
     question: Does the provider answer a status call for a timed-out authorisation in production?
     to: payments technical owner
     blocks: [4]
     answer_ref: D-07
-    answered_by: payments technical owner
+    answered_by: {name: payments technical owner, role: owner}
   - id: Q-04
     question: Who owns the risk that a paid-but-not-placed order is seen only at the weekly export?
     to: sponsor
     blocks: [4]
     answer_ref: D-08
-    answered_by: sponsor
+    answered_by: {name: sponsor, role: owner}

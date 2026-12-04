@@ -65,11 +65,14 @@ without one counts for both.
   wrong, so the counts are not a precision. They move no rate. The reviewer's time on the
   reading is part of the review hours, so a reading that costs more than it saves shows there.
 - **By who reviewed.** Each round is independent (`prepared: person`, `scope.lead` names the
-  lead, and `by` is neither a lead role nor that name), self (`by` is the lead: the lead steered
+  lead, and `by` is neither a lead role nor that name), self (`by` is the lead, as a whole or as one
+  part split at commas and round or square brackets, so "Name (lead)" is the lead, compared after
+  Unicode NFC with full-width brackets read as brackets, and a name in `scope.former_leads` is the
+  lead too, as `stagegate.py` reads it (`tools/parties.py`): the lead steered
   the drafts), assisted (`person_with_assistant`, with the assistant named) or unrecorded
   (anything else: no `prepared`, a value that breaks H08, or no named lead to tell the reviewer
   from). Doubt is never independent. Write `by` as `scope.lead` writes the lead's name; case and
-  spacing are ignored, other spellings are not recognised. A finding is independent only when every round that recorded an
+  spacing are ignored, other spellings are not recognised. Since the bracket and Unicode reading (and `former_leads`), recomputing an older engagement may move a review from independent to self: a correction of the measure, not a change in the record. `stagegate.py lint --since` keeps the lead's names append-only, so removing a former lead cannot quietly turn their reviews into independent ones. The script imports `tools/parties.py` from its own folder: run it from the kit checkout, or ship the two together. A finding is independent only when every round that recorded an
   outcome for it was; otherwise it takes the first of assisted, self, unrecorded among its
   rounds. The strict and lenient shares are printed for each class, with the interval only when
   the record is complete. The target in [agent-harness.md](../method/agent-harness.md#measuring-the-harness)
@@ -121,6 +124,7 @@ effect. `--findings` applies to one state file only.
 | H08 | A review's `prepared` is person, or person_with_assistant with `assistant` naming the tool and model; `assistant` only then (as stagegate G19). A review that breaks it counts as unrecorded |
 | H09 | A stage's `harness` is a kit version and `agent` names the tool and model, both set or neither; `mixed_harness` is `true` (as stagegate G20) |
 | H07 | A second-reading row is a finding id, a flag (pass, needs_revision, needs_human_review) and the reviewer's disposition (open, acted, agreed_no_change, disagreed) |
+| H10 | `scope`, when present, is a mapping; `scope.lead`, when present, is text; and `scope.former_leads`, when present, is a list of names (as stagegate G17, `tools/parties.py`). A malformed one would change who is the lead: every review a person prepared counts as unrecorded, and the target is not read on the engagement whatever the classes (all assisted included), until it is fixed. The descriptive measures are still printed |
 
 [`tools/stagegate.py`](stagegate.md) checks the hours in the state file too (G15) and warns when
 the file records hours and one is missing (W02), and checks `prepared` (G19, W05) and `harness`
