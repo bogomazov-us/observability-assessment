@@ -169,6 +169,6 @@ for f in files:
 if stale:
     print("✗ observability numbers outside the version 2 overlaps, or not their topic's counterpart:\n  " + "\n  ".join(stale)); fail = 1
 else:
-    print(f"✓ SRE pages and traceability name only version 2 overlap dimensions of observability, each by its topic ({len(files)} files)")
+    print(f"✓ SRE pages and traceability: observability numbers are version 2 overlap dimensions; where one topic is named, its counterpart ({len(files)} files)")
 sys.exit(fail)
 PY

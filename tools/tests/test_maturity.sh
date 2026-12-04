@@ -118,6 +118,19 @@ x = by(new, 1) if rc == 0 else None
 ok = (x and x["status"] == "not_scored" and "M08" in x["reason"] and x["v1_record"]["partial_level"] == 4)
 bad |= not ok
 print(("✓" if ok else "✗") + " migrate: a v1 partial above the version 2 evidence cap is taken and re-scored, not refused")
+# Each cap on its own decides (v1 dimension 1, criteria unchanged): partial 4 by evidence and confidence
+for evt, conf, level, partial, rescored in (("interview", "high", 2, 4, True), ("export", "low", 2, 4, True),
+                                            ("export", "high", 2, 4, False), ("interview", "low", 1, 2, False)):
+    rc, new, _ = run([{"number": 1, "status": "partial", "level": level, "partial_level": partial,
+                       "coverage": "on 1 of 3", "evidence": [{"type": evt, "ref": "E-1"}], "confidence": conf,
+                       "blocks_next_step": True}])
+    x = by(new, 1) if rc == 0 else None
+    ok = x is not None and x.get("blocks_next_step") is True and (
+        (x["status"] == "not_scored" and x["v1_record"]["partial_level"] == partial) if rescored
+        else (x["status"] == "partial" and x["partial_level"] == partial))
+    bad |= not ok
+    print(("✓" if ok else "✗") + f" migrate: partial {partial}, {evt}, {conf} confidence -> "
+          + ("re-scored, blocks_next_step kept" if rescored else "carried"))
 # Invalid input never migrates: exit 1, the rule named, nothing printed
 for label, dims, extra, rule in (
         ("a dimension outside 1-12", [{"number": 13, "status": "not_scored", "reason": "r"}], None, "M02"),
