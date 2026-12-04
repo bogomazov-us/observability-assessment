@@ -132,6 +132,24 @@ for f in svg gif plain b64 notimage truncated mismatch big; do
     || { echo "✗ data: $f should be refused: exit $c: $out"; exit 1; }
 done
 echo "✓ data: PNG and JPEG are embedded (Markdown and HTML); SVG, GIF, plain, bad base64, not an image, truncated, mismatched and over 5 MiB are refused"
+# The size guards each decide: an image of exactly 5 MiB renders, one of 49 megapixels that
+# compresses small is refused before it is loaded.
+bound="$(python3 -c 'import base64,sys; b=base64.b64decode(sys.argv[1]); print(base64.b64encode(b + bytes(5*1024*1024 - len(b))).decode())' "$png")"
+printf '# Fig\n\nL-01.\n\n![x](data:image/png;base64,%s)\n' "$bound" > "$tmp/res/at-limit.md"
+set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/at-limit.pdf" "$tmp/res/at-limit.md" 2>&1)"; c=$?; set -e
+[ $c -eq 0 ] && [ "$(images "$tmp/res/at-limit.pdf")" -eq 1 ] || { echo "✗ an image of exactly 5 MiB should render: exit $c: $out"; exit 1; }
+python3 - "$tmp/res/pixels.md" <<'PY'
+import base64, struct, sys, zlib
+w = h = 7000  # 49 megapixels of grey zero, a few kilobytes compressed
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+raw = zlib.compress(b"\0" * ((w + 1) * h), 9)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
+open(sys.argv[1], "w").write("# Fig\n\nL-01.\n\n![x](data:image/png;base64,%s)\n" % base64.b64encode(png).decode())
+PY
+set +e; out="$("$tool" --project Demo --stage 1 --version abc1234 --out "$tmp/res/pixels.pdf" "$tmp/res/pixels.md" 2>&1)"; c=$?; set -e
+[ $c -eq 1 ] && grep -q "over the 40000000 pixel limit" <<<"$out" && [ ! -e "$tmp/res/pixels.pdf" ] \
+  || { echo "✗ 49 megapixels should be refused: exit $c: $out"; exit 1; }
+echo "✓ size guards: exactly 5 MiB renders; 49 megapixels is refused before it is loaded"
 # A render that fails leaves no PDF and no partial file; an earlier PDF at OUT is not kept when
 # the new document asks for a resource.
 mkdir -p "$tmp/part"; printf 'old\n' > "$tmp/part/out.pdf"
@@ -145,6 +163,20 @@ set +e; out="$("${py[@]}" "$here/../render-pdf.py" "$tmp/part/new.pdf" "$tmp/par
   && [ -z "$(find "$tmp/part" -name '.render-*')" ] \
   || { echo "✗ a render that raises left a PDF or a partial file: exit $c: $out"; exit 1; }
 echo "✓ a failed render, refused or raising, leaves no PDF (an earlier one removed) and no partial file"
+# An image that passes the decoder but that WeasyPrint then fails to load still fails the
+# build: the decoder is replaced here by one that passes anything.
+printf '<p>x</p><img src="data:image/png;base64,AAAA">\n' > "$tmp/part/loadfail.html"
+set +e; out="$("${py[@]}" - "$here/../render-pdf.py" "$tmp/part/loadfail.pdf" "$tmp/part/loadfail.html" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("render", sys.argv[1]); m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m.data_image = lambda url: (({"string": b"not an image", "mime_type": "image/png"}, None) if url.startswith("data:") else (None, None))
+sys.exit(m.main(sys.argv[2:]))
+PY
+)"; c=$?; set -e
+[ $c -eq 1 ] && grep -q "an image did not load" <<<"$out" && [ ! -e "$tmp/part/loadfail.pdf" ] \
+  || { echo "✗ an image WeasyPrint fails to load should fail the build: exit $c: $out"; exit 1; }
+echo "✓ an image WeasyPrint fails to load fails the build, no PDF left"
 mode() { python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
 : > "$tmp/part/fresh"
 [ "$(mode "$tmp/noid/n.pdf")" = "$(mode "$tmp/part/fresh")" ] \

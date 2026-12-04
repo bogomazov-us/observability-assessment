@@ -150,11 +150,11 @@ else
     || ko "data image without PDF tools: exit $code: $out"
 fi
 rm -rf "$T/out"
-bad=0; for x in 'data:text/html,x' 'data:image/svg+xml;base64,PHN2Zy8+' "data:image/png;base64,$png\" style=\"background: url(roadmap.md)"; do
+bad=0; for x in 'data:text/html,x' 'data:image/svg+xml;base64,PHN2Zy8+' "data:image/png;base64,$png\" style=\"background: url(roadmap.md)" "data:image/png;base64,$png\" alt=\"a\" alt=\"b"; do
   printf '# Fig\n\n<img src="%s">\n' "$x" > "$E/f5.md"
   line "evidence f5.md"; pk
   refused "embeds a resource" || { ko "data '$x': exit $code: $out"; bad=1; }
-done; [ $bad -eq 1 ] || ok "another data: type, an SVG, or an img with more than alt and src is a resource"
+done; [ $bad -eq 1 ] || ok "another data: type, an SVG, or an img with more than one alt and a src is a resource"
 line "report f1.md"; stub grep 'case "$1" in -Eiq) exit 2 ;; esac'
 PATH="$STUBS:$PATH" pk; rm "$STUBS/grep"
 refused "could not be scanned for embedded resources" && ok "a resource scan that fails is a refusal" || ko "scan fail: exit $code: $out"

@@ -30,7 +30,7 @@ for t in tools/tests/test_example.sh tools/tests/test_report_pdf.sh tools/tests/
   grep -q 'pdf-tools.sh' "$t" || { echo "✗ $t does not source tools/tests/pdf-tools.sh"; fail=1; continue; }
   out0="$(env KIT_REQUIRE_PDF_TOOLS=0 PATH="$empty" bash "$t" 2>&1)"; c0=$?
   out1="$(env KIT_REQUIRE_PDF_TOOLS=1 PATH="$empty" bash "$t" 2>&1)"; c1=$?
-  grep -q -- "- skipped: .*not found" <<<"$out0" && ! grep -q "KIT_REQUIRE_PDF_TOOLS=0" <<<"$out0" \
+  [ $c0 -eq 0 ] && grep -q -- "- skipped: .*not found" <<<"$out0" && ! grep -q "KIT_REQUIRE_PDF_TOOLS=0" <<<"$out0" \
     || { echo "✗ $t with KIT_REQUIRE_PDF_TOOLS=0 and no PDF tools: exit $c0, no skip: $(tail -3 <<<"$out0")"; fail=1; }
   [ $c1 -ne 0 ] && grep -q "not found, and KIT_REQUIRE_PDF_TOOLS=1" <<<"$out1" \
     || { echo "✗ $t with KIT_REQUIRE_PDF_TOOLS=1 and no PDF tools: exit $c1: $(tail -3 <<<"$out1")"; fail=1; }

@@ -10,8 +10,8 @@ GitHub are taken from the section of the tagged version.
   refuses it when it is not that format, is truncated, over 5 MiB or over 40 megapixels; an
   image WeasyPrint fails to load stops the build too. SVG and every other `data:` type stay
   refused. `tools/package.sh` takes such an image as text (a Markdown image, or an `img` with
-  only `alt` and `src`). Nothing reads an image's pixels: a screenshot is reviewed by eye before
-  it is committed (`method/report.md`, "Final build").
+  only `alt` and `src`). No automated confidentiality check inspects the visible content of an
+  embedded image: a screenshot is reviewed by eye before it is committed (`method/report.md`, "Final build").
 - **A Markdown image of a file now stops the build:** `report-pdf.sh` used to strip it to its
   alt text along with links; it now reaches the renderer, which refuses it.
 - **Deliver is a playbook step** (13, week 6): the final build and `tools/package.sh` after the

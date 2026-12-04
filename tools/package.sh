@@ -110,7 +110,7 @@ DELIVER=(); SEEN="|"; SUMMARY=0; FIRST=""
 RESOURCE='!\[|<(img|link|iframe|object|embed|source|video|audio|script|style)[[:space:]>/]|url\(|@import'
 DATA_URL='data:image/(png|jpeg);base64,[A-Za-z0-9+/=]*'
 DATA_MD='!\[[^]]*\]\('"$DATA_URL"'\)'
-DATA_IMG='<img( alt="[^"<>]*")? src="'"$DATA_URL"'"( alt="[^"<>]*")?[[:space:]]*/?>'
+DATA_IMG='<img( alt="[^"<>]*" src="'"$DATA_URL"'"| src="'"$DATA_URL"'"( alt="[^"<>]*")?)[[:space:]]*/?>'
 while read -r part file extra; do
   case "$part" in
     ''|\#*|assessment) continue ;;
