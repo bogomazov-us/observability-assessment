@@ -9,6 +9,9 @@
                                  [--findings DIR] [--owner-questions FILE] [--decisions FILE]
         each finding in the format of templates/finding.md, and the F-, G-, E- and D- ids it
         cites against the records given
+    tools/recordcheck.py cards recommendations.md... [--owner-questions FILE]...
+        each REC- card names its owner as "Name, role", or gives the role with an open Q- that
+        asks who owns that card
 
 Exit: 0 clean (notes allowed), 1 rule violations, 2 usage or a file that cannot be read.
 Violations go to standard error as `file:line: RULE message`; notes ("not verifiable") to
@@ -19,6 +22,9 @@ import argparse
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from parties import is_named, is_placeholder  # noqa: E402
 
 ID = r"\d{2,4}"
 VERDICTS = ("confirmed", "disputed", "refuted", "inconclusive", "resolved")
@@ -339,6 +345,104 @@ def check_findings(a):
     return 1 if rep.errors else 0
 
 
+# --- recommendation cards: a named owner ------------------------------------------------------
+
+OWNER_LINE = re.compile(r"^\s*(?:[-*]\s+)?\*\*Owner[.:]\*\*:?\s*(.*)$")
+
+
+def cards(lines):
+    """The REC- cards of a stage 6 report: [(id, line, owner line number or None, owner text)].
+    A card opens at a table whose header's first cell is its id ("| REC-NN | Linked findings |")
+    or at a heading "### REC-NN …"; the table under that heading, headed by the same id, is the
+    same card. It runs to the next card, or to the next heading (for a card opened by a heading:
+    the next heading of its level or above). Its owner is the first "**Owner.**" line in it."""
+    out, fence, cur = [], False, None  # cur: [id, line, owner line, owner text, level]
+    for n, line in enumerate(lines, 1):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        h = re.match(r"^(#{1,6}) ", line)
+        hm = re.match(rf"^(#{{2,4}}) (REC-{ID})\b", line)
+        c = cells(line)
+        tm = (c and re.fullmatch(rf"REC-{ID}", c[0]) and n < len(lines) and is_sep(cells(lines[n]))) or None
+        if tm and not hm and cur and cur[0] == c[0]:
+            continue  # the card's own table, under its heading
+        if hm or tm:
+            cur = [hm.group(2) if hm else c[0], n, None, "", len(hm.group(1)) if hm else 7]
+            out.append(cur)
+            continue
+        if h and cur and len(h.group(1)) <= cur[4]:
+            cur = None
+            continue
+        o = OWNER_LINE.match(line)
+        if o and cur and cur[2] is None:
+            cur[2], cur[3] = n, o.group(1)
+    return [tuple(x[:4]) for x in out]
+
+
+def owner_questions(paths):
+    """Owner questions in batch tables (a first column Q): {Q-id: (path, line, open?, {REC- ids})}.
+    A question is answered when its Decision cell holds a D- id or its Answer cell has text that is
+    not a placeholder; otherwise it is open."""
+    out = {}
+    for p in paths:
+        for head, rows in tables(read(p)):
+            if not head or not head[0].startswith("q"):
+                continue
+            ans = next((k for k, h in enumerate(head) if h.startswith("answer")), None)
+            dec = next((k for k, h in enumerate(head) if h.startswith("decision")), None)
+            for n, c in rows:
+                if not c or not re.fullmatch(rf"Q-{ID}", c[0]):
+                    continue
+                answered = (dec is not None and dec < len(c) and re.search(rf"\bD-{ID}\b", c[dec])) or (
+                    ans is not None and ans < len(c) and c[ans].strip() and not is_placeholder(c[ans]))
+                recs = set(re.findall(rf"\bREC-{ID}\b", " ".join(c)))
+                out[c[0]] = (p, n, not answered, recs)
+    return out
+
+
+def check_cards(a):
+    rep = Report()
+    qs = owner_questions(a.owner_questions) if a.owner_questions else None
+    total = 0
+    for path in a.files:
+        found = cards(read(path))
+        if not found:
+            rep.error(path, 1, "RC10", "no REC- card: a card opens with a table headed by its id, or a heading ### REC-NN")
+        for rec, n, oln, owner in found:
+            total += 1
+            text = re.sub(r"[*_`]", "", owner).strip().rstrip(".")
+            if oln is None:
+                rep.error(path, n, "RC10", f"{rec} has no **Owner.** line: a named person, as Name, role")
+                continue
+            if is_named(re.sub(rf"\bQ-{ID}\b", "", text)):
+                continue
+            qids = re.findall(rf"\bQ-{ID}\b", text)
+            if not qids:
+                rep.error(path, oln, "RC10", f"{rec} owner {text!r} is a role alone: write Name, role, or cite "
+                                             "the open owner question (Q-) that asks who owns the card")
+                continue
+            if qs is None:
+                rep.note("Q- owner questions not verifiable: no owner questions given (--owner-questions)")
+                continue
+            if not any(q in qs and qs[q][2] and rec in qs[q][3] for q in qids):
+                why = "; ".join(
+                    f"{q} not in the owner questions given" if q not in qs else
+                    f"{q} is answered ({qs[q][0]}:{qs[q][1]}): write the owner it named, as Name, role"
+                    if not qs[q][2] else f"{q} does not name {rec}" for q in qids)
+                rep.error(path, oln, "RC10", f"{rec} owner {text!r} is a role alone, and no open owner question "
+                                             f"asks who owns it: {why}")
+    for n in rep.notes:
+        print(f"note: {n}")
+    for e in rep.errors:
+        print(e, file=sys.stderr)
+    if not rep.errors:
+        print(f"✓ {total} card(s): each names its owner, or an open owner question asks who.")
+    return 1 if rep.errors else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="Check evidence catalogs and findings.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -353,9 +457,15 @@ def main():
     f.add_argument("--findings", metavar="DIR", help="all findings, for F- references (default: the folder of the first file)")
     f.add_argument("--owner-questions", metavar="FILE", help="the verdict batch: Finding, Verdict and Decision columns")
     f.add_argument("--decisions", metavar="FILE", help="the decision register: D- entries")
+    r = sub.add_parser("cards", help="recommendation cards: a named owner")
+    r.add_argument("files", nargs="+", metavar="recommendations.md")
+    r.add_argument("--owner-questions", action="append", metavar="FILE",
+                   help="owner question batches: Q, Answer and Decision columns; open questions excuse a role")
     a = ap.parse_args()
     if a.cmd == "catalog":
         return 1 if check_catalog(a.files, a.external) else 0
+    if a.cmd == "cards":
+        return check_cards(a)
     return check_findings(a)
 
 

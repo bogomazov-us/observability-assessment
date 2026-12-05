@@ -94,6 +94,7 @@ cited, not reprinted.
       under "Left out"; every assumption finding the plan relies on has a `V-` task.
 - [ ] Every `W-` cites an accepted decision; no `REC-` repeats the work or size of its `W-`
       items; the dependencies have no cycle.
+- [ ] Card owners named (reference, Output).
 - [ ] Every `W-` item sits in one milestone, each with an exit result, a role and an effort range.
 - [ ] Every done when is a reproducible test or a verified configuration, not a production
       event.

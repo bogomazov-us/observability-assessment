@@ -29,6 +29,19 @@ GitHub are taken from the section of the tagged version.
   `tools/tests/test_prompt.sh` asserts the rule in all twelve prompts and which named inputs
   are required or optional; the word budget per prompt is 2600 (was 2500), since the rule is
   in every prompt.
+- **Recommendation cards need a named owner** (`tools/recordcheck.py cards`, rule RC10). The
+  card form in `templates/report.md` gains an `**Owner.**` line: a named person on the client
+  side, as "Name, role". Until one is named, the line gives the role and cites the open owner
+  question that asks who owns the card; that question names the card's `REC-` id. The check
+  fails a card with no owner line, an owner that is a role alone ("platform team", "DevOps
+  lead"), or a role whose question is answered, missing from the batches given, or about another
+  card. A person is told from a role by the form, not by reading meaning: two parts or more,
+  split at commas and brackets as `tools/parties.py` splits an answered-by value, the first
+  holding none of the role words in `parties.ROLE_WORDS`. Without `--owner-questions` the
+  question is not verifiable: a note, and a pass. The stage 6 prompt drafts the owner line and
+  its question and runs the check in its self-check (the SRE one through its stage 6 reference,
+  the prompt being at its word budget); the assembled prompts in `tools/tests/fixtures/prompts/`
+  are refreshed for that.
 
 **Upgrading**
 

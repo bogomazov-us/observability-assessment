@@ -74,7 +74,11 @@ buyer who asked for a short, focused answer, keep to the cards that answer the q
 `sre/recommendations.md`, in this order:
 
 1. The confirmation batch and its result.
-2. The cards in the `templates/report.md` format, in the proposed order.
+2. The cards in the `templates/report.md` format, in the proposed order. A card's owner is
+   "Name, role" of a person on the client side; until one is named, the owning role and the
+   `Q-` you add to the batch in `owner-questions.md` asking who owns that `REC-`.
+   `python3 tools/recordcheck.py cards sre/recommendations.md --owner-questions owner-questions.md`
+   is clean.
 3. The `V-` tasks with their conditional options.
 4. The `W-` items with the decision each cites and what each depends on.
 5. The roadmap: the two tables and a card per milestone of

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Tests for tools/recordcheck.py on the fictional records in fixtures/records/: both assessment
 # types pass as written; each rule is tripped by breaking a copy, one change at a time; the
-# catalog check that tools/report-pdf.sh runs and the finding check agree on the same catalog.
+# catalog check that tools/report-pdf.sh runs and the finding check agree on the same catalog;
+# the card check (RC10) passes a named owner or an open owner question, and nothing else.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tool="$here/../recordcheck.py"
@@ -93,6 +94,50 @@ run "$tool" catalog "$fx/observability/findings/F-001.md"
 [ $code -eq 0 ] && ok "catalog check: sources without a catalog are not checked, as before" || ko "no catalog: exit $code: $out"
 run "$tool" catalog "$fx/observability/findings/F-001.md" --external "$fx/observability/catalog.md"
 [ $code -eq 0 ] && ok "catalog check: citations resolve in an external catalog" || ko "external: exit $code: $out"
+
+# Cards: an owner is "Name, role", or a role with an open Q- that names the card (RC10).
+cards() {  # cards DIR [more options]: the card check with the owner questions of DIR
+  local d="$1"; shift
+  run "$tool" cards "$d/recommendations.md" --owner-questions "$d/owner-questions.md" "$@"
+}
+for kind in observability sre; do
+  cards "$fx/$kind"
+  [ $code -eq 0 ] && ! grep -q "^note:" <<<"$out" && ok "$kind cards pass: owner named, or an open question asks who" \
+    || ko "$kind cards: exit $code: $out"
+done
+# card NAME RULE FILE PERL-EXPRESSION: break a copy, expect RULE from the card check
+card() {
+  local name="$1" rule="$2" file="$3" expr="$4" d="$T/card-$1"
+  rm -rf "$d"; cp -R "$fx/observability" "$d"
+  perl -0pi -CSD -e "$expr" "$d/$file"
+  cards "$d"
+  if [ "$rule" = pass ]; then
+    [ $code -eq 0 ] && ok "cards: $name passes" || ko "cards: $name: exit $code: $out"
+  else
+    [ $code -eq 1 ] && grep -q " $rule " <<<"$out" && ok "$rule $name" || ko "$rule $name: exit $code: $out"
+  fi
+}
+card "owner a role alone"                 RC10 recommendations.md 's/Bo Chen, payments technical owner/payments technical owner/'
+card "owner a team, comma and all"        RC10 recommendations.md 's/Bo Chen, payments technical owner/platform team, DevOps/'
+card "owner a name with no role"          RC10 recommendations.md 's/Bo Chen, payments technical owner/Bo Chen/'
+card "owner still a placeholder"          RC10 recommendations.md 's/Bo Chen, payments technical owner/[Name, role]/'
+card "no owner line"                      RC10 recommendations.md 's/^- \*\*Owner\.\*\* Bo Chen[^\n]*\n//m'
+card "role, question answered (D- id)"    RC10 owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1"The checkout manager." | Sponsor, 2027-06-10 | D-09 |/m'
+card "role, question answered, no D- yet" RC10 owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1"The checkout manager." | | |/m'
+card "role, question not about the card"  RC10 owner-questions.md 's/REC-02/REC-03/g'
+card "role, question not in the batch"    RC10 recommendations.md 's/\(Q-05\)/(Q-07)/'
+card "role, no question cited"            RC10 recommendations.md 's/ \(Q-05\)//'
+card "named in brackets"                  pass recommendations.md 's/Bo Chen, payments technical owner/Bo Chen (payments technical owner)/'
+card "named in Cyrillic"                  pass recommendations.md 's/Bo Chen, payments technical owner/Анна Белова, владелец платежей/'
+card "named while a question is open"     pass recommendations.md 's/Head of e-commerce \(Q-05\)/Bo Chen, head of e-commerce (Q-05)/'
+cards "$T/card-role, question answered (D- id)"
+grep -q "Q-05 is answered (.*): write the owner it named" <<<"$out" \
+  && ok "RC10 says which question was answered and asks for the owner it named" || ko "RC10 answered: $out"
+run "$tool" cards "$fx/observability/recommendations.md"
+[ $code -eq 0 ] && grep -q "note: Q- owner questions not verifiable" <<<"$out" \
+  && ok "cards, no owner questions given: not verifiable, said, not passed silently" || ko "cards no batch: exit $code: $out"
+run "$tool" cards "$fx/observability/catalog.md"
+[ $code -eq 1 ] && grep -q " RC10 no REC- card" <<<"$out" && ok "RC10 a file with no card" || ko "no card: exit $code: $out"
 
 run "$tool" findings "$T/none/F-001.md"
 [ $code -eq 2 ] && ok "unreadable finding exits 2" || ko "unreadable: exit $code"

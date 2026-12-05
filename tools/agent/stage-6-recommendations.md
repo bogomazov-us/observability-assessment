@@ -55,7 +55,8 @@ with N = 6. The boundaries below are this stage's own and add to the common ones
    rest, draft `V-` tasks.
 2. Group confirmed findings that one change would close. For each group, write one card: what
    to do and why, 3–6 implementation steps each with an owning role, and one metric with its current value (from the finding's evidence) and a
-   target. Link the `W-` items that deliver it.
+   target. Link the `W-` items that deliver it. Its owner is "Name, role" of a client
+   person; until named, the role and the `Q-` you add asking who owns this `REC-`.
 3. **Done when** is a reproducible test and a verified configuration. Waiting for a production
    event is a later validation, not a closing condition. An alert meant to page closes on its
    own paging gate ([slo-alerts](../../templates/spec-set/slo-alerts.md)), never on a common
@@ -76,8 +77,8 @@ and its chain for this stage; the progress log, the decision register and the fu
 travel with it as files at a stated commit, cited, not reprinted.
 
 `recommendations.md`: the confirmation batch and its result; the cards in the `templates/report.md`
-format (REC-NNN, linked findings, linked `W-` items, effort, impact, description, steps with
-roles, metric table, done when), in the proposed order; the `V-` tasks with their conditional
+format (REC-NNN, linked findings, linked `W-` items, effort, impact, owner, description, steps
+with roles, metric table, done when), in the proposed order; the `V-` tasks with their conditional
 options; the `W-` items with the decision each cites and what each depends on; then "Needs a
 decision" (card, decision, decider role) and "Left out" (confirmed findings with no card, and
 why).
@@ -96,6 +97,7 @@ of this plan. It is a separate document, drafted on the person's request.
       event.
 - [ ] Every metric's current value is traceable to a finding's evidence; none is invented.
 - [ ] Effort and impact each carry a reason.
+- [ ] `python3 tools/recordcheck.py cards recommendations.md --owner-questions owner-questions.md` is clean.
 - [ ] `python3 tools/maturity.py maturity.yml` is clean, and the dimensions named in the cards
       match it.
 - [ ] Nothing promised that the offerings exclude.
