@@ -68,6 +68,57 @@ GitHub are taken from the section of the tagged version.
   must then go unreported. It also covers the CHANGELOG rule, the fixture exclusion, a tracked
   non-UTF-8 file of another kind, and the walk outside a git checkout.
 
+Who answered an owner question, and on whose behalf, can be recorded in fields instead of being
+read from free text. An external review found the free-text reading let a lead or a proxy pass
+as the owner.
+
+- **Structured answers:** `questions[].answered_by` may be `{name, role}`, role `owner`,
+  `lead` or `delegate`, with `on_behalf_of` beside it naming whose answer it is. Only the
+  owner's own answer (role owner, no `on_behalf_of`) is final. Role lead, role delegate or any
+  `on_behalf_of` is provisional, exactly as the lead acting as owner is: W03 warns, the summary
+  reads "not yet the client's" (G21), and validated, ready_for_delivery and accepted are refused
+  (G18).
+- **One actor routine:** `tools/stagegate.py` resolves an answer once, from the structured form,
+  free text or Decided by, validates it (G17) and classifies it; `lint`, `check`, `acceptance`,
+  `summary` and `--since` all read that result. A malformed answer, such as `on_behalf_of`
+  nested inside `answered_by` or `on_behalf_of: null`, now fails the `acceptance` and `summary`
+  commands too, not only lint. `on_behalf_of` may not name who answered, whatever the actor's
+  source.
+- **G17:** a structured answer that contradicts itself is refused: an unknown role or key, no
+  name, a delegate with no `on_behalf_of`, the lead's name with role owner or delegate, or role
+  lead on any name but the lead's exactly (a bare "engagement lead" only while `scope.lead`
+  names nobody).
+- **Free-text leaks closed:** "Ada Smith (lead)", "Ada Smith [lead]" and full-width brackets
+  are the lead. "On behalf of", "on the sponsor's behalf", "representing", "in place of",
+  "delegated by/to/from", "delegate of/for", "authorized by", "proxy for/of", and a part that
+  is `delegate`, `proxy` or "sponsor's proxy", read as an answer on someone's behalf. "deputy"
+  stays a W08 warning only. Only "not" right before the wording cancels it.
+- **Unicode:** names are compared after NFC, with full-width brackets and commas read as
+  separators, in `stagegate.py` and `harness-metrics.py` alike (shared `tools/parties.py`).
+- **`scope.former_leads`:** the names of leads replaced during the engagement, who stay the lead
+  for every rule that reads one, for the whole engagement. Under `lint --since` the lead's names
+  only grow (G12). Correcting a name recorded by mistake is not supported yet (backlog 38).
+  `harness-metrics.py` refuses a malformed `scope.lead` or `former_leads` (H10) and then reads no
+  review as independent.
+- **G12:** `answered_by` and `on_behalf_of` are kept with their `answer_ref`, and each answer is
+  read with its own file's scope. Free text may be restated once as `{name, role}` within a
+  narrow grammar: the exact actor, a role from a small list, the exact principal. A partial
+  name, two names ("Smith, Alice"), a swapped actor and principal, or a principal in the text
+  that disagrees with `on_behalf_of` is refused. An answer that read as provisional and now
+  reads as the owner's is refused, and so is an answered question that is removed, renumbered
+  or loses its `answer_ref`.
+- **G18:** validated and accepted are not authorized by an `acceptance.by` that reads as a proxy;
+  ready_for_delivery may still be recorded by the lead. Under `--since`, a validated or
+  accepted `by` that read as the lead or a proxy and reads as the client's after a change to the
+  lead's names fails on the same decision ref. The `acceptance` and `summary` commands check
+  every question and the scope's lead fields, and name a register conflict as lint does.
+- **W08, new warning:** ambiguous authority. Free-text `answered_by`, or Decided by from the
+  register, whose wording the check parses but cannot settle, points to the structured form.
+- Templates, `method/records.md`, `tools/stagegate.md` (new section "Who answered, and on whose
+  behalf"), the owner-questions rule the stage prompts carry, and the worked example use the
+  structured form. Backlog: a structured `acceptance.by` (36), superseding an answered
+  question (37), correcting a lead name recorded by mistake (38).
+
 **Upgrading**
 
 - Version 2 files without dimension 15 stay valid: absent means not assessed. Add it, with id
@@ -78,6 +129,25 @@ GitHub are taken from the section of the tagged version.
 - Version 2 files valid in 0.20.1 stay valid as they are. A `na_criteria` item for a dimension
   the file does not list now prints warning W04: add the dimension, or keep the exclusion where
   it is meaningful; it records a client decision, so do not drop it silently.
+- Existing state files keep linting; free-text `answered_by` is still read. Lint may now warn
+  W03 on an answer it used to read as the owner's ("Name (lead)", "on behalf of …",
+  "delegated by …", "authorized by …", "Name, delegate"): such an answer is provisional. W08
+  marks free text worth restating.
+- A report already at validated, ready_for_delivery or accepted on top of such an answer now
+  fails G18. Record the owner's own answer with a new decision ref on that question. If the
+  owner cannot answer, reopen the report through the G18 transition: set an earlier
+  `acceptance.state` with a new decision ref.
+- To restate an answer, keep its `answer_ref` and write `answered_by: {name, role}`, with
+  `on_behalf_of` for a proxy, then run `lint --since PREV --decisions decisions.md`. A restated
+  answer is recorded better, not authorized better: a proxy's answer stays provisional until
+  the owner answers. A different actor, principal or reading needs a new decision ref (G12).
+- If the lead changed during the engagement, add the former lead's name to
+  `scope.former_leads` before the next `lint --since`.
+- `stagegate.py` and `harness-metrics.py` import `tools/parties.py`: run them from the kit
+  checkout, or ship it with them.
+- `harness-metrics.py` may now read a review as self that it read as independent ("Name
+  (lead)", a former lead, a name in another Unicode form). That corrects the measure; the record
+  is unchanged.
 
 ## 0.20.1 — 2026-12-04
 
