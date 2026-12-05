@@ -3,7 +3,11 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.21.0 — 2026-12-05
+
+An optional dimension 15 for systems served by language models; who answered an owner question,
+and on whose behalf, recorded in fields; JSON Schemas that check the YAML records in the editor;
+and a check that dimension references match the model tables after version 2.
 
 - **Dimension 15, AI and LLM system observability** (optional, id `ai_llm_systems`), added
   within model version 2 (`method/maturity-model.md`): functions served by a language model, a
