@@ -38,8 +38,9 @@ properties:
       former_leads:
         description: >-
           Names of leads replaced during the engagement; each stays the lead for every rule
-          that reads one. Under lint --since the lead's names only grow (G12).
-        type: [array, 'null']
+          that reads one. Under lint --since the lead's names only grow (G12). A list when
+          present: null, like text, is refused (G17, H10).
+        type: array
         items: {$ref: '#/definitions/text'}
       combined: {type: [boolean, 'null'], description: True when the engagement has both types.}
   stages:

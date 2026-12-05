@@ -73,7 +73,7 @@ GitHub are taken from the section of the tagged version.
   docs: YAML 1.1, which the tools read, takes a bare `on` as `true`, and the date is not seen.
 - **The schema reads a structured answer:** `answered_by` is free text or `{name, role}` (role
   `owner`, `lead` or `delegate`), with `on_behalf_of` beside it on the question and
-  `scope.former_leads` a list of names; the role list is compared with `stagegate.py`. The schema
+  `scope.former_leads` a list of names (not null); the role list is compared with `stagegate.py`. The schema
   checks the shape; G17 and G12 stay with `tools/stagegate.py`.
 - Three maturity test fixtures wrote an evidence reference with an unquoted comma
   (`ref: SLO list, empty`), which YAML reads as an extra field `empty`; the schema found it, and

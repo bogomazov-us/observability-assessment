@@ -420,6 +420,7 @@ cases = [
         answered_by={"name": "Ada", "role": "delegate", "on_behalf_of": "sponsor"}))),
     ("blank on_behalf_of", "engagement-state", broken(state, lambda d: d["questions"][0].update(on_behalf_of=" "))),
     ("former_leads as text", "engagement-state", broken(state, lambda d: d["scope"].update(former_leads="Ada Smith"))),
+    ("former_leads null", "engagement-state", broken(state, lambda d: d["scope"].update(former_leads=None))),
     ("blank former lead", "engagement-state", broken(state, lambda d: d["scope"].update(former_leads=[" "]))),
 ]
 # Structured answers the schema must accept: a delegate for the sponsor, a lead answer, former leads.
