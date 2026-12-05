@@ -36,10 +36,10 @@ binds as if it were in this prompt.
 | Gap per service and dimension, confirmed | `sre/stage-3-gap.md` |
 | Targets and tiers, confirmed | `sre/targets/`, `sre/service-catalogue.md` |
 | Stage 1 records: inventory rows, exports, baseline numbers | `sre/inventory.md`, `sre/exports/`, `sre/baseline.md` |
-| Findings already written, status assumption | `findings/` |
+| Findings already written, status assumption *(optional)* | `findings/` |
 | Facts ledger | instructions file |
 | Finding template | `templates/finding.md` |
-| The client's own reliability work, if any | [folder] |
+| The client's own reliability work, if any *(optional)* | [folder] |
 
 ## Method
 
@@ -121,6 +121,11 @@ write.*
 - Before anything else, run `python3 tools/stagegate.py check sre/engagement-state.yml 4`.
   If it reports the stage blocked, stop: log what it reports and hand it to the person. Never
   work around a closed gate.
+- Then check "Inputs": rows are required unless *(optional)*, *Combined format* rows only
+  when combined. A row needs its information, not every source listed; a recorded absence (no
+  export, noted as a limitation) counts. Missing, empty, an unfilled template or a bracket
+  left: stop, log which, hand it over. An empty register counts; what it must hold (stated
+  needs) does not until recorded.
 - In `sre/engagement-state.yml` you may set this stage to `draft` when you start and to
   `handed_over` when you hand over. With `draft`, also set `harness: 0.0.0+golden`
   (this prompt's kit version) and `agent:` your tool and model, with version; if others are

@@ -36,9 +36,9 @@ below are this stage's own and add to the common ones.
 | Inventory and baseline, confirmed at stage 1 | `sre/inventory.md`, `sre/baseline.md` |
 | Exports made at stage 1 | `sre/exports/` |
 | Read-only access to the pipeline, incident tracker, paging tool, infrastructure as code, backup console | [tokens, profiles or MCP servers; named, never pasted] |
-| Completed readiness reviews and launch tickets, if any | [location, or none] |
+| Completed readiness reviews and launch tickets, if any *(optional)* | [location, or none] |
 | Readiness checklist | `sre/templates/readiness-review.md` |
-| Open questions carried from stage 2 | `sre/target-model.md`, "Open questions" |
+| Open questions carried from stage 2 *(optional)* | `sre/target-model.md`, "Open questions" |
 | Facts ledger, decision and risk registers, owner questions | instructions file |
 
 ## Method
@@ -117,6 +117,11 @@ write.*
 - Before anything else, run `python3 tools/stagegate.py check sre/engagement-state.yml 3`.
   If it reports the stage blocked, stop: log what it reports and hand it to the person. Never
   work around a closed gate.
+- Then check "Inputs": rows are required unless *(optional)*, *Combined format* rows only
+  when combined. A row needs its information, not every source listed; a recorded absence (no
+  export, noted as a limitation) counts. Missing, empty, an unfilled template or a bracket
+  left: stop, log which, hand it over. An empty register counts; what it must hold (stated
+  needs) does not until recorded.
 - In `sre/engagement-state.yml` you may set this stage to `draft` when you start and to
   `handed_over` when you hand over. With `draft`, also set `harness: 0.0.0+golden`
   (this prompt's kit version) and `agent:` your tool and model, with version; if others are

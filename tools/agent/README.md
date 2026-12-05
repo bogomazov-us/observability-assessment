@@ -32,7 +32,7 @@ prompt names them instead of repeating them:
 
 | Rule | Holds |
 |---|---|
-| [boundaries.md](rules/boundaries.md) | Read-only on the estate, writes only in the engagement repository and the scratch directory, nothing secret printed, nothing written is a fact, read only the listed inputs |
+| [boundaries.md](rules/boundaries.md) | Read-only on the estate, writes only in the engagement repository and the scratch directory, nothing secret printed, nothing written is a fact, read only the listed inputs, and no start on a required input that is empty |
 | [evidence.md](rules/evidence.md) | Every claim cites what it rests on; what cannot be evidenced is listed, never guessed |
 | [claims.md](rules/claims.md) | Claims stay within what was checked: window and place, evaluation is not detection, and the rest |
 | [owner-questions.md](rules/owner-questions.md) | Owner questions stay open, candidates are marked, answers count once recorded in the decision register |
@@ -69,6 +69,32 @@ The gates are kept in `engagement-state.yml` (skeleton:
 [`templates/engagement-state.yml`](../../templates/engagement-state.yml)) and checked by
 [`tools/stagegate.py`](../stagegate.md): the agent runs its `check` before it starts and stops
 when the gate is shut.
+
+The gate reads the state file only. What a stage reads is in its prompt's "Inputs" table, so the
+prompt checks it ([boundaries](rules/boundaries.md)): every row is required unless marked
+*(optional)*, a *Combined format* row only in a combined engagement. A row asks for its
+information, not for every place it lists, and an absence of evidence recorded as a limitation
+is an answer. The agent does not start while a required input is missing, empty, an unfilled
+template or an unreplaced bracketed value; it names the input and hands it to the person. How
+the check reads typical cases:
+
+| Case | Result |
+|---|---|
+| SRE stage 2: the client's stated needs recorded nowhere | does not start |
+| Stated needs recorded in the decision register only, no separate document | starts |
+| `kickoff-note.md` still the template | does not start |
+| Facts ledger or a register with no rows yet | starts |
+| An *(optional)* input absent (a provisional baseline, the client's own work) | starts |
+| Stage 5: support mode not answered | starts; the dimension it limits is marked not confirmed |
+| A standalone engagement: *Combined format* rows absent | starts |
+| A combined engagement: the companion file of a *Combined format* row absent | does not start |
+| No export available at stage 1, recorded as a limitation; `exports/` empty | starts |
+| A bracketed value in the prompt not replaced (`[path]`) | does not start |
+
+`tools/tests/test_prompt.sh` checks the rule's structure only: it is in every assembled prompt,
+each stage has required rows, the marker is only on Inputs rows, and named inputs stay required
+or optional. Whether an agent reads a case as above is not tested automatically; it is checked
+in a stage run.
 
 A stage starts only on confirmed output of the stage before it, and only when the open
 questions that block it have answers recorded in the client's decision register

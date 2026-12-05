@@ -10,7 +10,7 @@ P=tools/agent/prompt.sh
 export KIT_HARNESS=0.0.0+golden
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 FAIL=0
-BUDGET=2500 # words per assembled stage prompt, every stage
+BUDGET=2600 # words per assembled stage prompt, every stage (2500 until the inputs check, backlog 26)
 pass() { echo "✓ $*"; }
 fail() { echo "✗ $*"; FAIL=1; }
 
@@ -78,6 +78,34 @@ for n in 1 2 3 4 5 6; do
   [ -f "sre/agent/reference/stage-$n-reference.md" ] && grep -qF "(reference/stage-$n-reference.md)" "$f" \
     && pass "sre stage $n links its reference" || fail "sre stage $n: reference missing or not linked"
   grep -qF "# SRE stage $n reference" "$T/sre$n.md" && fail "sre stage $n: reference appended" || pass "sre stage $n: reference not appended"
+done
+
+# inputs checked before a stage starts (backlog 26): the rule is in every assembled prompt; each
+# stage file has an "Inputs" table, rows required unless marked (optional), the marker only there
+# the rows of a stage's Inputs table, without its header row and separator row
+inputs() { awk '/^## Inputs/{p=1; h=0; next} /^## /{p=0} p && /^\|/ { if ($0 ~ /^\|[ :|-]+$/) next; if (!h) { h=1; next } print }' "$1"; }
+for f in tools/agent/stage-[1-6]-*.md sre/agent/stage-[1-6]-*.md; do
+  n="${f##*/stage-}"; n="${n%%-*}"; t=obs; o="$T/s$n.md"; case "$f" in sre/*) t=sre; o="$T/sre$n.md";; esac
+  grep -qF 'Then check "Inputs": rows are required unless *(optional)*' "$o" \
+    && pass "$t stage $n: inputs checked before it starts" || fail "$t stage $n: no inputs check in the prompt"
+  req=$(inputs "$f" | grep -vF '*(optional)*' | grep -vcF 'Combined format' || true)
+  [ "$req" -ge 1 ] && pass "$t stage $n: $req required inputs" || fail "$t stage $n: no required input in its Inputs table"
+  out=$(grep -F '*(optional)*' "$f" | grep -vxF -f <(inputs "$f") || true)
+  [ -z "$out" ] && pass "$t stage $n: (optional) only on Inputs rows" || fail "$t stage $n: (optional) outside Inputs: $out"
+done
+# the inputs a stage stopped on, or must not start without, stay required
+for c in "sre/agent/stage-2-target-model.md|The client's stated needs" \
+         "sre/agent/stage-5-maturity.md|Format (focused or full)" \
+         "tools/agent/stage-6-recommendations.md|Buyer's question" \
+         "sre/agent/stage-6-recommendations.md|Buyer's question"; do
+  f="${c%%|*}"; r="${c#*|}"
+  inputs "$f" | grep -F "$r" | grep -qvF '*(optional)*' && pass "$f: required: $r" || fail "$f: not a required input: $r"
+done
+# an unanswered support mode does not stop stage 5: step 8 or 9 marks it not confirmed
+for f in tools/agent/stage-5-maturity.md sre/agent/stage-5-maturity.md; do
+  inputs "$f" | grep -F "upport mode as the owner stated it" | grep -qF '*(optional)*' \
+    && grep -qF 'not confirmed by the evidence' "$f" && pass "$f: support mode optional, scored not confirmed" \
+    || fail "$f: support mode required, or no not-confirmed reading"
 done
 
 # the optional second reading: started by a person, recommendations only, no gate

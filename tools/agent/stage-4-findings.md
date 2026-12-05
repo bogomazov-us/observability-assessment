@@ -34,10 +34,10 @@ with N = 4. The boundaries below are this stage's own and add to the common ones
 | Spec with gap results (stages 2–3, confirmed) | `spec/observability-spec.yml` |
 | Gap notes: which signals are live, by what evidence; the detection matrix | `stage-3-gap.md` |
 | Code scan report and estate export by class | `scan.md`, `exports/` |
-| Findings people already wrote, status assumption | `findings/` |
+| Findings people already wrote, status assumption *(optional)* | `findings/` |
 | Facts ledger | instructions file |
 | Finding template | `templates/finding.md` |
-| The client's own investigation or tools, if any | [folder] |
+| The client's own investigation or tools, if any *(optional)* | [folder] |
 
 ## Method
 

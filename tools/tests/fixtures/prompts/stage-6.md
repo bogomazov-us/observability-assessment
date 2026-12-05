@@ -118,6 +118,11 @@ write.*
 - Before anything else, run `python3 tools/stagegate.py check engagement-state.yml 6`.
   If it reports the stage blocked, stop: log what it reports and hand it to the person. Never
   work around a closed gate.
+- Then check "Inputs": rows are required unless *(optional)*, *Combined format* rows only
+  when combined. A row needs its information, not every source listed; a recorded absence (no
+  export, noted as a limitation) counts. Missing, empty, an unfilled template or a bracket
+  left: stop, log which, hand it over. An empty register counts; what it must hold (stated
+  needs) does not until recorded.
 - In `engagement-state.yml` you may set this stage to `draft` when you start and to
   `handed_over` when you hand over. With `draft`, also set `harness: 0.0.0+golden`
   (this prompt's kit version) and `agent:` your tool and model, with version; if others are
