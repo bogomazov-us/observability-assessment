@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../schemas/engagement-state.schema.yml
 # Larkfield Grocer (fictional): the engagement state on the day stage 3 was confirmed.
 # Skeleton and field rules: templates/engagement-state.yml. Decision ids: the register in
 # example/worked-example.md. Checked in CI by tools/tests/test_example.sh:

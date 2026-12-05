@@ -189,13 +189,29 @@ register() {  # register FLAG PATH COMMAND...: the kit's file when absent, unles
   esac
   local path="$2"; shift 2; put "$REPO/$path" keep "$@"
 }
+PART=""  # the temporary file put() is writing; the traps remove it if init stops first (not on SIGKILL)
+trap 'if [ -n "${PART:-}" ]; then rm -f "$PART"; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 put() {  # put TARGET keep|force COMMAND...: a "keep" file is never replaced, a "force" one with --force
   local target="$1" mode="$2"; shift 2
   if [ -e "$target" ]; then
     if [ "$mode" = keep ]; then say "kept ${target#$REPO/} (exists)"; return; fi
     if [ "$FORCE" = 0 ]; then say "kept ${target#$REPO/} (exists; --force replaces it)"; return; fi
   fi
-  mkdir -p "$(dirname "$target")"; "$@" > "$target"; say "wrote ${target#$REPO/}"
+  # The whole file is prepared in a temporary file beside the target (mktemp: a new name, not
+  # guessed) and renamed into place, so an incomplete file is never published at the target for
+  # "keep" to preserve on the next run. The temporary file is removed on a handled failure and on
+  # EXIT, INT and TERM, where the filesystem allows; SIGKILL or a crash can leave it behind, as a
+  # hidden sibling, never as the target. One process at a time: two runs of init on the same
+  # repository are not coordinated.
+  mkdir -p "$(dirname "$target")"
+  PART="$(mktemp "$(dirname "$target")/.$(basename "$target").XXXXXX")" || { echo "could not write ${target#$REPO/}" >&2; exit 1; }
+  chmod "$(printf '%o' $(( 0666 & ~0$(umask) )))" "$PART"  # mktemp makes 0600; keep the umask's mode
+  if ! "$@" > "$PART" || ! mv -f "$PART" "$target"; then
+    rm -f "$PART"; PART=""; echo "could not write ${target#$REPO/}" >&2; exit 1
+  fi
+  PART=""; say "wrote ${target#$REPO/}"
 }
 
 instructions() {
@@ -245,7 +261,30 @@ link = lambda m: "](" + place(os.path.join(src, m[1]), dest) + ")"
 sys.stdout.write(re.sub(r"\]\((?![a-z]+:|#)([^)]+)\)", link, open(os.path.join(src, "owner-questions.md")).read()))
 PY
 }
-sre_state() { sed 's/^# assessment: observability .*$/assessment: sre/' "$KIT/templates/engagement-state.yml"; }
+state() {  # state DIR [sre]: the state template, its line 1 naming the kit's schema from DIR
+  python3 - "$KIT" "$1" "${2:-}" <<'PY'
+import os, re, sys
+kit, dest, kind = sys.argv[1:]
+src = os.path.join(kit, "templates", "engagement-state.yml")
+lines = open(src, encoding="utf-8").read().splitlines(True)
+prefix = "# yaml-language-server: $schema="
+if not lines or not lines[0].startswith(prefix):
+    sys.exit(f"{src}: line 1 is not the schema line ({prefix}...)")
+schema = os.path.join(kit, "schemas", "engagement-state.schema.yml")
+rel = os.path.relpath(os.path.realpath(schema), os.path.realpath(dest))  # relative: nothing machine-local
+# The YAML language server reads the path up to the first space and does not decode %20 in a
+# relative path, so a path with a space cannot be written: the line then only names the schema.
+lines[0] = ("# Schema: the kit's schemas/engagement-state.schema.yml; its path from here has a space,\n"
+            "# so no yaml-language-server line (tools/stagegate.md, \"Schema\").\n"
+            if any(c.isspace() for c in rel) else prefix + rel + "\n")
+text = "".join(lines)
+if kind == "sre":
+    text, n = re.subn(r"(?m)^# assessment: observability .*$", "assessment: sre", text, count=1)
+    if n != 1:
+        sys.exit(f"{src}: no '# assessment: observability' line to set to sre")
+sys.stdout.write(text)
+PY
+}
 folders() {  # folders DIR NAME...: each folder with a .gitkeep, made only when absent
   local dir="$1" d; shift
   for d in "$@"; do
@@ -254,14 +293,14 @@ folders() {  # folders DIR NAME...: each folder with a .gitkeep, made only when 
 }
 
 put "$REPO/$NAME" force instructions
-if [ "$OBS" = 1 ]; then put "$REPO/$WORK/engagement-state.yml" keep cat "$KIT/templates/engagement-state.yml"; fi
+if [ "$OBS" = 1 ]; then put "$REPO/$WORK/engagement-state.yml" keep state "$REPO/$WORK"; fi
 put "$REPO/$WORK/owner-questions.md" keep questions
 # The folders of the path table in tools/agent/setup.md, "Artifact paths". Owner questions and
 # findings are shared by the types; the other root folders are observability's.
 if [ "$OBS" = 1 ]; then folders "$WORK" progress captures exports spec findings
 else folders "$WORK" findings; fi
 if has sre; then
-  put "$REPO/$WORK/sre/engagement-state.yml" keep sre_state
+  put "$REPO/$WORK/sre/engagement-state.yml" keep state "$REPO/$WORK/sre" sre
   folders "$WORK/sre" progress exports targets
 fi
 register facts "$FACTS" facts

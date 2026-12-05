@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../schemas/maturity.schema.yml
 # Larkfield Grocer (fictional): the SRE profile of sre/example/worked-example.md, final at SRE stage 5.
 # Focused format, in the same engagement as example/maturity.yml. Check:
 #   tools/maturity.py sre/example/maturity.yml

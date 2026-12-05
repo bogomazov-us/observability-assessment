@@ -186,6 +186,10 @@ if [dimrefs.line_of(log, o) for o, *_ in got] != [6]:
 if dimrefs.scanned_text("tools/tests/fixtures/maturity/x.yml", "") is not None \
         or dimrefs.scanned_text("tools/tests/fixtures/maturity-schema/x.yml", "") is None:
     print("✗ fixture exclusion is not on the directory boundary"); fail = 1
+if dimrefs.scanned_text("schemas/maturity.schema.yml", "") is not None \
+        or dimrefs.scanned_text("schemas/maturity.schema.yml.backup.yml", "") is None \
+        or dimrefs.scanned_text("schemas/engagement-state.schema.yml", "") is None:
+    print("✗ the generated-schema exclusion is not exactly that one file"); fail = 1
 # The repository walk: a tracked non-UTF-8 file of another kind is never read; outside a git
 # checkout every file is read but .git and node_modules, and the walk says so
 import os, subprocess, tempfile, contextlib, io

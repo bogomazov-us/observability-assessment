@@ -246,6 +246,7 @@ def check_overlap_references(text):
 
 
 EXCLUDED_DIRS = ("tools/tests/fixtures/maturity/",)  # test data; v1-model.yml is frozen
+EXCLUDED_FILES = ("schemas/maturity.schema.yml",)  # tables generated from maturity.py; test_schemas.sh checks them
 
 
 WALK_SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
@@ -279,7 +280,8 @@ def repository_files(root):
 
 def should_scan(rel):
     """Whether a repository-relative path is checked, decided before the file is read."""
-    return rel.endswith((".md", ".yml", ".yaml")) and not any(rel.startswith(d) for d in EXCLUDED_DIRS)
+    return (rel.endswith((".md", ".yml", ".yaml")) and rel not in EXCLUDED_FILES
+            and not any(rel.startswith(d) for d in EXCLUDED_DIRS))
 
 
 def scanned_text(rel, text):

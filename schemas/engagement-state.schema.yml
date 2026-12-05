@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+# JSON Schema (draft-07), written in YAML, for an engagement state file
+# (templates/engagement-state.yml, observability or SRE). An editor with a YAML language server
+# reads it from the first line of the file:
+#   # yaml-language-server: $schema=../schemas/engagement-state.schema.yml
+# It checks structure and values only. tools/stagegate.py is the authority (tools/stagegate.md,
+# "Schema", says what each of the two establishes). tools/tests/test_schemas.sh keeps the value
+# sets here equal to the tool's constants.
+$schema: http://json-schema.org/draft-07/schema#
+title: Engagement state file
+description: >-
+  Structure and values of an engagement state file, in its canonical form: field names, types,
+  the six stages and their statuses, dates as YYYY-MM-DD with nothing around them, hours,
+  review and question fields, the acceptance states. It does not check the gate rules that tie
+  fields together (the order of confirmations, a confirmation by status, open questions that
+  block a stage, who answered, acceptance against the stages, history under --since): run
+  tools/stagegate.py, which is the authority. An unquoted template placeholder such as
+  [YYYY-MM-DD] is a list and shows as an error until it is filled; a quoted one is text and is
+  not flagged here (stagegate.py refuses it where a value is required).
+type: object
+additionalProperties: false
+required: [scope, stages]
+properties:
+  assessment:
+    description: Absent means observability.
+    enum: [observability, sre]
+  scope:
+    type: object
+    additionalProperties: false
+    properties:
+      decision_ref:
+        description: Decision-register id of the agreed scope.
+        type: [string, 'null']
+      access_granted_on:
+        description: When read-only access was granted; on the agent route, after the data-handling decision.
+        $ref: '#/definitions/optional_date'
+      lead: {type: [string, 'null'], description: The engagement lead's name.}
+      former_leads:
+        description: >-
+          Names of leads replaced during the engagement; each stays the lead for every rule
+          that reads one. Under lint --since the lead's names only grow (G12). A list when
+          present: null, like text, is refused (G17, H10).
+        type: array
+        items: {$ref: '#/definitions/text'}
+      combined: {type: [boolean, 'null'], description: True when the engagement has both types.}
+  stages:
+    description: The six stages, each once.
+    type: array
+    minItems: 6
+    maxItems: 6
+    items: {$ref: '#/definitions/stage'}
+  questions:
+    type: [array, 'null']
+    items: {$ref: '#/definitions/question'}
+  acceptance:
+    description: The report's state after the six stages. The lead sets it; the agent never does.
+    type: [object, 'null']
+    additionalProperties: false
+    required: [state]
+    properties:
+      state: {enum: [technically_complete, validated, ready_for_delivery, accepted]}
+      'on':
+        description: >-
+          The date of the state. Write the key quoted, 'on': the YAML reader of
+          tools/stagegate.py takes a bare on as true and does not see the date.
+        $ref: '#/definitions/optional_date'
+      by: {type: [string, 'null']}
+      decision_ref: {type: [string, 'null']}
+      other_type_checked: {$ref: '#/definitions/optional_date'}
+      other_type_provisional_checked: {$ref: '#/definitions/optional_date'}
+definitions:
+  answer_actor:
+    description: A structured answer's actor; stagegate.py G17 checks it against the scope's lead.
+    type: object
+    additionalProperties: false
+    required: [name, role]
+    properties:
+      name: {$ref: '#/definitions/text'}
+      role: {enum: [owner, lead, delegate]}
+  text:
+    description: Text with at least one character that is not a space.
+    type: string
+    pattern: '\S'
+  date:
+    description: YYYY-MM-DD, nothing around it.
+    type: string
+    format: date
+    pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+  optional_date:
+    description: YYYY-MM-DD, or empty (null) while not yet known.
+    anyOf:
+      - {$ref: '#/definitions/date'}
+      - {type: 'null'}
+  stage_number:
+    type: integer
+    enum: [1, 2, 3, 4, 5, 6]
+  hours:
+    type: number
+    minimum: 0
+  stage:
+    type: object
+    additionalProperties: false
+    required: [number, status]
+    properties:
+      number: {$ref: '#/definitions/stage_number'}
+      status:
+        description: The agent may set draft or handed_over; only the lead sets returned or confirmed.
+        enum: [not_started, draft, handed_over, returned, confirmed]
+      confirmed_by: {type: [string, 'null']}
+      confirmed_on: {$ref: '#/definitions/optional_date'}
+      decision_ref: {type: [string, 'null']}
+      rework_hours: {$ref: '#/definitions/hours'}
+      acting_as_owner: {const: true}
+      harness:
+        description: The kit version the prompts came from, e.g. 0.18.0 or 0.18.0+1a2b3c4, nothing around it.
+        type: string
+        pattern: '^v?\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$'
+      agent:
+        description: "The agent's tool and model, with version."
+        $ref: '#/definitions/text'
+      mixed_harness: {const: true}
+      recheck: {enum: [done, not_done, null]}
+      recheck_reason: {type: [string, 'null']}
+      reviews:
+        description: Appended, never edited or removed.
+        type: array
+        items: {$ref: '#/definitions/review'}
+  review:
+    type: object
+    additionalProperties: false
+    required: [date, by, file]
+    properties:
+      date: {$ref: '#/definitions/date'}
+      by: {$ref: '#/definitions/text'}
+      file: {$ref: '#/definitions/text'}
+      review_hours: {$ref: '#/definitions/hours'}
+      prepared: {enum: [person, person_with_assistant]}
+      assistant:
+        description: 'With person_with_assistant, the tool and model with its version.'
+        $ref: '#/definitions/text'
+  question:
+    type: object
+    additionalProperties: false
+    required: [id, question]
+    properties:
+      id: {$ref: '#/definitions/text'}
+      question: {$ref: '#/definitions/text'}
+      to: {type: [string, 'null']}
+      blocks:
+        type: array
+        items: {$ref: '#/definitions/stage_number'}
+      answer_ref:
+        description: Decision-register id of the answer; absent or empty while open.
+        type: [string, 'null']
+      answered_by:
+        description: >-
+          Who answered, with answer_ref: free text, or {name, role} with role owner, lead or
+          delegate (tools/stagegate.md, "Who answered, and on whose behalf"). Empty (null) on an
+          answer recorded before the field existed: stagegate.py --decisions then reads Decided
+          by from the register. Only the owner's own answer (role owner, no on_behalf_of) is
+          final.
+        anyOf:
+          - {type: [string, 'null']}
+          - $ref: '#/definitions/answer_actor'
+      on_behalf_of:
+        description: >-
+          Whose answer it is, when someone answered for them (a name or role); beside
+          answered_by, never inside it. Any on_behalf_of makes the answer provisional.
+        $ref: '#/definitions/text'
