@@ -109,7 +109,7 @@ done
 card() {
   local name="$1" rule="$2" file="$3" expr="$4" d="$T/card-$1"
   rm -rf "$d"; cp -R "$fx/observability" "$d"
-  perl -0pi -CSD -e "$expr" "$d/$file"
+  perl -0pi -CSD -Mutf8 -e "$expr" "$d/$file"
   cards "$d"
   if [ "$rule" = pass ]; then
     [ $code -eq 0 ] && ok "cards: $name passes" || ko "cards: $name: exit $code: $out"
@@ -130,14 +130,51 @@ card "role, no question cited"            RC10 recommendations.md 's/ \(Q-05\)//
 card "named in brackets"                  pass recommendations.md 's/Bo Chen, payments technical owner/Bo Chen (payments technical owner)/'
 card "named in Cyrillic"                  pass recommendations.md 's/Bo Chen, payments technical owner/Анна Белова, владелец платежей/'
 card "named while a question is open"     pass recommendations.md 's/Head of e-commerce \(Q-05\)/Bo Chen, head of e-commerce (Q-05)/'
+# Review regressions: each a false pass before.
+card "a question id and no role"          RC10 recommendations.md 's/Head of e-commerce \(Q-05\)/Q-05/'
+card "a name still a placeholder"         RC10 recommendations.md 's/Bo Chen, payments technical owner/[Name], platform lead/'
+card "a role still a placeholder"         RC10 recommendations.md 's/Bo Chen, payments technical owner/Ada Smith, [role]/'
+card "a hyphenated role as the name"      RC10 recommendations.md 's/Bo Chen, payments technical owner/Platform-Engineering, checkout/'
+card "two owner lines"                    RC10 recommendations.md 's/^(- \*\*Owner\.\*\* Bo Chen[^\n]*\n)/$1- **Owner.** Ada Smith, checkout manager\n/m'
+card "the same card twice, tables only"   RC10 recommendations.md 's/(\n\| REC-02 \|)/\n| REC-01 | Linked findings | Effort S\/M\/L | Impact H\/M\/L |\n|---|---|---|---|\n| Again | F-001 | S | L |\n\n- **Description.** A second card under the same id.\n$1/'
+card "a heading, its table, then another" RC10 recommendations.md 's/^(\| REC-01 \| Linked)/### REC-01 · Timeouts\n\n$1/m; s/(\n\| REC-02 \|)/\n| REC-01 | Linked findings | Effort S\/M\/L | Impact H\/M\/L |\n|---|---|---|---|\n| Again | F-001 | S | L |\n$1/'
+card "a question defined twice"           RC10 owner-questions.md 's/^(\| Q-05 [^\n]*)\| \| \| \|$/| Q-05 | Who owns REC-02? | REC-02 | | F-001 | "Ada Smith." | Sponsor, 2027-06-01 | D-09 |\n$1| | | |/m'
+card "a batch without Answer or Decision" RC10 owner-questions.md 's/\| Answer \| Decided by, date \| Decision \|/| Note | Decided by, date | Outcome |/'
+card "the card id only in Rests on"       RC10 owner-questions.md 's/owns REC-02, the page/owns the page/; s/\| REC-02 \| \(a\)/| Stage 6 | (a)/; s/\| F-001 \| \| \| \|$/| F-001, REC-02 | | | |/m'
+card "an answer of a name, no D- yet"     RC10 owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1Ada Smith | | |/m'
+card "an answer that says pending"        pass owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1pending | | |/m'
+card "an answer awaiting the sponsor"     pass owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1Awaiting the sponsor | | |/m'
+card "an answer still a placeholder"      pass owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1\[the answer] | | |/m'
+card "an answer of a dash"                pass owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1\x{2014} | | |/m'
+card "an owner wrapped over two lines"    pass recommendations.md 's/Bo Chen, payments technical owner/Bo Chen,\n  payments technical owner/'
+card "a role and question wrapped"        pass recommendations.md 's/Head of e-commerce \(Q-05\)/Head of\n  e-commerce (Q-05)/'
+card "a wrapped placeholder"              RC10 recommendations.md 's/Bo Chen, payments technical owner/Bo Chen,\n  [role]/'
+d="$T/card-q-files"; rm -rf "$d"; cp -R "$fx/observability" "$d"
+printf '| Q | Question | Blocks | Answer | Decision |\n|---|---|---|---|---|\n| Q-05 | Who owns REC-02? | REC-02 | | |\n' >"$d/more-questions.md"
+cards "$d" --owner-questions "$d/more-questions.md"
+[ $code -eq 1 ] && grep -q "RC10 Q-05 defined more than once (first at .*owner-questions.md:" <<<"$out" \
+  && ok "RC10 a question defined in two batch files, both places named" || ko "Q- across files: exit $code: $out"
+# A stage 6 with no card says so, with its reason
+d="$T/card-none"; mkdir -p "$d"
+printf '# Recommendations\n\n**No recommendation cards.** No finding was confirmed; V-01 and V-02 come first.\n' >"$d/r.md"
+run "$tool" cards "$d/r.md"
+[ $code -eq 0 ] && grep -q "0 card(s)" <<<"$out" && ok "cards: no card, said with its reason, passes" || ko "no-card marker: exit $code: $out"
+printf '# Recommendations\n\n**No recommendation cards.** [why]\n' >"$d/r.md"
+run "$tool" cards "$d/r.md"
+[ $code -eq 1 ] && grep -q " RC10 .*without its reason" <<<"$out" && ok "RC10 the no-card line without its reason" || ko "marker no reason: exit $code: $out"
+cp "$fx/observability/recommendations.md" "$d/r.md"; printf '\n**No recommendation cards.** None needed.\n' >>"$d/r.md"
+run "$tool" cards "$d/r.md" --owner-questions "$fx/observability/owner-questions.md"
+[ $code -eq 1 ] && grep -q " RC10 .*but the file has 2 card" <<<"$out" && ok "RC10 the no-card line beside cards" || ko "marker and cards: exit $code: $out"
 cards "$T/card-role, question answered (D- id)"
 grep -q "Q-05 is answered (.*): write the owner it named" <<<"$out" \
   && ok "RC10 says which question was answered and asks for the owner it named" || ko "RC10 answered: $out"
 run "$tool" cards "$fx/observability/recommendations.md"
-[ $code -eq 0 ] && grep -q "note: Q- owner questions not verifiable" <<<"$out" \
-  && ok "cards, no owner questions given: not verifiable, said, not passed silently" || ko "cards no batch: exit $code: $out"
+[ $code -eq 0 ] && grep -q "note: Q- owner questions not verifiable" <<<"$out" && grep -q "0 wait on an open owner question (checked), 1 cite a question not checked" <<<"$out" \
+  && ok "cards, no owner questions given: not verifiable, said and counted, not passed silently" || ko "cards no batch: exit $code: $out"
+run "$tool" cards "$fx/observability/recommendations.md" --strict
+[ $code -eq 1 ] && grep -q " RC10 REC-02 .*--strict" <<<"$out" && ok "RC10 --strict fails a question it cannot check" || ko "strict: exit $code: $out"
 run "$tool" cards "$fx/observability/catalog.md"
-[ $code -eq 1 ] && grep -q " RC10 no REC- card" <<<"$out" && ok "RC10 a file with no card" || ko "no card: exit $code: $out"
+[ $code -eq 1 ] && grep -q " RC10 no REC- card" <<<"$out" && ok "RC10 a file with no card and no no-card line" || ko "no card: exit $code: $out"
 
 run "$tool" findings "$T/none/F-001.md"
 [ $code -eq 2 ] && ok "unreadable finding exits 2" || ko "unreadable: exit $code"

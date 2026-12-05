@@ -36,24 +36,37 @@ form puts an `E-` id in the first cell of no table, and the decision register is
 headings. `F-` ids are defined by their file names, not by this rule.
 
 `cards` checks the `REC-` cards of stage 6 ([report.md](../templates/report.md), "Recommendation
-card"). A card opens at a table headed by its id (`| REC-NN | Linked findings | …`) or at a
-heading `### REC-NN …`, and its owner is its `**Owner.**` line. The owner passes when it names
-a person; a role alone passes only while an open owner question asks who owns that card. Every
-card in a first engagement had a role as owner, so no one was asked to accept the work.
+card"). Every card in a first engagement had a role as owner, so no one was asked to accept the
+work. A card opens at a table headed by its id (`| REC-NN | Linked findings | …`) or at a
+heading `### REC-NN …`; the first table under that heading with the same id is the same card,
+and any other is a card of its own, so an id used twice is an error. A card has exactly one
+`**Owner.**` line, read with the indented lines that continue its bullet. A stage 6 with no card
+says so on a line of its own, `**No recommendation cards.**` and the reason; a file with neither
+a card nor that line fails, and so does that line beside cards or without its reason.
 
 - **A person, not a role.** The check reads the form, not the meaning: the owner is written
   "Name, role" (or "Name (role)"), the form `tools/stagegate.py` reads for who answered a
-  question. It is split at commas and brackets by `tools/parties.py`, as that value is; it names
-  a person when it has two parts or more and the first holds a letter and none of the role words
-  in `parties.ROLE_WORDS` (team, lead, owner, manager, engineer, head, platform, DevOps, SRE,
-  …), whole words, case ignored. "Bo Chen, payments technical owner" passes; "platform team",
-  "DevOps lead", "platform team, DevOps", "Bo Chen" alone (no role to say who he is to the
-  client) and a placeholder in square brackets do not.
-- **An open owner question.** A role alone passes when the owner line cites a `Q-` id that is
-  a row of a batch given with `--owner-questions` (a table whose first column is Q), that row
-  names the card's `REC-` id, and it is open: no `D-` id in its Decision cell and no text in its
-  Answer cell. An answered question no longer excuses the role: write the owner it named.
-  Without `--owner-questions` the question is not verifiable: the run prints a note and passes.
+  question. Square brackets are a template placeholder anywhere in it ("[Name], platform
+  lead", "Ada Smith, [role]"), read before `tools/parties.py` splits it at commas and brackets.
+  It names a person when it has two parts or more, the first holding a letter and none of the
+  role words in `parties.ROLE_WORDS` (team, lead, owner, manager, engineer, head, platform,
+  DevOps, SRE, …), whole words split at hyphens and apostrophes too, case ignored, and a later
+  part holding a letter. "Bo Chen, payments technical owner" passes; "platform team", "DevOps
+  lead", "platform team, DevOps", "Platform-Engineering, checkout" and "Bo Chen" alone (no role
+  to say who he is to the client) do not.
+- **An open owner question.** A role alone passes when the owner line also cites a `Q-` id
+  ("Head of e-commerce (Q-05)"); a `Q-` with no role beside it does not. The question is a row
+  of a batch given with `--owner-questions`: a table whose first column is Q and which has
+  Question, Answer and Decision columns (a table headed Q without them is an error), as in
+  [owner-questions.md](../templates/owner-questions.md). Its Question or Blocks cell names the
+  card's `REC-` id, and it is open. It is answered when its Decision cell holds a `D-` id, or
+  its Answer cell holds any text but these, which leave it open: nothing, a dash, a
+  placeholder in square brackets, "n/a", "open", or text starting "pending", "awaiting" or
+  "waiting". An answered question no longer excuses the role: write the owner it named. A `Q-`
+  id defined twice, in one batch or across batches, is an error naming both places.
+- **Not verifiable.** Without `--owner-questions` a cited question cannot be checked: the run
+  prints a note, counts such cards apart in its summary line, and passes; with `--strict` it
+  fails them.
 
 Exit 0: clean (notes allowed). Exit 1: violations, one line each on standard error as
 `file:line: RULE message`. Exit 2: a file cannot be read. Needs Python 3.10+.
@@ -71,7 +84,7 @@ Exit 0: clean (notes allowed). Exit 1: violations, one line each on standard err
 | RC07 | A confirmed finding has a row in the verdict batch confirming it with a D- id; one D- id may cover several findings | finding.md, "Verdicts" |
 | RC08 | The finding's status agrees with its verdict in the batch | finding.md, "Verdicts" |
 | RC09 | No E-, G- or D- id is defined twice in the records given. A G- id with a record of its own is defined by that record; its row in the results table is a reference | records.md, [stage-report.md](../templates/stage-report.md) |
-| RC10 | Every `REC-` card has an `**Owner.**` line naming a person ("Name, role"), or a role and an open `Q-` that names the card; a file given has at least one card | report.md, "Recommendation card"; [stage 6](agent/stage-6-recommendations.md) |
+| RC10 | Every `REC-` card, each id defined once, has one `**Owner.**` line naming a person ("Name, role", no placeholder), or a role and an open `Q-` that names the card; each `Q-` defined once in batches with Question, Answer and Decision columns; a file given has a card or the `**No recommendation cards.**` line with its reason | report.md, "Recommendation card"; [stage 6](agent/stage-6-recommendations.md) |
 
 ## What it does not do
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Check the records of an engagement: evidence catalogs, and findings against the records they cite.
+"""Check the records of an engagement: evidence catalogs, findings against the records they cite,
+and the owners of recommendation cards.
 
     tools/recordcheck.py catalog FILE.md... [--external FILE.md]...
         the evidence catalog in FILE.md: E- ids cited resolve, ids are unique, entries carry
@@ -9,9 +10,9 @@
                                  [--findings DIR] [--owner-questions FILE] [--decisions FILE]
         each finding in the format of templates/finding.md, and the F-, G-, E- and D- ids it
         cites against the records given
-    tools/recordcheck.py cards recommendations.md... [--owner-questions FILE]...
+    tools/recordcheck.py cards recommendations.md... [--owner-questions FILE]... [--strict]
         each REC- card names its owner as "Name, role", or gives the role with an open Q- that
-        asks who owns that card
+        names the card; a report with no card says "**No recommendation cards.**" and why
 
 Exit: 0 clean (notes allowed), 1 rule violations, 2 usage or a file that cannot be read.
 Violations go to standard error as `file:line: RULE message`; notes ("not verifiable") to
@@ -24,7 +25,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from parties import is_named, is_placeholder  # noqa: E402
+from parties import has_placeholder, is_named, is_placeholder  # noqa: E402
 
 ID = r"\d{2,4}"
 VERDICTS = ("confirmed", "disputed", "refuted", "inconclusive", "resolved")
@@ -347,104 +348,175 @@ def check_findings(a):
 
 # --- recommendation cards: a named owner ------------------------------------------------------
 
-OWNER_LINE = re.compile(r"^\s*(?:[-*]\s+)?\*\*Owner[.:]\*\*:?\s*(.*)$")
+OWNER_LINE = re.compile(r"^(\s*)(?:[-*]\s+)?\*\*Owner[.:]\*\*:?\s*(.*)$")
+# A stage 6 report with no card says so on a line of its own, with the reason after it.
+NO_CARDS = re.compile(r"^\*\*No recommendation cards\.\*\*\s*(.*)$")
+# Answer text that leaves a question open: none, a dash, or a word saying the answer is awaited.
+OPEN_ANSWER = re.compile(r"(?:[-—–]|n/?a|open|(?:pending|awaiting|waiting)\b.*)", re.I)
 
 
 def cards(lines):
-    """The REC- cards of a stage 6 report: [(id, line, owner line number or None, owner text)].
-    A card opens at a table whose header's first cell is its id ("| REC-NN | Linked findings |")
-    or at a heading "### REC-NN …"; the table under that heading, headed by the same id, is the
-    same card. It runs to the next card, or to the next heading (for a card opened by a heading:
-    the next heading of its level or above). Its owner is the first "**Owner.**" line in it."""
-    out, fence, cur = [], False, None  # cur: [id, line, owner line, owner text, level]
+    """The REC- cards and the no-card marker of a stage 6 report: (cards, marker).
+
+    cards: [{"id", "line", "owners": [(line, text)]}]. A card opens at a table whose header's first
+    cell is its id ("| REC-NN | Linked findings |") or at a heading "### REC-NN …"; the first table
+    under that heading headed by the same id is the same card, any other such table is a card of
+    its own. A card runs to the next card, or to the next heading (for a card opened by a heading:
+    the next heading of its level or above). Each "**Owner.**" line in it is an owner, with the
+    indented lines that continue its bullet. marker: (line, reason) of a "**No recommendation
+    cards.**" line, or None."""
+    out, fence, cur, marker, own = [], False, None, None, None
     for n, line in enumerate(lines, 1):
         if line.lstrip().startswith("```"):
             fence = not fence
             continue
         if fence:
             continue
+        if own is not None:  # the owner bullet continues on indented lines
+            if line.strip() and line[:1].isspace() and not re.match(r"^\s*(?:[-*]\s|\|)", line):
+                own[1] = own[1] + " " + line.strip()
+                continue
+            own = None
+        mk = NO_CARDS.match(line)
+        if mk and marker is None:
+            marker = (n, mk.group(1).strip())
         h = re.match(r"^(#{1,6}) ", line)
         hm = re.match(rf"^(#{{2,4}}) (REC-{ID})\b", line)
         c = cells(line)
-        tm = (c and re.fullmatch(rf"REC-{ID}", c[0]) and n < len(lines) and is_sep(cells(lines[n]))) or None
-        if tm and not hm and cur and cur[0] == c[0]:
-            continue  # the card's own table, under its heading
+        tm = bool(c and re.fullmatch(rf"REC-{ID}", c[0]) and n < len(lines) and is_sep(cells(lines[n])))
+        if tm and not hm and cur and cur["heading"] and not cur["table"] and cur["id"] == c[0]:
+            cur["table"] = True  # the card's own table, under its heading
+            continue
         if hm or tm:
-            cur = [hm.group(2) if hm else c[0], n, None, "", len(hm.group(1)) if hm else 7]
+            cur = {"id": hm.group(2) if hm else c[0], "line": n, "owners": [],
+                   "level": len(hm.group(1)) if hm else 7, "heading": bool(hm), "table": not hm}
             out.append(cur)
             continue
-        if h and cur and len(h.group(1)) <= cur[4]:
+        if h and cur and len(h.group(1)) <= cur["level"]:
             cur = None
             continue
         o = OWNER_LINE.match(line)
-        if o and cur and cur[2] is None:
-            cur[2], cur[3] = n, o.group(1)
-    return [tuple(x[:4]) for x in out]
+        if o and cur:
+            own = [n, o.group(2)]
+            cur["owners"].append(own)
+    for c in out:
+        c["owners"] = [(ln, t) for ln, t in c["owners"]]
+    return out, marker
 
 
-def owner_questions(paths):
-    """Owner questions in batch tables (a first column Q): {Q-id: (path, line, open?, {REC- ids})}.
-    A question is answered when its Decision cell holds a D- id or its Answer cell has text that is
-    not a placeholder; otherwise it is open."""
+def owner_questions(paths, rep):
+    """Owner questions in batch tables: {Q-id: (path, line, open?, {REC- ids})}. A batch table has
+    a first column Q and the columns Question, Answer and Decision (the format of
+    templates/owner-questions.md); a table headed Q without them is an error. A question is
+    answered when its Decision cell holds a D- id, or its Answer cell holds text that is not empty,
+    a dash, a placeholder in square brackets, "n/a", "open", or "pending …", "awaiting …",
+    "waiting …"; otherwise it is open. A card names a question's REC- id in its Question or Blocks
+    cell. An id defined twice, in one file or across files, is an error."""
     out = {}
     for p in paths:
         for head, rows in tables(read(p)):
-            if not head or not head[0].startswith("q"):
+            if not head or head[0] != "q":
                 continue
-            ans = next((k for k, h in enumerate(head) if h.startswith("answer")), None)
-            dec = next((k for k, h in enumerate(head) if h.startswith("decision")), None)
+            col = {k: next((x for x, h in enumerate(head) if h.startswith(k)), None)
+                   for k in ("question", "blocks", "answer", "decision")}
+            miss = [k for k in ("question", "answer", "decision") if col[k] is None]
+            if miss:
+                rep.error(p, rows[0][0] - 2 if rows else 1, "RC10",
+                          f"a question batch (first column Q) needs the columns {', '.join(miss)}")
+                continue
+
+            def cell(c, k):
+                return c[col[k]].strip() if col[k] is not None and col[k] < len(c) else ""
             for n, c in rows:
                 if not c or not re.fullmatch(rf"Q-{ID}", c[0]):
                     continue
-                answered = (dec is not None and dec < len(c) and re.search(rf"\bD-{ID}\b", c[dec])) or (
-                    ans is not None and ans < len(c) and c[ans].strip() and not is_placeholder(c[ans]))
-                recs = set(re.findall(rf"\bREC-{ID}\b", " ".join(c)))
+                if c[0] in out:
+                    rep.error(p, n, "RC10", f"{c[0]} defined more than once (first at {out[c[0]][0]}:{out[c[0]][1]})")
+                    continue
+                ans = re.sub(r"[*_`\"“”]", "", cell(c, "answer")).strip()
+                answered = bool(re.search(rf"\bD-{ID}\b", cell(c, "decision"))) or bool(
+                    ans and not is_placeholder(ans) and not OPEN_ANSWER.fullmatch(ans))
+                recs = set(re.findall(rf"\bREC-{ID}\b", cell(c, "question") + " " + cell(c, "blocks")))
                 out[c[0]] = (p, n, not answered, recs)
     return out
 
 
 def check_cards(a):
     rep = Report()
-    qs = owner_questions(a.owner_questions) if a.owner_questions else None
-    total = 0
+    qs = owner_questions(a.owner_questions, rep) if a.owner_questions else None
+    seen, named, verified, unverified = {}, 0, 0, 0
     for path in a.files:
-        found = cards(read(path))
-        if not found:
-            rep.error(path, 1, "RC10", "no REC- card: a card opens with a table headed by its id, or a heading ### REC-NN")
-        for rec, n, oln, owner in found:
-            total += 1
-            text = re.sub(r"[*_`]", "", owner).strip().rstrip(".")
-            if oln is None:
+        found, marker = cards(read(path))
+        if marker and not re.search(r"[^\W\d_]", marker[1]) or marker and is_placeholder(marker[1]):
+            rep.error(path, marker[0], "RC10", "**No recommendation cards.** without its reason: say why, on the same line")
+        if marker and found:
+            rep.error(path, marker[0], "RC10", f"**No recommendation cards.**, but the file has {len(found)} card(s)")
+        if not found and not marker:
+            rep.error(path, 1, "RC10", "no REC- card: a card opens with a table headed by its id, or a heading "
+                                       "### REC-NN; a stage 6 with none says **No recommendation cards.** and why")
+        for card in found:
+            rec, n = card["id"], card["line"]
+            if rec in seen:
+                rep.error(path, n, "RC10", f"{rec} defined more than once (first at {seen[rec][0]}:{seen[rec][1]})")
+                continue
+            seen[rec] = (path, n)
+            if not card["owners"]:
                 rep.error(path, n, "RC10", f"{rec} has no **Owner.** line: a named person, as Name, role")
                 continue
-            if is_named(re.sub(rf"\bQ-{ID}\b", "", text)):
+            if len(card["owners"]) > 1:
+                rep.error(path, card["owners"][1][0], "RC10",
+                          f"{rec} has more than one **Owner.** line (first at line {card['owners'][0][0]}): one owner per card")
                 continue
+            oln, owner = card["owners"][0]
+            text = re.sub(r"[*`]", "", owner).strip().rstrip(".")
             qids = re.findall(rf"\bQ-{ID}\b", text)
+            # the owner without its question ids, and the brackets they leave empty
+            rest = re.sub(r"[(\[]\s*[)\]]", "", re.sub(rf"\s*[,;]?\s*\bQ-{ID}\b", "", text)).strip(" ,;")
+            if has_placeholder(rest):
+                rep.error(path, oln, "RC10", f"{rec} owner {text!r} is still a template placeholder: fill the name and the role")
+                continue
+            if is_named(rest):
+                named += 1
+                continue
             if not qids:
                 rep.error(path, oln, "RC10", f"{rec} owner {text!r} is a role alone: write Name, role, or cite "
                                              "the open owner question (Q-) that asks who owns the card")
                 continue
-            if qs is None:
-                rep.note("Q- owner questions not verifiable: no owner questions given (--owner-questions)")
+            if not re.search(r"[^\W\d_]", rest):
+                rep.error(path, oln, "RC10", f"{rec} owner {text!r} cites a question and gives no role: write the "
+                                             "owning role beside the Q-")
                 continue
-            if not any(q in qs and qs[q][2] and rec in qs[q][3] for q in qids):
-                why = "; ".join(
-                    f"{q} not in the owner questions given" if q not in qs else
-                    f"{q} is answered ({qs[q][0]}:{qs[q][1]}): write the owner it named, as Name, role"
-                    if not qs[q][2] else f"{q} does not name {rec}" for q in qids)
-                rep.error(path, oln, "RC10", f"{rec} owner {text!r} is a role alone, and no open owner question "
-                                             f"asks who owns it: {why}")
+            if qs is None:
+                unverified += 1
+                if a.strict:
+                    rep.error(path, oln, "RC10", f"{rec} owner {text!r}: the question is not verifiable without "
+                                                 "--owner-questions (--strict)")
+                else:
+                    rep.note("Q- owner questions not verifiable: no owner questions given (--owner-questions)")
+                continue
+            if any(q in qs and qs[q][2] and rec in qs[q][3] for q in qids):
+                verified += 1
+                continue
+            why = "; ".join(
+                f"{q} not in the owner questions given" if q not in qs else
+                f"{q} is answered ({qs[q][0]}:{qs[q][1]}): write the owner it named, as Name, role"
+                if not qs[q][2] else f"{q} does not name {rec} in its Question or Blocks cell" for q in qids)
+            rep.error(path, oln, "RC10", f"{rec} owner {text!r} is a role alone, and no open owner question "
+                                         f"asks who owns it: {why}")
     for n in rep.notes:
         print(f"note: {n}")
     for e in rep.errors:
         print(e, file=sys.stderr)
     if not rep.errors:
-        print(f"✓ {total} card(s): each names its owner, or an open owner question asks who.")
+        msg = f"✓ {len(seen)} card(s): {named} name their owner, {verified} wait on an open owner question (checked)"
+        if unverified:
+            msg += f", {unverified} cite a question not checked (no --owner-questions)"
+        print(msg + ".")
     return 1 if rep.errors else 0
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Check evidence catalogs and findings.")
+    ap = argparse.ArgumentParser(description="Check evidence catalogs, findings and the owners of recommendation cards.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("catalog", help="the evidence catalog in Markdown sources")
     c.add_argument("files", nargs="+")
@@ -460,7 +532,10 @@ def main():
     r = sub.add_parser("cards", help="recommendation cards: a named owner")
     r.add_argument("files", nargs="+", metavar="recommendations.md")
     r.add_argument("--owner-questions", action="append", metavar="FILE",
-                   help="owner question batches: Q, Answer and Decision columns; open questions excuse a role")
+                   help="owner question batches: Q, Question, Answer and Decision columns; an open question "
+                        "naming the card excuses a role")
+    r.add_argument("--strict", action="store_true",
+                   help="fail a role whose question cannot be checked (no --owner-questions)")
     a = ap.parse_args()
     if a.cmd == "catalog":
         return 1 if check_catalog(a.files, a.external) else 0

@@ -25,7 +25,7 @@ ROLE_WORDS = frozenset("""
     admin administrator analyst architect board ceo cfo champion chief cio ciso committee
     consultant coo coordinator council cpo cso cto custodian delegate department desk developer
     developers devops director engineer engineering engineers finance function group guild head hr
-    it lead leads legal management manager marketing nobody office officer on-call oncall
+    it lead leads legal management manager marketing nobody office officer call oncall
     operations ops owner owners platform practice president product proxy qa representative sales
     security service someone specialist sponsor squad sre staff steward support tba tbd team teams
     tribe unit unknown vp
@@ -51,18 +51,34 @@ def is_placeholder(v):
     return len(s) >= 2 and s.startswith("[") and s.endswith("]")
 
 
+def has_placeholder(v):
+    """True when any part of v is still a template placeholder in square brackets ("[Name], platform
+    lead", "Ada Smith, [role]"), read before parts_of splits the brackets away."""
+    return isinstance(v, str) and re.search(r"\[[^\]]*\]", normalize(v)) is not None
+
+
+def role_words_in(v):
+    """The ROLE_WORDS in v, as whole words; hyphens and apostrophes split words, so
+    "Platform-Engineering" holds "platform" and "engineering"."""
+    return [w for w in re.findall(r"[^\W_]+", normalize(v)) if w in ROLE_WORDS]
+
+
 def is_named(v):
-    """True when v names a person in the form "Name, role": at least two parts (parts_of), the
-    first holding a letter and no ROLE_WORDS, not a placeholder. "Ada Smith, platform lead" and
-    "Ada Smith (platform lead)" are named; "platform team", "DevOps lead", "Ada Smith" alone
-    (no role to say who she is to the client) and "platform team, DevOps" are not. The form is
-    the structure the check reads; the role part is the reader's, never checked."""
-    if is_placeholder(v):
+    """True when v names a person in the form "Name, role" or "Name (role)": no placeholder
+    (has_placeholder), at least two parts (parts_of), the first holding a letter and no ROLE_WORDS,
+    a later one holding a letter. "Ada Smith, platform lead" and "Ada Smith (platform lead)" are
+    named; "platform team", "DevOps lead", "Ada Smith" alone (no role to say who she is to the
+    client), "platform team, DevOps", "Platform-Engineering, checkout", "[Name], platform lead"
+    and "Ada Smith, [role]" are not. The form is the structure the check reads; what the role
+    says is the reader's, never checked."""
+    if not isinstance(v, str) or has_placeholder(v):
         return False
     parts = parts_of(v)
     if len(parts) < 2 or not re.search(r"[^\W\d_]", parts[0]):
         return False
-    return not any(w in ROLE_WORDS for w in re.findall(r"[\w'-]+", parts[0]))
+    if not any(re.search(r"[^\W\d_]", x) for x in parts[1:]):
+        return False
+    return not role_words_in(parts[0])
 
 
 def lead_names(scope):

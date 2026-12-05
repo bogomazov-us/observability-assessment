@@ -119,3 +119,6 @@ Stage 6 writes one per `REC-`.
 | Metric | Current | Target |
 |---|---|---|
 | e.g. share of tier-1 calls linked end to end in a controlled run | none | 95 % |
+
+A stage 6 with no card writes, in place of the cards, `**No recommendation cards.**` and why on
+the same line.
