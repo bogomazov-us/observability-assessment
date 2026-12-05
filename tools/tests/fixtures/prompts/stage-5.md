@@ -31,7 +31,7 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
 | Input | Where |
 |---|---|
 | Findings with their verdicts; those still without one, marked | `findings/` |
-| Support mode as the owner stated it: hours of use, time zone, days, who is responsible | [intake answer or decision register] |
+| Support mode as the owner stated it: hours of use, time zone, days, who is responsible *(optional)* | [intake answer or decision register] |
 | Gap, confirmed: signal states, detection matrix, paging readiness | `stage-3-gap.md` |
 | Spec, inventory, facts ledger | `spec/observability-spec.yml`, `inventory.md`, facts ledger |
 | Maturity model and skeleton | `method/maturity-model.md`, `templates/maturity.yml` |
@@ -116,11 +116,11 @@ write.*
 - Before anything else, run `python3 tools/stagegate.py check engagement-state.yml 5`.
   If it reports the stage blocked, stop: log what it reports and hand it to the person. Never
   work around a closed gate.
-- Then check "Inputs": each row is required unless marked *(optional)*, a *Combined format*
-  row only in a combined engagement. A required input missing, empty, an unfilled template or
-  an unreplaced bracketed value: do not start; log which and where you looked, and hand it to
-  the person, never filling it yourself. A register with no rows is not empty; an input it
-  should hold (stated needs, support mode) is, until recorded.
+- Then check "Inputs": rows are required unless *(optional)*, *Combined format* rows only
+  when combined. A row needs its information, not every source listed; a recorded absence (no
+  export, noted as a limitation) counts. Missing, empty, an unfilled template or a bracket
+  left: stop, log which, hand it over. An empty register counts; what it must hold (stated
+  needs) does not until recorded.
 - In `engagement-state.yml` you may set this stage to `draft` when you start and to
   `handed_over` when you hand over. With `draft`, also set `harness: 0.0.0+golden`
   (this prompt's kit version) and `agent:` your tool and model, with version; if others are

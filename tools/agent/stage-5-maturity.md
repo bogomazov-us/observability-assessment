@@ -31,7 +31,7 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
 | Input | Where |
 |---|---|
 | Findings with their verdicts; those still without one, marked | `findings/` |
-| Support mode as the owner stated it: hours of use, time zone, days, who is responsible | [intake answer or decision register] |
+| Support mode as the owner stated it: hours of use, time zone, days, who is responsible *(optional)* | [intake answer or decision register] |
 | Gap, confirmed: signal states, detection matrix, paging readiness | `stage-3-gap.md` |
 | Spec, inventory, facts ledger | `spec/observability-spec.yml`, `inventory.md`, facts ledger |
 | Maturity model and skeleton | `method/maturity-model.md`, `templates/maturity.yml` |

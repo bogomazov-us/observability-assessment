@@ -15,16 +15,20 @@ GitHub are taken from the section of the tagged version.
 - **A stage does not start on an empty required input** (backlog 26): the common boundaries
   rule (`tools/agent/rules/boundaries.md`) has the agent check its stage's "Inputs" table right
   after the gate. Every row is required unless marked *(optional)*, a *Combined format* row
-  only in a combined engagement; a required input that is missing, empty, an unfilled template
-  or an unreplaced bracketed value stops the stage before its first step, and the agent logs
-  which one and where it looked. A register with no rows yet counts as there; what a stage
-  reads from it (the stated needs at SRE stage 2, the support mode at stage 5) does not until
-  recorded. Marked optional, both tracks: open questions carried from stage 2 and completed
-  readiness reviews (stage 3), findings already written and the client's own work (stage 4),
-  a provisional baseline (stage 5). `tools/stagegate.py` is unchanged: it reads the state file,
-  not the inputs. `tools/tests/test_prompt.sh` asserts the rule in all twelve prompts and the
-  required inputs a stage must not start without; the word budget per prompt is 2600 (was
-  2500), since the rule is in every prompt.
+  only in a combined engagement. A row asks for its information, not for every source it
+  lists, and an absence of evidence recorded as a limitation counts. A required input that is
+  missing, empty, an unfilled template or an unreplaced bracketed value stops the stage before
+  its first step, and the agent logs which one. A register with no rows yet counts; what a
+  stage reads from it (the stated needs at SRE stage 2) does not until recorded. Marked
+  optional, both tracks: open questions carried from stage 2 and completed readiness reviews
+  (stage 3), findings already written and the client's own work (stage 4), the support mode
+  and a provisional baseline (stage 5; an unanswered support mode is still read as not
+  confirmed). SRE stage 5 lists the format (focused or full) as its own row, required.
+  `tools/agent/README.md` (Gates) has a table of cases and whether each starts.
+  `tools/stagegate.py` is unchanged: it reads the state file, not the inputs.
+  `tools/tests/test_prompt.sh` asserts the rule in all twelve prompts and which named inputs
+  are required or optional; the word budget per prompt is 2600 (was 2500), since the rule is
+  in every prompt.
 
 **Upgrading**
 

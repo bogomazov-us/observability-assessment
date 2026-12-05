@@ -34,7 +34,8 @@ binds as if it were in this prompt.
 | Input | Where |
 |---|---|
 | Findings with their verdicts; those still without one, marked | `findings/` |
-| Format (focused or full); support mode as the owner stated it: hours, time zone, days, who is responsible | [intake answer or decision register] |
+| Format (focused or full) | [intake answer or decision register] |
+| Support mode as the owner stated it: hours, time zone, days, who is responsible *(optional)* | [intake answer or decision register] |
 | Gap, confirmed: per service and dimension | `sre/stage-3-gap.md` |
 | Targets and agreed thresholds, inventory, baseline | `sre/targets/`, `sre/inventory.md`, `sre/baseline.md` |
 | Maturity model and skeleton | `sre/maturity-model.md`, `templates/maturity.yml` |

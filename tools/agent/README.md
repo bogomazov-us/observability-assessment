@@ -71,11 +71,30 @@ The gates are kept in `engagement-state.yml` (skeleton:
 when the gate is shut.
 
 The gate reads the state file only. What a stage reads is in its prompt's "Inputs" table, so the
-prompt checks it: every row is required unless marked *(optional)*, a *Combined format* row only
-in a combined engagement, and the agent does not start while a required input is missing, empty,
-an unfilled template or an unreplaced bracketed value; it names that input and hands it to the
-person ([boundaries](rules/boundaries.md)). A register with no rows yet counts as there; what a
-stage reads from it, such as the client's stated needs at SRE stage 2, does not until recorded.
+prompt checks it ([boundaries](rules/boundaries.md)): every row is required unless marked
+*(optional)*, a *Combined format* row only in a combined engagement. A row asks for its
+information, not for every place it lists, and an absence of evidence recorded as a limitation
+is an answer. The agent does not start while a required input is missing, empty, an unfilled
+template or an unreplaced bracketed value; it names the input and hands it to the person. How
+the check reads typical cases:
+
+| Case | Result |
+|---|---|
+| SRE stage 2: the client's stated needs recorded nowhere | does not start |
+| Stated needs recorded in the decision register only, no separate document | starts |
+| `kickoff-note.md` still the template | does not start |
+| Facts ledger or a register with no rows yet | starts |
+| An *(optional)* input absent (a provisional baseline, the client's own work) | starts |
+| Stage 5: support mode not answered | starts; the dimension it limits is marked not confirmed |
+| A standalone engagement: *Combined format* rows absent | starts |
+| A combined engagement: the companion file of a *Combined format* row absent | does not start |
+| No export available at stage 1, recorded as a limitation; `exports/` empty | starts |
+| A bracketed value in the prompt not replaced (`[path]`) | does not start |
+
+`tools/tests/test_prompt.sh` checks the rule's structure only: it is in every assembled prompt,
+each stage has required rows, the marker is only on Inputs rows, and named inputs stay required
+or optional. Whether an agent reads a case as above is not tested automatically; it is checked
+in a stage run.
 
 A stage starts only on confirmed output of the stage before it, and only when the open
 questions that block it have answers recorded in the client's decision register
