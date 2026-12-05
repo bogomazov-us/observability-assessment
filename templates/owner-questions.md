@@ -10,11 +10,27 @@ find later.
 The file is the engagement's one questionnaire, shared by both assessment types. Each batch is
 appended below the earlier ones; the file is never recreated, and earlier batches, their answers
 and their `Q-` ids stay. The `Q-` ids run in one sequence for the engagement, across both
-types, and are never reused or renumbered. When a stage is returned and reworked, its own batch
-is revised in place: its open questions may change, while an answered question, and any
-question of another stage or type, stays as it is. The agent adds each new question that
-blocks a stage to `questions` in `engagement-state.yml`, unanswered; it does not change a
-recorded answer, a decision or an existing `blocks`, which only the lead does.
+types, and are never reused or renumbered. The agent adds each new question that blocks a
+stage to `questions` in `engagement-state.yml`, unanswered; it does not change a recorded
+answer, a decision or an existing `blocks`, which only the lead does.
+
+**Rework.** When a stage is returned and reworked, its own open questions may be reworded in
+place: a clearer wording of the same decision, with the same candidates and the same `blocks`,
+keeps the `Q-` id. A change of substance (another decision, other candidates) or of what it
+blocks is a new question with a new `Q-` id; the old one stays, and the agent lists it at
+hand-over for the lead to withdraw or keep. An answered question, and any question of another
+stage or type, is not touched. The hand-over lists every question whose record in
+`engagement-state.yml` the lead must add or update, since `tools/stagegate.py` reads `blocks`
+and `answer_ref` from there, not from this file.
+
+**Withdrawn.** A question that rework makes unnecessary is withdrawn by the lead, never
+answered for it: its row and id stay, the Answer reads *withdrawn*, and the Decision column
+names the decision-register id that withdrew it. The lead empties its `blocks` in
+`engagement-state.yml`, so it blocks nothing; no answer is invented to close it.
+
+**Answered, not recorded.** A row with text in the Answer column and no `D-` id in Decision is
+answered but not recorded (rule 7). Nothing cites it; the lead reconciles it, recording the
+decision or asking again, before the report is closed.
 
 Use it for:
 

@@ -30,6 +30,7 @@ GitHub are taken from the section of the tagged version.
   are required or optional; the word budget per prompt is 2600 (was 2500), since the rule is
   in every prompt.
 - **One batch per stage** (`templates/owner-questions.md`, rule 6): a stage hands over all its
+- **Owner questions, one batch per stage** (backlog 27; `templates/owner-questions.md`, rule 6): a stage hands over all its
   open questions as one batch, however many, ordered by what they block and grouped by
   addressee. The fixed "about ten per batch" is gone from the template, the SRE stage 2 and
   stage 4 references, the statement of work and the SRE client-time row; a long batch is checked
@@ -42,8 +43,13 @@ GitHub are taken from the section of the tagged version.
   instructions name `owner-questions.md` in the working folder.
 - **The file's lifecycle** (template, and the rule in brief): batches are appended, the file is
   never recreated, and earlier batches, answers and `Q-` ids stay; one `Q-` sequence per
-  engagement, across both types, never reused or renumbered; a returned stage revises only its
-  own open questions.
+  engagement, across both types, never reused or renumbered. On rework a stage only rewords its
+  own open questions; a change of substance or of `blocks` is a new `Q-` id, and the hand-over
+  lists the old one, and every state record the lead must update, since `tools/stagegate.py`
+  reads the state file. A question rework makes unnecessary is withdrawn by the lead with a
+  decision id, its row kept and its `blocks` emptied, never answered for it. A row with an
+  answer and no `D-` id is *answered, not recorded*, for the lead to reconcile. The boundaries
+  rule lets every stage read and append to `owner-questions.md`.
 - **`blocks:` explained** (template, rule 3; the rule file; `tools/stagegate.md`; the schema
   description): it names the first stage that cannot start without the answer, often not the
   next, since the next stage drafts around an open question. The SRE worked example's stage 1
@@ -51,7 +57,7 @@ GitHub are taken from the section of the tagged version.
   unchanged.
 - **Prompts:** the owner-questions rule is appended to every stage prompt, so all twelve pinned
   prompts in `tools/tests/fixtures/prompts/` change; it is rewritten to keep every prompt within
-  the 2,500-word budget: the two rule files together keep their word count, so stages 1–5 are
+  the prompt word budget: the two rule files together keep their word count, so stages 1–5 are
   unchanged in length and stage 6 grows by a few words. `tools/tests/test_prompt.sh` checks that
   stage 6 of both types sends its questions to `owner-questions.md` (from its Output and "Needs
   a decision" sections), that every prompt carries the boundary and the append rule, and that no
