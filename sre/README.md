@@ -180,7 +180,7 @@ the client's time is planned too:
 
 | Client role | Focused | Full |
 |---|--:|--:|
-| Owner answering question batches (one batch per stage and a verdict batch, each about 1 hour; a full engagement's batches are longer) | 6–8 h | 10–12 h |
+| Owner answering question batches (assumes the intake batch, one batch per stage that has open questions, and the verdict batch: focused, 6–8 batches of about 1 hour; full, all 8, of 1¼–1½ hours, as they are longer) | 6–8 h | 10–12 h |
 | Interviewees (per interview, as the format states) | 1 h | 1 h |
 
 Each batch is answered within 2 working days ([SOW](../templates/sow.md), client

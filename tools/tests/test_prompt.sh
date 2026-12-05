@@ -125,21 +125,37 @@ grep -qF "the \`id\` fields and \`na_criteria\` that belong to the observability
   && pass "SRE stage 5 leaves out the observability version, ids and na_criteria" || fail "sre stage 5: template fields not excluded"
 
 # owner questions (templates/owner-questions.md, rules 3 and 6): every stage, stage 6 of both
-# types included, writes its open questions into owner-questions.md as one batch; no count
-for p in s6 sre6; do
-  grep -qF "Every stage, stage 6 included, writes its open questions into \`owner-questions.md\`" "$T/$p.md" \
-    && grep -qF "one batch per stage, however many, never split by" "$T/$p.md" \
-    && pass "$p: open questions go to owner-questions.md, one batch per stage" || fail "$p: questions rule missing"
+# types included, appends its open questions to owner-questions.md as one batch; no count
+flat() { tr -s ' \n' ' ' < "$1"; }  # the text on one line, so a phrase may wrap
+sect() { awk -v h="## $2" '$0 == h { f = 1; next } f && /^## / { exit } f' "$1" | tr -s ' \n' ' '; }
+for p in s1 s2 s3 s4 s5 s6 sre1 sre2 sre3 sre4 sre5 sre6; do
+  t="$(flat "$T/$p.md")"
+  case "$t" in *'in the files the stage names under "Output" and `owner-questions.md`.'*) ;; *) false ;; esac \
+    && case "$t" in *"never edit a review or an existing question; you may add new, unanswered ones."*) ;; *) false ;; esac \
+    && case "$t" in *"Every stage, stage 6 included, writes its open questions into \`owner-questions.md\`: one batch per stage, however many, never split by a count."*) ;; *) false ;; esac \
+    && case "$t" in *"never reused or renumbered; a returned stage revises only its own open questions."*) ;; *) false ;; esac \
+    && case "$t" in *"per item its claim, basis and candidates, then a one-line answer template"*) ;; *) false ;; esac \
+    && pass "$p: owner-questions.md is every stage's output, appended, one batch per stage" \
+    || fail "$p: owner-questions rule or boundary missing"
 done
 for f in tools/agent/stage-6-*.md sre/agent/stage-6-*.md; do
-  grep -qF 'You write only the files named under "Output".' "$f" && grep -qF "\`owner-questions.md\`" "$f" \
-    && pass "$f names owner-questions.md as an output" || fail "$f: owner-questions.md not an output"
+  grep -qF 'You write only the files named under "Output".' "$f" && sect "$f" Output | grep -qF '`owner-questions.md`' \
+    && pass "$f: Output names owner-questions.md" || fail "$f: owner-questions.md not in its Output"
 done
-grep -qF "\`Q-\` id" sre/agent/reference/stage-6-reference.md && grep -qF "\`Q-\` id" tools/agent/stage-6-*.md \
-  && pass "stage 6 \"Needs a decision\" cites the Q- id, both types" || fail "stage 6: Needs a decision without Q- id"
-lim="$(grep -rniE "about ten|ten per batch|batch of about|[0-9]+ (questions )?(per|a) batch|one sitting" \
-  tools/agent sre templates method 2>/dev/null || true)"
-[ -z "$lim" ] && pass "no fixed owner-question batch size" || { fail "a fixed batch size remains:"; echo "$lim"; }
+sect tools/agent/stage-6-*.md Output | grep -qF '"Needs a decision" (card, decision, decider role, `Q-` id)' \
+  && pass "observability stage 6: \"Needs a decision\" carries the Q- id" || fail "observability stage 6: Needs a decision without Q- id"
+sect sre/agent/reference/stage-6-reference.md Output | grep -qF '"Needs a decision": card, decision, decider role, and the `Q-` id' \
+  && pass "SRE stage 6: \"Needs a decision\" carries the Q- id" || fail "SRE stage 6: Needs a decision without Q- id"
+# no fixed batch size where owner-question batches are described; grep exits 1 for no match, 2 on error
+rc=0; lim="$(grep -niE "about ten|ten per batch|batch of about|[0-9]+ (questions )?(per|a) batch|one sitting" \
+  tools/agent/rules/owner-questions.md templates/owner-questions.md templates/agent-instructions.md templates/sow.md \
+  tools/agent/stage-*.md sre/agent/stage-*.md sre/agent/reference/stage-2-reference.md \
+  sre/agent/reference/stage-4-reference.md sre/README.md method/week-zero-access.md)" || rc=$?
+case $rc in
+  1) pass "no fixed owner-question batch size" ;;
+  0) fail "a fixed batch size remains:"; echo "$lim" ;;
+  *) fail "batch-size check: grep failed ($rc)" ;;
+esac
 
 # golden files: any change to an assembled prompt is deliberate
 G=tools/tests/fixtures/prompts

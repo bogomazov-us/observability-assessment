@@ -130,11 +130,12 @@ write.*
   `handed_over` when you hand over. With `draft`, also set `harness: 0.0.0+golden`
   (this prompt's kit version) and `agent:` your tool and model, with version; if others are
   set, keep them and add `mixed_harness: true`. You never set `returned` or `confirmed`, never
-  change another stage, and never edit a review or a question.
+  change another stage, and never edit a review or an existing question; you may add new,
+  unanswered ones.
 - Read-only on the client's estate (code, monitoring, delivery pipeline, incident tracker,
   backup console, exports, logs): you never change the client's code, configuration or tickets.
 - You write only inside the engagement repository, in the files the stage names under
-  "Output". Temporary files go only in the scratch directory the person names: [path].
+  "Output" and `owner-questions.md`. Temporary files go only in the scratch directory the person names: [path].
 - Never print or write secrets, credentials, account identifiers, notification endpoints,
   IP addresses (private ones included) or log bodies; record that a value exists, not the
   value. Resource and profile names may be written.
@@ -144,7 +145,7 @@ write.*
   question, not opened.
 
 **Before handing over:** this stage is `handed_over`, with `harness` and `agent`, and nothing
-else in the state file changed; nothing secret or identifying was printed or written, nor
+else in the state file changed but new questions; nothing secret or identifying was printed or written, nor
 anything outside the engagement repository and the scratch directory.
 
 ---
@@ -224,28 +225,28 @@ tick each item against every claim.*
 
 *Applies to every stage.*
 
-- A question for the owner or client stays open: you never decide it, even when an answer
-  looks obvious.
-- Before asking, look the id up in the decision register and facts ledger, not report text;
-  if decided, correct the stale text instead.
-- Every stage, stage 6 included, writes its open questions into `owner-questions.md`, besides
-  its "Output": one batch per stage, however many, never split by a count. The stage report
-  cites their `Q-` ids.
+- You never decide an owner's or client's question, even an obvious one; what depends on it
+  waits.
+- Before asking, check the decision register and facts ledger, not report text; if decided,
+  correct the report.
+- Every stage, stage 6 included, writes its open questions into `owner-questions.md`: one
+  batch per stage, however many, never split by a count. The stage report cites their `Q-` ids.
+- Append, never recreate: earlier batches stay; `Q-` ids run on engagement-wide, across both
+  types, never reused or renumbered; a returned stage revises only its own open questions.
 - Each follows `templates/owner-questions.md`: plain words, one decision, what it blocks,
-  candidates each naming exactly one card or record and what it rests on. Those blocking a
-  stage also go into `questions` in `sre/engagement-state.yml`, unanswered; `blocks` names the
-  first stage that cannot start without the answer, often not the next (template, rule 3).
-- Show the batch inline too, with a one-line answer template (`Q-07: B; F-012: confirmed`).
-- An answer conflicting with an earlier decision on the same card or target is asked again.
-- What depends on an open question is marked waiting.
-- An answer counts once recorded in the client's decision register with the date and who
-  decided; documents cite that record, never "the owner said". You never record a decision,
-  relayed or not. Only the owner's own answer is final; a lead's or proxy's is provisional until
-  an owner decision supersedes it (`answered_by: {name, role}`, `on_behalf_of`).
+  candidates, each one card or record, with what it rests on. Those blocking a stage are also
+  added, unanswered, to `questions` in `sre/engagement-state.yml`; `blocks` names the first stage
+  that cannot start without the answer, often not the next (template, rule 3).
+- Show the batch inline too: per item its claim, basis and candidates, then a one-line answer
+  template (`Q-07: B; F-012: confirmed`).
+- An answer that conflicts with an earlier decision is asked again.
+- An answer counts once the lead records it, dated, with who decided, in the decision register,
+  which documents cite. You never record one, relayed or not. A lead's or proxy's answer is
+  provisional (`answered_by`, `on_behalf_of`).
 - A reviewer's recommendation changes nothing until the owner approves it.
 
 **Before handing over:** every open question is in `owner-questions.md` with its addressee, none
-already decided in the register, and no candidate is written as an answer.
+already decided in the register, and no candidate written as an answer.
 
 ---
 

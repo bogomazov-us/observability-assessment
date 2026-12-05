@@ -80,7 +80,7 @@ format (REC-NNN, linked findings, linked `W-` items, effort, impact, description
 roles, metric table, done when), in the proposed order; the `V-` tasks with their conditional
 options; the `W-` items with the decision each cites and what each depends on; then "Needs a
 decision" (card, decision, decider role, `Q-` id) and "Left out" (confirmed findings with no
-card, and why). Each decision is asked in `owner-questions.md`, this stage's batch.
+card, and why). Each is asked in `owner-questions.md`.
 
 The roadmap follows once the first `REC-` cards are accepted: shape A of
 [`roadmap.md`](../../templates/roadmap.md), which groups the `W-` items along the paging gates

@@ -7,6 +7,15 @@ answer is recorded in the decision register before any document cites it. A writ
 the evidence of the decision, so the batch replaces the "we agreed in the call" that nobody can
 find later.
 
+The file is the engagement's one questionnaire, shared by both assessment types. Each batch is
+appended below the earlier ones; the file is never recreated, and earlier batches, their answers
+and their `Q-` ids stay. The `Q-` ids run in one sequence for the engagement, across both
+types, and are never reused or renumbered. When a stage is returned and reworked, its own batch
+is revised in place: its open questions may change, while an answered question, and any
+question of another stage or type, stays as it is. The agent adds each new question that
+blocks a stage to `questions` in `engagement-state.yml`, unanswered; it does not change a
+recorded answer, a decision or an existing `blocks`, which only the lead does.
+
 Use it for:
 
 - **the intake**, alongside the [intake questionnaire](intake-questionnaire.md): the questions
