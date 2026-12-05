@@ -73,7 +73,7 @@ for line in section(readme, "Artifact paths").splitlines():
     ps = [p for p in paths(cells[0]) if not p.startswith(KIT)]
     rows.append({
         "paths": ps, "sre": all(p.startswith("sre/") for p in ps), "cells": cells,
-        "stages": {int(s) for s in re.findall(r"\b([1-6])\b", made)},
+        "stages": {int(s) for s in re.findall(r"\b([1-6])\b", made)} | ({1, 2, 3, 4, 5, 6} if "every stage" in made else set()),
         "init": "init" in made, "person": "person" in made, "sre_readers": sre_readers,
         "shared": "every type" in cells[0],
         "readers": {int(s) for s in re.findall(r"\b([1-6])\b", read)} | ({1, 2, 3, 4, 5, 6} if "every stage" in read else set()),

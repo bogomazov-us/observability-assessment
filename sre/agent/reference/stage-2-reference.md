@@ -109,11 +109,11 @@ places is a question.
 
 Batch order: the tier-1 set first (one question listing the proposed services, each with its
 reason; a contested service gets its own), then tier-1 SLO, RTO, RPO, rollout policy, then the
-target levels, then the default rows, then lower tiers. About ten per batch; the rest waits for the next, ordered by
-what it blocks. Each question names the `T-` or `S-` rows it blocks and its owner role: product
-owner for an SLO, service or data owner for RTO and RPO, release owner for rollout, on-call
-owner, engineering manager for toil, alert owner, sponsor or engineering lead for a target
-level.
+target levels, then the default rows, then lower tiers. All go into this stage's one batch,
+however many ([owner-questions.md](../../../templates/owner-questions.md), rule 6). Each
+question names the `T-` or `S-` rows it blocks and its owner role: product owner for an SLO,
+service or data owner for RTO and RPO, release owner for rollout, on-call owner, engineering
+manager for toil, alert owner, sponsor or engineering lead for a target level.
 
 ## Output
 

@@ -124,6 +124,23 @@ grep -qF "python3 tools/maturity.py --migrate maturity.yml" "$T/s5.md" && grep -
 grep -qF "the \`id\` fields and \`na_criteria\` that belong to the observability model" "$T/sre5.md" \
   && pass "SRE stage 5 leaves out the observability version, ids and na_criteria" || fail "sre stage 5: template fields not excluded"
 
+# owner questions (templates/owner-questions.md, rules 3 and 6): every stage, stage 6 of both
+# types included, writes its open questions into owner-questions.md as one batch; no count
+for p in s6 sre6; do
+  grep -qF "Every stage, stage 6 included, writes its open questions into \`owner-questions.md\`" "$T/$p.md" \
+    && grep -qF "one batch per stage, however many, never split by" "$T/$p.md" \
+    && pass "$p: open questions go to owner-questions.md, one batch per stage" || fail "$p: questions rule missing"
+done
+for f in tools/agent/stage-6-*.md sre/agent/stage-6-*.md; do
+  grep -qF 'You write only the files named under "Output".' "$f" && grep -qF "\`owner-questions.md\`" "$f" \
+    && pass "$f names owner-questions.md as an output" || fail "$f: owner-questions.md not an output"
+done
+grep -qF "\`Q-\` id" sre/agent/reference/stage-6-reference.md && grep -qF "\`Q-\` id" tools/agent/stage-6-*.md \
+  && pass "stage 6 \"Needs a decision\" cites the Q- id, both types" || fail "stage 6: Needs a decision without Q- id"
+lim="$(grep -rniE "about ten|ten per batch|batch of about|[0-9]+ (questions )?(per|a) batch|one sitting" \
+  tools/agent sre templates method 2>/dev/null || true)"
+[ -z "$lim" ] && pass "no fixed owner-question batch size" || { fail "a fixed batch size remains:"; echo "$lim"; }
+
 # golden files: any change to an assembled prompt is deliberate
 G=tools/tests/fixtures/prompts
 for n in 1 2 3 4 5 6; do

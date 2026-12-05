@@ -15,7 +15,9 @@ tools/stagegate.py acceptance engagement-state.yml [sre/engagement-state.yml] [-
 
 `check` exits 0 and says the stage may start, or exits 1 with one line per reason it may not:
 the stage before it is not confirmed, or its confirmation lacks who, when or the decision
-reference, or an owner question that blocks it is still open. Stage 1 needs the agreed scope
+reference, or an owner question that blocks it is still open (`blocks:` names the first stage
+that needs the answer, often not the next:
+[owner-questions.md](../templates/owner-questions.md), rule 3). Stage 1 needs the agreed scope
 (`scope.decision_ref`) and the date read-only access was granted. On the agent route the person
 does not set `access_granted_on` until the data-handling decision is recorded
 ([agent-data-handling.md](../method/agent-data-handling.md)). The check reads the date. It does

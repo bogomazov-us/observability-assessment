@@ -29,6 +29,27 @@ GitHub are taken from the section of the tagged version.
   `tools/tests/test_prompt.sh` asserts the rule in all twelve prompts and which named inputs
   are required or optional; the word budget per prompt is 2600 (was 2500), since the rule is
   in every prompt.
+- **One batch per stage** (`templates/owner-questions.md`, rule 6): a stage hands over all its
+  open questions as one batch, however many, ordered by what they block and grouped by
+  addressee. The fixed "about ten per batch" is gone from the template, the SRE stage 2 and
+  stage 4 references, the statement of work and the SRE client-time row; a long batch is
+  checked against rules 1 to 3, not cut.
+- **Stage 6 writes to `owner-questions.md`**, in both types. The owner-questions rule says every
+  stage, stage 6 included, writes its open questions there besides its "Output", and the stage
+  report cites their `Q-` ids; "Needs a decision" carries the `Q-` id, and the stage 6 prompts
+  name the file as an output. The agent instructions name `owner-questions.md` in the working
+  folder.
+- **`blocks:` explained** (template, rule 3; the rule file; `tools/stagegate.md`; the schema
+  description): it names the first stage that cannot start without the answer, often not the
+  next, since the next stage drafts around an open question. The SRE worked example's stage 1
+  questions block stage 3: stage 2 drafts the targets around them. `tools/stagegate.py` is
+  unchanged.
+- **Prompts:** the owner-questions rule is appended to every stage prompt, so all twelve pinned
+  prompts in `tools/tests/fixtures/prompts/` change; it is rewritten to keep every prompt within
+  the 2,500-word budget. `tools/tests/test_prompt.sh` checks that stage 6 of both types sends
+  its questions to `owner-questions.md` and that no fixed batch size remains;
+  `tools/tests/test_paths.sh` reads "every stage adds" in the path table as made by stages 1–6,
+  and the pinned init output carries the new instructions line.
 
 **Upgrading**
 

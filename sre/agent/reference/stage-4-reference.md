@@ -100,11 +100,11 @@ names the dimension where the topic is scored:
 6. The verdict batch, drafted in the format of
    [`owner-questions.md`](../../../templates/owner-questions.md), no verdict filled in; each
    finding's options are the five verdicts.
-   - **About ten per batch**
-     ([owner-questions.md](../../../templates/owner-questions.md)). When separate findings
-     exceed it, split the batch by verdict owner, most blocking first; or group findings that
-     rest on one evidence read and one owner as one item with a verdict per id
-     (`F-014, F-015: confirmed`). Never merge findings to fit a batch.
+   - **One batch, whatever its length**
+     ([owner-questions.md](../../../templates/owner-questions.md), rule 6). Order it by
+     verdict owner, most blocking first; findings that rest on one evidence read and one owner
+     may be one item with a verdict per id (`F-014, F-015: confirmed`). Never merge findings
+     to shorten a batch.
    - **Combined format.** The batch also carries the other type's findings still without a
      verdict that an SRE finding or a stage-5 level rests on, each marked with its type: their
      owner gives the verdict here, or the level stays provisional.
