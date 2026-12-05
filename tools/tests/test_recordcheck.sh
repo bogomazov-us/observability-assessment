@@ -58,6 +58,17 @@ case_ "confirmed, not in the batch at all" RC07 owner-questions.md 's/\| F-001 \
 case_ "status disagrees with the batch"    RC08 findings/F-001.md 's/\| confirmed \| 2027-05-03/| disputed | 2027-05-03/'
 case_ "gap id defined twice"               RC09 gaps.md 's/\| G-03 \|/| G-01 |/'
 
+# The stage 3 report form: each G- id in the main results table and in its own record. The
+# record defines the id; the table row refers to it. Two records of one id still fail RC09.
+form='s/\z/\n## 4. Records\n\n### G-01 — A timeout reads as a decline\n\nEvidence: E-301.\n\n### G-03 — The tile counts views\n\nEvidence: E-303.\n/'
+d="$T/form"; rm -rf "$d"; cp -R "$fx/observability" "$d"
+perl -0pi -e "$form" "$d/gaps.md"
+full "$d"
+[ $code -eq 0 ] && ok "RC09 a G- id in the results table and in its record is defined once" || ko "gap report form: exit $code: $out"
+case_ "gap record written twice in the report form" RC09 gaps.md "$form"'; s/### G-03/### G-01/'
+run "$tool" findings "$fx"/observability/findings/F-*.md --gaps "$here/../../example/agent/stage-3-gap.md"
+[ $code -eq 0 ] && ok "RC09 the stage 3 example report passes as --gaps" || ko "stage 3 example: exit $code: $out"
+
 # A reason in another language is a reason; a status table after another table is still found
 d="$T/lang"; rm -rf "$d"; cp -R "$fx/observability" "$d"
 perl -0pi -CSD -e 's/P2, because[^·]*·/P2, потому что плитка считает просмотры ·/; s/^(# F-002[^\n]*\n)/$1\n| Field | Value |\n|---|---|\n| a | b |\n/m' "$d/findings/F-002.md"

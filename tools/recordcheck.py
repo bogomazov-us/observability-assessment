@@ -67,15 +67,24 @@ def tables(lines):
 
 def defined(prefix, paths):
     """Where each id of a prefix is defined: a heading "## X-NN …" or a table row whose first cell is it.
-    Returns {id: [(path, line)]}."""
+    For G- ids a heading wins: where a file gives the id a heading (its record, as in the stage 3
+    report), a table row of that id in the same file refers to it (the main results table) and is
+    not a second definition. Returns {id: [(path, line)]}."""
     head = re.compile(rf"^#{{2,4}} ({prefix}-{ID})\b")
     row = re.compile(rf"^\|\s*({prefix}-{ID})\s*\|")
     out = {}
     for p in paths:
+        heads, rows = {}, {}
         for n, line in enumerate(read(p), 1):
-            m = head.match(line) or row.match(line)
+            m = head.match(line)
             if m:
-                out.setdefault(m.group(1), []).append((p, n))
+                heads.setdefault(m.group(1), []).append((p, n))
+            elif m := row.match(line):
+                rows.setdefault(m.group(1), []).append((p, n))
+        for i in sorted(heads.keys() | rows.keys()):
+            refs_only = prefix == "G" and i in heads
+            where = heads.get(i, []) + ([] if refs_only else rows.get(i, []))
+            out.setdefault(i, []).extend(sorted(where, key=lambda w: w[1]))
     return out
 
 

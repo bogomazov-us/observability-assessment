@@ -3,6 +3,16 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **`tools/recordcheck.py`, RC09**: a stage 3 report in the template's form no longer fails as
+  `--gaps`. The form names each `G-` id in the main results table and again in its record; the
+  check read both as definitions. Now, when a file gives a `G-` id a heading, the heading defines
+  it and a table row of that id in the same file is a reference. A gap list kept as a table alone
+  is read as before, and two records of one id still fail. `E-` and `D-` ids are unchanged: their
+  forms do not put one id in both places. Tests: the report form passes, a record written twice
+  fails, and the stage 3 example passes as `--gaps`.
+
 ## 0.21.0 — 2026-12-05
 
 An optional dimension 15 for systems served by language models; who answered an owner question,
