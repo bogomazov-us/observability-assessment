@@ -38,7 +38,7 @@ binds as if it were in this prompt.
 | Gap, confirmed: per service and dimension | `sre/stage-3-gap.md` |
 | Targets and agreed thresholds, inventory, baseline | `sre/targets/`, `sre/inventory.md`, `sre/baseline.md` |
 | Maturity model and skeleton | `sre/maturity-model.md`, `templates/maturity.yml` |
-| Provisional baseline, if written | `sre/maturity.yml` |
+| Provisional baseline, if written *(optional)* | `sre/maturity.yml` |
 | Combined format: the observability profile | `maturity.yml` |
 
 ## Method

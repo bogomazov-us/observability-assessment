@@ -34,10 +34,10 @@ with N = 4. The boundaries below are this stage's own and add to the common ones
 | Spec with gap results (stages 2–3, confirmed) | `spec/observability-spec.yml` |
 | Gap notes: which signals are live, by what evidence; the detection matrix | `stage-3-gap.md` |
 | Code scan report and estate export by class | `scan.md`, `exports/` |
-| Findings people already wrote, status assumption | `findings/` |
+| Findings people already wrote, status assumption *(optional)* | `findings/` |
 | Facts ledger | instructions file |
 | Finding template | `templates/finding.md` |
-| The client's own investigation or tools, if any | [folder] |
+| The client's own investigation or tools, if any *(optional)* | [folder] |
 
 ## Method
 
@@ -113,6 +113,11 @@ write.*
 - Before anything else, run `python3 tools/stagegate.py check engagement-state.yml 4`.
   If it reports the stage blocked, stop: log what it reports and hand it to the person. Never
   work around a closed gate.
+- Then check "Inputs": each row is required unless marked *(optional)*, a *Combined format*
+  row only in a combined engagement. A required input missing, empty, an unfilled template or
+  an unreplaced bracketed value: do not start; log which and where you looked, and hand it to
+  the person, never filling it yourself. A register with no rows is not empty; an input it
+  should hold (stated needs, support mode) is, until recorded.
 - In `engagement-state.yml` you may set this stage to `draft` when you start and to
   `handed_over` when you hand over. With `draft`, also set `harness: 0.0.0+golden`
   (this prompt's kit version) and `agent:` your tool and model, with version; if others are

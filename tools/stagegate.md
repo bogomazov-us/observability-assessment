@@ -102,7 +102,8 @@ list of the files this tool accepts in its tests.
 ## In a stage run
 
 The agent runs `check` for its stage before anything else and stops when it is blocked, naming
-what it reports ([`rules/boundaries.md`](agent/rules/boundaries.md)). It may set its own stage
+what it reports ([`rules/boundaries.md`](agent/rules/boundaries.md)); then it checks its stage's
+required inputs, which the gate does not read, and stops on an empty one. It may set its own stage
 to `draft` and then `handed_over`; it never sets `returned` or `confirmed`. Before confirming,
 the person runs `lint --since` against the commit of the last confirmation, and `summary`
 once the summary is rewritten for the stage (G21), so that an edited

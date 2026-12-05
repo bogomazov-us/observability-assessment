@@ -32,7 +32,7 @@ prompt names them instead of repeating them:
 
 | Rule | Holds |
 |---|---|
-| [boundaries.md](rules/boundaries.md) | Read-only on the estate, writes only in the engagement repository and the scratch directory, nothing secret printed, nothing written is a fact, read only the listed inputs |
+| [boundaries.md](rules/boundaries.md) | Read-only on the estate, writes only in the engagement repository and the scratch directory, nothing secret printed, nothing written is a fact, read only the listed inputs, and no start on a required input that is empty |
 | [evidence.md](rules/evidence.md) | Every claim cites what it rests on; what cannot be evidenced is listed, never guessed |
 | [claims.md](rules/claims.md) | Claims stay within what was checked: window and place, evaluation is not detection, and the rest |
 | [owner-questions.md](rules/owner-questions.md) | Owner questions stay open, candidates are marked, answers count once recorded in the decision register |
@@ -69,6 +69,13 @@ The gates are kept in `engagement-state.yml` (skeleton:
 [`templates/engagement-state.yml`](../../templates/engagement-state.yml)) and checked by
 [`tools/stagegate.py`](../stagegate.md): the agent runs its `check` before it starts and stops
 when the gate is shut.
+
+The gate reads the state file only. What a stage reads is in its prompt's "Inputs" table, so the
+prompt checks it: every row is required unless marked *(optional)*, a *Combined format* row only
+in a combined engagement, and the agent does not start while a required input is missing, empty,
+an unfilled template or an unreplaced bracketed value; it names that input and hands it to the
+person ([boundaries](rules/boundaries.md)). A register with no rows yet counts as there; what a
+stage reads from it, such as the client's stated needs at SRE stage 2, does not until recorded.
 
 A stage starts only on confirmed output of the stage before it, and only when the open
 questions that block it have answers recorded in the client's decision register

@@ -12,6 +12,25 @@ GitHub are taken from the section of the tagged version.
   is read as before, and two records of one id still fail. `E-` and `D-` ids are unchanged: their
   forms do not put one id in both places. Tests: the report form passes, a record written twice
   fails, and the stage 3 example passes as `--gaps`.
+- **A stage does not start on an empty required input** (backlog 26): the common boundaries
+  rule (`tools/agent/rules/boundaries.md`) has the agent check its stage's "Inputs" table right
+  after the gate. Every row is required unless marked *(optional)*, a *Combined format* row
+  only in a combined engagement; a required input that is missing, empty, an unfilled template
+  or an unreplaced bracketed value stops the stage before its first step, and the agent logs
+  which one and where it looked. A register with no rows yet counts as there; what a stage
+  reads from it (the stated needs at SRE stage 2, the support mode at stage 5) does not until
+  recorded. Marked optional, both tracks: open questions carried from stage 2 and completed
+  readiness reviews (stage 3), findings already written and the client's own work (stage 4),
+  a provisional baseline (stage 5). `tools/stagegate.py` is unchanged: it reads the state file,
+  not the inputs. `tools/tests/test_prompt.sh` asserts the rule in all twelve prompts and the
+  required inputs a stage must not start without; the word budget per prompt is 2600 (was
+  2500), since the rule is in every prompt.
+
+**Upgrading**
+
+- An assembled prompt from an earlier version lacks the check; reassemble with
+  `tools/agent/prompt.sh`. A stage that used to start with an empty required input now stops
+  and names it.
 
 ## 0.21.0 — 2026-12-05
 

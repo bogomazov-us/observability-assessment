@@ -36,10 +36,10 @@ binds as if it were in this prompt.
 | Gap per service and dimension, confirmed | `sre/stage-3-gap.md` |
 | Targets and tiers, confirmed | `sre/targets/`, `sre/service-catalogue.md` |
 | Stage 1 records: inventory rows, exports, baseline numbers | `sre/inventory.md`, `sre/exports/`, `sre/baseline.md` |
-| Findings already written, status assumption | `findings/` |
+| Findings already written, status assumption *(optional)* | `findings/` |
 | Facts ledger | instructions file |
 | Finding template | `templates/finding.md` |
-| The client's own reliability work, if any | [folder] |
+| The client's own reliability work, if any *(optional)* | [folder] |
 
 ## Method
 

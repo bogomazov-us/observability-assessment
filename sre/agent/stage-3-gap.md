@@ -36,9 +36,9 @@ below are this stage's own and add to the common ones.
 | Inventory and baseline, confirmed at stage 1 | `sre/inventory.md`, `sre/baseline.md` |
 | Exports made at stage 1 | `sre/exports/` |
 | Read-only access to the pipeline, incident tracker, paging tool, infrastructure as code, backup console | [tokens, profiles or MCP servers; named, never pasted] |
-| Completed readiness reviews and launch tickets, if any | [location, or none] |
+| Completed readiness reviews and launch tickets, if any *(optional)* | [location, or none] |
 | Readiness checklist | `sre/templates/readiness-review.md` |
-| Open questions carried from stage 2 | `sre/target-model.md`, "Open questions" |
+| Open questions carried from stage 2 *(optional)* | `sre/target-model.md`, "Open questions" |
 | Facts ledger, decision and risk registers, owner questions | instructions file |
 
 ## Method
