@@ -24,6 +24,15 @@ under Window (or Checked at), Result and Limits columns. Sources without a catal
 given is not guessed: the run prints a note that those references are "not verifiable" and
 passes nothing in its place. `--findings` defaults to the folder of the first file.
 
+An id is defined by a heading such as `### G-01 — …` or by a table row whose first cell is the
+id; RC09 counts definitions, not mentions in prose. The stage 3 report names each `G-` id twice:
+a row of the main results table, then the id's own record under a heading. So when a file gives
+a `G-` id a heading, the heading defines it and a table row of that id in the same file refers
+to it. A gap list kept as a table alone is still defined by its rows. Two headings of one id, or
+two rows of an id with no heading, fail RC09. `E-` and `D-` ids are read as before: the report
+form puts an `E-` id in the first cell of no table, and the decision register is a table with no
+headings. `F-` ids are defined by their file names, not by this rule.
+
 Exit 0: clean (notes allowed). Exit 1: violations, one line each on standard error as
 `file:line: RULE message`. Exit 2: a file cannot be read. Needs Python 3.10+.
 
@@ -39,7 +48,7 @@ Exit 0: clean (notes allowed). Exit 1: violations, one line each on standard err
 | RC06 | Every catalog entry given states its window, result and limits | [stage-report.md](../templates/stage-report.md) |
 | RC07 | A confirmed finding has a row in the verdict batch confirming it with a D- id; one D- id may cover several findings | finding.md, "Verdicts" |
 | RC08 | The finding's status agrees with its verdict in the batch | finding.md, "Verdicts" |
-| RC09 | No E-, G- or D- id is defined twice in the records given | records.md |
+| RC09 | No E-, G- or D- id is defined twice in the records given. A G- id with a record of its own is defined by that record; its row in the results table is a reference | records.md, [stage-report.md](../templates/stage-report.md) |
 
 ## What it does not do
 
