@@ -14,7 +14,7 @@ Reads, and never writes:
   - findings/F-NNN.md: the verdict, from the Status cell of the finding's first table;
   - progress/stage-N.md beside the state file: the agent's first and last times.
 
-Exit: 0 measured (some values may be "not measured"), 1 the records break a rule (H01–H09;
+Exit: 0 measured (some values may be "not measured"), 1 the records break a rule (H01–H10;
 the measures are still printed), 2 usage or parse error. Rules and definitions:
 tools/harness-metrics.md; the measures: method/agent-harness.md, "Measuring the harness".
 """
@@ -33,6 +33,9 @@ except ImportError:
     print("harness-metrics.py: PyYAML is required (pip install pyyaml)", file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from parties import LEAD_ROLES, lead_names, normalize, parts_of, validate_scope  # noqa: E402  (shared with stagegate.py)
+
 STAGES = {1: "Inventory", 2: "Target model", 3: "Gap", 4: "Findings", 5: "Maturity", 6: "Recommendations"}
 LABELS = ("unchanged", "bounded", "new_input", "corrected", "severity_changed", "split_merge")
 STRICT_OUT = {"bounded", "new_input", "corrected", "severity_changed"}  # any of them: not unchanged
@@ -49,12 +52,11 @@ EID = re.compile(r"^E-\d{2,4}$")
 # an unrecorded review leaves it unread. The class read is always reported with the share.
 CLASSES = ("independent", "self", "assisted", "unrecorded")
 READ_ORDER = ("independent", "self", "assisted")  # strongest first
-LEAD_ROLES = ("lead", "engagement lead", "the lead", "the engagement lead")  # as in stagegate.py
 HARNESS = re.compile(r"^v?\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$")  # as in stagegate.py
 
 
 def party(v):
-    return " ".join(v.strip().lower().split()) if isinstance(v, str) else ""
+    return normalize(v)
 
 
 def is_placeholder(v):
@@ -68,7 +70,15 @@ def lead_name(scope):
     return named if named and not is_placeholder(named) else None
 
 
-def review_class(r, scope):
+def is_lead_reviewer(by, scope):
+    """by is the lead, as stagegate.py reads it (parties.py): a lead name (scope.lead or
+    scope.former_leads) as a whole, or one part, split at commas and brackets, that is a lead
+    role or a lead name."""
+    named = lead_names(scope)
+    return by in named or any(x in LEAD_ROLES or x in named for x in parts_of(by))
+
+
+def review_class(r, scope, broken=False):
     """independent: prepared by a person alone, scope.lead names the lead, and by is neither a lead
     role nor that name. self: by is the lead. assisted: a person with an assistant the review names.
     unrecorded: anything else, including a lead whose name is not recorded, since then the lead
@@ -78,9 +88,10 @@ def review_class(r, scope):
         return "assisted" if isinstance(a, str) and a.strip() and not is_placeholder(a) else "unrecorded"
     if p != "person" or "assistant" in r or not by or is_placeholder(by):
         return "unrecorded"
+    if broken or validate_scope(scope):
+        return "unrecorded"  # the lead's names cannot be read (H10): doubt is never independent
     lead = lead_name(scope)
-    parts = [party(x) for x in by.split(",")]
-    if (lead and by == lead) or any(x in LEAD_ROLES or (lead and x == lead) for x in parts):
+    if is_lead_reviewer(by, scope):
         return "self"
     return "independent" if lead else "unrecorded"
 
@@ -299,7 +310,11 @@ def measure(state_path, findings_dir=None):
     base = os.path.dirname(os.path.abspath(state_path))
     kind = doc.get("assessment", "observability")
     inputs = [state_path]
+    scope_problems = validate_scope(doc.get("scope"))  # the value as written: a malformed container too
     scope = doc.get("scope") if isinstance(doc.get("scope"), dict) else {}
+    for msg in scope_problems:
+        rep.error("scope", "H10", msg + "; reviews a person prepared are read as unrecorded, and the target "
+                                        "is not read, until it is fixed")
     outcomes, stages, second = {}, [], []
     touched, rounds = {}, []  # finding -> classes of the rounds that recorded it; stage 4 rounds
 
@@ -329,7 +344,7 @@ def measure(state_path, findings_dir=None):
             if n == 4:
                 mine = {}
                 read_outcomes(p, rep, mine)
-                cls = review_class(r, scope)
+                cls = review_class(r, scope, bool(scope_problems))
                 for fid, labels in mine.items():
                     outcomes.setdefault(fid, set()).update(labels)
                     touched.setdefault(fid, set()).add(cls)
@@ -402,8 +417,9 @@ def measure(state_path, findings_dir=None):
             "review_minutes_per_finding": minutes,
         }
     s4 = next((s for s in stages if s["stage"] == 4), {})
+    # H10 withholds the target whatever the classes: the lead cannot be told from anyone else
     read = read_class({finding_class(touched.get(f, set())) for f in classified}) \
-        if complete and verdicted else None
+        if complete and verdicted and not scope_problems else None
     result = {
         "assessment": kind,
         "inputs_at": revision(inputs),
@@ -497,7 +513,7 @@ def exclusion(r, errors):
     """Why an engagement stays out of the pool, or None."""
     f, d = r["findings"], r["drafted"]
     if errors:
-        return "records break a rule (H01–H09)"
+        return "records break a rule (H01–H10)"
     if not d["harness"]:
         return "harness not recorded"
     if d["mixed_harness"]:
@@ -630,7 +646,8 @@ def text(r):
                      " (weaker than independent: report the class with the share)")
                   if cls else
                   "the target cannot be read on this engagement: every finding with a verdict needs an outcome "
-                  "and a recorded review (prepared, and scope.lead naming the lead)"))
+                  "and a recorded review (prepared, and scope.lead naming the lead), and the lead's names "
+                  "are sound (H10)"))
     if f["other_status"]:
         out.append(f"  status not read as a verdict: {', '.join(f['other_status'])}")
     if miss:

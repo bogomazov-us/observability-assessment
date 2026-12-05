@@ -142,33 +142,31 @@ for label, want, got in (("Version 1 dimensions", fd, c.get("DIMENSIONS_V1")), (
     else:
         print(f"✓ {label} = the frozen fixture")
 
-# Cross-model references: where the SRE side names an observability dimension by number, the
-# number is an overlap dimension of version 2 (7, 8, 9, 11), unless the text says version 1.
-# Where its context (80 characters before it, a table row's name cell) names one overlap topic,
-# the number is that topic's counterpart.
-import glob
-over_v2 = {o for _, o, _, _ in c.get("OVERLAPS")}
-topic_words = {7: r"\bSLOs?\b", 8: r"\balert", 9: r"\bincident", 11: r"\breleases?\b"}
-assert set(topic_words) == over_v2, "topic_words must name every version 2 overlap dimension"
-files = glob.glob(f"{root}/sre/**/*.md", recursive=True) + [f"{root}/method/traceability.md"]
+# Dimension references in prose (tools/tests/dimrefs.py; its cases: tools/tests/test_dimrefs.sh).
+# Cross-model: on the SRE side and in traceability, "observability N" is an overlap dimension of
+# the version it names, and where its context names one overlap topic, that topic's number.
+sys.path.insert(0, f"{root}/tools/tests")
+import dimrefs
+files = dimrefs.repository_files(root)
+cross = [f for f in files if f.endswith(".md") and (f.startswith("sre/") or f == "method/traceability.md"
+         or re.fullmatch(r"tools/tests/fixtures/prompts/sre-[^/]*\.md", f))]
 stale = []
-for f in files:
-    for i, line in enumerate(open(f).read().splitlines(), 1):
-        for m in re.finditer(r"observability (?:dimension )?(\d+)(?![\d–-])", line):
-            tail = line[m.end():m.end() + 40]
-            if re.match(r"\W{0,3}(?:in |of )?(?:model )?version 1\b", tail):  # the number itself is a version 1 one
-                continue
-            n = int(m.group(1))
-            # the topic: the 80 characters before the number, and in a table row its name cell
-            cells = line.split("|")
-            context = line[max(0, m.start() - 80):m.start()] + (" " + cells[2] if line.startswith("|") and len(cells) > 2 else "")
-            named = {o for _, o, _, _ in c.get("OVERLAPS")
-                     if re.search(topic_words[o], context, re.I)}
-            if n not in over_v2 or (len(named) == 1 and n not in named):
-                stale.append(f"{os.path.relpath(f, root)}:{i}: {m.group(0)}")
+for f in cross:
+    with open(f"{root}/{f}", encoding="utf-8") as fh:
+        text = fh.read()
+    stale += [f"{f}:{dimrefs.line_of(text, o)}: '{said}': {why}" for o, _, said, why in dimrefs.check_overlap_references(text)]
 if stale:
-    print("✗ observability numbers outside the version 2 overlaps, or not their topic's counterpart:\n  " + "\n  ".join(stale)); fail = 1
+    print("✗ observability numbers outside the overlaps, or not their topic's counterpart:\n  " + "\n  ".join(stale)); fail = 1
 else:
-    print(f"✓ SRE pages and traceability: observability numbers are version 2 overlap dimensions; where one topic is named, its counterpart ({len(files)} files)")
+    print(f"✓ SRE pages, SRE prompts and traceability: observability numbers are overlap dimensions of the version they name; where one topic is named, its counterpart ({len(cross)} files)")
+# Everywhere (tracked Markdown and YAML; CHANGELOG.md: the Unreleased section; not the maturity
+# fixtures): a number that stands with a dimension's name in a supported form is that name's number
+# in the model and version the text names; version 1's retired name and counts say version 1.
+scanned, found = dimrefs.check_repository(root, files)
+wrong = [f"{f}:{line}: {form}: '{said}': {why}" for f, line, form, said, why in found]
+if wrong:
+    print("✗ dimension references that do not match the model tables (supported forms: tools/tests/dimrefs.py):\n  " + "\n  ".join(wrong)); fail = 1
+else:
+    print(f"✓ Dimension references in the supported forms match the model tables of the version they name ({scanned} files)")
 sys.exit(fail)
 PY

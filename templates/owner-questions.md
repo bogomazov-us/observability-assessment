@@ -38,10 +38,11 @@ Use it for:
    against the earlier decisions on the same cards and targets and against the confirmed
    targets; an answer that conflicts is asked again, not recorded. The lead copies it into the
    decision register with the date and who decided, then writes the register id into the batch
-   and into `engagement-state.yml` (`questions[].answer_ref` and `answered_by`, who answered).
-   When `answered_by` is the lead, `tools/stagegate.py` warns (W03) and the answer is not the
-   client's: the summary states that targets and verdicts are not yet the client's. An answer
-   relayed by someone else is confirmed with the owner in writing first.
+   and into `engagement-state.yml` (`questions[].answer_ref`, and `answered_by: {name, role}`,
+   who answered and as owner, lead or delegate; `on_behalf_of` when it was for someone else).
+   When the lead or a delegate answered, `tools/stagegate.py` warns (W03) and the answer is not
+   the client's: the summary states that targets and verdicts are not yet the client's. An
+   answer relayed by someone else is confirmed with the owner in writing first.
 8. **No answer is not an answer.** A question left open stays open; what depends on it stays
    marked as waiting. A reminder is shorter than the question: "a word per line is enough".
 

@@ -116,8 +116,8 @@ The person, per stage (agent's side: its [rules](../tools/agent/rules/)):
 3. **While it runs:** reads `progress/stage-N.md`, not the transcript.
 4. **Hand-over:** receives the draft, what could not be cited and the open owner questions as
    one batch; sends the questions (`templates/owner-questions.md`) and records each answer in
-   the decision register with date and who decided, and `answered_by` on that question in
-   `engagement-state.yml`. An engagement that already has the decision id and no `answered_by`
+   the decision register with date and who decided, and `answered_by: {name, role}` on that
+   question in `engagement-state.yml` (`on_behalf_of` beside it when someone answered for the owner). An engagement that already has the decision id and no `answered_by`
    resumes with `tools/stagegate.py lint --decisions` on the register
    ([stagegate.md](../tools/stagegate.md)); the check reads Decided by and does not guess.
 5. **Confirm**, in order, before the next stage starts:

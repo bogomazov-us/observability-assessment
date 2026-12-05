@@ -65,7 +65,7 @@ classes with each other and with the intake answers.
 | Notification routing | Profiles, integrations to paging and ticketing, escalation, maintenance windows | Whether a firing reaches a person | On-call rota from the intake |
 | SLOs | Each SLO: SLI definition, target, window, owner | Whether targets exist and what they count | SLO candidates per function |
 | Dashboards | List with owner and last view or change | What people look at; dead dashboards | Interviews |
-| Telemetry pipelines | Ingest and processing rules, sampling, retention, drop and mask rules | What an SLI can rely on; personal data (privacy checklist) | Data governance and cost (maturity dimensions 12, 13); pipeline loss (3) |
+| Telemetry pipelines | Ingest and processing rules, sampling, retention, drop and mask rules | What an SLI can rely on; personal data (privacy checklist) | Telemetry data governance and protection (12), telemetry cost (13); telemetry pipeline and signal quality (3) |
 | Integrations | Cloud accounts, CI/CD and deploy markers, ticketing | Release observability; context in incidents | Release process from the intake |
 | Consumption and licence | Units consumed against entitlement, by data type | Headroom for business events and synthetics | Intake, licence question |
 

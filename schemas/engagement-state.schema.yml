@@ -35,6 +35,12 @@ properties:
         description: When read-only access was granted; on the agent route, after the data-handling decision.
         $ref: '#/definitions/optional_date'
       lead: {type: [string, 'null'], description: The engagement lead's name.}
+      former_leads:
+        description: >-
+          Names of leads replaced during the engagement; each stays the lead for every rule
+          that reads one. Under lint --since the lead's names only grow (G12).
+        type: [array, 'null']
+        items: {$ref: '#/definitions/text'}
       combined: {type: [boolean, 'null'], description: True when the engagement has both types.}
   stages:
     description: The six stages, each once.
@@ -62,6 +68,14 @@ properties:
       other_type_checked: {$ref: '#/definitions/optional_date'}
       other_type_provisional_checked: {$ref: '#/definitions/optional_date'}
 definitions:
+  answer_actor:
+    description: A structured answer's actor; stagegate.py G17 checks it against the scope's lead.
+    type: object
+    additionalProperties: false
+    required: [name, role]
+    properties:
+      name: {$ref: '#/definitions/text'}
+      role: {enum: [owner, lead, delegate]}
   text:
     description: Text with at least one character that is not a space.
     type: string
@@ -139,6 +153,16 @@ definitions:
         type: [string, 'null']
       answered_by:
         description: >-
-          Who answered, with answer_ref. Empty (null) on an answer recorded before the field
-          existed: stagegate.py --decisions then reads Decided by from the register.
-        type: [string, 'null']
+          Who answered, with answer_ref: free text, or {name, role} with role owner, lead or
+          delegate (tools/stagegate.md, "Who answered, and on whose behalf"). Empty (null) on an
+          answer recorded before the field existed: stagegate.py --decisions then reads Decided
+          by from the register. Only the owner's own answer (role owner, no on_behalf_of) is
+          final.
+        anyOf:
+          - {type: [string, 'null']}
+          - $ref: '#/definitions/answer_actor'
+      on_behalf_of:
+        description: >-
+          Whose answer it is, when someone answered for them (a name or role); beside
+          answered_by, never inside it. Any on_behalf_of makes the answer provisional.
+        $ref: '#/definitions/text'

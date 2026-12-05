@@ -81,6 +81,8 @@ same("stagegate status", E["definitions"]["stage"]["properties"]["status"]["enum
 same("stagegate recheck", E["definitions"]["stage"]["properties"]["recheck"]["enum"], sc["RECHECK"], drop_null=True)
 same("stagegate prepared", E["definitions"]["review"]["properties"]["prepared"]["enum"], sc["PREPARED"])
 same("stagegate acceptance state", E["properties"]["acceptance"]["properties"]["state"]["enum"], sc["ACCEPTANCE"])
+same("stagegate answer role", E["definitions"]["answer_actor"]["properties"]["role"]["enum"], sc["ANSWER_ROLES"])
+same("stagegate answer keys", sorted(E["definitions"]["answer_actor"]["properties"]), sorted(sc["ANSWER_KEYS"]))
 typed_ok = True
 for label, node in (("v2_number", D["v2_number"]), ("stage_number", E["definitions"]["stage_number"]),
                     ("v1 number", D["v1_dimension"]["properties"]["number"]),
@@ -412,7 +414,26 @@ cases = [
     ("date with a space before it", "engagement-state", broken(state, lambda d: d["scope"].update(access_granted_on=" 2027-04-06"))),
     ("30 February (format: date)", "engagement-state", broken(state, lambda d: d["scope"].update(access_granted_on="2027-02-30"))),
     ("unknown assessment", "engagement-state", broken(state, lambda d: d.update(assessment="security"))),
+    ("answer role boss", "engagement-state", broken(state, lambda d: d["questions"][0].update(answered_by={"name": "Ada", "role": "boss"}))),
+    ("answer without role", "engagement-state", broken(state, lambda d: d["questions"][0].update(answered_by={"name": "Ada"}))),
+    ("on_behalf_of inside answered_by", "engagement-state", broken(state, lambda d: d["questions"][0].update(
+        answered_by={"name": "Ada", "role": "delegate", "on_behalf_of": "sponsor"}))),
+    ("blank on_behalf_of", "engagement-state", broken(state, lambda d: d["questions"][0].update(on_behalf_of=" "))),
+    ("former_leads as text", "engagement-state", broken(state, lambda d: d["scope"].update(former_leads="Ada Smith"))),
+    ("blank former lead", "engagement-state", broken(state, lambda d: d["scope"].update(former_leads=[" "]))),
 ]
+# Structured answers the schema must accept: a delegate for the sponsor, a lead answer, former leads.
+good = [
+    ("delegate answer on the sponsor's behalf", broken(state, lambda d: d["questions"][0].update(
+        answered_by={"name": "Ada Smith", "role": "delegate"}, on_behalf_of="sponsor"))),
+    ("lead answer", broken(state, lambda d: d["questions"][0].update(answered_by={"name": "engagement lead", "role": "lead"}))),
+    ("former leads listed", broken(state, lambda d: d["scope"].update(former_leads=["Bo Lee"]))),
+]
+refused = [label for label, doc in good if errors("engagement-state", doc)]
+if refused:
+    ko(f"structured answers the schema refuses: {', '.join(refused)}")
+else:
+    ok(f"{len(good)} structured-answer copies are accepted")
 missed = [label for label, name, doc in cases if not errors(name, doc)]
 if missed:
     ko(f"broken copies the schemas accept: {', '.join(missed)}")

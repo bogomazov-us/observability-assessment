@@ -2,7 +2,7 @@
 # Maturity scoring file. Check and print the profile with: tools/maturity.py maturity.yml
 # Rules: method/maturity-model.md, "Scoring rules". Rule IDs: tools/maturity.md.
 # model: observability                # default; sre for the SRE model (sre/maturity-model.md)
-# model_version: observability model version; 2 is current. Absent means 1 (12 dimensions):
+# model_version: observability model version; 2 is current. Absent means version 1 (12 dimensions):
 #             migrate such a file with tools/maturity.py --migrate (maturity-model.md, "Model versions").
 # id:         the dimension's id; it does not change between versions. refers_to may use it.
 #

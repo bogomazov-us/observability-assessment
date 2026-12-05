@@ -71,9 +71,96 @@ GitHub are taken from the section of the tagged version.
   one run at a time: two runs on the same repository are not coordinated.
 - **The acceptance date's key is written quoted, `'on':`,** in the template's comments and the
   docs: YAML 1.1, which the tools read, takes a bare `on` as `true`, and the date is not seen.
+- **The schema reads a structured answer:** `answered_by` is free text or `{name, role}` (role
+  `owner`, `lead` or `delegate`), with `on_behalf_of` beside it on the question and
+  `scope.former_leads` a list of names; the role list is compared with `stagegate.py`. The schema
+  checks the shape; G17 and G12 stay with `tools/stagegate.py`.
 - Three maturity test fixtures wrote an evidence reference with an unquoted comma
   (`ref: SLO list, empty`), which YAML reads as an extra field `empty`; the schema found it, and
   the reference is quoted now.
+- **Dimension references after maturity model version 2:** the repository was swept for
+  observability dimensions named by number or by their version 1 name. Three were stale and are
+  fixed: `tools/collect.md` still used the version 1 name `Data governance and cost` for
+  dimensions 12 and 13 (now the canonical names, with telemetry pipeline and signal quality as
+  3), `templates/maturity.yml` gave the 12-dimension count without saying version 1, and a
+  backlog lesson named a bare "dimension 4" from before the renumbering (now named by its topic).
+  Backlog item 31 now says that a validated inline `data:` PNG or JPEG image is allowed since 0.20.1.
+- **A check of dimension references in supported forms:** `tools/tests/dimrefs.py`, run by
+  `tools/tests/test_records.sh` on every tracked Markdown and YAML file (`CHANGELOG.md`: the
+  Unreleased section only, with examples in backticks skipped; not the maturity test fixtures, nor
+  `schemas/maturity.schema.yml`, whose tables are generated from the tool and checked by
+  `tools/tests/test_schemas.sh`).
+  Where a number stands with a dimension's name on one line (`dimension 7, SLOs`,
+  `dimension 7 (SLOs)`, `| 7 SLOs |`, `**7 SLOs**`, `| 7 | SLOs |`, `Alert quality (dimension 8)`),
+  it must be that name's number in the model and version the text names: "SRE" reads the SRE
+  table, "observability" the observability one, and "version 1" (right before "dimension", or right
+  after the number or the name) the version 1 table, which checks the number rather than letting
+  it through. The version 1 name and a statement of a model's total count (digits, or ten to
+  fifteen in words) take the version and model named in their clause; when a clause names more
+  than one, the one attached to them, else they are reported as ambiguous. The expected count is
+  the size of the model's table; a count dated before an earlier release (`before 0.21.0`,
+  `until 0.19.0`) is history and not checked unless its clause says "current"; other counts are
+  left alone. Outside a git repository the check walks the tree and says so; any other git
+  failure is an error. Other forms (`6. SLOs`, `dimensions 6 and 7`, a bare
+  number) are not read: the check covers the supported forms, not every reference.
+- **The cross-model check reads the version too:** `observability N` on the SRE side is checked
+  against the version 1 overlaps when the number says version 1; the topic is read from the table
+  row's first cell, else from the clause; the golden SRE stage prompts are read as well.
+- **`tools/tests/test_dimrefs.sh`** keeps the checker honest: a table of right, stale, version 1,
+  SRE, comparative and non-reference cases; each form is turned off in turn and its own cases
+  must then go unreported. It also covers the CHANGELOG rule, the fixture exclusion, a tracked
+  non-UTF-8 file of another kind, and the walk outside a git checkout.
+
+Who answered an owner question, and on whose behalf, can be recorded in fields instead of being
+read from free text. An external review found the free-text reading let a lead or a proxy pass
+as the owner.
+
+- **Structured answers:** `questions[].answered_by` may be `{name, role}`, role `owner`,
+  `lead` or `delegate`, with `on_behalf_of` beside it naming whose answer it is. Only the
+  owner's own answer (role owner, no `on_behalf_of`) is final. Role lead, role delegate or any
+  `on_behalf_of` is provisional, exactly as the lead acting as owner is: W03 warns, the summary
+  reads "not yet the client's" (G21), and validated, ready_for_delivery and accepted are refused
+  (G18).
+- **One actor routine:** `tools/stagegate.py` resolves an answer once, from the structured form,
+  free text or Decided by, validates it (G17) and classifies it; `lint`, `check`, `acceptance`,
+  `summary` and `--since` all read that result. A malformed answer, such as `on_behalf_of`
+  nested inside `answered_by` or `on_behalf_of: null`, now fails the `acceptance` and `summary`
+  commands too, not only lint. `on_behalf_of` may not name who answered, whatever the actor's
+  source.
+- **G17:** a structured answer that contradicts itself is refused: an unknown role or key, no
+  name, a delegate with no `on_behalf_of`, the lead's name with role owner or delegate, or role
+  lead on any name but the lead's exactly (a bare "engagement lead" only while `scope.lead`
+  names nobody).
+- **Free-text leaks closed:** "Ada Smith (lead)", "Ada Smith [lead]" and full-width brackets
+  are the lead. "On behalf of", "on the sponsor's behalf", "representing", "in place of",
+  "delegated by/to/from", "delegate of/for", "authorized by", "proxy for/of", and a part that
+  is `delegate`, `proxy` or "sponsor's proxy", read as an answer on someone's behalf. "deputy"
+  stays a W08 warning only. Only "not" right before the wording cancels it.
+- **Unicode:** names are compared after NFC, with full-width brackets and commas read as
+  separators, in `stagegate.py` and `harness-metrics.py` alike (shared `tools/parties.py`).
+- **`scope.former_leads`:** the names of leads replaced during the engagement, who stay the lead
+  for every rule that reads one, for the whole engagement. Under `lint --since` the lead's names
+  only grow (G12). Correcting a name recorded by mistake is not supported yet (backlog 38).
+  `harness-metrics.py` refuses a malformed `scope.lead` or `former_leads` (H10) and then reads no
+  review as independent.
+- **G12:** `answered_by` and `on_behalf_of` are kept with their `answer_ref`, and each answer is
+  read with its own file's scope. Free text may be restated once as `{name, role}` within a
+  narrow grammar: the exact actor, a role from a small list, the exact principal. A partial
+  name, two names ("Smith, Alice"), a swapped actor and principal, or a principal in the text
+  that disagrees with `on_behalf_of` is refused. An answer that read as provisional and now
+  reads as the owner's is refused, and so is an answered question that is removed, renumbered
+  or loses its `answer_ref`.
+- **G18:** validated and accepted are not authorized by an `acceptance.by` that reads as a proxy;
+  ready_for_delivery may still be recorded by the lead. Under `--since`, a validated or
+  accepted `by` that read as the lead or a proxy and reads as the client's after a change to the
+  lead's names fails on the same decision ref. The `acceptance` and `summary` commands check
+  every question and the scope's lead fields, and name a register conflict as lint does.
+- **W08, new warning:** ambiguous authority. Free-text `answered_by`, or Decided by from the
+  register, whose wording the check parses but cannot settle, points to the structured form.
+- Templates, `method/records.md`, `tools/stagegate.md` (new section "Who answered, and on whose
+  behalf"), the owner-questions rule the stage prompts carry, and the worked example use the
+  structured form. Backlog: a structured `acceptance.by` (36), superseding an answered
+  question (37), correcting a lead name recorded by mistake (38).
 
 **Upgrading**
 
@@ -92,6 +179,25 @@ GitHub are taken from the section of the tagged version.
 - The template and the examples have a new first line, `# yaml-language-server: $schema=…`. A
   state file copied by hand keeps the template's path: correct it relative to the copy, or
   delete the line (`tools/stagegate.md`, "Schema").
+- Existing state files keep linting; free-text `answered_by` is still read. Lint may now warn
+  W03 on an answer it used to read as the owner's ("Name (lead)", "on behalf of …",
+  "delegated by …", "authorized by …", "Name, delegate"): such an answer is provisional. W08
+  marks free text worth restating.
+- A report already at validated, ready_for_delivery or accepted on top of such an answer now
+  fails G18. Record the owner's own answer with a new decision ref on that question. If the
+  owner cannot answer, reopen the report through the G18 transition: set an earlier
+  `acceptance.state` with a new decision ref.
+- To restate an answer, keep its `answer_ref` and write `answered_by: {name, role}`, with
+  `on_behalf_of` for a proxy, then run `lint --since PREV --decisions decisions.md`. A restated
+  answer is recorded better, not authorized better: a proxy's answer stays provisional until
+  the owner answers. A different actor, principal or reading needs a new decision ref (G12).
+- If the lead changed during the engagement, add the former lead's name to
+  `scope.former_leads` before the next `lint --since`.
+- `stagegate.py` and `harness-metrics.py` import `tools/parties.py`: run them from the kit
+  checkout, or ship it with them.
+- `harness-metrics.py` may now read a review as self that it read as independent ("Name
+  (lead)", a former lead, a name in another Unicode form). That corrects the measure; the record
+  is unchanged.
 
 ## 0.20.1 — 2026-12-04
 
