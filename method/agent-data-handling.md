@@ -59,8 +59,10 @@ either. It is not the environment check at setup. That check is a preflight:
 requirements lines it knows how to import (PyYAML), a git user name and email, and an HTTP
 response from `gh` on that machine. The `Allow` line is the list of GitHub domains to copy
 into the agent tool; the preflight does not apply it, and it does not show that `gh` works
-inside the runtime that runs the stages. The decision does not decide whether a stage may run
-in auto mode (backlog item 24).
+inside the runtime that runs the stages. The decision does not turn auto mode on for a stage
+either: each stage prompt states its mode, and every call to the client's code or systems is
+approved by the person, because that approval is where the minimisation check below is seen
+to hold ([agent mode](../tools/agent/README.md#agent-mode)).
 
 ## Checks on every option
 

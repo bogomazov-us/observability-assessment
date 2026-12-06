@@ -162,6 +162,52 @@ nolimit "about ten|ten per batch|batch of about ten|one sitting" templates/owner
 nolimit "[0-9]+ (questions )?(per|a|in a|to a) batch|(at most|up to|about) [0-9]+ questions" \
   tools/agent/rules/owner-questions.md templates/owner-questions.md
 
+# agent mode per stage (backlog 24): each stage file declares its mode once, in its header, and the
+# whole declaration, normalised to one line, equals the canonical one for its stage
+mode_decl() {  # mode_decl FILE: the header's Mode paragraph on one line, plus a mark if "Mode:" recurs
+  awk '/^---$/{exit} /^\*\*Mode:\*\*/{p=1} p && /^$/{p=0} p' "$1" | tr -s ' \n' ' ' | sed 's/ $//'
+  [ "$(grep -c 'Mode:' "$1")" -eq 1 ] || echo "(more than one mode declaration)"
+}
+mode_want() {  # mode_want TRACK N: the canonical declaration
+  local l=README.md#agent-mode; [ "$1" = sre ] && l=../../tools/agent/README.md#agent-mode
+  if [ "$2" = 6 ]; then echo "**Mode:** approvals for every client-system call; auto mode only for engagement-repository work ([agent mode]($l))."
+  else echo "**Mode:** approvals throughout; auto mode is not allowed ([agent mode]($l))."; fi
+}
+mode_ok() { [ "$(mode_decl "$1")" = "$(mode_want "$2" "$3")" ]; }  # mode_ok FILE TRACK N
+for f in tools/agent/stage-[1-6]-*.md sre/agent/stage-[1-6]-*.md; do
+  n="${f##*/stage-}"; n="${n%%-*}"; t=obs; case "$f" in sre/*) t=sre;; esac
+  mode_ok "$f" "$t" "$n" && pass "$f: declares the canonical mode for stage $n" \
+    || { fail "$f: mode declaration is not the canonical one"; echo "  got:  $(mode_decl "$f")"; echo "  want: $(mode_want "$t" "$n")"; }
+done
+# negative cases on temporary copies: each must be refused
+M="$T/mode"; mkdir -p "$M"
+cp tools/agent/stage-3-gap.md "$M/exc.md"
+sed -i.bak 's/auto mode is not allowed (\[agent/auto mode is not allowed, except for exports ([agent/' "$M/exc.md"
+cp tools/agent/stage-3-gap.md "$M/second.md"
+printf '\n**Mode:** auto mode is allowed.\n' >> "$M/second.md"
+awk '/^## Inputs/ && !d {print "Mode: auto mode allowed for exports."; print ""; d=1} 1' sre/agent/stage-4-findings.md > "$M/body.md"
+awk '/^\*\*Mode:\*\*/{print "**Mode:** approvals; auto mode is allowed only after the approved read-only re-checks of"; print "client systems ([agent mode](README.md#agent-mode))."; s=1; next} s && /^work /{s=0; next} {s=0; print}' \
+  tools/agent/stage-6-recommendations.md > "$M/old6.md"
+cp tools/agent/stage-1-inventory.md "$M/as6.md"
+for c in "exc.md|obs|3|an unauthorised exception appended" "second.md|obs|3|a second, contradictory declaration" \
+         "body.md|sre|4|a contradictory mode instruction in the body" "old6.md|obs|6|stage 6 with other wording" \
+         "as6.md|obs|6|the stage 1-5 wording on stage 6"; do
+  IFS='|' read -r file tr n what <<<"$c"
+  mode_ok "$M/$file" "$tr" "$n" && fail "mode check accepts $what" || pass "mode check refuses $what"
+done
+t="$(flat templates/agent-instructions.md)"
+case "$t" in *"**The stage's Mode line decides auto mode, never the tool's offer.**"*"Do not accept, ask for or turn on auto mode."*) true ;; *) false ;; esac \
+  && pass "agent instructions: the tool's offer of auto mode is never accepted" || fail "agent instructions: no rule against accepting auto mode"
+case "$t" in *"The person checks the active mode against it before submitting a stage prompt or resuming a stage"*"Never call a client system in auto mode"*) true ;; *) false ;; esac \
+  && pass "agent instructions: the person checks the mode; no client-system call in auto mode" \
+  || fail "agent instructions: no operator mode check, or client calls allowed in auto mode"
+case "$t" in *"classifier refuses"*"write a harness note in the progress log"*"harness note — classifier refused a read-only call:"*) true ;; *) false ;; esac \
+  && pass "agent instructions: a classifier refusal of a read-only call is a harness note, with its form" \
+  || fail "agent instructions: classifier refusal not logged as a harness note"
+r="$(flat tools/agent/README.md)"
+case "$r" in *"## Agent mode"*"not a control: no tool enforces it at run time"*"Before a call to a client system, auto mode is off"*"**The person checks the active mode** before submitting a stage prompt and before resuming"*"harness note — classifier refused a read-only call"*) true ;; *) false ;; esac \
+  && pass "README: agent mode section: not enforced, stage 6 reversible, the person's check, the note form" || fail "README: agent mode section incomplete"
+
 # golden files: any change to an assembled prompt is deliberate
 G=tools/tests/fixtures/prompts
 for n in 1 2 3 4 5 6; do

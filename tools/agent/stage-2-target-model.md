@@ -3,6 +3,8 @@
 *Task prompt. Assemble it with `tools/agent/prompt.sh 2`, which appends the rule files it
 names, and paste the result as is; replace the bracketed values.*
 
+**Mode:** approvals throughout; auto mode is not allowed ([agent mode](README.md#agent-mode)).
+
 ---
 
 You draft the target model of an observability assessment: the journeys in scope, decomposed

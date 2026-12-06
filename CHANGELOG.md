@@ -3,6 +3,32 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **Agent mode per stage** (backlog 24): every stage prompt, both tracks, states its mode on a
+  **Mode** line under its title. Stages 1 to 5 run with the person approving calls; auto mode,
+  where a classifier approves calls instead, is not allowed, because each reads the client's
+  code or queries the client's systems, and the person's approval is where the minimisation
+  check of the data-handling decision is seen to hold. Stage 6 needs approvals for every call
+  to a client system and allows auto mode only for work in the engagement repository; it can
+  go back and forth, and the agent asks the person to switch auto mode off before such a call.
+  The person checks the active mode against the Mode line before submitting a stage prompt or
+  resuming a stage; the agent checks too where it can see the mode. No tool enforces the mode
+  at run time. The agent instructions template says the Mode line decides, never the tool's
+  offer: the agent does not accept, ask for or turn on auto mode, and stops with a harness note
+  when it finds it on where it is not allowed. A read-only call the stage lists that the tool's
+  classifier refuses is not retried another way: it is a harness note in the progress log,
+  handed to the person, who reviews it and changes permissions only deliberately. The policy,
+  the reasons and the note's form are in `tools/agent/README.md`, "Agent mode";
+  `method/agent-harness.md`, `method/agent-data-handling.md` and `method/week-zero-access.md`
+  point at it. `tools/harness-metrics.py` is unchanged: a harness note is a clock line like any
+  other. Tests: every stage file declares its mode once, in its header, equal to the canonical
+  line for its stage, and an appended exception, a second instruction or another stage 6
+  wording fails; the template carries the rule and the note's form; a harness note inside a
+  progress log leaves the agent span as it was, one after the last line extends it. Prompts
+  grow by 10 words (stages 1 to 5) and 14 words (stage 6), within the 2600-word budget; the
+  goldens are refreshed.
+
 ## 0.21.1 — 2026-12-06
 
 Fixes from the first engagement: a stage starts on the information its inputs hold, not on every

@@ -63,6 +63,59 @@ the prompt:
   or written, and says so in the progress log. Settle this before the run: on the first one a
   helper lost minutes to it.
 
+## Agent mode
+
+Each stage prompt states its mode on a **Mode** line under its title. Agent tools can run with
+the person approving calls, or in an auto mode where an automatic classifier approves them
+instead. The agent tool's permissions, its read-only rules included, apply in every mode; the
+mode only decides who approves what the permissions leave open. The Mode line is an instruction
+to the person and the agent, not a control: no tool enforces it at run time.
+
+| Stages | Mode | Why |
+|---|---|---|
+| 1 to 5, both types | Approvals throughout; auto mode is not allowed | Each stage reads the client's code or queries the client's systems. The minimisation check of the data-handling decision ([agent-data-handling.md](../../method/agent-data-handling.md#checks-on-every-option)) is that only the paths and systems the stage lists enter a model context; the person's approval of a call is where that is seen to hold. A classifier judges whether a call looks safe, not whether the stage lists it, and a read-only call is the kind it lets through |
+| 6, both types | Approvals for every call to a client system (the confirmation batch, a re-check, in SRE a read-only `V-` check); auto mode only for work in the engagement repository | Work in the engagement repository reads and writes content that has already passed the data-handling decision, and the person reads every draft at hand-over. A call to a client system is the same call as in stages 1 to 5, whenever in the stage it comes |
+
+Stage 6 can go back and forth. Before a call to a client system, auto mode is off: the agent
+asks the person to switch it off and does not make the call in auto mode. Once the calls are
+done, the person may switch it on again for the work in the repository.
+
+In every stage:
+
+- **The person checks the active mode** before submitting a stage prompt and before resuming a
+  returned or interrupted stage, against the Mode line. The agent may not see the mode; where
+  it can, it checks too, before its first call.
+- **The tool's offer to turn auto mode on is never accepted.** An agent tool may offer it after
+  a run of approvals; the offer counts approvals, not what the stage allows. Where the table
+  allows auto mode, the person turns it on deliberately, and the agent writes a harness note.
+  The agent never turns it on, and never asks for it.
+- **Auto mode on where the Mode line does not allow it:** the agent writes a harness note and
+  stops before its next call; the person turns it off and reviews the calls made under it
+  before confirming the stage.
+- **A classifier refusal of a read-only call is a harness note.** A call the stage lists, which
+  reads data without modifying client state, refused by the tool's classifier rather than by a
+  permission rule the person set, is a harness event for the person to review; it may be a
+  defect of the harness or a refusal worth keeping. It is not retried another way (no other
+  command, no other path to the same data): the agent writes the note and hands the call to
+  the person. The person runs it, or changes the tool's permissions deliberately and only for
+  that call or its kind, never automatically.
+
+A harness note is a progress log line ([progress log](rules/progress-log.md)), its time read
+from the clock, saying what happened and what was done, and nothing the log may not hold (no
+secret, account identifier or log body):
+
+```
+10:12 harness note — classifier refused a read-only call: gh run list (pipeline runs); handed to the person
+11:40 harness note — the tool offered auto mode; declined
+14:05 harness note — auto mode on for repository work (Mode line, stage 6)
+14:50 harness note — auto mode off for a read-only V- check
+```
+
+The notes are read with the
+[harness measures](../../method/agent-harness.md#measuring-the-harness): the person decides for
+each whether the kit, the tool's settings or nothing should change. No tool checks the mode;
+`tools/tests/test_prompt.sh` checks that every stage prompt states it.
+
 ## Gates
 
 The gates are kept in `engagement-state.yml` (skeleton:

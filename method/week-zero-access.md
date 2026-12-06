@@ -121,8 +121,9 @@ processed, recorded before access is granted. When the kit contains
 is in the kit, the decision is still a row in the decision register and a clause in section 12
 of the statement of work. This page does not depend on the file.
 
-Choosing an access option does not turn auto mode on for a stage (backlog item 24). That check
-is not in the tools yet. Verifying a token is not the environment check at setup.
+Choosing an access option does not turn auto mode on for a stage: each stage prompt states its
+mode ([agent mode](../tools/agent/README.md#agent-mode)), and no tool checks it. Verifying a
+token is not the environment check at setup.
 `tools/agent/init-engagement.sh` runs a preflight on the machine where the engagement is set
 up: the requirements lines it knows how to import (PyYAML), a git user name and email, and an
 HTTP response from `gh` on that machine. Any HTTP status counts. A local credentials message

@@ -3,6 +3,9 @@
 *Task prompt. Assemble it with `tools/agent/prompt.sh --assessment sre 6`, which appends the
 rule files it names, and paste the result as is; replace the bracketed values.*
 
+**Mode:** approvals for every client-system call; auto mode only for engagement-repository
+work ([agent mode](../../tools/agent/README.md#agent-mode)).
+
 ---
 
 You draft the recommendations, the roadmap and the decision request of an SRE assessment from
