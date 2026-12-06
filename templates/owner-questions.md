@@ -28,8 +28,8 @@ answered for it: its row and id stay, the Answer reads *withdrawn*, and the Deci
 names the decision-register id that withdrew it. The lead empties its `blocks` in
 `engagement-state.yml`, so it blocks nothing; no answer is invented to close it.
 
-**Answered, not recorded.** A row with text in the Answer column and no `D-` id in Decision is
-answered but not recorded (rule 7). Nothing cites it; the lead reconciles it, recording the
+**Answered, not recorded.** A row with a substantive answer (not a placeholder or a pending
+mark) and no `D-` id in Decision is answered but not recorded (rule 7). Nothing cites it; the lead reconciles it, recording the
 decision or asking again, before the report is closed.
 
 Use it for:

@@ -29,7 +29,6 @@ GitHub are taken from the section of the tagged version.
   `tools/tests/test_prompt.sh` asserts the rule in all twelve prompts and which named inputs
   are required or optional; the word budget per prompt is 2600 (was 2500), since the rule is
   in every prompt.
-- **One batch per stage** (`templates/owner-questions.md`, rule 6): a stage hands over all its
 - **Owner questions, one batch per stage** (backlog 27; `templates/owner-questions.md`, rule 6): a stage hands over all its
   open questions as one batch, however many, ordered by what they block and grouped by
   addressee. The fixed "about ten per batch" is gone from the template, the SRE stage 2 and
@@ -57,8 +56,8 @@ GitHub are taken from the section of the tagged version.
   unchanged.
 - **Prompts:** the owner-questions rule is appended to every stage prompt, so all twelve pinned
   prompts in `tools/tests/fixtures/prompts/` change; it is rewritten to keep every prompt within
-  the prompt word budget: the two rule files together keep their word count, so stages 1–5 are
-  unchanged in length and stage 6 grows by a few words. `tools/tests/test_prompt.sh` checks that
+  the prompt word budget: the two rule files together are about the same length, so stages 1–5
+  grow by a word and stage 6 by a few words. `tools/tests/test_prompt.sh` checks that
   stage 6 of both types sends its questions to `owner-questions.md` (from its Output and "Needs
   a decision" sections), that every prompt carries the boundary and the append rule, and that no
   fixed batch size remains in the files that describe owner-question batches;
