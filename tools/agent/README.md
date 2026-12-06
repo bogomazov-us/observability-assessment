@@ -63,6 +63,48 @@ the prompt:
   or written, and says so in the progress log. Settle this before the run: on the first one a
   helper lost minutes to it.
 
+## Agent mode
+
+Each stage prompt states its mode on a **Mode** line under its title. Agent tools can run with
+the person approving calls, or in an auto mode where an automatic classifier approves them
+instead. The agent tool's permissions, its read-only rules included, apply in every mode; the
+mode only decides who approves what the permissions leave open.
+
+| Stages | Mode | Why |
+|---|---|---|
+| 1 to 5, both types | Approvals throughout; auto mode is not allowed | Each stage reads the client's code or queries the client's systems. The minimisation check of the data-handling decision ([agent-data-handling.md](../../method/agent-data-handling.md#checks-on-every-option)) is that only the paths and systems the stage lists enter a model context; the person's approval of a call is where that is seen to hold. A classifier judges whether a call looks safe, not whether the stage lists it, and a read-only call is the kind it lets through |
+| 6, both types | Approvals until the read-only re-checks of client systems the person approved are done (the confirmation batch, and in SRE the read-only `V-` checks); auto mode is allowed after them | From then on the stage reads and writes only the engagement repository, whose content has already passed the data-handling decision, and the person reads every draft at hand-over |
+
+In every stage:
+
+- **The tool's offer to turn auto mode on is never accepted.** An agent tool may offer it after
+  a run of approvals; the offer counts approvals, not what the stage allows. Where the table
+  allows auto mode, the person turns it on deliberately, at the point the Mode line names, and
+  the agent writes a harness note. The agent never turns it on, and never asks for it.
+- **Auto mode on where the Mode line does not allow it:** the agent writes a harness note and
+  stops before its next call; the person turns it off and reviews the calls made under it
+  before confirming the stage.
+- **A classifier refusal of a read-only call is a harness note.** A call the stage lists, which
+  reads and changes nothing, refused by the tool's classifier rather than by a permission rule
+  the person set, is a defect of the harness, not a boundary. It is not worked around (no
+  other command, no other path to the same data): the agent writes the note and hands the call
+  to the person, who runs it or allows it in the tool's permissions.
+
+A harness note is a progress log line ([progress log](rules/progress-log.md)), its time read
+from the clock, saying what happened and what was done, and nothing the log may not hold (no
+secret, account identifier or log body):
+
+```
+10:12 harness note — classifier refused a read-only call: gh run list (pipeline runs); handed to the person
+11:40 harness note — the tool offered auto mode; declined
+14:05 harness note — auto mode on after the approved re-checks (Mode line, stage 6)
+```
+
+The notes are read with the
+[harness measures](../../method/agent-harness.md#measuring-the-harness): each is something the
+next release of the kit, or of the tool's settings, should remove. No tool checks the mode;
+`tools/tests/test_prompt.sh` checks that every stage prompt states it.
+
 ## Gates
 
 The gates are kept in `engagement-state.yml` (skeleton:

@@ -3,6 +3,9 @@
 *Task prompt. Assemble it with `tools/agent/prompt.sh --assessment sre 3`, which appends the
 rule files it names, and paste the result as is; replace the bracketed values.*
 
+**Mode:** approvals throughout; auto mode is not allowed
+([agent mode](../../tools/agent/README.md#agent-mode)).
+
 ---
 
 You check the confirmed reliability targets against the live estate: per tier-1 service and

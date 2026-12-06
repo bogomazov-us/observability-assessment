@@ -71,6 +71,13 @@ folder, the state file or `prompt.sh N`, use the row of the stage's type.
   account id, IP address, user email or name, and no log body. From logs: counts and
   classifications only.
 - **A permission refusal is reported, never worked around.** The person does the blocked step.
+- **The stage's Mode line decides auto mode, never the tool's offer.** Do not accept, ask for
+  or turn on auto mode. If it is on where the Mode line does not allow it, write a harness note
+  and stop. A read-only call the stage lists that the tool's classifier refuses (not a
+  permission rule the person set) is not retried another way: write a harness note in the
+  progress log and hand the call to the person, with no secret or identifier in it:
+  `10:12 harness note — classifier refused a read-only call: gh run list; handed to the person`
+  (`__KIT__/tools/agent/README.md`, "Agent mode").
 - **Nothing from here leaves this repository** except what the person sends. Generic lessons
   go to the kit's backlog only rewritten without the client's names.
 

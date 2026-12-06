@@ -91,6 +91,10 @@ without one counts for both.
   each stage carries its own.
 - **Outcomes are recorded at stage 4 only.** Stages 1 to 3 and 5 to 6 report hours, span and
   re-checks.
+- **Harness notes are not counted.** A `harness note` line in the progress log (a classifier
+  refusal of a read-only call, a change of agent mode;
+  [agent mode](agent/README.md#agent-mode)) is a clock line like any other: its time counts in
+  the span. The notes are read by a person with the measures.
 
 ## Comparing harness versions
 

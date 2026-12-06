@@ -162,6 +162,28 @@ nolimit "about ten|ten per batch|batch of about ten|one sitting" templates/owner
 nolimit "[0-9]+ (questions )?(per|a|in a|to a) batch|(at most|up to|about) [0-9]+ questions" \
   tools/agent/rules/owner-questions.md templates/owner-questions.md
 
+# agent mode per stage (backlog 24): each stage file states its mode once, in its header; auto
+# mode only in stage 6, after the approved re-checks; the policy in the agent instructions
+# template and the README
+for f in tools/agent/stage-[1-6]-*.md sre/agent/stage-[1-6]-*.md; do
+  n="${f##*/stage-}"; n="${n%%-*}"
+  hdr="$(awk '/^---$/{exit} 1' "$f" | tr -s ' \n' ' ')"
+  [ "$(grep -c '^\*\*Mode:\*\*' "$f")" -eq 1 ] && case "$hdr" in *'**Mode:**'*) true ;; *) false ;; esac \
+    && pass "$f: states its mode once, in the header" || fail "$f: no single Mode line in the header"
+  if [ "$n" = 6 ]; then w='**Mode:** approvals; auto mode is allowed only after the approved read-only re-checks of client systems'
+  else w='**Mode:** approvals throughout; auto mode is not allowed'; fi
+  case "$hdr" in *"$w"*"([agent mode]("*"README.md#agent-mode)"*) true ;; *) false ;; esac \
+    && pass "$f: mode as decided for stage $n" || fail "$f: Mode line is not: $w"
+done
+t="$(flat templates/agent-instructions.md)"
+case "$t" in *"**The stage's Mode line decides auto mode, never the tool's offer.** Do not accept, ask for or turn on auto mode."*) true ;; *) false ;; esac \
+  && pass "agent instructions: the tool's offer of auto mode is never accepted" || fail "agent instructions: no rule against accepting auto mode"
+case "$t" in *"classifier refuses"*"write a harness note in the progress log"*"harness note — classifier refused a read-only call:"*) true ;; *) false ;; esac \
+  && pass "agent instructions: a classifier refusal of a read-only call is a harness note, with its form" \
+  || fail "agent instructions: classifier refusal not logged as a harness note"
+grep -qF "## Agent mode" tools/agent/README.md && grep -qF "harness note — classifier refused a read-only call" tools/agent/README.md \
+  && pass "README: agent mode section with the harness note form" || fail "README: no agent mode section"
+
 # golden files: any change to an assembled prompt is deliberate
 G=tools/tests/fixtures/prompts
 for n in 1 2 3 4 5 6; do

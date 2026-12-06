@@ -85,6 +85,7 @@ open(f"{sd}/progress/stage-4.md", "w").write("""# progress, stage 4
 ```
 2027-01-18
 09:00 plan — 3 steps
+11:20 harness note — classifier refused a read-only call: gh run list; handed to the person
 17:30 step 3/3 — done
 2027-01-19
 08:15 commit abc1234 — findings
@@ -129,7 +130,7 @@ grep -q "^2 Target model .* not measured .* 0 h " <<<"$out" && ok "absent review
 grep -q "^1 Inventory .* no review .* not measured " <<<"$out" && ok "absent rework_hours: not measured" || ko "absent rework: $out"
 grep -q "2 of 3 selected reproduced" <<<"$out" && grep -q "not how accurate the whole output is" <<<"$out" \
   && ok "re-checks as n of n selected, with the caveat" || ko "re-checks: $out"
-grep -q "^4 Findings .* 24h45 " <<<"$out" && ok "agent span read from the progress log across two days" || ko "agent span: $out"
+grep -q "^4 Findings .* 24h45 " <<<"$out" && ok "agent span read from the progress log across two days, a harness note a line like any other" || ko "agent span: $out"
 grep -q "Second reading (optional, recommendations only): 4 flags; the reviewer acted on 1, agreed without a change on 1, disagreed with 1, left open 1. Not a precision" <<<"$out" \
   && ok "second reading: flags and the reviewer's four dispositions counted; a pass is not a flag; not called a precision" || ko "second reading: $out"
 grep -q "strict unchanged:  7/12" <<<"$out" && ok "second reading changes no rate" || ko "rates moved: $out"
