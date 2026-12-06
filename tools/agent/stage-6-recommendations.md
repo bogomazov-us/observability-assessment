@@ -3,8 +3,8 @@
 *Task prompt. Assemble it with `tools/agent/prompt.sh 6`, which appends the rule files it
 names, and paste the result as is; replace the bracketed values.*
 
-**Mode:** approvals; auto mode is allowed only after the approved read-only re-checks of
-client systems ([agent mode](README.md#agent-mode)).
+**Mode:** approvals for every client-system call; auto mode only for engagement-repository
+work ([agent mode](README.md#agent-mode)).
 
 ---
 

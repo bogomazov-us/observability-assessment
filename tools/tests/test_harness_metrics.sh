@@ -130,7 +130,19 @@ grep -q "^2 Target model .* not measured .* 0 h " <<<"$out" && ok "absent review
 grep -q "^1 Inventory .* no review .* not measured " <<<"$out" && ok "absent rework_hours: not measured" || ko "absent rework: $out"
 grep -q "2 of 3 selected reproduced" <<<"$out" && grep -q "not how accurate the whole output is" <<<"$out" \
   && ok "re-checks as n of n selected, with the caveat" || ko "re-checks: $out"
-grep -q "^4 Findings .* 24h45 " <<<"$out" && ok "agent span read from the progress log across two days, a harness note a line like any other" || ko "agent span: $out"
+grep -q "^4 Findings .* 24h45 " <<<"$out" && ok "agent span read from the progress log across two days, a harness note inside it changing nothing" || ko "agent span: $out"
+# a harness note after the last line is a clock line like any other: the span grows to it
+P="$O/progress/stage-4.md"; cp "$P" "$T/stage-4.md.orig"
+python3 - "$P" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = "09:45 step 3/3 — handed over\n"
+assert s.count(old) == 1
+open(p, "w").write(s.replace(old, old + "10:15 harness note — classifier refused a read-only call: gh run list; handed to the person\n"))
+PY
+run "$tool" "$O/engagement-state.yml"
+grep -q "^4 Findings .* 25h15 " <<<"$out" && ok "a harness note after the last line extends the span by 30 minutes" || ko "span with a trailing note: $out"
+cp "$T/stage-4.md.orig" "$P"
 grep -q "Second reading (optional, recommendations only): 4 flags; the reviewer acted on 1, agreed without a change on 1, disagreed with 1, left open 1. Not a precision" <<<"$out" \
   && ok "second reading: flags and the reviewer's four dispositions counted; a pass is not a flag; not called a precision" || ko "second reading: $out"
 grep -q "strict unchanged:  7/12" <<<"$out" && ok "second reading changes no rate" || ko "rates moved: $out"
