@@ -183,6 +183,7 @@ if [ $DRAFT -eq 0 ]; then
     ready_for_delivery|accepted) ;;
     *) refuse "acceptance.state is $ok at $COMMIT; a package is built from ready_for_delivery on, or with --draft" ;;
   esac
+  grep ' W09 ' <<<"$acc" >&2 || true   # free-text acceptance.by: built, and said (tools/stagegate.md)
   ACC="$ok"; VERSION="$COMMIT"
 else
   ACC="not checked"; VERSION="$COMMIT-draft"

@@ -28,6 +28,29 @@ GitHub are taken from the section of the tagged version.
   progress log leaves the agent span as it was, one after the last line extends it. Prompts
   grow by 10 words (stages 1 to 5) and 14 words (stage 6), within the 2600-word budget; the
   goldens are refreshed.
+- **Structured acceptance actor** (backlog 36; `tools/stagegate.py`, G18, G21, new W09):
+  `acceptance.by` takes the form of `answered_by`, `{name, role}` with role owner, lead or
+  delegate, and `on_behalf_of` beside it on the record when someone acted for the owner. The
+  fields are read by the same routine as an answer's (G17's rules), so who authorized a client
+  state is recorded, not parsed. validated and accepted need role owner, no `on_behalf_of`,
+  and a name that is not the lead's (`scope.lead`, `scope.former_leads`): the lead is told by
+  name, not by wording, and a delegate is refused by role. ready_for_delivery may be recorded by
+  the lead (role lead) or a delegate. G21 reads Document status's NAME from `by.name`. Under
+  `lint --since`, free text restated once as `{name, role}` on the same decision ref is not a
+  change of approver when it stays within G12's grammar for answers; any other change still
+  needs a new decision ref. Free text keeps working with warning W09; `lint --strict` and
+  `acceptance --strict` refuse it (G18). `tools/package.sh` prints W09 and builds. The
+  template, the schema (which keeps the structured form only), `tools/stagegate.md` ("Who set
+  the state"), `templates/report.md` and `method/report.md` follow.
+
+**Upgrading**
+
+- A state file with `acceptance.by` as text lints as before, plus W09. Restate it on the same
+  decision ref, for example `by: "Dana Lee, sponsor"` as `by: {name: Dana Lee, role: owner}`,
+  and check it with `lint --since PREV` (tools/stagegate.md, "Who set the state"). An editor
+  using the schema flags the text form. A later release may refuse it without `--strict`.
+- A validated or accepted record whose `by` is role delegate, or has `on_behalf_of`, fails
+  G18: it needs the owner's own decision, with a new decision ref.
 
 ## 0.21.1 — 2026-12-06
 

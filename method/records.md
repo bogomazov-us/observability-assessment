@@ -30,7 +30,9 @@ the client's own answer; anything else is provisional, and the report cannot rea
 until a new decision ref records the owner's own answer. Free text such as "Name (lead)" or
 "Name, on behalf of the sponsor" is still read, from its wording, and warns (W08) so that it is
 restated in the structured form ([stagegate.md](../tools/stagegate.md#who-answered-and-on-whose-behalf)).
-Restating changes how an answer is recorded, not who authorized it. When the lead changes during
+Restating changes how an answer is recorded, not who authorized it. The report's acceptance
+records who set its state the same way, as `acceptance.by: {name, role}`
+([stagegate.md](../tools/stagegate.md#who-set-the-state)). When the lead changes during
 the engagement, the former lead's name goes into `scope.former_leads`, so that their answers
 stay the lead's.
 The lead confirming a stage is the lead's own role and is not that warning; `acting_as_owner:

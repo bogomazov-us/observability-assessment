@@ -105,9 +105,10 @@ decision.
    correction, is a new decision ref. The first
    technically complete state may be undated. Reopening or correcting a dated acceptance
    carries a date that is not before the previous one, and not before stage 6. `validated` and
-   `accepted` are the client's authorization: `by` is who authorized them, and it is not the
-   lead. `ready_for_delivery` is the record that the package is ready: `by` is who recorded it,
-   and it may be the lead. Six confirmed
+   `accepted` are the client's authorization: `by` is who authorized them, recorded as
+   `{name, role: owner}`, not the lead and not on someone's behalf. `ready_for_delivery` is the
+   record that the package is ready: `by` is who recorded it, and it may be the lead (role
+   lead). Six confirmed
    stages do not set it, and access agreed does not either. `tools/stagegate.py` checks the
    value (G18) and warns when the stages are confirmed and the state is still unset (W04).
    The summary and the executive deck name the state the file holds, or "not yet technically

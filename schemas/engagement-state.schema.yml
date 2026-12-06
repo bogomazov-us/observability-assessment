@@ -64,13 +64,29 @@ properties:
           The date of the state. Write the key quoted, 'on': the YAML reader of
           tools/stagegate.py takes a bare on as true and does not see the date.
         $ref: '#/definitions/optional_date'
-      by: {type: [string, 'null']}
+      by:
+        description: >-
+          Who set the state, as {name, role} with role owner, lead or delegate (tools/stagegate.md,
+          "Acceptance"). validated and accepted are authorized by role owner with no on_behalf_of,
+          and the name is not the lead's. Free text from an older record is read by
+          stagegate.py with warning W09 (an error with --strict); the schema keeps the
+          structured form.
+        anyOf:
+          - {type: 'null'}
+          - $ref: '#/definitions/answer_actor'
+      on_behalf_of:
+        description: >-
+          Whose decision it is, when someone set the state for them (a name or role); beside
+          by, never inside it. validated and accepted refuse it.
+        $ref: '#/definitions/text'
       decision_ref: {type: [string, 'null']}
       other_type_checked: {$ref: '#/definitions/optional_date'}
       other_type_provisional_checked: {$ref: '#/definitions/optional_date'}
 definitions:
   answer_actor:
-    description: A structured answer's actor; stagegate.py G17 checks it against the scope's lead.
+    description: >-
+      A structured actor: who answered a question (answered_by) or set the acceptance state
+      (acceptance.by); stagegate.py checks it against the scope's lead (G17, G18).
     type: object
     additionalProperties: false
     required: [name, role]
