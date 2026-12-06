@@ -71,7 +71,8 @@ GitHub are taken from the section of the tagged version.
   lead"), a placeholder left in the name or the role, a question id with no role or beside
   "unknown" or "TBD", or a role whose question is answered (a `D-` id), answered with no `D-` id
   recorded yet, withdrawn, missing, malformed, or asks something else; also a `REC-` or `Q-` id
-  defined twice, a batch without the exact columns Question, Answer and Decision, and a report
+  defined twice, a batch without the exact columns Question, Answer and Decision or whose
+  separator row is narrower or wider than its header, and a report
   with no card that does not say `**No recommendation cards.**` and why. A person is told from a
   role by the form, not by reading meaning: two parts or more, split at commas and brackets as
   `tools/parties.py` splits an answered-by value, the first holding none of the role words in

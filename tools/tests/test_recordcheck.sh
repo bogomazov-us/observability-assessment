@@ -168,12 +168,16 @@ card "a question in a long fence"         RC10 owner-questions.md 's/(## Stage 6
 card "a row with an extra cell"           RC10 owner-questions.md 's/ · \(b\) another person/ | (b) another person/'
 card "an escaped pipe, answered row"      RC10 owner-questions.md 's/ · \(b\) another person/ \\| (b) another person/; s/(\| F-001 \| )\| \| \|$/$1"The checkout manager." | Sponsor, 2027-06-10 | D-09 |/m'
 card "an escaped pipe, open row"          pass owner-questions.md 's/ · \(b\) another person/ \\| (b) another person/'
+card "a separator row narrower than its header" RC10 owner-questions.md 's/^\|---\|---\|---\|---\|---\|---\|---\|---\|$/|---|---|/m'
 card "a withdrawn question"               RC10 owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1withdrawn | Sponsor, 2027-06-10 | D-09 |/m'
 cards "$T/card-an escaped pipe, answered row"
 grep -q "Q-05 is answered" <<<"$out" && ok "RC10 an escaped pipe keeps Answer and Decision in place" || ko "escaped pipe answered: $out"
 cards "$T/card-a withdrawn question" --strict
 grep -q "Q-05 was withdrawn (.*): name an owner, or cite a new open question" <<<"$out" \
   && ok "RC10 a withdrawn question: name an owner or cite a new one, said" || ko "withdrawn message: $out"
+cards "$T/card-a separator row narrower than its header" --strict
+grep -q "RC10 a question batch is a malformed table: 8 columns in its header, 2 in its separator row" <<<"$out" \
+  && ok "RC10 a separator row narrower than its header is a malformed table" || ko "separator width: $out"
 cards "$T/card-a row with an extra cell" --strict
 grep -q "Q-05 is a malformed row" <<<"$out" && ok "RC10 a row whose cells outnumber its header is malformed" || ko "extra cell: $out"
 cards "$T/card-an answer with no recorded decision"

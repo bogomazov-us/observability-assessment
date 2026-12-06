@@ -426,7 +426,8 @@ def batch_cells(line):
 
 
 def batch_tables(lines):
-    """Yield (header cells lower case, [(line number, cells)]) for each table outside fences of
+    """Yield (header cells lower case, separator cell count, header line number, [(line number,
+    cells)]) for each table outside fences of
     either kind (``` or ~~~, closed by the same character, at least as long), cells split as
     batch_cells does. The owner question scanner; tables() stays as the finding rules read it."""
     fence, i = None, 0
@@ -442,12 +443,13 @@ def batch_tables(lines):
             i += 1
             continue
         head = batch_cells(lines[i])
-        if head and i + 1 < len(lines) and is_sep(batch_cells(lines[i + 1])):
+        sep = batch_cells(lines[i + 1]) if i + 1 < len(lines) else None
+        if head and is_sep(sep):
             rows, j = [], i + 2
             while j < len(lines) and batch_cells(lines[j]) is not None:
                 rows.append((j + 1, batch_cells(lines[j])))
                 j += 1
-            yield [h.lower() for h in head], rows
+            yield [h.lower() for h in head], len(sep), i + 1, rows
             i = j
             continue
         i += 1
@@ -459,7 +461,8 @@ def owner_questions(paths, rep):
     A batch table has a first column Q and the columns Question, Answer and Decision, each once and
     by that exact name (the format of templates/owner-questions.md); a table headed Q otherwise is
     an error. Tables in fences are examples, not read; an escaped pipe (\\|) stays in its cell. A row
-    whose cell count differs from its header's is malformed, never open. state: "withdrawn" when
+    whose cell count differs from its header's is malformed, never open, and so is a table whose
+    separator row differs from its header. state: "withdrawn" when
     the Answer cell says "withdrawn"; "answered" when the Decision cell holds a D- id; "unrecorded" when the Answer cell holds text and the
     Decision cell no D- id; "open" when the Answer cell is empty, a dash, a placeholder in square
     brackets, "n/a", "open", or starts "pending", "awaiting" or "waiting"; "malformed". recs: the
@@ -467,11 +470,14 @@ def owner_questions(paths, rep):
     defined twice, in one file or across files, is an error."""
     out = {}
     for p in paths:
-        for head, rows in batch_tables(read(p)):
+        for head, width, at, rows in batch_tables(read(p)):
             if not head or head[0] != "q":
                 continue
             names = [" ".join(h.split()) for h in head]
-            at = rows[0][0] - 2 if rows else 1
+            if width != len(head):
+                rep.error(p, at, "RC10", f"a question batch is a malformed table: {len(head)} columns in its "
+                                         f"header, {width} in its separator row")
+                continue
             bad = [k for k in Q_COLUMNS if names.count(k) != 1]
             if bad:
                 rep.error(p, at, "RC10", "a question batch (first column Q) needs the columns Question, Answer and "
