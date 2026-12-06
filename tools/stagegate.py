@@ -338,14 +338,20 @@ def resolve_by(acc, scope):
     return read_actor(a, by, scope, obo, ACCEPTANCE_WORDS)
 
 
-def authority_errors(state, acc, who):
+def authority_errors(state, acc, who, require=True):
     """Who may set this state (G18), from resolve_by's result: validated and accepted are the
     client's authorization, so not the lead (by name or role lead) and not someone acting for the
     owner (role delegate, or any on_behalf_of; free text: W03's proxy wording). ready_for_delivery
     is the record that the package is ready, and the lead or a delegate may set it. Read by lint
-    and the acceptance check, and by the summary check (G21) before it reads Document status."""
-    if state not in ("validated", "accepted") or not who["actor"]:
+    and the acceptance check, and by the summary check (G21) before it reads Document status.
+    With no actor (by absent, null or a placeholder) validated and accepted are refused unless
+    require is False: lint reports that itself, as a missing field or a placeholder."""
+    if state not in ("validated", "accepted"):
         return []
+    if not who["actor"]:
+        if not require or who["errors"]:
+            return []
+        return [f"{state} needs the client's owner recorded in by: {{name, role: owner}}"]
     if who["kind"] == "lead":
         return [f"by is the lead ({by_name(acc.get('by'))!r}). {state} is authorized by the client. "
                 "ready_for_delivery is the record that the package is ready, and the lead may record it."]
@@ -903,8 +909,8 @@ def check_summary(path, states, rep, decisions=None):
     header lines are read in the visible text only (not in a comment or a code block), each once:
     Stages accepted ("none", "1" or "1–N"; in a combined engagement "observability 1–N, SRE
     1–M"), the last stage confirmed in order; Document status, "draft" until acceptance.state is
-    accepted, then "accepted by NAME, ROLE on DATE (REF)" with by.name (or by as free text in an
-    older record), the date and the ref;
+    accepted, then "accepted by NAME[, TITLE] on DATE (REF)" with by.name (or by as free text in an
+    older record), the date and the ref; the title is optional and not checked against by.role;
     Targets and verdicts, "not yet the client's" while any owner answer in either file is still
     provisional (the lead's, or given on an owner's behalf), else "the client's", which a question with no recorded actor leaves
     unconfirmed; Acceptance, the phrase for acceptance.state, read from the observability file.
@@ -996,7 +1002,7 @@ def check_summary(path, states, rep, decisions=None):
             m = DOC_ACCEPTED.match(v)
             if not m:
                 rep.error(where, "G21", f"Document status reads '{v}'; at accepted it reads "
-                                        "'accepted by NAME, ROLE on YYYY-MM-DD (REF)'")
+                                        "'accepted by NAME[, TITLE] on YYYY-MM-DD (REF)'")
             else:
                 who, on, ref = m.group(1), m.group(2), m.group(3).strip()
                 diff = []
@@ -1223,7 +1229,7 @@ def lint_acceptance(doc, stages, rep, decisions=None, strict=False):
                       f"outstanding provisional answer {pending[0]} is still the lead's, or given on an owner's behalf. "
                       f"Supersede it with a new decision ref before {state}. technically_complete may stand while it does. "
                       "A past acting_as_owner mark does not block this state.")
-        for msg in authority_errors(state, acc, who):
+        for msg in authority_errors(state, acc, who, require=False):
             rep.error("acceptance", "G18", msg)
     elif "on" in acc and acc.get("on") is not None:
         if as_date(acc.get("on")) is None:

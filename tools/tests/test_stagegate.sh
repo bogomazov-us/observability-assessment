@@ -1947,4 +1947,27 @@ HIST_BASE="$T/acc-base.yml" hist "36 r1: another actor with a new ref" ok \
   "$(acc2 validated '"D-40"' "$DANA")" "$(acc2 ready_for_delivery '"D-41"' "$SAM")"
 HIST_BASE="$T/acc-base.yml" hist "36 r1: text plus on_behalf_of is not a restatement" "acceptance: G18 by changed since HEAD on the same decision ref (free text is restated as {name, role}" \
   "$(acc2 ready_for_delivery '"D-40"' '"Bo, acting for the sponsor"')" "$(acc2 ready_for_delivery '"D-40"' '"Bo, acting for the sponsor"' '"sponsor"')"
+# Review round 2 on 36: validated or accepted with no recorded actor is not read by G21 either
+python3 -I - "$T/b36-owner.yml" "$T" <<'PY2'
+import sys, yaml
+src, T = sys.argv[1], sys.argv[2]
+for name, by in (("absent", "<absent>"), ("null", None), ("placeholder", "[who on the client side authorized it]")):
+    d = yaml.safe_load(open(src)); d["acceptance"]["state"] = "validated"
+    if by == "<absent>":
+        d["acceptance"].pop("by")
+    else:
+        d["acceptance"]["by"] = by
+    yaml.safe_dump(d, open(f"{T}/r2-noactor-{name}.yml", "w"), sort_keys=False)
+PY2
+summ "1–6" draft "the client's" "validated by the client's owners" sum-r2.md
+for v in absent null placeholder; do
+  g21 "$T/sum-r2.md" "$T/r2-noactor-$v.yml"
+  [ $code -eq 1 ] && grep -q "G18 validated needs the client's owner recorded in by" <<<"$out" && ! grep -q "G21 ok" <<<"$out" \
+    && ok "36 r2: G21 refuses validated with by $v" || ko "36 r2 G21 $v: exit $code: $out"
+  run "$tool" lint "$T/r2-noactor-$v.yml"
+  [ $code -eq 1 ] && [ "$(grep -c 'acceptance: G18' <<<"$out")" -eq 1 ] && ! grep -q "needs the client's owner" <<<"$out" \
+    && ok "36 r2: lint reports by $v once" || ko "36 r2 lint $v: exit $code: $out"
+done
+g21 "$T/sum-r2.md" "$T/b36-delegate.yml"
+[ $code -eq 1 ] && grep -q "G18 by is role delegate" <<<"$out" && ok "36 r2: G21 still refuses a delegate's validated" || ko "36 r2 delegate: exit $code: $out"
 exit $fail
