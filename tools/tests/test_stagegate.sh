@@ -617,8 +617,11 @@ tech = copy.deepcopy(done)
 tech["acceptance"] = {"state": "technically_complete"}
 dump("acc-tech.yml", tech)
 ok = copy.deepcopy(done)
-ok["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": "sponsor", "decision_ref": "D-40"}
+ok["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": {"name": "Sam Lee", "role": "owner"}, "decision_ref": "D-40"}
 dump("acc-accepted.yml", ok)
+legacy = copy.deepcopy(ok)
+legacy["acceptance"]["by"] = "sponsor"
+dump("acc-legacy.yml", legacy)
 vald = copy.deepcopy(done)
 vald["acceptance"] = {"state": "validated", "on": "2026-02-20", "by": "product owner"}
 dump("acc-validated.yml", vald)
@@ -682,7 +685,7 @@ sre["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": "sponsor", "
 yaml.safe_dump(sre, open(sys.argv[5], "w"), sort_keys=False)
 obs = confirm_all(copy.deepcopy(base))
 obs["scope"]["combined"] = True
-obs["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": "sponsor", "decision_ref": "D-40"}
+obs["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": {"name": "sponsor", "role": "owner"}, "decision_ref": "D-40"}
 yaml.safe_dump(obs, open(sys.argv[6], "w"), sort_keys=False)
 PY
 run "$tool" lint "$T/prov.yml"
@@ -862,7 +865,7 @@ for i, s in enumerate(d["stages"]):
 for q in d["questions"]:
     q.setdefault("answer_ref", "D-30")
     q["answered_by"] = "product owner"
-d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-02-28", "by": "product owner", "decision_ref": "D-41"}
+d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-02-28", "by": {"name": "product owner", "role": "owner"}, "decision_ref": "D-41"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
 R2="$T/fwd"; mkdir -p "$R2"; git -C "$R2" init -q
@@ -872,7 +875,7 @@ git -C "$R2" -c user.name=t -c user.email=t@t commit -q -m ready
 python3 - "$R2/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["acceptance"] = {"state": "accepted", "on": "2026-03-02", "by": "sponsor", "decision_ref": "D-41"}
+d["acceptance"] = {"state": "accepted", "on": "2026-03-02", "by": {"name": "sponsor", "role": "owner"}, "decision_ref": "D-41"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$R2/state.yml" --since HEAD
@@ -882,7 +885,7 @@ python3 - "$R2/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
 d["acceptance"]["decision_ref"] = "D-42"
-d["acceptance"]["by"] = "lead"
+d["acceptance"]["by"] = {"name": "lead", "role": "lead"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$R2/state.yml" --since HEAD
@@ -891,7 +894,7 @@ run "$tool" lint "$R2/state.yml" --since HEAD
 python3 - "$R2/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["acceptance"] = {"state": "accepted", "on": "2026-03-02", "by": "sponsor", "decision_ref": "D-42"}
+d["acceptance"] = {"state": "accepted", "on": "2026-03-02", "by": {"name": "sponsor", "role": "owner"}, "decision_ref": "D-42"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 git -C "$R2" add state.yml
@@ -902,7 +905,7 @@ run "$tool" lint "$R2/state.yml" --since HEAD
 python3 - "$R2/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["acceptance"]["by"] = "someone else"
+d["acceptance"]["by"] = {"name": "someone else", "role": "owner"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$R2/state.yml" --since HEAD
@@ -912,7 +915,7 @@ run "$tool" lint "$R2/state.yml" --since HEAD
 python3 - "$T/forward.yml" "$T/ready-lead.yml" <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
-d["acceptance"]["by"] = "lead"
+d["acceptance"]["by"] = {"name": "lead", "role": "lead"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
 run "$tool" lint "$T/ready-lead.yml"
@@ -1019,7 +1022,7 @@ run "$tool" lint "$T/acc-accepted.yml"; lc=$code
 g21 "$T/sum-final.md" "$T/acc-accepted.yml"
 [ $lc -eq 0 ] && [ $code -eq 0 ] && ok "G21 a valid accepted engagement and its summary pass" || ko "G21 final: lint $lc, exit $code: $out"
 summ "1–6" "accepted by Sam Lee, product owner on 2026-03-02 (D-41)" "the client's" "accepted" sum-wrong.md
-g21 "$T/sum-wrong.md" "$T/acc-accepted.yml"
+g21 "$T/sum-wrong.md" "$T/acc-legacy.yml"
 grep -q "acceptance has by 'sponsor', on 2026-03-01, decision_ref D-40" <<<"$out" \
   && ok "G21 document status names acceptance's by, date and ref" || ko "G21 doc metadata: $out"
 summ "1–6" draft "the client's" "accepted" sum-draft6.md
@@ -1102,7 +1105,7 @@ grep -q "the header has no 'Stages accepted:' line" <<<"$out" && ok "G21 a heade
 # acceptance identity: a whole name or role, not a part of one
 for who in "Sam Lee, assistant to the sponsor" "Sam Lee, not the sponsor" "Sam Lee, former sponsor" "Sponsorship Office, owner"; do
   summ "1–6" "accepted by $who on 2026-03-01 (D-40)" "the client's" "accepted" sum-who.md
-  g21 "$T/sum-who.md" "$T/acc-accepted.yml"
+  g21 "$T/sum-who.md" "$T/acc-legacy.yml"
   grep -q "acceptance has by 'sponsor'" <<<"$out" || ko "G21 identity '$who' passed: $out"
 done; ok "G21 document status names acceptance's by as a whole part, not a substring"
 # the state G21 reads must be there: a malformed state is not certified
@@ -1238,7 +1241,8 @@ if kind == "sre":
     d["assessment"] = "sre"
 if state != "none" and kind != "sre":
     d["acceptance"] = {"state": state, "on": "2026-03-01", "decision_ref": "D-40",
-                       "by": "lead" if state == "ready_for_delivery" else "Sam Lee, sponsor"}
+                       "by": {"name": "lead", "role": "lead"} if state == "ready_for_delivery"
+                       else {"name": "Sam Lee, sponsor", "role": "owner"}}
     if kind == "obs":
         d["acceptance"].update(other_type_checked="2026-03-01", other_type_provisional_checked="2026-03-01")
 yaml.safe_dump(d, open(path, "w"), sort_keys=False)
@@ -1475,7 +1479,10 @@ for k, v in patch.get("q", {}).items():
     else:
         d["questions"][0][k] = v
 for k, v in patch.get("acc", {}).items():
-    d["acceptance"][k] = v
+    if v == "<absent>":
+        d["acceptance"].pop(k, None)
+    else:
+        d["acceptance"][k] = v
 if patch.get("review_by"):
     d["stages"][0]["reviews"] = [{"date": "2026-01-11", "by": patch["review_by"], "file": "r.md"}]
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
@@ -1498,7 +1505,10 @@ for k, v in patch.get("q", {}).items():
     else:
         d["questions"][0][k] = v
 for k, v in patch.get("acc", {}).items():
-    d["acceptance"][k] = v
+    if v == "<absent>":
+        d["acceptance"].pop(k, None)
+    else:
+        d["acceptance"][k] = v
 if patch.get("drop"):
     d["questions"].pop(0)
 yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
@@ -1766,4 +1776,198 @@ run "$tool" lint "$T/r5-scope-text.yml"
 [ $code -eq 1 ] && grep -q "scope: G17 scope is a mapping" <<<"$out" && ok "G17 lint: a scope that is not a mapping" || ko "r5 lint: exit $code: $out"
 run "$tool" acceptance "$T/r5-scope-text.yml"
 [ $code -eq 1 ] && grep -q "scope is not a mapping\|scope is a mapping" <<<"$out" && ok "acceptance command: a scope that is not a mapping" || ko "r5 acceptance: exit $code: $out"
+# Backlog 36: acceptance.by is {name, role} with on_behalf_of beside it, read as answered_by is.
+# The lead is told by name, a proxy by role or on_behalf_of; free text warns W09 (G18 with --strict).
+python3 -I - "$T/acc-accepted.yml" "$T" <<'PY2'
+import sys, yaml
+src, T = sys.argv[1], sys.argv[2]
+def write(name, state, by, **extra):
+    d = yaml.safe_load(open(src)); d["scope"]["lead"] = "Ada Smith"
+    d["acceptance"] = {"state": state, "on": "2026-03-01", "by": by, "decision_ref": "D-40", **extra}
+    yaml.safe_dump(d, open(f"{T}/b36-{name}.yml", "w"), sort_keys=False)
+write("owner", "accepted", {"name": "Dana Lee", "role": "owner"})
+write("lead-as-owner", "validated", {"name": "Ada Smith", "role": "owner"})
+write("lead-role", "accepted", {"name": "Ada Smith", "role": "lead"})
+write("lead-ready", "ready_for_delivery", {"name": "Ada Smith", "role": "lead"})
+write("lead-role-other", "ready_for_delivery", {"name": "Bo Chen", "role": "lead"})
+write("delegate", "validated", {"name": "Bo Chen", "role": "delegate"}, on_behalf_of="sponsor")
+write("delegate-ready", "ready_for_delivery", {"name": "Bo Chen", "role": "delegate"}, on_behalf_of="sponsor")
+write("owner-obo", "accepted", {"name": "Dana Lee", "role": "owner"}, on_behalf_of="sponsor")
+write("delegate-no-obo", "validated", {"name": "Bo Chen", "role": "delegate"})
+write("obo-self", "ready_for_delivery", {"name": "Bo Chen", "role": "delegate"}, on_behalf_of="Bo Chen")
+write("owner-proxy-name", "validated", {"name": "Bo, acting for the sponsor", "role": "owner"})
+write("no-name", "validated", {"role": "owner"})
+write("no-role", "validated", {"name": "Dana Lee"})
+write("bad-role", "validated", {"name": "Dana Lee", "role": "sponsor"})
+write("obo-inside", "validated", {"name": "Dana Lee", "role": "owner", "on_behalf_of": "sponsor"})
+write("placeholder", "validated", {"name": "[who on the client side authorized it]", "role": "owner"})
+write("list", "validated", ["Dana Lee"])
+write("legacy", "accepted", "Dana Lee, sponsor")
+write("legacy-lead", "accepted", "Ada Smith")
+PY2
+run "$tool" lint "$T/b36-owner.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "36: by {name, role: owner} passes without a warning" || ko "36 owner: exit $code: $out"
+run "$tool" lint "$T/b36-lead-as-owner.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by.name is the lead and role is owner" <<<"$out" \
+  && grep -q "acceptance: G18 by is the lead ('Ada Smith')" <<<"$out" \
+  && ok "36: the lead's name as role owner does not authorize validated, with no lead wording" || ko "36 lead as owner: exit $code: $out"
+run "$tool" lint "$T/b36-lead-role.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "36: role lead does not authorize accepted" || ko "36 lead role: exit $code: $out"
+run "$tool" lint "$T/b36-lead-ready.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "36: role lead records ready_for_delivery" || ko "36 lead ready: exit $code: $out"
+run "$tool" lint "$T/b36-lead-role-other.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by.role is lead, and 'Bo Chen' is not scope.lead" <<<"$out" \
+  && ok "36: role lead names scope.lead" || ko "36 lead other: exit $code: $out"
+run "$tool" lint "$T/b36-delegate.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is role delegate on behalf of 'sponsor'. validated is authorized by the client's owner" <<<"$out" \
+  && ok "36: a delegate does not authorize validated, read from the role" || ko "36 delegate: exit $code: $out"
+run "$tool" lint "$T/b36-delegate-ready.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "36: a delegate may record ready_for_delivery" || ko "36 delegate ready: exit $code: $out"
+run "$tool" lint "$T/b36-owner-obo.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is role owner on behalf of 'sponsor'" <<<"$out" \
+  && ok "36: an owner acting for another does not authorize accepted" || ko "36 owner obo: exit $code: $out"
+for c in "delegate-no-obo:by.role is delegate without on_behalf_of: name whose decision it is" \
+         "obo-self:on_behalf_of names who set the state" "owner-proxy-name:by.name reads as a decision on someone's behalf" \
+         "no-name:by.name is who set the state, a name or a role; got None" "no-role:by.role is one of owner, lead, delegate; got None" \
+         "bad-role:by.role is one of owner, lead, delegate; got 'sponsor'" \
+         "obo-inside:by has name and role only; got on_behalf_of. on_behalf_of goes beside by, on the acceptance record" \
+         "placeholder:by.name is who set the state, a name or a role; got '[who on the client side authorized it]'" \
+         "list:by is {name, role}; got ['Dana Lee']"; do
+  v="${c%%:*}"; msg="${c#*:}"
+  run "$tool" lint "$T/b36-$v.yml"
+  [ $code -eq 1 ] && grep -qF "acceptance: G18 $msg" <<<"$out" && ok "36: G18 $v" || ko "36 $v: exit $code: $out"
+done
+run "$tool" lint "$T/b36-legacy.yml"
+[ $code -eq 0 ] && grep -q "acceptance: W09 by is free text ('Dana Lee, sponsor')" <<<"$out" && ! grep -q "G18" <<<"$out" \
+  && ok "36: free-text by is read, with W09" || ko "36 legacy: exit $code: $out"
+run "$tool" lint "$T/b36-legacy.yml" --strict
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is free text .*--strict refuses free text" <<<"$out" \
+  && ok "36: --strict refuses free-text by" || ko "36 legacy strict: exit $code: $out"
+run "$tool" lint "$T/b36-owner.yml" --strict
+[ $code -eq 0 ] && ok "36: --strict passes the structured form" || ko "36 owner strict: exit $code: $out"
+run "$tool" lint "$T/b36-legacy-lead.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "36: free text still reads the lead's name" || ko "36 legacy lead: exit $code: $out"
+run "$tool" acceptance "$T/b36-legacy.yml"
+[ $code -eq 0 ] && grep -q "^acceptance ok: accepted$" <<<"$out" && grep -q "acceptance: W09 by is free text" <<<"$out" \
+  && ok "36: the acceptance command passes free text and prints W09" || ko "36 acc legacy: exit $code: $out"
+run "$tool" acceptance "$T/b36-legacy.yml" --strict
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is free text" <<<"$out" && ! grep -q "acceptance ok" <<<"$out" \
+  && ok "36: acceptance --strict refuses free text" || ko "36 acc legacy strict: exit $code: $out"
+run "$tool" acceptance "$T/b36-delegate.yml"
+[ $code -eq 1 ] && grep -q "G18 by is role delegate" <<<"$out" && ok "36: the acceptance command refuses a delegate's validated" || ko "36 acc delegate: exit $code: $out"
+# G21 reads the name
+summ "1–6" "accepted by Dana Lee, sponsor on 2026-03-01 (D-40)" "the client's" "accepted" sum-b36.md
+g21 "$T/sum-b36.md" "$T/b36-owner.yml"
+[ $code -eq 0 ] && ok "36: G21 Document status names by.name" || ko "36 G21 name: exit $code: $out"
+summ "1–6" "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" "the client's" "accepted" sum-b36-other.md
+g21 "$T/sum-b36-other.md" "$T/b36-owner.yml"
+[ $code -eq 1 ] && grep -q "acceptance has by.name 'Dana Lee'" <<<"$out" && ok "36: G21 another name is refused" || ko "36 G21 other: exit $code: $out"
+summ "1–6" "accepted by owner, sponsor on 2026-03-01 (D-40)" "the client's" "accepted" sum-b36-role.md
+g21 "$T/sum-b36-role.md" "$T/b36-owner.yml"
+[ $code -eq 1 ] && grep -q "acceptance has by.name 'Dana Lee'" <<<"$out" && ok "36: G21 does not read by.role as the name" || ko "36 G21 role: exit $code: $out"
+g21 "$T/sum-b36.md" "$T/b36-list.yml"
+[ $code -eq 1 ] && grep -q "acceptance.by is {name, role}" <<<"$out" && grep -q "the summary cannot be read against it" <<<"$out" \
+  && ok "36: G21 a by that is not text or {name, role} is not read" || ko "36 G21 list: exit $code: $out"
+g21 "$T/sum-b36.md" "$T/b36-no-role.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by.role is one of" <<<"$out" && ok "36: G21 a malformed by is not read" || ko "36 G21 no role: exit $code: $out"
+# --since: free text restated once as {name, role} on the same decision ref, within the answers' grammar
+acc() { printf '{"scope": {"lead": "Ada Smith"}, "acc": {"state": "%s", "by": %s%s}}' "$1" "$2" "${3:+, \"on_behalf_of\": $3}"; }
+HIST_BASE="$T/acc-base.yml" hist "36: 'Name, role' restated as {name, role: owner}" ok \
+  "$(acc accepted '"Dana Lee, sponsor"')" "$(acc accepted '{"name": "Dana Lee", "role": "owner"}')"
+HIST_BASE="$T/acc-base.yml" hist "36: 'Name, role' restated as the whole text" ok \
+  "$(acc validated '"Dana Lee, sponsor"')" "$(acc validated '{"name": "Dana Lee, sponsor", "role": "owner"}')"
+HIST_BASE="$T/acc-base.yml" hist "36: the lead's text restated as role lead" ok \
+  "$(acc ready_for_delivery '"Ada Smith"')" "$(acc ready_for_delivery '{"name": "Ada Smith", "role": "lead"}')"
+HIST_BASE="$T/acc-base.yml" hist "36: a proxy's text restated as delegate" ok \
+  "$(acc ready_for_delivery '"Bo, acting for the sponsor"')" "$(acc ready_for_delivery '{"name": "Bo", "role": "delegate"}' '"sponsor"')"
+HIST_BASE="$T/acc-base.yml" hist "36: another name is a change of approver" "acceptance: G18 by changed since HEAD on the same decision ref" \
+  "$(acc accepted '"Dana Lee, sponsor"')" "$(acc accepted '{"name": "Sam Lee", "role": "owner"}')"
+HIST_BASE="$T/acc-base.yml" hist "36: the lead's text is not restated as role owner" "acceptance: G18 by changed since HEAD on the same decision ref ('Ada Smith' reads as role lead, not owner)" \
+  "$(acc ready_for_delivery '"Ada Smith"')" "$(acc ready_for_delivery '{"name": "Ada Smith", "role": "owner"}')"
+HIST_BASE="$T/acc-base.yml" hist "36: text outside the grammar is not restated" "acceptance: G18 by changed since HEAD on the same decision ref" \
+  "$(acc accepted '"Dana Lee, sponsor, payments"')" "$(acc accepted '{"name": "Dana Lee", "role": "owner"}')"
+HIST_BASE="$T/acc-base.yml" hist "36: a structured by is kept as it is" "acceptance: G18 by changed since HEAD on the same decision ref (a structured actor is kept as it is)" \
+  "$(acc ready_for_delivery '{"name": "Bo", "role": "delegate"}' '"sponsor"')" "$(acc ready_for_delivery '{"name": "Bo", "role": "owner"}')"
+HIST_BASE="$T/acc-base.yml" hist "36: a structured by, case and spacing ignored" ok \
+  "$(acc accepted '{"name": "Dana Lee", "role": "owner"}')" "$(acc accepted '{"name": "dana  lee", "role": "owner"}')"
+# Review round 1 on 36: G21 reads by.name at the name position and applies G18's authority check;
+# --since refuses a new actor on a decision ref that recorded none; text is restated as a mapping.
+python3 -I - "$T/b36-owner.yml" "$T" <<'PY2'
+import sys, yaml
+src, T = sys.argv[1], sys.argv[2]
+for name, by, obo in (("delegate", {"name": "Bo Chen", "role": "delegate"}, "sponsor"),
+                      ("lead", {"name": "Ada Smith", "role": "lead"}, None),
+                      ("owner-obo", {"name": "Bo Chen", "role": "owner"}, "sponsor")):
+    d = yaml.safe_load(open(src)); d["acceptance"]["by"] = by
+    if obo:
+        d["acceptance"]["on_behalf_of"] = obo
+    yaml.safe_dump(d, open(f"{T}/r1-acc-{name}.yml", "w"), sort_keys=False)
+PY2
+summ "1–6" "accepted by Sam Lee, Dana Lee on 2026-03-01 (D-40)" "the client's" "accepted" sum-r1-pos.md
+g21 "$T/sum-r1-pos.md" "$T/b36-owner.yml"
+[ $code -eq 1 ] && grep -q "acceptance has by.name 'Dana Lee'" <<<"$out" \
+  && ok "36 r1: G21 by.name is the actor's name, not a later part" || ko "36 r1 name position: exit $code: $out"
+summ "1–6" "accepted by Dana Lee on 2026-03-01 (D-40)" "the client's" "accepted" sum-r1-bare.md
+g21 "$T/sum-r1-bare.md" "$T/b36-owner.yml"
+[ $code -eq 0 ] && ok "36 r1: G21 by.name alone passes" || ko "36 r1 bare: exit $code: $out"
+for v in delegate:"by is role delegate on behalf of 'sponsor'" lead:"by is the lead ('Ada Smith')" owner-obo:"by is role owner on behalf of 'sponsor'"; do
+  f="${v%%:*}"; msg="${v#*:}"
+  who="$(python3 -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["acceptance"]["by"]["name"])' "$T/r1-acc-$f.yml")"
+  summ "1–6" "accepted by $who, x on 2026-03-01 (D-40)" "the client's" "accepted" sum-r1-$f.md
+  g21 "$T/sum-r1-$f.md" "$T/r1-acc-$f.yml"
+  [ $code -eq 1 ] && grep -qF "G18 $msg" <<<"$out" && grep -q "the summary cannot be read against it" <<<"$out" \
+    && ok "36 r1: G21 refuses accepted set by $f" || ko "36 r1 G21 $f: exit $code: $out"
+done
+g21 "$T/sum-b36.md" "$T/b36-owner.yml"
+[ $code -eq 0 ] && ok "36 r1: G21 passes accepted set by the owner in their own name" || ko "36 r1 G21 owner: exit $code: $out"
+acc2() { printf '{"scope": {"lead": "Ada Smith"}, "acc": {"state": "%s", "decision_ref": %s, "by": %s%s}}' "$1" "$2" "$3" "${4:+, \"on_behalf_of\": $4}"; }
+DANA='{"name": "Dana Lee", "role": "owner"}'; SAM='{"name": "Sam Lee", "role": "owner"}'
+NEW="acceptance: G18 by changed since HEAD on the same decision ref (a new actor on D-40, which recorded none)"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: absent by, then an actor on the same ref, forward" "$NEW" \
+  "$(acc2 technically_complete '"D-40"' '"<absent>"')" "$(acc2 validated '"D-40"' "$DANA")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: null by, then an actor on the same ref, forward" "$NEW" \
+  "$(acc2 technically_complete '"D-40"' null)" "$(acc2 validated '"D-40"' "$DANA")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: absent by, then an actor on the same ref, same state" "$NEW" \
+  "$(acc2 technically_complete '"D-40"' '"<absent>"')" "$(acc2 technically_complete '"D-40"' "$DANA")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: absent by, then a legacy actor on the same ref" "$NEW" \
+  "$(acc2 technically_complete '"D-40"' '"<absent>"')" "$(acc2 validated '"D-40"' '"Dana Lee, sponsor"')"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: no ref and no by, then an actor with a new ref" ok \
+  "$(acc2 technically_complete null '"<absent>"')" "$(acc2 validated '"D-41"' "$DANA")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: absent by, then an actor with a new ref" ok \
+  "$(acc2 technically_complete '"D-40"' '"<absent>"')" "$(acc2 validated '"D-41"' "$DANA")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: legacy restated as the same actor on a forward step" ok \
+  "$(acc2 validated '"D-40"' '"Dana Lee, sponsor"')" "$(acc2 ready_for_delivery '"D-40"' "$DANA")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: legacy then another structured actor on a forward step" "acceptance: G18 by changed since HEAD on the same decision ref" \
+  "$(acc2 validated '"D-40"' '"Dana Lee, sponsor"')" "$(acc2 ready_for_delivery '"D-40"' "$SAM")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: structured then another structured actor on a forward step" "acceptance: G18 by changed since HEAD on the same decision ref (a structured actor is kept as it is)" \
+  "$(acc2 validated '"D-40"' "$DANA")" "$(acc2 ready_for_delivery '"D-40"' "$SAM")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: structured actor removed on the same ref" "acceptance: G18 by changed since HEAD on the same decision ref (by removed)" \
+  "$(acc2 technically_complete '"D-40"' "$DANA")" "$(acc2 technically_complete '"D-40"' '"<absent>"')"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: another actor with a new ref" ok \
+  "$(acc2 validated '"D-40"' "$DANA")" "$(acc2 ready_for_delivery '"D-41"' "$SAM")"
+HIST_BASE="$T/acc-base.yml" hist "36 r1: text plus on_behalf_of is not a restatement" "acceptance: G18 by changed since HEAD on the same decision ref (free text is restated as {name, role}" \
+  "$(acc2 ready_for_delivery '"D-40"' '"Bo, acting for the sponsor"')" "$(acc2 ready_for_delivery '"D-40"' '"Bo, acting for the sponsor"' '"sponsor"')"
+# Review round 2 on 36: validated or accepted with no recorded actor is not read by G21 either
+python3 -I - "$T/b36-owner.yml" "$T" <<'PY2'
+import sys, yaml
+src, T = sys.argv[1], sys.argv[2]
+for name, by in (("absent", "<absent>"), ("null", None), ("placeholder", "[who on the client side authorized it]")):
+    d = yaml.safe_load(open(src)); d["acceptance"]["state"] = "validated"
+    if by == "<absent>":
+        d["acceptance"].pop("by")
+    else:
+        d["acceptance"]["by"] = by
+    yaml.safe_dump(d, open(f"{T}/r2-noactor-{name}.yml", "w"), sort_keys=False)
+PY2
+summ "1–6" draft "the client's" "validated by the client's owners" sum-r2.md
+for v in absent null placeholder; do
+  g21 "$T/sum-r2.md" "$T/r2-noactor-$v.yml"
+  [ $code -eq 1 ] && grep -q "G18 validated needs the client's owner recorded in by" <<<"$out" && ! grep -q "G21 ok" <<<"$out" \
+    && ok "36 r2: G21 refuses validated with by $v" || ko "36 r2 G21 $v: exit $code: $out"
+  run "$tool" lint "$T/r2-noactor-$v.yml"
+  [ $code -eq 1 ] && [ "$(grep -c 'acceptance: G18' <<<"$out")" -eq 1 ] && ! grep -q "needs the client's owner" <<<"$out" \
+    && ok "36 r2: lint reports by $v once" || ko "36 r2 lint $v: exit $code: $out"
+done
+g21 "$T/sum-r2.md" "$T/b36-delegate.yml"
+[ $code -eq 1 ] && grep -q "G18 by is role delegate" <<<"$out" && ok "36 r2: G21 still refuses a delegate's validated" || ko "36 r2 delegate: exit $code: $out"
 exit $fail

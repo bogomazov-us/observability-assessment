@@ -21,8 +21,9 @@ for a decision; once accepted, the hand-over follows it.
   `tools/stagegate.py summary` (G21), and `tools/assessment-pdf.sh` does not build unless the
   check ran and passed. Each line holds one value, once. Stages accepted reads `none`, `1` or
   `1–N`; in a combined engagement `observability 1–N, SRE 1–M`. Document status reads `draft`
-  until the acceptance state is accepted, then `accepted by NAME, ROLE on YYYY-MM-DD (REF)`
-  as the acceptance record has it.
+  until the acceptance state is accepted, then `accepted by NAME[, TITLE] on YYYY-MM-DD (REF)`
+  as the acceptance record has it: NAME is its `by.name`. The title is optional and is not
+  checked against `by.role`.
 - **A section not yet written** carries one mark, `<!-- pending: stage N -->` (or
   `stages N–M`; in a combined engagement `pending: SRE stage N` or `observability stage N`),
   and no other wording. Once that stage is confirmed the mark is a G21 error: the section is
@@ -39,7 +40,7 @@ for a decision; once accepted, the hand-over follows it.
 # [Observability | SRE | Observability and SRE] assessment — summary
 
 Project: [name] · Version: [commit] · Date: [date] · Stages accepted: [1–N] ·
-Document status: draft | accepted by [name, role] on [YYYY-MM-DD] ([D- id])
+Document status: draft | accepted by [name][, title] on [YYYY-MM-DD] ([D- id])
 Targets and verdicts: the client's | not yet the client's
 Acceptance: not yet technically complete | technically complete | validated by the client's owners | ready for delivery | accepted
 

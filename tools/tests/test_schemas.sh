@@ -340,9 +340,16 @@ CASES = [
     ("harness with spaces around it: the tool strips them, the schema keeps the canonical form", "engagement-state", ["lint"], STATE +
      "  - {number: 1, status: draft, harness: ' 0.18.0 ', agent: Example Agent 1, reviews: []}\n" + STAGES, True, False),
     ("acceptance with the key quoted, 'on'", "engagement-state", ["lint"], STATE + CONFIRMED +
-     "acceptance: {state: validated, 'on': 2027-01-20, by: sponsor, decision_ref: D-09}\n", True, True),
+     "acceptance: {state: validated, 'on': 2027-01-20, by: {name: Dana Lee, role: owner}, decision_ref: D-09}\n", True, True),
     ("acceptance with a bare on: the tool reads it as true, so both refuse it", "engagement-state", ["lint"], STATE + CONFIRMED +
-     "acceptance: {state: validated, on: 2027-01-20, by: sponsor, decision_ref: D-09}\n", False, False),
+     "acceptance: {state: validated, on: 2027-01-20, by: {name: Dana Lee, role: owner}, decision_ref: D-09}\n", False, False),
+    ("acceptance.by as free text: the tool reads it with W09, the schema keeps the structured form", "engagement-state", ["lint"],
+     STATE + CONFIRMED + "acceptance: {state: validated, 'on': 2027-01-20, by: sponsor, decision_ref: D-09}\n", True, False),
+    ("acceptance.by as free text under --strict: both refuse it", "engagement-state", ["lint", "--strict"],
+     STATE + CONFIRMED + "acceptance: {state: validated, 'on': 2027-01-20, by: sponsor, decision_ref: D-09}\n", False, False),
+    ("acceptance by a delegate with on_behalf_of at ready_for_delivery", "engagement-state", ["lint"], STATE + CONFIRMED +
+     "acceptance: {state: ready_for_delivery, 'on': 2027-01-20, by: {name: Bo Chen, role: delegate}, on_behalf_of: sponsor,"
+     " decision_ref: D-09}\n", True, True),
 ]
 for i, (label, name, cmd, text, tool_ok, schema_ok) in enumerate(CASES):
     p = f"{T}/case-{i}.yml"
@@ -410,6 +417,10 @@ cases = [
     ("empty question id", "engagement-state", broken(state, lambda d: d["questions"][0].update(id=""))),
     ("blank question", "engagement-state", broken(state, lambda d: d["questions"][0].update(question="   "))),
     ("unknown acceptance state", "engagement-state", broken(state, lambda d: d.update(acceptance={"state": "done"}))),
+    ("acceptance by role sponsor", "engagement-state", broken(state, lambda d: d.update(
+        acceptance={"state": "technically_complete", "by": {"name": "Dana Lee", "role": "sponsor"}}))),
+    ("on_behalf_of inside acceptance.by", "engagement-state", broken(state, lambda d: d.update(
+        acceptance={"state": "technically_complete", "by": {"name": "Bo", "role": "delegate", "on_behalf_of": "sponsor"}}))),
     ("date not a date", "engagement-state", broken(state, lambda d: d["scope"].update(access_granted_on="next week"))),
     ("date with a space before it", "engagement-state", broken(state, lambda d: d["scope"].update(access_granted_on=" 2027-04-06"))),
     ("30 February (format: date)", "engagement-state", broken(state, lambda d: d["scope"].update(access_granted_on="2027-02-30"))),

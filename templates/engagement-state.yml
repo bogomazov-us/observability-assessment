@@ -116,6 +116,8 @@ questions: []
 # The report says "not yet technically complete" when this block is absent. That phrase is
 # not a value here. validated, ready_for_delivery and accepted also record 'on' (YYYY-MM-DD),
 # by, and decision_ref (the client's decision). A square-bracket placeholder is not a value.
+# by is {name, role}, as answered_by: role owner, lead or delegate, with on_behalf_of beside it
+# when someone acted for the owner. Free text from an older record warns W09.
 # Write the key quoted, 'on': a bare on is read as true, and the date is not seen.
 # 'on' is not before stage 6's confirmation. Under lint --since the state moves one step; a new
 # decision_ref reopens or corrects it. A client state waits until no question is still
@@ -125,13 +127,13 @@ questions: []
 # stages confirmed. other_type_provisional_checked is the date both types' outstanding
 # provisional answers were reconciled; it is required from validated onward. When 'on' is set,
 # neither date is later than it. by on validated
-# and accepted is who authorized them (not the lead). by on ready_for_delivery is who recorded
-# that the package is ready (it may be the lead). An SRE file with combined set does not
-# carry this block.
+# and accepted is who authorized them: role owner, not the lead's name, no on_behalf_of. by on
+# ready_for_delivery is who recorded that the package is ready (it may be the lead, role lead).
+# An SRE file with combined set does not carry this block.
 # acceptance:
 #   state: validated
 #   'on': [YYYY-MM-DD]
-#   by: "[who on the client side authorized it]"
+#   by: {name: "[who on the client side authorized it]", role: owner}
 #   decision_ref: "[D-..]"
 #   other_type_checked: [YYYY-MM-DD]
 #   other_type_provisional_checked: [YYYY-MM-DD]
