@@ -3,7 +3,12 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.21.1 — 2026-12-06
+
+Fixes from the first engagement: a stage starts on the information its inputs hold, not on every
+listed source; owner questions live in one append-only file with one Q- sequence; recommendation
+cards name an owner, checked by RC10; and RC09 no longer fails a stage 3 report in the
+template's form.
 
 - **`tools/recordcheck.py`, RC09**: a stage 3 report in the template's form no longer fails as
   `--gaps`. The form names each `G-` id in the main results table and again in its record; the
