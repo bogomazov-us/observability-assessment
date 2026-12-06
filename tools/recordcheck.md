@@ -63,14 +63,17 @@ line fails, and so does that line beside cards, or with no reason or a placehold
   row of a batch given with `--owner-questions`: a table whose first column is Q and which has
   the columns Question, Answer and Decision, once each and by those exact names ("Answer
   options" is not Answer), as in [owner-questions.md](../templates/owner-questions.md); a table
-  headed Q otherwise is an error, and so is a row with fewer cells than its header. The
-  question asks who owns the card: its Question cell names the card's `REC-` id and a word of
-  "own" (owns, owner, ownership): "Who owns REC-05?". It is open while its Decision cell holds
-  no `D-` id and its Answer cell holds nothing, a dash, a placeholder in square brackets, "n/a",
-  "open", or text starting "pending", "awaiting" or "waiting". With a `D-` id it is answered:
-  write the owner it named. With other Answer text and no `D-` id the answer is not yet
-  recorded, and the card fails too: the lead reconciles the answer before the owner changes. A
-  `Q-` id defined twice, in one batch or across batches, is an error naming both places.
+  headed Q otherwise is an error, and so is a row whose cell count differs from its header's (an
+  escaped pipe, `\|`, stays inside its cell). A batch inside a fence is an example and is not
+  read. The question asks who owns the card: its Question cell names the card's `REC-` id and a
+  word of "own" (owns, owner, ownership): "Who owns REC-05?". It is open while its Decision cell
+  holds no `D-` id and its Answer cell holds nothing, a dash, a placeholder in square brackets,
+  "n/a", "open", or text starting "pending", "awaiting" or "waiting". With a `D-` id it is
+  answered: write the owner it named. With the Answer "withdrawn" the question was withdrawn:
+  name an owner or cite a new open question. With other Answer text and no `D-` id the answer is
+  not yet recorded, and the card fails too: the lead reconciles the answer before the owner
+  changes. A `Q-` id defined twice, in one batch or across batches, is an error naming both
+  places.
 - **Not verifiable.** Without `--owner-questions` a cited question cannot be checked: the run
   prints a note, counts such cards apart in its summary line, and passes; with `--strict` it
   fails them.

@@ -162,6 +162,20 @@ card "an owner of TBD"                    RC10 recommendations.md 's/Head of e-c
 card "an owner line in a tilde fence"     RC10 recommendations.md 's/^(- \*\*Owner\.\*\* Bo Chen[^\n]*\n)/~~~\n$1~~~\n/m'
 card "a long fence holding a short one"   RC10 recommendations.md 's/^(- \*\*Owner\.\*\* Bo Chen[^\n]*\n)/````\n```\n$1````\n/m'
 card "a question in full-width brackets"  pass recommendations.md 's/Head of e-commerce \(Q-05\)/Head of e-commerce \x{FF08}Q-05\x{FF09}/'
+# Review round 3 regressions.
+card "a question only in a tilde fence"   RC10 owner-questions.md 's/(## Stage 6 batch\n\n)/$1~~~\n/; s/\z/~~~\n/'
+card "a question in a long fence"         RC10 owner-questions.md 's/(## Stage 6 batch\n\n)/$1````\n```\n/; s/\z/```\n````\n/'
+card "a row with an extra cell"           RC10 owner-questions.md 's/ · \(b\) another person/ | (b) another person/'
+card "an escaped pipe, answered row"      RC10 owner-questions.md 's/ · \(b\) another person/ \\| (b) another person/; s/(\| F-001 \| )\| \| \|$/$1"The checkout manager." | Sponsor, 2027-06-10 | D-09 |/m'
+card "an escaped pipe, open row"          pass owner-questions.md 's/ · \(b\) another person/ \\| (b) another person/'
+card "a withdrawn question"               RC10 owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1withdrawn | Sponsor, 2027-06-10 | D-09 |/m'
+cards "$T/card-an escaped pipe, answered row"
+grep -q "Q-05 is answered" <<<"$out" && ok "RC10 an escaped pipe keeps Answer and Decision in place" || ko "escaped pipe answered: $out"
+cards "$T/card-a withdrawn question" --strict
+grep -q "Q-05 was withdrawn (.*): name an owner, or cite a new open question" <<<"$out" \
+  && ok "RC10 a withdrawn question: name an owner or cite a new one, said" || ko "withdrawn message: $out"
+cards "$T/card-a row with an extra cell" --strict
+grep -q "Q-05 is a malformed row" <<<"$out" && ok "RC10 a row whose cells outnumber its header is malformed" || ko "extra cell: $out"
 cards "$T/card-an answer with no recorded decision"
 grep -q "Q-05 has an answer but no recorded decision (.*); reconcile it with the lead before updating the owner" <<<"$out" \
   && ok "RC10 an answer with no D- id: reconcile with the lead, said" || ko "unrecorded answer message: $out"

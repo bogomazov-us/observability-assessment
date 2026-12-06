@@ -417,20 +417,57 @@ def cards(lines):
     return out, marker
 
 
+def batch_cells(line):
+    """The cells of a table row, an escaped pipe (\\|) kept inside its cell; None if not a row."""
+    t = line.strip()
+    if not (t.startswith("|") and t.endswith("|") and not t.endswith("\\|")):
+        return None
+    return [x.replace("\\|", "|").strip() for x in re.split(r"(?<!\\)\|", t[1:-1])]
+
+
+def batch_tables(lines):
+    """Yield (header cells lower case, [(line number, cells)]) for each table outside fences of
+    either kind (``` or ~~~, closed by the same character, at least as long), cells split as
+    batch_cells does. The owner question scanner; tables() stays as the finding rules read it."""
+    fence, i = None, 0
+    while i < len(lines):
+        f = FENCE.match(lines[i])
+        if fence:
+            if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) and not f.group(2).strip():
+                fence = None
+            i += 1
+            continue
+        if f:
+            fence = f.group(1)
+            i += 1
+            continue
+        head = batch_cells(lines[i])
+        if head and i + 1 < len(lines) and is_sep(batch_cells(lines[i + 1])):
+            rows, j = [], i + 2
+            while j < len(lines) and batch_cells(lines[j]) is not None:
+                rows.append((j + 1, batch_cells(lines[j])))
+                j += 1
+            yield [h.lower() for h in head], rows
+            i = j
+            continue
+        i += 1
+
+
 def owner_questions(paths, rep):
     """Owner questions in batch tables: {Q-id: {"where", "state", "own", "recs"}}.
 
     A batch table has a first column Q and the columns Question, Answer and Decision, each once and
     by that exact name (the format of templates/owner-questions.md); a table headed Q otherwise is
-    an error. A row with fewer cells than its header is malformed, never open. state: "answered"
-    when the Decision cell holds a D- id; "unrecorded" when the Answer cell holds text and the
+    an error. Tables in fences are examples, not read; an escaped pipe (\\|) stays in its cell. A row
+    whose cell count differs from its header's is malformed, never open. state: "withdrawn" when
+    the Answer cell says "withdrawn"; "answered" when the Decision cell holds a D- id; "unrecorded" when the Answer cell holds text and the
     Decision cell no D- id; "open" when the Answer cell is empty, a dash, a placeholder in square
     brackets, "n/a", "open", or starts "pending", "awaiting" or "waiting"; "malformed". recs: the
     REC- ids in the Question cell; own: that cell holds a word of "own" (owns, owner, …). An id
     defined twice, in one file or across files, is an error."""
     out = {}
     for p in paths:
-        for head, rows in tables(read(p)):
+        for head, rows in batch_tables(read(p)):
             if not head or head[0] != "q":
                 continue
             names = [" ".join(h.split()) for h in head]
@@ -448,12 +485,14 @@ def owner_questions(paths, rep):
                     w = out[c[0]]["where"]
                     rep.error(p, n, "RC10", f"{c[0]} defined more than once (first at {w[0]}:{w[1]})")
                     continue
-                if len(c) < len(head):
+                if len(c) != len(head):
                     rep.error(p, n, "RC10", f"{c[0]} is a malformed row: {len(c)} cells under {len(head)} columns")
                     out[c[0]] = {"where": (p, n), "state": "malformed", "own": False, "recs": set()}
                     continue
                 ans = re.sub(r"[*_`\"“”]", "", c[col["answer"]]).strip()
-                if re.search(rf"\bD-{ID}\b", c[col["decision"]]):
+                if re.fullmatch(r"withdrawn\b.*", ans, re.I):
+                    state = "withdrawn"
+                elif re.search(rf"\bD-{ID}\b", c[col["decision"]]):
                     state = "answered"
                 elif ans and not is_placeholder(ans) and not OPEN_ANSWER.fullmatch(ans):
                     state = "unrecorded"
@@ -473,13 +512,15 @@ def question_blocks(q, rec, qs):
     where = f"{x['where'][0]}:{x['where'][1]}"
     if x["state"] == "malformed":
         return f"{q} is a malformed row ({where})"
+    if x["state"] == "withdrawn":
+        return f"{q} was withdrawn ({where}): name an owner, or cite a new open question"
     if x["state"] == "answered":
         return f"{q} is answered ({where}): write the owner it named, as Name, role"
     if x["state"] == "unrecorded":
         return (f"{q} has an answer but no recorded decision ({where}); reconcile it with the lead before "
                 "updating the owner")
     if rec not in x["recs"] or not x["own"]:
-        return f"{q} does not ask who owns {rec}: its Question cell names {rec} and asks who owns it ({where})"
+        return f"{q} does not ask who owns {rec}: its Question cell must name {rec} and ask who owns it ({where})"
     return None
 
 
