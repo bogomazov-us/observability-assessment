@@ -140,7 +140,7 @@ Every notes file carries the skeleton's sections under their numbers, for the ma
 | 3 Gap | `stage-3-gap.md` | requirement → observation → difference → confidence → how to check | Five to seven results and their consequences, first; signal counts; the detection matrix | `G-` records: signals, SLIs, alerts, paging readiness, telemetry health, candidates |
 | 4 Findings | `stage-4-notes.md` | finding → impact → severity → recommendation → closing criterion | Findings by severity; the five to seven that matter | Ledger rows they rest on, "could not evidence"; the `findings/` files |
 | 5 Maturity | `stage-5-notes.md` | dimension → level → evidence → what stops the next level → confidence | The profile | A record per dimension |
-| 6 Recommendations | `recommendations.md` | confirmed finding → recommendation → owner role → effort and impact → metric → done when | The order; the decisions needed | The confirmation batch, `REC-` cards, `V-` tasks, `W-` items, "left out" |
+| 6 Recommendations | `recommendations.md` | confirmed finding → recommendation → named owner → effort and impact → metric → done when | The order; the decisions needed | The confirmation batch, `REC-` cards, `V-` tasks, `W-` items, "left out" |
 
 - **Stage 1.** One page of result first: scope, objects by status, material differences, what
   was not checked. The object, the claim about it and its evidence are separate; one row does
@@ -167,8 +167,9 @@ Every notes file carries the skeleton's sections under their numbers, for the ma
   the client's agreement. Required: the scope assessed, every dimension present, the dimensions
   that block the next step marked.
 - **Stage 6.** Each record (`REC-` id): the confirmed findings it answers, the `W-` items that
-  deliver it, the action and the owning role, effort and impact, the metric with its current
-  and target values, done when. Required: every confirmed finding has a recommendation or a line under
+  deliver it, the action and its owner (a named person as "Name, role", or the role and the
+  open `Q-` that asks who: `tools/recordcheck.py cards`), effort and impact, the metric with
+  its current and target values, done when. Required: every confirmed finding has a recommendation or a line under
   "left out" with the reason; every decision needed names its decider; a recommendation cites
   only confirmed findings, provisional or not. Three kinds of record are kept apart: `REC-` on
   confirmed findings; `V-`, a verification task for a finding still an assumption, whose fix

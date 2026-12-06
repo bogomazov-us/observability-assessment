@@ -210,6 +210,8 @@ misleads the buyer, or cannot be acted on. *Non-blocking*: wording, order, missi
 - [ ] `REC-` only on confirmed findings; `V-` for assumptions, with the fix only as a
       conditional option; `W-` cites an accepted decision; no `REC-` repeats its `W-` items'
       work or size; no dependency cycle.
+- [ ] Each card names its owner as "Name, role", or cites the open owner question that asks
+      who (`tools/recordcheck.py cards`, RC10).
 - [ ] Each recommendation closes on a reproducible test and a verified configuration, not on a
       production event; S, M and L are not read as durations.
 - [ ] The client's own investigation or tool is acknowledged and built on.
