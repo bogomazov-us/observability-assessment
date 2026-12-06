@@ -118,9 +118,10 @@ the client's raw data exports unless the stage prompt lists them.
 - **A signal reported as live is confirmed by the person through another path** (the tool's
   own interface, a browser, a query the person writes), never by re-running the agent's query.
 - **Owner questions are not decided here.** Candidate answers are marked as candidates, and
-  open questions are handed over as a batch in the format of
-  `[kit]/templates/owner-questions.md`. An owner's answer is recorded in the decision
-  register with the date and who decided before any document cites it.
+  open questions are handed over as one batch per stage, stage 6 included, in
+  `assessment/owner-questions.md` and the format of `[kit]/templates/owner-questions.md`. An
+  owner's answer is recorded in the decision register with the date and who decided before any
+  document cites it.
 - **Names come from the glossary** that stage 2 fixes. A name it lacks, or a thing it names
   differently, is an open question.
 - **Secrets and personal data are never printed or written:** no token, key, password, cookie,

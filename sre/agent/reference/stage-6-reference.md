@@ -80,7 +80,8 @@ buyer who asked for a short, focused answer, keep to the cards that answer the q
 5. The roadmap: the two tables and a card per milestone of
    [roadmap.md](../../../templates/roadmap.md).
 6. The decision request.
-7. "Needs a decision": card, decision, decider role.
+7. "Needs a decision": card, decision, decider role, and the `Q-` id under which the
+   decision is asked in `owner-questions.md`, this stage's batch.
 8. "Left out": confirmed findings with no card, and why.
 
 The counts of `REC-`, `V-` and `W-` items state each withdrawn id, with the reason.

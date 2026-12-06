@@ -205,7 +205,7 @@ state. They are not added to the access hours above, and this page does not repl
 | Item | Where it is already stated | What this page adds |
 |---|---|---|
 | Interviews | Section 4, and the offerings: 5 to 8 interviews | Nothing. They are not access hours |
-| Owner-question batches | Section 4: each batch answered within 2 working days. The batch size follows the stage (backlog item 27); this page does not set a count | Nothing. The hours are the client's, during the assessment |
+| Owner-question batches | Section 4: each batch answered within 2 working days. One batch per stage, whatever its size ([owner questions](../templates/owner-questions.md), rule 6); this page does not set a count | Nothing. The hours are the client's, during the assessment |
 | Stage access and a developer, when the golden-journey proof is in scope | Section 4, in the week of the proof, with write rights | A separate grant. It does not widen the read-only role of option 2 |
 
 **Checklist for the proposal**

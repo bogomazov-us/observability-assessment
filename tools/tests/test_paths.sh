@@ -60,6 +60,10 @@ def paths(text):
     return list(dict.fromkeys(out))
 
 KIT = ("tools/", "templates/", "method/", "sre/agent/", "sre/templates/", "sre/example/", "sre/README.md", "sre/maturity-model.md")
+def stages_in(cell):  # the stages a Made by or Read by cell names: digits, or "every stage"
+    c = cell.lower()
+    return {int(s) for s in re.findall(r"\b([1-6])\b", c)} | ({1, 2, 3, 4, 5, 6} if "every stage" in c else set())
+
 readme = open("tools/agent/setup.md").read()
 rows = []
 for line in section(readme, "Artifact paths").splitlines():
@@ -73,10 +77,10 @@ for line in section(readme, "Artifact paths").splitlines():
     ps = [p for p in paths(cells[0]) if not p.startswith(KIT)]
     rows.append({
         "paths": ps, "sre": all(p.startswith("sre/") for p in ps), "cells": cells,
-        "stages": {int(s) for s in re.findall(r"\b([1-6])\b", made)},
+        "stages": stages_in(made),
         "init": "init" in made, "person": "person" in made, "sre_readers": sre_readers,
         "shared": "every type" in cells[0],
-        "readers": {int(s) for s in re.findall(r"\b([1-6])\b", read)} | ({1, 2, 3, 4, 5, 6} if "every stage" in read else set()),
+        "readers": stages_in(read),
     })
 ok(f"path table has {len(rows)} rows") if rows else ko("no path table in tools/agent/setup.md")
 obs = [r for r in rows if not r["sre"]]

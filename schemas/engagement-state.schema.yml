@@ -147,6 +147,10 @@ definitions:
       question: {$ref: '#/definitions/text'}
       to: {type: [string, 'null']}
       blocks:
+        description: >-
+          The stages that may not start, nor be confirmed, while the question is open
+          (stagegate.py check; G10): the first stage that needs the answer, often not the
+          next (templates/owner-questions.md, rule 3).
         type: array
         items: {$ref: '#/definitions/stage_number'}
       answer_ref:

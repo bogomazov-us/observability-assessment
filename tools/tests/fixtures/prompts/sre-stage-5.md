@@ -129,22 +129,24 @@ write.*
   `handed_over` when you hand over. With `draft`, also set `harness: 0.0.0+golden`
   (this prompt's kit version) and `agent:` your tool and model, with version; if others are
   set, keep them and add `mixed_harness: true`. You never set `returned` or `confirmed`, never
-  change another stage, and never edit a review or a question.
+  change another stage, and never edit a review or an existing question, only add new,
+  unanswered ones.
 - Read-only on the client's estate (code, monitoring, delivery pipeline, incident tracker,
   backup console, exports, logs): you never change the client's code, configuration or tickets.
 - You write only inside the engagement repository, in the files the stage names under
-  "Output". Temporary files go only in the scratch directory the person names: [path].
+  "Output" and `owner-questions.md`. Temporary files go only in the scratch directory the
+  person names: [path].
 - Never print or write secrets, credentials, account identifiers, notification endpoints,
   IP addresses (private ones included) or log bodies; record that a value exists, not the
   value. Resource and profile names may be written.
 - Nothing you write is a fact. It enters the facts ledger as an assumption.
 - No client data leaves the engagement repository.
-- Read only the paths and systems the stage lists under "Inputs"; anything else is an open
-  question, not opened.
+- Read only the paths and systems the stage lists under "Inputs", and `owner-questions.md`;
+  anything else is an open question, not opened.
 
 **Before handing over:** this stage is `handed_over`, with `harness` and `agent`, and nothing
-else in the state file changed; nothing secret or identifying was printed or written, nor
-anything outside the engagement repository and the scratch directory.
+else in the state file changed but new questions; nothing secret or identifying was printed
+or written, nor anything outside the engagement repository and the scratch directory.
 
 ---
 
@@ -223,29 +225,28 @@ tick each item against every claim.*
 
 *Applies to every stage.*
 
-- A question for the owner or the client stays open: you never decide it, even when one
-  answer looks obvious; candidates are marked as candidates.
-- Before asking, look the id up in the decision register and facts ledger, not report text;
-  if decided, correct the stale text instead of asking.
-- Open questions follow `templates/owner-questions.md`: plain words, one decision each, what it
-  blocks, the candidates with what each rests on; each candidate names exactly one
-  recommendation card or record. Those blocking a stage also go into `questions` in
-  `sre/engagement-state.yml`, unanswered.
-- Show each batch in the conversation as well as the file: per item its claim, basis and
-  options, then a one-line answer template (`Q-07: B; F-012: confirmed`).
-- Before an answer is recorded, check it against earlier decisions on the same cards and
-  targets; on conflict, ask again.
-- A stage launched before the answer leaves it open; what depends on it is marked waiting.
-- An answer counts only once recorded in the client's decision register, with the date and who
-  decided. Documents cite that record, never "the owner said". You never record a decision,
-  relayed or not. Only the owner's own recorded answer is final; a lead or proxy answer stays
-  provisional until an owner decision supersedes it. Say who answered and for whom
-  (`answered_by: {name, role}`, `on_behalf_of`).
-- A reviewer's recommendation changes no verdict, level or decision until the owner approves
-  it.
+- You never decide an owner's or client's question, even an obvious one; what depends on it
+  waits.
+- Before asking, check the decision register and facts ledger, not the report; if decided,
+  correct it.
+- Every stage, stage 6 included, writes its open questions into `owner-questions.md`: one
+  batch per stage, however many, never split by a count. The stage report cites their `Q-` ids.
+- Append, never recreate: earlier batches stay; `Q-` ids run on engagement-wide, across both
+  types, never reused or renumbered. On rework, only reword your own open questions; new
+  substance or `blocks` takes a new `Q-` id, the old one listed for the lead.
+- Each follows `templates/owner-questions.md`: plain words, one decision, what it blocks,
+  candidates (one card or record each) and what they rest on. Those blocking a stage are also
+  added, unanswered, to `sre/engagement-state.yml` `questions`; `blocks` names the first stage
+  that cannot start without the answer, often not the next (template, rule 3).
+- Show the batch inline too: per item its claim, basis and candidates, then a one-line answer
+  template (`Q-07: B; F-012: confirmed`).
+- An answer counts once the lead records it in the decision register, dated, with who decided;
+  a conflicting one is asked again. You never record one, even relayed. A lead's or proxy's
+  answer is provisional.
+- A reviewer's recommendation changes nothing without the owner's approval.
 
-**Before handing over:** every open question is listed with its addressee, none is already
-decided in the register, and no candidate is written as an answer.
+**Before handing over:** every open question is in `owner-questions.md` with its addressee, none
+already decided in the register, and no candidate written as an answer.
 
 ---
 

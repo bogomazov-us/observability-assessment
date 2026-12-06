@@ -7,12 +7,38 @@ answer is recorded in the decision register before any document cites it. A writ
 the evidence of the decision, so the batch replaces the "we agreed in the call" that nobody can
 find later.
 
+The file is the engagement's one questionnaire, shared by both assessment types. Each batch is
+appended below the earlier ones; the file is never recreated, and earlier batches, their answers
+and their `Q-` ids stay. The `Q-` ids run in one sequence for the engagement, across both
+types, and are never reused or renumbered. The agent adds each new question that blocks a
+stage to `questions` in `engagement-state.yml`, unanswered; it does not change a recorded
+answer, a decision or an existing `blocks`, which only the lead does.
+
+**Rework.** When a stage is returned and reworked, its own open questions may be reworded in
+place: a clearer wording of the same decision, with the same candidates and the same `blocks`,
+keeps the `Q-` id. A change of substance (another decision, other candidates) or of what it
+blocks is a new question with a new `Q-` id; the old one stays, and the agent lists it at
+hand-over for the lead to withdraw or keep. An answered question, and any question of another
+stage or type, is not touched. The hand-over lists every question whose record in
+`engagement-state.yml` the lead must add or update, since `tools/stagegate.py` reads `blocks`
+and `answer_ref` from there, not from this file.
+
+**Withdrawn.** A question that rework makes unnecessary is withdrawn by the lead, never
+answered for it: its row and id stay, the Answer reads *withdrawn*, and the Decision column
+names the decision-register id that withdrew it. The lead empties its `blocks` in
+`engagement-state.yml`, so it blocks nothing; no answer is invented to close it.
+
+**Answered, not recorded.** A row with a substantive answer (not a placeholder or a pending
+mark) and no `D-` id in Decision is answered but not recorded (rule 7). Nothing cites it; the lead reconciles it, recording the
+decision or asking again, before the report is closed.
+
 Use it for:
 
 - **the intake**, alongside the [intake questionnaire](intake-questionnaire.md): the questions
   that decide scope and owners, not the data requests;
-- **a stage's open questions**, whenever one blocks the next stage (the names of journeys and
-  functions, what success means, an SLO target, who owns an alert);
+- **a stage's open questions**, at every hand-over, stage 6 included (the names of journeys and
+  functions, what success means, an SLO target, who owns an alert, who decides a card): a
+  question asked only inside a stage report is not asked;
 - **the verdict batch** after stage 4: the findings re-checked so far, each waiting on one of
   the five verdicts in [finding.md](finding.md).
 
@@ -24,7 +50,16 @@ Use it for:
    in the decision register and the facts ledger. One already decided is not asked again: the
    report text that still calls it open is corrected instead.
 3. **Say what it blocks.** Each question names the stage, finding or document that waits on
-   it. A question that blocks nothing is not sent.
+   it. A question that blocks nothing is not sent. The stage it blocks is the first one that
+   cannot start without the answer, which is often not the next: the next stage drafts around
+   an open question, with its candidates. `blocks:` in `engagement-state.yml` lists that stage;
+   while the question is open, `tools/stagegate.py check` refuses to start it and the lint
+   refuses its confirmation (G10). In the SRE worked example
+   ([owner questions](../sre/example/agent/owner-questions.md)), the stage 1 questions on a
+   tier, the restore targets and the rollout block stage 3, not stage 2: stage 2 drafts the
+   targets around them and the owners answer at its targets review; stage 3 measures the
+   current state against the answers. Listing stage 2 would have held up the stage that
+   prepares the targets the owner chooses from.
 4. **Candidates are marked as candidates.** List the answers the evidence allows, each with
    what it rests on, and always leave room for another answer. Each candidate names exactly one
    recommendation card or one record; a candidate that merges two is split. The agent never
@@ -32,8 +67,12 @@ Use it for:
 5. **Shown in the conversation too.** The agent hands a batch over inline as well as in this
    file: per item its claim, its basis and the options, then a one-line answer template
    (`Q-07: B; Q-08: 4 hours; F-012: confirmed`).
-6. **Short.** A batch the owner can answer in one sitting: about ten questions. More waits for
-   the next batch, ordered by what it blocks.
+6. **One batch per stage.** A stage hands over all its open questions as one batch, however
+   many: the stage sets the size, not a count. A batch is not split to stay short, and a
+   question is not held back for a later one. Order it by what it blocks, nearest first, and
+   group it by addressee, so each owner answers their own part. A long batch is checked
+   against rules 1 to 3 (one decision each, not already decided, blocks something), not cut.
+   Besides the stage batches there are the intake batch and the verdict batch.
 7. **The answer is checked, then recorded before it is used.** The lead reads each answer
    against the earlier decisions on the same cards and targets and against the confirmed
    targets; an answer that conflicts is asked again, not recorded. The lead copies it into the

@@ -29,6 +29,40 @@ GitHub are taken from the section of the tagged version.
   `tools/tests/test_prompt.sh` asserts the rule in all twelve prompts and which named inputs
   are required or optional; the word budget per prompt is 2600 (was 2500), since the rule is
   in every prompt.
+- **Owner questions, one batch per stage** (backlog 27; `templates/owner-questions.md`, rule 6): a stage hands over all its
+  open questions as one batch, however many, ordered by what they block and grouped by
+  addressee. The fixed "about ten per batch" is gone from the template, the SRE stage 2 and
+  stage 4 references, the statement of work and the SRE client-time row; a long batch is checked
+  against rules 1 to 3, not cut.
+- **Stage 6 writes to `owner-questions.md`**, in both types. The owner-questions rule says every
+  stage, stage 6 included, writes its open questions there, and the stage report cites their
+  `Q-` ids; the boundaries rule makes the file an output of every stage and lets the agent add
+  new, unanswered questions to the state file, never edit an existing one; "Needs a decision"
+  carries the `Q-` id, and the stage 6 prompts name the file as an output. The agent
+  instructions name `owner-questions.md` in the working folder.
+- **The file's lifecycle** (template, and the rule in brief): batches are appended, the file is
+  never recreated, and earlier batches, answers and `Q-` ids stay; one `Q-` sequence per
+  engagement, across both types, never reused or renumbered. On rework a stage only rewords its
+  own open questions; a change of substance or of `blocks` is a new `Q-` id, and the hand-over
+  lists the old one, and every state record the lead must update, since `tools/stagegate.py`
+  reads the state file. A question rework makes unnecessary is withdrawn by the lead with a
+  decision id, its row kept and its `blocks` emptied, never answered for it. A row with an
+  answer and no `D-` id is *answered, not recorded*, for the lead to reconcile. The boundaries
+  rule lets every stage read and append to `owner-questions.md`.
+- **`blocks:` explained** (template, rule 3; the rule file; `tools/stagegate.md`; the schema
+  description): it names the first stage that cannot start without the answer, often not the
+  next, since the next stage drafts around an open question. The SRE worked example's stage 1
+  questions block stage 3: stage 2 drafts the targets around them. `tools/stagegate.py` is
+  unchanged.
+- **Prompts:** the owner-questions rule is appended to every stage prompt, so all twelve pinned
+  prompts in `tools/tests/fixtures/prompts/` change; it is rewritten to keep every prompt within
+  the prompt word budget: the two rule files together are about the same length, so stages 1–5
+  grow by a word and stage 6 by a few words. `tools/tests/test_prompt.sh` checks that
+  stage 6 of both types sends its questions to `owner-questions.md` (from its Output and "Needs
+  a decision" sections), that every prompt carries the boundary and the append rule, and that no
+  fixed batch size remains in the files that describe owner-question batches;
+  `tools/tests/test_paths.sh` reads "every stage" in either column of the path table as stages
+  1–6, with one parser, and the pinned init output carries the new instructions line.
 
 **Upgrading**
 

@@ -25,7 +25,7 @@ binds as if it were in this prompt.
   except for the read-only re-checks the person has approved: a confirmation batch (step 1),
   or a read-only `V-` check (reference);
   each is recorded as evidence with its own `E-` id and sets no verdict.
-- You write only the file named under "Output".
+- You write only the files named under "Output".
 - Three kinds of record, never mixed:
   - `REC-` — a recommendation, only on confirmed findings. A provisional label does not lift
     this rule.
@@ -86,7 +86,8 @@ log, the decision register and the target model travel with it as files at a sta
 cited, not reprinted.
 
 `sre/recommendations.md`: the sections of the
-[reference, Output](reference/stage-6-reference.md#output), in its order.
+[reference, Output](reference/stage-6-reference.md#output), in its order; the questions in
+`owner-questions.md`.
 
 ## Self-check before handing over
 

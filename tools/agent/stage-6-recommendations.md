@@ -20,7 +20,7 @@ with N = 6. The boundaries below are this stage's own and add to the common ones
 - You read only the engagement repository. You do not query the client's estate in this stage,
   except for the read-only re-checks of a confirmation batch the person has approved (step 1);
   each is recorded as evidence with its own `E-` id and sets no verdict.
-- You write only the file named under "Output".
+- You write only the files named under "Output".
 - Three kinds of record, never mixed:
   - `REC-` — a recommendation, only on confirmed findings. A provisional label does not lift
     this rule.
@@ -79,8 +79,8 @@ travel with it as files at a stated commit, cited, not reprinted.
 format (REC-NNN, linked findings, linked `W-` items, effort, impact, description, steps with
 roles, metric table, done when), in the proposed order; the `V-` tasks with their conditional
 options; the `W-` items with the decision each cites and what each depends on; then "Needs a
-decision" (card, decision, decider role) and "Left out" (confirmed findings with no card, and
-why).
+decision" (card, decision, decider role, `Q-` id) and "Left out" (confirmed findings with no
+card, and why). Each is asked in `owner-questions.md`.
 
 The roadmap follows once the first `REC-` cards are accepted: shape A of
 [`roadmap.md`](../../templates/roadmap.md), which groups the `W-` items along the paging gates

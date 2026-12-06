@@ -124,6 +124,44 @@ grep -qF "python3 tools/maturity.py --migrate maturity.yml" "$T/s5.md" && grep -
 grep -qF "the \`id\` fields and \`na_criteria\` that belong to the observability model" "$T/sre5.md" \
   && pass "SRE stage 5 leaves out the observability version, ids and na_criteria" || fail "sre stage 5: template fields not excluded"
 
+# owner questions (templates/owner-questions.md, rules 3 and 6): every stage, stage 6 of both
+# types included, appends its open questions to owner-questions.md as one batch; no count
+flat() { tr -s ' \n' ' ' < "$1"; }  # the text on one line, so a phrase may wrap
+sect() { awk -v h="## $2" '$0 == h { f = 1; next } f && /^## / { exit } f' "$1" | tr -s ' \n' ' '; }
+for p in s1 s2 s3 s4 s5 s6 sre1 sre2 sre3 sre4 sre5 sre6; do
+  t="$(flat "$T/$p.md")"
+  case "$t" in *'in the files the stage names under "Output" and `owner-questions.md`.'*) ;; *) false ;; esac \
+    && case "$t" in *"never edit a review or an existing question, only add new, unanswered ones."*) ;; *) false ;; esac \
+    && case "$t" in *'lists under "Inputs", and `owner-questions.md`;'*) ;; *) false ;; esac \
+    && case "$t" in *"Every stage, stage 6 included, writes its open questions into \`owner-questions.md\`: one batch per stage, however many, never split by a count."*) ;; *) false ;; esac \
+    && case "$t" in *"never reused or renumbered. On rework, only reword your own open questions; new substance or \`blocks\` takes a new \`Q-\` id"*) ;; *) false ;; esac \
+    && case "$t" in *"per item its claim, basis and candidates, then a one-line answer template"*) ;; *) false ;; esac \
+    && pass "$p: owner-questions.md is every stage's output, appended, one batch per stage" \
+    || fail "$p: owner-questions rule or boundary missing"
+done
+for f in tools/agent/stage-6-*.md sre/agent/stage-6-*.md; do
+  grep -qF 'You write only the files named under "Output".' "$f" && sect "$f" Output | grep -qF '`owner-questions.md`' \
+    && pass "$f: Output names owner-questions.md" || fail "$f: owner-questions.md not in its Output"
+done
+sect tools/agent/stage-6-*.md Output | grep -qF '"Needs a decision" (card, decision, decider role, `Q-` id)' \
+  && pass "observability stage 6: \"Needs a decision\" carries the Q- id" || fail "observability stage 6: Needs a decision without Q- id"
+sect sre/agent/reference/stage-6-reference.md Output | grep -qF '"Needs a decision": card, decision, decider role, and the `Q-` id' \
+  && pass "SRE stage 6: \"Needs a decision\" carries the Q- id" || fail "SRE stage 6: Needs a decision without Q- id"
+# no fixed owner-question batch size: the obsolete phrases in the files that described one, and any
+# count per batch in the owner-question rule and template; grep exits 1 for no match, 2 on error
+nolimit() {  # nolimit PATTERN FILE...
+  local rc=0 out; out="$(grep -niE "$1" "${@:2}")" || rc=$?
+  case $rc in
+    1) pass "no fixed owner-question batch size: /$1/" ;;
+    0) fail "a fixed batch size remains:"; echo "$out" ;;
+    *) fail "batch-size check: grep failed ($rc)" ;;
+  esac
+}
+nolimit "about ten|ten per batch|batch of about ten|one sitting" templates/owner-questions.md templates/sow.md \
+  sre/README.md sre/agent/reference/stage-2-reference.md sre/agent/reference/stage-4-reference.md
+nolimit "[0-9]+ (questions )?(per|a|in a|to a) batch|(at most|up to|about) [0-9]+ questions" \
+  tools/agent/rules/owner-questions.md templates/owner-questions.md
+
 # golden files: any change to an assembled prompt is deliberate
 G=tools/tests/fixtures/prompts
 for n in 1 2 3 4 5 6; do
