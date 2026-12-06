@@ -3,7 +3,11 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.21.2 — 2026-12-06
+
+The agent's mode and the acceptance actor are explicit: every stage prompt states whether auto
+mode is allowed, and `acceptance.by` names a person and a role, so a validated or accepted state
+shows that the client's owner decided it.
 
 - **Agent mode per stage** (backlog 24): every stage prompt, both tracks, states its mode on a
   **Mode** line under its title. Stages 1 to 5 run with the person approving calls; auto mode,
