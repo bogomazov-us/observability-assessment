@@ -110,8 +110,8 @@ Stage 6 writes one per `REC-`.
 |---|---|---|---|
 
 - **Owner.** A named person on the client side, as "Name, role". Until one is named: the role
-  and the open owner question that asks who owns this card, citing its id ("Head of e-commerce
-  (Q-05)"). `tools/recordcheck.py cards` fails a role alone (RC10).
+  and the open owner question that asks who owns this card ("Who owns REC-05?"), citing its id
+  ("Head of e-commerce (Q-05)"). `tools/recordcheck.py cards` fails a role alone (RC10).
 - **Description.** What and why.
 - **Implementation steps.** 3–6 steps with owners.
 - **Metric.**

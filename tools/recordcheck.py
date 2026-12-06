@@ -25,7 +25,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from parties import has_placeholder, is_named, is_placeholder  # noqa: E402
+from parties import SEPARATORS, has_placeholder, is_named, is_placeholder  # noqa: E402
 
 ID = r"\d{2,4}"
 VERDICTS = ("confirmed", "disputed", "refuted", "inconclusive", "resolved")
@@ -349,10 +349,17 @@ def check_findings(a):
 # --- recommendation cards: a named owner ------------------------------------------------------
 
 OWNER_LINE = re.compile(r"^(\s*)(?:[-*]\s+)?\*\*Owner[.:]\*\*:?\s*(.*)$")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 # A stage 6 report with no card says so on a line of its own, with the reason after it.
 NO_CARDS = re.compile(r"^\*\*No recommendation cards\.\*\*\s*(.*)$")
 # Answer text that leaves a question open: none, a dash, or a word saying the answer is awaited.
 OPEN_ANSWER = re.compile(r"(?:[-—–]|n/?a|open|(?:pending|awaiting|waiting)\b.*)", re.I)
+# Owner text that holds no role: a value that says no one is known yet.
+NO_ROLE = re.compile(r"(?:unknown|tbd|tbc|tba|n/?a|none|nobody|to be (?:named|decided|confirmed))", re.I)
+# An owner question asks about ownership: its Question cell names the card and a word of "own".
+OWN_WORD = re.compile(r"\bown(?:s|er|ers|ership|ed|ing)?\b", re.I)
+# The batch columns the check reads, by their exact names (case and spacing ignored).
+Q_COLUMNS = ("question", "answer", "decision")
 
 
 def cards(lines):
@@ -362,28 +369,35 @@ def cards(lines):
     cell is its id ("| REC-NN | Linked findings |") or at a heading "### REC-NN …"; the first table
     under that heading headed by the same id is the same card, any other such table is a card of
     its own. A card runs to the next card, or to the next heading (for a card opened by a heading:
-    the next heading of its level or above). Each "**Owner.**" line in it is an owner, with the
-    indented lines that continue its bullet. marker: (line, reason) of a "**No recommendation
-    cards.**" line, or None."""
-    out, fence, cur, marker, own = [], False, None, None, None
+    the next heading of its level or above). Each "**Owner.**" line in it is an owner; a line
+    indented deeper than its bullet, and not itself a heading, table row, bullet or field,
+    continues it. Text in a fence (``` or ~~~, closed by the same character, at least as long)
+    is not read. marker: (line, reason) of a "**No recommendation cards.**" line, or None."""
+    out, fence, cur, marker, own = [], None, None, None, None
     for n, line in enumerate(lines, 1):
-        if line.lstrip().startswith("```"):
-            fence = not fence
-            continue
+        f = FENCE.match(line)
         if fence:
+            if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) and not f.group(2).strip():
+                fence = None
             continue
-        if own is not None:  # the owner bullet continues on indented lines
-            if line.strip() and line[:1].isspace() and not re.match(r"^\s*(?:[-*]\s|\|)", line):
+        if f:
+            fence, own = f.group(1), None
+            continue
+        h = re.match(r"^ {0,3}(#{1,6}) ", line)
+        hm = re.match(rf"^ {{0,3}}(#{{2,4}}) (REC-{ID})\b", line)
+        c = cells(line)
+        tm = bool(c and re.fullmatch(rf"REC-{ID}", c[0]) and n < len(lines) and is_sep(cells(lines[n])))
+        o = OWNER_LINE.match(line)
+        mk = NO_CARDS.match(line)
+        structural = h or c is not None or o or mk or re.match(r"^\s*(?:[-*+]|\d+[.)])\s|^\s*\*\*", line)
+        if own is not None:  # the owner bullet continues on lines indented deeper than it
+            indent = len(line) - len(line.lstrip())
+            if line.strip() and not structural and indent > own[2]:
                 own[1] = own[1] + " " + line.strip()
                 continue
             own = None
-        mk = NO_CARDS.match(line)
         if mk and marker is None:
             marker = (n, mk.group(1).strip())
-        h = re.match(r"^(#{1,6}) ", line)
-        hm = re.match(rf"^(#{{2,4}}) (REC-{ID})\b", line)
-        c = cells(line)
-        tm = bool(c and re.fullmatch(rf"REC-{ID}", c[0]) and n < len(lines) and is_sep(cells(lines[n])))
         if tm and not hm and cur and cur["heading"] and not cur["table"] and cur["id"] == c[0]:
             cur["table"] = True  # the card's own table, under its heading
             continue
@@ -395,50 +409,78 @@ def cards(lines):
         if h and cur and len(h.group(1)) <= cur["level"]:
             cur = None
             continue
-        o = OWNER_LINE.match(line)
         if o and cur:
-            own = [n, o.group(2)]
+            own = [n, o.group(2), len(o.group(1))]
             cur["owners"].append(own)
     for c in out:
-        c["owners"] = [(ln, t) for ln, t in c["owners"]]
+        c["owners"] = [(ln, t) for ln, t, _ in c["owners"]]
     return out, marker
 
 
 def owner_questions(paths, rep):
-    """Owner questions in batch tables: {Q-id: (path, line, open?, {REC- ids})}. A batch table has
-    a first column Q and the columns Question, Answer and Decision (the format of
-    templates/owner-questions.md); a table headed Q without them is an error. A question is
-    answered when its Decision cell holds a D- id, or its Answer cell holds text that is not empty,
-    a dash, a placeholder in square brackets, "n/a", "open", or "pending …", "awaiting …",
-    "waiting …"; otherwise it is open. A card names a question's REC- id in its Question or Blocks
-    cell. An id defined twice, in one file or across files, is an error."""
+    """Owner questions in batch tables: {Q-id: {"where", "state", "own", "recs"}}.
+
+    A batch table has a first column Q and the columns Question, Answer and Decision, each once and
+    by that exact name (the format of templates/owner-questions.md); a table headed Q otherwise is
+    an error. A row with fewer cells than its header is malformed, never open. state: "answered"
+    when the Decision cell holds a D- id; "unrecorded" when the Answer cell holds text and the
+    Decision cell no D- id; "open" when the Answer cell is empty, a dash, a placeholder in square
+    brackets, "n/a", "open", or starts "pending", "awaiting" or "waiting"; "malformed". recs: the
+    REC- ids in the Question cell; own: that cell holds a word of "own" (owns, owner, …). An id
+    defined twice, in one file or across files, is an error."""
     out = {}
     for p in paths:
         for head, rows in tables(read(p)):
             if not head or head[0] != "q":
                 continue
-            col = {k: next((x for x, h in enumerate(head) if h.startswith(k)), None)
-                   for k in ("question", "blocks", "answer", "decision")}
-            miss = [k for k in ("question", "answer", "decision") if col[k] is None]
-            if miss:
-                rep.error(p, rows[0][0] - 2 if rows else 1, "RC10",
-                          f"a question batch (first column Q) needs the columns {', '.join(miss)}")
+            names = [" ".join(h.split()) for h in head]
+            at = rows[0][0] - 2 if rows else 1
+            bad = [k for k in Q_COLUMNS if names.count(k) != 1]
+            if bad:
+                rep.error(p, at, "RC10", "a question batch (first column Q) needs the columns Question, Answer and "
+                                         f"Decision, once each by that name; wrong: {', '.join(bad)}")
                 continue
-
-            def cell(c, k):
-                return c[col[k]].strip() if col[k] is not None and col[k] < len(c) else ""
+            col = {k: names.index(k) for k in Q_COLUMNS}
             for n, c in rows:
                 if not c or not re.fullmatch(rf"Q-{ID}", c[0]):
                     continue
                 if c[0] in out:
-                    rep.error(p, n, "RC10", f"{c[0]} defined more than once (first at {out[c[0]][0]}:{out[c[0]][1]})")
+                    w = out[c[0]]["where"]
+                    rep.error(p, n, "RC10", f"{c[0]} defined more than once (first at {w[0]}:{w[1]})")
                     continue
-                ans = re.sub(r"[*_`\"“”]", "", cell(c, "answer")).strip()
-                answered = bool(re.search(rf"\bD-{ID}\b", cell(c, "decision"))) or bool(
-                    ans and not is_placeholder(ans) and not OPEN_ANSWER.fullmatch(ans))
-                recs = set(re.findall(rf"\bREC-{ID}\b", cell(c, "question") + " " + cell(c, "blocks")))
-                out[c[0]] = (p, n, not answered, recs)
+                if len(c) < len(head):
+                    rep.error(p, n, "RC10", f"{c[0]} is a malformed row: {len(c)} cells under {len(head)} columns")
+                    out[c[0]] = {"where": (p, n), "state": "malformed", "own": False, "recs": set()}
+                    continue
+                ans = re.sub(r"[*_`\"“”]", "", c[col["answer"]]).strip()
+                if re.search(rf"\bD-{ID}\b", c[col["decision"]]):
+                    state = "answered"
+                elif ans and not is_placeholder(ans) and not OPEN_ANSWER.fullmatch(ans):
+                    state = "unrecorded"
+                else:
+                    state = "open"
+                qtext = c[col["question"]]
+                out[c[0]] = {"where": (p, n), "state": state, "own": bool(OWN_WORD.search(qtext)),
+                             "recs": set(re.findall(rf"\bREC-{ID}\b", qtext))}
     return out
+
+
+def question_blocks(q, rec, qs):
+    """Why question q does not excuse card rec's role, or None when it does."""
+    if q not in qs:
+        return f"{q} not in the owner questions given"
+    x = qs[q]
+    where = f"{x['where'][0]}:{x['where'][1]}"
+    if x["state"] == "malformed":
+        return f"{q} is a malformed row ({where})"
+    if x["state"] == "answered":
+        return f"{q} is answered ({where}): write the owner it named, as Name, role"
+    if x["state"] == "unrecorded":
+        return (f"{q} has an answer but no recorded decision ({where}); reconcile it with the lead before "
+                "updating the owner")
+    if rec not in x["recs"] or not x["own"]:
+        return f"{q} does not ask who owns {rec}: its Question cell names {rec} and asks who owns it ({where})"
+    return None
 
 
 def check_cards(a):
@@ -447,7 +489,7 @@ def check_cards(a):
     seen, named, verified, unverified = {}, 0, 0, 0
     for path in a.files:
         found, marker = cards(read(path))
-        if marker and not re.search(r"[^\W\d_]", marker[1]) or marker and is_placeholder(marker[1]):
+        if marker and (not re.search(r"[^\W\d_]", marker[1]) or has_placeholder(marker[1])):
             rep.error(path, marker[0], "RC10", "**No recommendation cards.** without its reason: say why, on the same line")
         if marker and found:
             rep.error(path, marker[0], "RC10", f"**No recommendation cards.**, but the file has {len(found)} card(s)")
@@ -468,7 +510,7 @@ def check_cards(a):
                           f"{rec} has more than one **Owner.** line (first at line {card['owners'][0][0]}): one owner per card")
                 continue
             oln, owner = card["owners"][0]
-            text = re.sub(r"[*`]", "", owner).strip().rstrip(".")
+            text = re.sub(r"[*`]", "", owner.translate(SEPARATORS)).strip().rstrip(".")
             qids = re.findall(rf"\bQ-{ID}\b", text)
             # the owner without its question ids, and the brackets they leave empty
             rest = re.sub(r"[(\[]\s*[)\]]", "", re.sub(rf"\s*[,;]?\s*\bQ-{ID}\b", "", text)).strip(" ,;")
@@ -482,7 +524,7 @@ def check_cards(a):
                 rep.error(path, oln, "RC10", f"{rec} owner {text!r} is a role alone: write Name, role, or cite "
                                              "the open owner question (Q-) that asks who owns the card")
                 continue
-            if not re.search(r"[^\W\d_]", rest):
+            if not re.search(r"[^\W\d_]", rest) or NO_ROLE.fullmatch(rest.strip(" ?.!")):
                 rep.error(path, oln, "RC10", f"{rec} owner {text!r} cites a question and gives no role: write the "
                                              "owning role beside the Q-")
                 continue
@@ -494,15 +536,12 @@ def check_cards(a):
                 else:
                     rep.note("Q- owner questions not verifiable: no owner questions given (--owner-questions)")
                 continue
-            if any(q in qs and qs[q][2] and rec in qs[q][3] for q in qids):
+            why = [question_blocks(q, rec, qs) for q in qids]
+            if None in why:
                 verified += 1
                 continue
-            why = "; ".join(
-                f"{q} not in the owner questions given" if q not in qs else
-                f"{q} is answered ({qs[q][0]}:{qs[q][1]}): write the owner it named, as Name, role"
-                if not qs[q][2] else f"{q} does not name {rec} in its Question or Blocks cell" for q in qids)
             rep.error(path, oln, "RC10", f"{rec} owner {text!r} is a role alone, and no open owner question "
-                                         f"asks who owns it: {why}")
+                                         f"asks who owns it: {'; '.join(why)}")
     for n in rep.notes:
         print(f"note: {n}")
     for e in rep.errors:

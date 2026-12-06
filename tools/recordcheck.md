@@ -40,30 +40,37 @@ card"). Every card in a first engagement had a role as owner, so no one was aske
 work. A card opens at a table headed by its id (`| REC-NN | Linked findings | …`) or at a
 heading `### REC-NN …`; the first table under that heading with the same id is the same card,
 and any other is a card of its own, so an id used twice is an error. A card has exactly one
-`**Owner.**` line, read with the indented lines that continue its bullet. A stage 6 with no card
-says so on a line of its own, `**No recommendation cards.**` and the reason; a file with neither
-a card nor that line fails, and so does that line beside cards or without its reason.
+`**Owner.**` line. A line indented deeper than that bullet continues it, unless it is itself a
+heading, a table row, a bullet or a bold field. Text in a fence (```` ``` ```` or `~~~`, closed
+by the same character, at least as long) is not read. A stage 6 with no card says so on a line
+of its own, `**No recommendation cards.**` and the reason; a file with neither a card nor that
+line fails, and so does that line beside cards, or with no reason or a placeholder in it.
 
 - **A person, not a role.** The check reads the form, not the meaning: the owner is written
   "Name, role" (or "Name (role)"), the form `tools/stagegate.py` reads for who answered a
-  question. Square brackets are a template placeholder anywhere in it ("[Name], platform
-  lead", "Ada Smith, [role]"), read before `tools/parties.py` splits it at commas and brackets.
-  It names a person when it has two parts or more, the first holding a letter and none of the
-  role words in `parties.ROLE_WORDS` (team, lead, owner, manager, engineer, head, platform,
-  DevOps, SRE, …), whole words split at hyphens and apostrophes too, case ignored, and a later
-  part holding a letter. "Bo Chen, payments technical owner" passes; "platform team", "DevOps
-  lead", "platform team, DevOps", "Platform-Engineering, checkout" and "Bo Chen" alone (no role
-  to say who he is to the client) do not.
+  question. Full-width brackets and commas read as their ASCII forms, as in `tools/parties.py`.
+  Square brackets are a template placeholder anywhere in it ("[Name], platform lead", "Ada
+  Smith, [role]"), read before the owner is split at commas and brackets. It names a person
+  when it has two parts or more, the first holding a letter and none of the role words in
+  `parties.ROLE_WORDS` (team, lead, owner, manager, engineer, head, platform, DevOps, SRE, …),
+  whole words split at hyphens and apostrophes too, case ignored, and a later part holding a
+  letter. "Bo Chen, payments technical owner" passes; "platform team", "DevOps lead", "platform
+  team, DevOps", "Platform-Engineering, checkout" and "Bo Chen" alone (no role to say who he is
+  to the client) do not.
 - **An open owner question.** A role alone passes when the owner line also cites a `Q-` id
-  ("Head of e-commerce (Q-05)"); a `Q-` with no role beside it does not. The question is a row
-  of a batch given with `--owner-questions`: a table whose first column is Q and which has
-  Question, Answer and Decision columns (a table headed Q without them is an error), as in
-  [owner-questions.md](../templates/owner-questions.md). Its Question or Blocks cell names the
-  card's `REC-` id, and it is open. It is answered when its Decision cell holds a `D-` id, or
-  its Answer cell holds any text but these, which leave it open: nothing, a dash, a
-  placeholder in square brackets, "n/a", "open", or text starting "pending", "awaiting" or
-  "waiting". An answered question no longer excuses the role: write the owner it named. A `Q-`
-  id defined twice, in one batch or across batches, is an error naming both places.
+  ("Head of e-commerce (Q-05)"). A `Q-` with no role beside it does not, nor one beside
+  "unknown", "TBD", "TBC", "TBA", "n/a", "none", "nobody" or "to be named". The question is a
+  row of a batch given with `--owner-questions`: a table whose first column is Q and which has
+  the columns Question, Answer and Decision, once each and by those exact names ("Answer
+  options" is not Answer), as in [owner-questions.md](../templates/owner-questions.md); a table
+  headed Q otherwise is an error, and so is a row with fewer cells than its header. The
+  question asks who owns the card: its Question cell names the card's `REC-` id and a word of
+  "own" (owns, owner, ownership): "Who owns REC-05?". It is open while its Decision cell holds
+  no `D-` id and its Answer cell holds nothing, a dash, a placeholder in square brackets, "n/a",
+  "open", or text starting "pending", "awaiting" or "waiting". With a `D-` id it is answered:
+  write the owner it named. With other Answer text and no `D-` id the answer is not yet
+  recorded, and the card fails too: the lead reconciles the answer before the owner changes. A
+  `Q-` id defined twice, in one batch or across batches, is an error naming both places.
 - **Not verifiable.** Without `--owner-questions` a cited question cannot be checked: the run
   prints a note, counts such cards apart in its summary line, and passes; with `--strict` it
   fails them.
@@ -84,7 +91,7 @@ Exit 0: clean (notes allowed). Exit 1: violations, one line each on standard err
 | RC07 | A confirmed finding has a row in the verdict batch confirming it with a D- id; one D- id may cover several findings | finding.md, "Verdicts" |
 | RC08 | The finding's status agrees with its verdict in the batch | finding.md, "Verdicts" |
 | RC09 | No E-, G- or D- id is defined twice in the records given. A G- id with a record of its own is defined by that record; its row in the results table is a reference | records.md, [stage-report.md](../templates/stage-report.md) |
-| RC10 | Every `REC-` card, each id defined once, has one `**Owner.**` line naming a person ("Name, role", no placeholder), or a role and an open `Q-` that names the card; each `Q-` defined once in batches with Question, Answer and Decision columns; a file given has a card or the `**No recommendation cards.**` line with its reason | report.md, "Recommendation card"; [stage 6](agent/stage-6-recommendations.md) |
+| RC10 | Every `REC-` card, each id defined once, has one `**Owner.**` line naming a person ("Name, role", no placeholder), or a role and an open `Q-` whose Question cell asks who owns the card; each `Q-` defined once, in batches with Question, Answer and Decision columns and full rows; a file given has a card or the `**No recommendation cards.**` line with its reason | report.md, "Recommendation card"; [stage 6](agent/stage-6-recommendations.md) |
 
 ## What it does not do
 
@@ -93,8 +100,9 @@ Exit 0: clean (notes allowed). Exit 1: violations, one line each on standard err
   holds.
 - RC10 does not know people. A name holding a role word ("Ada Head") is refused, and a role
   the list lacks, written as "Name, role" ("Payments, checkout"), passes; the lead reads the
-  owners at confirmation. Role words are English. Whether the person accepted the card, and
-  whether the open question asks who owns it rather than something else, stay the lead's call.
+  owners at confirmation. Role words are English. Whether the person accepted the card stays the
+  lead's call, and so does a question that names the card and a word of "own" but asks
+  something else.
 - RC10 reads the question's state from the batch file only. An answer recorded in
   `engagement-state.yml` or the register and not yet in the batch reads as open.
 - It reads records by their ids. A record kept in another format (a ticket system, a

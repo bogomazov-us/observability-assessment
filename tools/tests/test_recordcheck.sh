@@ -149,6 +149,25 @@ card "an answer of a dash"                pass owner-questions.md 's/(\| F-001 \
 card "an owner wrapped over two lines"    pass recommendations.md 's/Bo Chen, payments technical owner/Bo Chen,\n  payments technical owner/'
 card "a role and question wrapped"        pass recommendations.md 's/Head of e-commerce \(Q-05\)/Head of\n  e-commerce (Q-05)/'
 card "a wrapped placeholder"              RC10 recommendations.md 's/Bo Chen, payments technical owner/Bo Chen,\n  [role]/'
+# Review round 2 regressions.
+card "a truncated question row"           RC10 owner-questions.md 's/^\| Q-05 \|[^\n]*$/| Q-05 | Who owns REC-02? |/m'
+card "an indented second owner line"      RC10 recommendations.md 's/^(- \*\*Owner\.\*\* Bo Chen[^\n]*\n)/$1  **Owner.** Ada Smith, checkout manager\n/m'
+card "a card heading after a wrapped owner" RC10 recommendations.md 's/Bo Chen, payments technical owner\n/Bo Chen,\n  payments technical owner\n   ### REC-03 · Another card\n/'
+card "an answer with no recorded decision" RC10 owner-questions.md 's/(\| F-001 \| )\| \| \|$/$1Ada Smith | | |/m'
+card "a column named Answer options"      RC10 owner-questions.md 's/\| Answer \| Decided by, date \|/| Answer options | Decided by, date |/'
+card "the Decision column twice"          RC10 owner-questions.md 's/(\| Answer \| )Decided by, date \| Decision \|/$1Decision | Decision |/'
+card "a question about another matter"    RC10 owner-questions.md 's/Who on the e-commerce side owns REC-02, the page on paid-but-not-placed orders\?/What budget does REC-02 need?/'
+card "an owner of Unknown"                RC10 recommendations.md 's/Head of e-commerce \(Q-05\)/Unknown (Q-05)/'
+card "an owner of TBD"                    RC10 recommendations.md 's/Head of e-commerce \(Q-05\)/TBD (Q-05)/'
+card "an owner line in a tilde fence"     RC10 recommendations.md 's/^(- \*\*Owner\.\*\* Bo Chen[^\n]*\n)/~~~\n$1~~~\n/m'
+card "a long fence holding a short one"   RC10 recommendations.md 's/^(- \*\*Owner\.\*\* Bo Chen[^\n]*\n)/````\n```\n$1````\n/m'
+card "a question in full-width brackets"  pass recommendations.md 's/Head of e-commerce \(Q-05\)/Head of e-commerce \x{FF08}Q-05\x{FF09}/'
+cards "$T/card-an answer with no recorded decision"
+grep -q "Q-05 has an answer but no recorded decision (.*); reconcile it with the lead before updating the owner" <<<"$out" \
+  && ok "RC10 an answer with no D- id: reconcile with the lead, said" || ko "unrecorded answer message: $out"
+cards "$T/card-a truncated question row" --strict
+[ $code -eq 1 ] && grep -q "RC10 Q-05 is a malformed row" <<<"$out" && ok "RC10 a truncated row is malformed, never open, under --strict too" \
+  || ko "truncated row strict: exit $code: $out"
 d="$T/card-q-files"; rm -rf "$d"; cp -R "$fx/observability" "$d"
 printf '| Q | Question | Blocks | Answer | Decision |\n|---|---|---|---|---|\n| Q-05 | Who owns REC-02? | REC-02 | | |\n' >"$d/more-questions.md"
 cards "$d" --owner-questions "$d/more-questions.md"
@@ -162,6 +181,9 @@ run "$tool" cards "$d/r.md"
 printf '# Recommendations\n\n**No recommendation cards.** [why]\n' >"$d/r.md"
 run "$tool" cards "$d/r.md"
 [ $code -eq 1 ] && grep -q " RC10 .*without its reason" <<<"$out" && ok "RC10 the no-card line without its reason" || ko "marker no reason: exit $code: $out"
+printf '# Recommendations\n\n**No recommendation cards.** Reason: [why]\n' >"$d/r.md"
+run "$tool" cards "$d/r.md"
+[ $code -eq 1 ] && grep -q " RC10 .*without its reason" <<<"$out" && ok "RC10 the no-card line with a placeholder after a word" || ko "marker partial placeholder: exit $code: $out"
 cp "$fx/observability/recommendations.md" "$d/r.md"; printf '\n**No recommendation cards.** None needed.\n' >>"$d/r.md"
 run "$tool" cards "$d/r.md" --owner-questions "$fx/observability/owner-questions.md"
 [ $code -eq 1 ] && grep -q " RC10 .*but the file has 2 card" <<<"$out" && ok "RC10 the no-card line beside cards" || ko "marker and cards: exit $code: $out"
