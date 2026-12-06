@@ -63,6 +63,26 @@ GitHub are taken from the section of the tagged version.
   fixed batch size remains in the files that describe owner-question batches;
   `tools/tests/test_paths.sh` reads "every stage" in either column of the path table as stages
   1–6, with one parser, and the pinned init output carries the new instructions line.
+- **Recommendation cards need a named owner** (`tools/recordcheck.py cards`, rule RC10). The
+  card form in `templates/report.md` gains an `**Owner.**` line: a named person on the client
+  side, as "Name, role". Until one is named, the line gives the role and cites the open owner
+  question whose Question cell asks who owns the card ("Who owns REC-05?"). The check fails a
+  card with no owner line or with two, an owner that is a role alone ("platform team", "DevOps
+  lead"), a placeholder left in the name or the role, a question id with no role or beside
+  "unknown" or "TBD", or a role whose question is answered (a `D-` id), answered with no `D-` id
+  recorded yet, withdrawn, missing, malformed, or asks something else; also a `REC-` or `Q-` id
+  defined twice, a batch without the exact columns Question, Answer and Decision, and a report
+  with no card that does not say `**No recommendation cards.**` and why. A person is told from a
+  role by the form, not by reading meaning: two parts or more, split at commas and brackets as
+  `tools/parties.py` splits an answered-by value, the first holding none of the role words in
+  `parties.ROLE_WORDS` (hyphens split words). Answer text that leaves a question open is listed
+  (none, a dash, a placeholder, "n/a", "open", "pending …", "awaiting …"). Owner lines and
+  question batches in fences (``` or ~~~) are not read; wrapped owner lines are, and an escaped
+  pipe stays in its cell. Without `--owner-questions` the question is not verifiable: a note, a
+  separate count, and a pass, or a failure with `--strict`. The stage 6 prompt drafts the owner
+  line and its question and runs the check in its self-check (the SRE one through its stage 6
+  reference, the prompt being at its word budget); the assembled prompts in
+  `tools/tests/fixtures/prompts/` are refreshed for that.
 
 **Upgrading**
 

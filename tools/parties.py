@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Who a recorded party is: shared by stagegate.py and harness-metrics.py, so both read a name,
-a role and the lead the same way. Side-effect free; imported, never run.
+"""Who a recorded party is: shared by stagegate.py, harness-metrics.py and recordcheck.py, so all
+read a name, a role and the lead the same way. Side-effect free; imported, never run.
 
 A value is compared after normalize(): Unicode NFC, full-width brackets and commas read as
 their ASCII separators, a typographic apostrophe as ', case and runs of space ignored. Nothing
@@ -18,6 +18,18 @@ PROXY_ROLES = ("delegate", "proxy", "the delegate", "the proxy", "a delegate", "
 SEPARATORS = str.maketrans({"（": "(", "）": ")", "［": "[", "］": "]", "，": ",", "、": ",",
                             "【": "[", "】": "]", "’": "'", "‘": "'", "＇": "'"})
 SPLIT = re.compile(r"[,()\[\]]")
+# Words that make a part a role, a team or no one in particular: a part holding one of them, as a
+# whole word, is not a person's name (is_named). English, the kit's language; a list, not a
+# reading of meaning. A name holding one of them is refused: a known limit (tools/recordcheck.md).
+ROLE_WORDS = frozenset("""
+    admin administrator analyst architect board ceo cfo champion chief cio ciso committee
+    consultant coo coordinator council cpo cso cto custodian delegate department desk developer
+    developers devops director engineer engineering engineers finance function group guild head hr
+    it lead leads legal management manager marketing nobody office officer call oncall
+    operations ops owner owners platform practice president product proxy qa representative sales
+    security service someone specialist sponsor squad sre staff steward support tba tbd team teams
+    tribe unit unknown vp
+""".split())
 
 
 def normalize(v):
@@ -37,6 +49,36 @@ def parts_of(v):
 def is_placeholder(v):
     s = normalize(v)
     return len(s) >= 2 and s.startswith("[") and s.endswith("]")
+
+
+def has_placeholder(v):
+    """True when any part of v is still a template placeholder in square brackets ("[Name], platform
+    lead", "Ada Smith, [role]"), read before parts_of splits the brackets away."""
+    return isinstance(v, str) and re.search(r"\[[^\]]*\]", normalize(v)) is not None
+
+
+def role_words_in(v):
+    """The ROLE_WORDS in v, as whole words; hyphens and apostrophes split words, so
+    "Platform-Engineering" holds "platform" and "engineering"."""
+    return [w for w in re.findall(r"[^\W_]+", normalize(v)) if w in ROLE_WORDS]
+
+
+def is_named(v):
+    """True when v names a person in the form "Name, role" or "Name (role)": no placeholder
+    (has_placeholder), at least two parts (parts_of), the first holding a letter and no ROLE_WORDS,
+    a later one holding a letter. "Ada Smith, platform lead" and "Ada Smith (platform lead)" are
+    named; "platform team", "DevOps lead", "Ada Smith" alone (no role to say who she is to the
+    client), "platform team, DevOps", "Platform-Engineering, checkout", "[Name], platform lead"
+    and "Ada Smith, [role]" are not. The form is the structure the check reads; what the role
+    says is the reader's, never checked."""
+    if not isinstance(v, str) or has_placeholder(v):
+        return False
+    parts = parts_of(v)
+    if len(parts) < 2 or not re.search(r"[^\W\d_]", parts[0]):
+        return False
+    if not any(re.search(r"[^\W\d_]", x) for x in parts[1:]):
+        return False
+    return not role_words_in(parts[0])
 
 
 def lead_names(scope):

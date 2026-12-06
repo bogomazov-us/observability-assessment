@@ -109,6 +109,9 @@ Stage 6 writes one per `REC-`.
 | REC-NNN | Linked findings | Effort S/M/L | Impact H/M/L |
 |---|---|---|---|
 
+- **Owner.** A named person on the client side, as "Name, role". Until one is named: the role
+  and the open owner question that asks who owns this card ("Who owns REC-05?"), citing its id
+  ("Head of e-commerce (Q-05)"). `tools/recordcheck.py cards` fails a role alone (RC10).
 - **Description.** What and why.
 - **Implementation steps.** 3–6 steps with owners.
 - **Metric.**
@@ -116,3 +119,6 @@ Stage 6 writes one per `REC-`.
 | Metric | Current | Target |
 |---|---|---|
 | e.g. share of tier-1 calls linked end to end in a controlled run | none | 95 % |
+
+A stage 6 with no card writes, in place of the cards, `**No recommendation cards.**` and why on
+the same line.
