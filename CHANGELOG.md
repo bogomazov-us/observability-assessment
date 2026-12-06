@@ -35,11 +35,16 @@ GitHub are taken from the section of the tagged version.
   state is recorded, not parsed. validated and accepted need role owner, no `on_behalf_of`,
   and a name that is not the lead's (`scope.lead`, `scope.former_leads`): the lead is told by
   name, not by wording, and a delegate is refused by role. ready_for_delivery may be recorded by
-  the lead (role lead) or a delegate. G21 reads Document status's NAME from `by.name`. Under
-  `lint --since`, free text restated once as `{name, role}` on the same decision ref is not a
-  change of approver when it stays within G12's grammar for answers; any other change still
-  needs a new decision ref. Free text keeps working with warning W09; `lint --strict` and
-  `acceptance --strict` refuse it (G18). `tools/package.sh` prints W09 and builds. The
+  the lead (role lead) or a delegate. G21 reads Document status's NAME from `by.name`, in the
+  name position (the first parts of "NAME, ROLE"), and refuses a state whose actor G18 would
+  refuse. Under `lint --since`, free text restated once as `{name, role}` on the same decision
+  ref is not a change of approver when it stays within G12's grammar for answers; any other
+  change, an actor added to a decision ref that recorded none included, needs a new decision
+  ref. The check validates the recorded actor's identity and capacity against the state file;
+  the person reviewing verifies that the decision register supports the authorization. Free
+  text keeps working with warning W09 for a migration period: the check cannot tell an old
+  record from text written today. `lint --strict` and `acceptance --strict` refuse it (G18);
+  use `--strict` on a new engagement. `tools/package.sh` prints W09 and builds. The
   template, the schema (which keeps the structured form only), `tools/stagegate.md` ("Who set
   the state"), `templates/report.md` and `method/report.md` follow.
 
@@ -51,6 +56,9 @@ GitHub are taken from the section of the tagged version.
   using the schema flags the text form. A later release may refuse it without `--strict`.
 - A validated or accepted record whose `by` is role delegate, or has `on_behalf_of`, fails
   G18: it needs the owner's own decision, with a new decision ref.
+- Under `lint --since`, an acceptance actor added to a decision ref that recorded none (for
+  example technically_complete with `decision_ref` and no `by`, then validated on the same ref)
+  now fails G18. Record the client's decision with a new decision ref.
 
 ## 0.21.1 — 2026-12-06
 

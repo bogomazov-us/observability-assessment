@@ -338,6 +338,27 @@ def resolve_by(acc, scope):
     return read_actor(a, by, scope, obo, ACCEPTANCE_WORDS)
 
 
+def authority_errors(state, acc, who):
+    """Who may set this state (G18), from resolve_by's result: validated and accepted are the
+    client's authorization, so not the lead (by name or role lead) and not someone acting for the
+    owner (role delegate, or any on_behalf_of; free text: W03's proxy wording). ready_for_delivery
+    is the record that the package is ready, and the lead or a delegate may set it. Read by lint
+    and the acceptance check, and by the summary check (G21) before it reads Document status."""
+    if state not in ("validated", "accepted") or not who["actor"]:
+        return []
+    if who["kind"] == "lead":
+        return [f"by is the lead ({by_name(acc.get('by'))!r}). {state} is authorized by the client. "
+                "ready_for_delivery is the record that the package is ready, and the lead may record it."]
+    if who["kind"] == "proxy":
+        return [(f"by reads as someone acting for the client ({acc.get('by')!r})" if who["legacy"] else
+                 f"by is role {who['role']}" + (f" on behalf of {acc.get('on_behalf_of')!r}"
+                                                if who["principal"] else ""))
+                + f". {state} is authorized by the client's owner in their own name (role owner, no "
+                "on_behalf_of); a delegate or proxy does not authorize it. Record the owner's own decision "
+                "with a new decision ref. ready_for_delivery may be recorded by the lead."]
+    return []
+
+
 def by_name(v):
     """The name acceptance.by records: the structured name, or the free text itself."""
     return v.get("name") if isinstance(v, dict) else v
@@ -371,6 +392,8 @@ def same_actor(old_by, old_p, old_scope, new_by, new_p, field="answered_by"):
         if not (isinstance(new_by, dict) and party(old_by.get("name")) == party(new_by.get("name"))
                 and old_by.get("role") == new_by.get("role") and old_p == new_p):
             return "a structured " + ("answer" if field == "answered_by" else "actor") + " is kept as it is"
+    elif field == "by" and new_p != old_p and not isinstance(new_by, dict):
+        return "free text is restated as {name, role}, with on_behalf_of beside it, not as text"
     elif isinstance(new_by, dict) or new_p != old_p:
         why = restatement(old_by, old_p, old_scope, new_by, new_p, field)
         if why:
@@ -850,7 +873,10 @@ def state_shape(states, rep, where, rule="G21", decisions=None):
                 bad(f"acceptance.by is {{name, role}} (or text from an older record), not {acc['by']!r}")
             else:
                 scope = doc.get("scope") if isinstance(doc.get("scope"), dict) else {}
-                for msg in resolve_by(acc, scope)["errors"]:
+                who = resolve_by(acc, scope)
+                # the summary check reads who set the state as G18 does; the acceptance check
+                # gets the same findings from lint_acceptance
+                for msg in who["errors"] + (authority_errors(acc.get("state"), acc, who) if rule == "G21" else []):
                     bad(f"acceptance: G18 {msg}")
         qs = doc.get("questions", [])
         if qs is not None and not (isinstance(qs, list) and all(isinstance(q, dict) and is_text(q.get("id")) for q in qs)):
@@ -976,7 +1002,12 @@ def check_summary(path, states, rep, decisions=None):
                 diff = []
                 name = by_name(acc.get("by"))
                 by = party(name) if is_text(name) else ""
-                if not by or (by != party(who) and by not in [party(x) for x in who.split(",")]):
+                if isinstance(acc.get("by"), dict):
+                    # the structured name is the actor's name position: the first parts, as parties splits them
+                    named = parts_of(name) if is_text(name) else []
+                    if not named or parts_of(who)[:len(named)] != named:
+                        diff.append(f"by.name {name!r}")
+                elif not by or (by != party(who) and by not in [party(x) for x in who.split(",")]):
                     diff.append(f"by {name!r}")
                 if on != str(acc.get("on")):
                     diff.append(f"on {acc.get('on')}")
@@ -1192,21 +1223,8 @@ def lint_acceptance(doc, stages, rep, decisions=None, strict=False):
                       f"outstanding provisional answer {pending[0]} is still the lead's, or given on an owner's behalf. "
                       f"Supersede it with a new decision ref before {state}. technically_complete may stand while it does. "
                       "A past acting_as_owner mark does not block this state.")
-        # validated and accepted are the client's authorization. ready_for_delivery is the lead's
-        # record that the package is ready to hand over; the same `by` field means who authorized
-        # the first two and who recorded the third.
-        if state in ("validated", "accepted") and who["actor"] and who["kind"] == "lead":
-            rep.error("acceptance", "G18",
-                      f"by is the lead ({by_name(acc.get('by'))!r}). {state} is authorized by the client. "
-                      "ready_for_delivery is the record that the package is ready, and the lead may record it.")
-        elif state in ("validated", "accepted") and who["actor"] and who["kind"] == "proxy":
-            rep.error("acceptance", "G18",
-                      (f"by reads as someone acting for the client ({acc.get('by')!r})" if who["legacy"] else
-                       f"by is role {who['role']}" + (f" on behalf of {acc.get('on_behalf_of')!r}"
-                                                      if who["principal"] else ""))
-                      + f". {state} is authorized by the client's owner in their own name (role owner, no "
-                      "on_behalf_of); a delegate or proxy does not authorize it. Record the owner's own decision "
-                      "with a new decision ref. ready_for_delivery may be recorded by the lead.")
+        for msg in authority_errors(state, acc, who):
+            rep.error("acceptance", "G18", msg)
     elif "on" in acc and acc.get("on") is not None:
         if as_date(acc.get("on")) is None:
             rep.error("acceptance", "G18", f"on is not a date (YYYY-MM-DD): {acc.get('on')!r}")
@@ -1385,11 +1403,16 @@ def since_acceptance(old_doc, new_doc, rev, rep):
     # within the answers' grammar (same_actor), read under the scope at REV.
     old_p = party(old.get("on_behalf_of")) if isinstance(old, dict) else ""
     new_p = party(new.get("on_behalf_of"))
+    # Three cases on the same decision ref: (a) the first actor where the record had no decision
+    # ref yet passes; (b) the same actor, or free text restated once as {name, role}, passes;
+    # (c) any other actor, a new one on a decision ref that recorded none included, is a change.
     by_changed = None
     if has_by(old_by) and has_by(new_by):
         by_changed = same_actor(old_by, old_p, old_scope, new_by, new_p, "by")
-    elif has_by(old_by) != has_by(new_by) and old_by is not None:
-        by_changed = "by added or removed"
+    elif has_by(new_by) and is_text(old_ref):
+        by_changed = f"a new actor on {old_ref}, which recorded none"
+    elif has_by(old_by) and not has_by(new_by):
+        by_changed = "by removed"
     if not ref_changed and new_state in ("validated", "accepted") and not by_changed and has_by(old_by):
         o, n = resolve_by(old, old_scope), resolve_by(new, new_scope)
         if o["actor"] and o["kind"] and n["actor"] and not n["kind"]:
@@ -1404,7 +1427,7 @@ def since_acceptance(old_doc, new_doc, rev, rep):
         rep.error("acceptance", "G18",
                   f"a dated acceptance cannot be reopened or corrected since {rev} without a date "
                   f"that is not before {old_on}. The first technically complete state may be undated.")
-    if has_by(old_by) and has_by(new_by) and by_changed and not ref_changed:
+    if by_changed and not ref_changed:
         rep.error("acceptance", "G18",
                   f"by changed since {rev} on the same decision ref ({by_changed}). A different approver is a new "
                   "decision, including on a forward step.")
@@ -1417,7 +1440,7 @@ def since_acceptance(old_doc, new_doc, rev, rep):
         if is_text(new_ref) and new_ref != old_ref:
             return
         changed = []
-        if by_changed or (not has_by(old_by) and party(by_name(old_by)) != party(by_name(new_by))):
+        if by_changed or party(by_name(old_by)) != party(by_name(new_by)) and not (has_by(old_by) and has_by(new_by)):
             changed.append("by")
         if (old_ref or None) != (new_ref or None) and not (not is_text(old_ref) and not is_text(new_ref)):
             changed.append("decision_ref")

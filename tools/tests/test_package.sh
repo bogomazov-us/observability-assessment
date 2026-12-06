@@ -9,7 +9,8 @@
 # engagement whose SRE file is not done, and an acceptance check that fails or says nothing. With
 # the PDF tools: a ready engagement packages the two PDFs, the deliver files and SHA256SUMS;
 # --draft always marks the version, and a draft of an accepted engagement keeps its summary; a
-# stale summary (G21) or a missing evidence bundle stops it; an existing package is kept unless
+# stale summary (G21) or a missing evidence bundle stops it; a free-text acceptance actor builds and
+# shows W09, a structured one builds without it, accepted set by a delegate is refused; an existing package is kept unless
 # --replace, and kept when the replacement cannot be published or put in place.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -33,9 +34,9 @@ printf 'raw\n' > "$E/exports/raw.md"
 printf 'raw\n' > "$E/.scratch/export.csv"
 printf '.scratch/\nlocal-*\n' > "$E/.gitignore"
 # The state: six stages confirmed, the owner answered, acceptance as given (recorded by the lead when
-# ready_for_delivery, else by the sponsor).
+# ready_for_delivery, else by the sponsor; free text unless BY gives the actor as JSON, OBO beside it).
 state() { python3 -I - "${2:-$E/engagement-state.yml}" "$1" "${3:-}" <<'PY'
-import sys, yaml
+import json, os, sys, yaml
 st = [{"number": n, "status": "confirmed", "confirmed_by": "lead", "confirmed_on": f"2026-02-0{n}",
        "decision_ref": f"D-2{n}", "reviews": []} for n in range(1, 7)]
 d = {"scope": {"decision_ref": "D-01", "access_granted_on": "2026-01-05"}, "stages": st,
@@ -45,7 +46,11 @@ if sys.argv[3]:  # sre, combined, with stage 6 in draft
     d["assessment"] = "sre"; d["scope"]["combined"] = True; st[5]["status"] = "draft"
 if sys.argv[2] != "none":
     by = "lead" if sys.argv[2] == "ready_for_delivery" else "Sam Lee, sponsor"
+    if os.environ.get("BY"):
+        by = json.loads(os.environ["BY"])
     d["acceptance"] = {"state": sys.argv[2], "on": "2026-03-01", "by": by, "decision_ref": "D-40"}
+    if os.environ.get("OBO"):
+        d["acceptance"]["on_behalf_of"] = os.environ["OBO"]
 yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
 PY
 }
@@ -243,6 +248,21 @@ B="$(find "$T/out" -maxdepth 1 -name '.package-old.*')"
 [ $code -eq 1 ] && grep -q "could not be put back and is kept in $B" <<<"$out" && [ -n "$B" ] \
   && [ "$(cd "$B" && shasum -a 256 "$(basename "$P").zip" | cut -d' ' -f1)" = "${before%% *}" ] && [ -f "$B/$(basename "$P")/mark" ] \
   && ok "when even the restore fails, the earlier package is kept in the named backup" || ko "restore fail: exit $code: $out"
+rm -rf "$T/out"
+# who set the state (backlog 36): free text builds and says W09; the structured form builds without
+# it; accepted set by a delegate is refused; accepted set by the owner builds
+pk
+[ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] && grep -q "acceptance: W09 by is free text ('lead')" <<<"$out"   && ok "ready_for_delivery with a free-text actor is built, and W09 is shown" || ko "legacy actor: exit $code: $out"
+rm -rf "$T/out"
+BY='{"name": "Ada Smith", "role": "lead"}' state ready_for_delivery; commit "ready, structured"; c="$(G rev-parse --short HEAD)"; pk
+[ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] && ! grep -q " W09 " <<<"$out"   && ok "ready_for_delivery with a structured actor is built, without W09" || ko "structured actor: exit $code: $out"
+rm -rf "$T/out"
+BY='{"name": "Bo Chen", "role": "delegate"}' OBO=sponsor state accepted
+summary 1–6 "accepted by Bo Chen, deputy on 2026-03-01 (D-40)" accepted; commit "accepted by a delegate"; pk
+refused "the acceptance record does not hold" && grep -q "G18 by is role delegate on behalf of 'sponsor'" <<<"$out"   && ok "accepted set by a delegate is refused" || ko "delegate accepted: exit $code: $out"
+BY='{"name": "Sam Lee", "role": "owner"}' state accepted
+summary 1–6 "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" accepted; commit "accepted by the owner"; c="$(G rev-parse --short HEAD)"; pk
+[ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] && ! grep -q " W09 " <<<"$out"   && ok "accepted set by the owner in their own name is built" || ko "owner accepted: exit $code: $out"
 rm -rf "$T/out"
 state accepted; summary 1–6 "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" accepted; commit "accepted"
 c="$(G rev-parse --short HEAD)"; pk --draft
