@@ -1,0 +1,53 @@
+# Replay: readiness check (phase 4)
+
+**Status:** requirements and architecture traced; ready for stories once the owner confirms the
+decisions. An outside review of the planning took three rounds: no-go on revision 1 (3 P1,
+14 P2, 7 P3), no-go on revision 2 (1 P1, 5 P2, 3 P3), go on the round-2 fixes, with three P3
+items, since closed.
+
+## Requirements against architecture
+
+| Requirement | Architecture section | Story |
+|---|---|---|
+| FR1 retention record | Retention and storage | 1.1 |
+| FR2 store outside git history | Retention and storage, "What goes where" | 1.1, 5.2 |
+| FR3 expiry, withdrawal, stop, deletion | Retention and storage, "Deletion" | 1.2 |
+| FR4 boundaries and artifact classes | Snapshot and reference | 2.1, 2.2 |
+| FR5 reference kept apart | Snapshot and reference; preflight "Reference unreachable" | 2.2, 3.2 |
+| FR6 verify from the store | Snapshot and reference | 2.3 |
+| FR7 eligibility complete and frozen | Snapshot and reference | 2.4 |
+| FR8 unchanged prompts, adapter, fresh context | The runner and the workspace | 3.1, 3.3 |
+| FR9 run identity, outcome and collection status | The runner and the workspace | 3.1, 3.4 |
+| FR10 blocked runs are results | Workflow adapter; Adjudication and the report | 3.3, 4.4 |
+| FR11 would ask, would check | The runner and the workspace (last paragraph) | 3.4 |
+| FR12 groups | Grouping | 4.2 |
+| FR13 flags | Grouping | 4.2 |
+| FR14 per-finding adjudication | Adjudication and the report | 4.3 |
+| FR15 report | Adjudication and the report | 4.4 |
+| FR16 measures | Measures | 5.1 |
+| FR17 packaging | Packaging and the kit | 5.2 |
+| FR18 method page, SOW clause | Components | 5.3 |
+| NFR1 no network | Components | all |
+| NFR2 deterministic comparison | Grouping; Tests | 4.2, 5.4 |
+| NFR3 nothing enters the kit | Packaging and the kit | 5.2, 5.4 |
+| NFR4 review time | (pilot hypothesis) | 6.1 |
+| D12 enforced boundary | Preflight | 3.2 |
+
+Every requirement has a section and a story; no section is without a requirement.
+
+## Before stories start
+
+| Condition | State |
+|---|---|
+| The owner confirms D1 to D12, or changes them (architecture, "If a decision changes") | open |
+| Release to carry it: after 0.23.0 (the strict W04 and W09) | proposed: 0.24.0 |
+
+## Before the first real run (phase 6)
+
+| Condition | State |
+|---|---|
+| A confirmed engagement whose repository can be read, with stage 4 confirmed | the first pilot's repository is to be obtained |
+| The client's written leave, recorded as a decision with every field of the retention record | to be obtained |
+| An isolated runner that passes preflight | to be set up |
+| The baseline harness version runnable (its kit commit available) | to check on the pilot's state file |
+| The person who sorts eligibility and adjudicates, with time booked | to name |

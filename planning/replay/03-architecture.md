@@ -24,7 +24,7 @@ nothing else.
 
 ```
 tools/replay.py   retention · snapshot · verify · eligibility · prepare · preflight
-                  collect · group · report · stop · purge-check
+                  collect · group · report · withdraw · stop · purge-check
 templates/replay-instructions.md   the instructions file of a replay workspace
 method/agent-replay.md             when to replay, what it measures, the conditions
 tools/harness-metrics.py           a separate replay section (FR16)
@@ -61,6 +61,11 @@ the person's responsibility; the tool does not read the decision's wording.
 not. On expiry or withdrawal, `stop` ends every run whose status is `running` (the runner's
 process is ended and the run's outcome set to `stopped`); its workspace is not collected but
 listed for deletion.
+
+Stopping does not wait for someone to run another command: the runner's own lifecycle reads the
+retention record when a run starts and at every round of the progress log, and a watchdog in the
+runner ends the run at the end of `delete_by` (UTC). A withdrawal is recorded with `withdraw
+D-NN`, which writes `withdrawn_ref` and calls `stop` at once.
 
 **What goes where.** The store holds the snapshot, the reference, the eligibility sheet, every
 run (outputs, the agent's transcript and caches, the run's state), the groups, the reviews and
@@ -130,7 +135,9 @@ workspace/
 
 The canonical snapshot in the store is never written. The files the workflow must change are
 copied in as working copies, each verified against the manifest when it is created; everything
-else is read-only.
+else is read-only. The state file is verified against the manifest before it is transformed;
+afterwards `preflight` checks that it differs from the snapshot only in the permitted changes
+(the `replay` block and stage 4's status), rather than expecting byte equality.
 
 It assigns the run id (`baseline-1`, `candidate-1` …; never reused) and appends the run to
 `runs.yml` with the arm, kit version, commit and tree hash. A run has two fields that never
