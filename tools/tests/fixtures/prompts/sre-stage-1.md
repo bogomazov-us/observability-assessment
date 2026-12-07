@@ -25,6 +25,8 @@ this stage's own and add to the common ones.
 - Read-only. You read the code checkout and the infrastructure as code, and query the client's
   systems through read-only tokens, profiles or MCP servers: list, describe, get and read-only queries only.
 - You never run a deploy, rollback, restore, failover, load test, page or drill.
+- Look for evidence where [evidence sources](../../tools/agent/reference/evidence-sources.md)
+  says it usually lives; not there, ask the owner before concluding it is absent.
 
 ## Inputs
 

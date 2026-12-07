@@ -65,9 +65,9 @@ the prompt:
 
 ## Agent mode
 
-Each stage prompt states its mode on a **Mode** line under its title. Agent tools can run with
-the person approving calls, or in an auto mode where an automatic classifier approves them
-instead. The agent tool's permissions, its read-only rules included, apply in every mode; the
+Each stage prompt, and the second reading of findings, states its mode on a **Mode** line under
+its title. Agent tools can run with the person approving calls, or in an auto mode where an
+automatic classifier approves them instead. The agent tool's permissions, its read-only rules included, apply in every mode; the
 mode only decides who approves what the permissions leave open. The Mode line is an instruction
 to the person and the agent, not a control: no tool enforces it at run time.
 
@@ -75,6 +75,7 @@ to the person and the agent, not a control: no tool enforces it at run time.
 |---|---|---|
 | 1 to 5, both types | Approvals throughout; auto mode is not allowed | Each stage reads the client's code or queries the client's systems. The minimisation check of the data-handling decision ([agent-data-handling.md](../../method/agent-data-handling.md#checks-on-every-option)) is that only the paths and systems the stage lists enter a model context; the person's approval of a call is where that is seen to hold. A classifier judges whether a call looks safe, not whether the stage lists it, and a read-only call is the kind it lets through |
 | 6, both types | Approvals for every call to a client system (the confirmation batch, a re-check, in SRE a read-only `V-` check); auto mode only for work in the engagement repository | Work in the engagement repository reads and writes content that has already passed the data-handling decision, and the person reads every draft at hand-over. A call to a client system is the same call as in stages 1 to 5, whenever in the stage it comes |
+| Second reading of findings ([review-findings.md](review-findings.md)), both types | Approvals throughout; auto mode is not allowed | It reads only the files the person names, and approving each read is where that list is seen to hold: a classifier lets any read-only call through. It is a handful of reads, so approvals cost little. The person checks the mode before starting it, as before a stage; it is not a stage and has no progress log, so a mode mismatch or a classifier refusal, which a stage would log as a harness note, the second reader reports to the reviewer in its hand-over |
 
 Stage 6 can go back and forth. Before a call to a client system, auto mode is off: the agent
 asks the person to switch it off and does not make the call in auto mode. Once the calls are

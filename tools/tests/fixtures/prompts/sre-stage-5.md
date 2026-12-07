@@ -31,6 +31,8 @@ binds as if it were in this prompt.
 - No overall number: no average, no total, no single score.
 - Every level is a proposal until the person sets it.
 - N/A needs the client's agreement (`agreed_by`) — propose it, do not set it.
+- Look for evidence where [evidence sources](../../tools/agent/reference/evidence-sources.md)
+  says it usually lives; not there, ask the owner before concluding it is absent.
 
 ## Inputs
 

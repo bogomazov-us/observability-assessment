@@ -162,6 +162,33 @@ nolimit "about ten|ten per batch|batch of about ten|one sitting" templates/owner
 nolimit "[0-9]+ (questions )?(per|a|in a|to a) batch|(at most|up to|about) [0-9]+ questions" \
   tools/agent/rules/owner-questions.md templates/owner-questions.md
 
+# evidence source per dimension (backlog 29): the stages that gather evidence name the shared
+# reference in their boundaries; prompt.sh does not append it; it has a row per dimension of both models
+E=tools/agent/reference/evidence-sources.md
+for f in tools/agent/stage-[1345]-*.md sre/agent/stage-[1345]-*.md; do
+  n="${f##*/stage-}"; n="${n%%-*}"; t=obs; o="$T/s$n.md"; l="(reference/evidence-sources.md)"
+  case "$f" in sre/*) t=sre; o="$T/sre$n.md"; l="(../../tools/agent/reference/evidence-sources.md)";; esac
+  [ -f "$E" ] && sect "$f" Boundaries | grep -qF "Look for evidence where [evidence sources]$l" \
+    && pass "$t stage $n names the evidence sources" || fail "$t stage $n: evidence sources not named in its boundaries"
+  grep -qF "# Evidence sources per dimension" "$o" && fail "$t stage $n: evidence sources appended" || pass "$t stage $n: evidence sources not appended"
+done
+# the tables list the models' dimensions exactly, in order: number, name and id against tools/maturity.py
+# (DIMENSIONS_V2, SRE_DIMENSIONS), which the calculator checks every maturity file against
+want="$(cd tools && python3 -c 'import maturity as m
+for n, (a, i) in m.DIMENSIONS_V2.items(): print(f"obs|{n}|{a}|{i}")
+for n, a in m.SRE_DIMENSIONS.items(): print(f"sre|{n}|{a}")')"
+got="$(awk -F' [|] ' '/^## Observability dimensions/{t="obs"} /^## SRE dimensions/{t="sre"}
+  t && /^[|] [0-9]+ [|]/ { sub(/^[|] /, ""); d = $2
+    if (t == "obs") { sub(/ [(]`/, "|", d); sub(/`[)]$/, "", d) }
+    print t "|" $1 "|" d }' "$E")"
+[ -n "$want" ] && [ "$got" = "$want" ] && pass "evidence sources: every dimension of both models, in order, with its name and id" \
+  || { fail "evidence sources: dimension tables differ from tools/maturity.py"; diff <(echo "$want") <(echo "$got") || true; }
+f="$(flat "$E")"
+case "$f" in *"it grants no access.** Search only the locations the stage's \"Inputs\" list and the data-handling decision allow."*) true ;; *) false ;; esac \
+  && pass "evidence sources: grants no access; only the stage's inputs are searched" || fail "evidence sources: no access precedence"
+case "$f" in *"Not found there is not shown absent."*"Missing in one place does not undo sufficient evidence from another."*"Ask the owner where it is"*) true ;; *) false ;; esac \
+  && pass "evidence sources: not found is not absent; other evidence still counts; the owner is asked" || fail "evidence sources: absence or owner-question rule missing"
+
 # agent mode per stage (backlog 24): each stage file declares its mode once, in its header, and the
 # whole declaration, normalised to one line, equals the canonical one for its stage
 mode_decl() {  # mode_decl FILE: the header's Mode paragraph on one line, plus a mark if "Mode:" recurs
@@ -179,6 +206,11 @@ for f in tools/agent/stage-[1-6]-*.md sre/agent/stage-[1-6]-*.md; do
   mode_ok "$f" "$t" "$n" && pass "$f: declares the canonical mode for stage $n" \
     || { fail "$f: mode declaration is not the canonical one"; echo "  got:  $(mode_decl "$f")"; echo "  want: $(mode_want "$t" "$n")"; }
 done
+# the second reading is not a stage but declares a mode the same way: approvals throughout
+mode_ok tools/agent/review-findings.md obs 1 && pass "second reading declares approvals throughout" \
+  || { fail "second reading: mode declaration is not the canonical one"; echo "  got:  $(mode_decl tools/agent/review-findings.md)"; }
+case "$(flat tools/agent/review-findings.md)" in *"The person checks the active mode against that line before starting the reading"*"the hand-over to the reviewer names a mode that differed and any read the tool's classifier refused"*) true ;; *) false ;; esac \
+  && pass "second reading: the person's mode check; a mismatch or refusal reported in the hand-over" || fail "second reading: no mode check or hand-over report"
 # negative cases on temporary copies: each must be refused
 M="$T/mode"; mkdir -p "$M"
 cp tools/agent/stage-3-gap.md "$M/exc.md"

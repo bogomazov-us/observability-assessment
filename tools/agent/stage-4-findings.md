@@ -28,6 +28,8 @@ with N = 4. The boundaries below are this stage's own and add to the common ones
   and its time range, file:line, the export file and row, or the inventory row id.
 - Every finding is drafted with status **assumption**. You never write *confirmed*.
 - Expected refusals are not failures; a metric that is not collected is a gap, not a green.
+- Look for evidence where [evidence sources](reference/evidence-sources.md) says it usually
+  lives; not there, ask the owner before concluding it is absent.
 
 ## Inputs
 
