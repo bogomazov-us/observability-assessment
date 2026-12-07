@@ -24,8 +24,9 @@ engagement froze, and compare the new draft with the confirmed result finding by
 - **Frozen inputs:** what the agent read the first time, kept as a snapshot: the evidence
   records and the exports and captures they cite, and the owner's answers as the decision
   register recorded them. No client system is queried and no new question is asked.
-- **Separate output:** the replay writes into `replay/VERSION/` of the engagement repository.
-  The confirmed result is read, never written.
+- **Separate output:** the replay writes into a store the client's leave names, outside the
+  engagement's git history; the confirmed result is read, never written. (Revised in
+  [02-prd.md](02-prd.md), D8.)
 - **Comparison:** a tool pairs each replayed finding with a confirmed one, by the evidence it
   cites and the function it is about, and labels each pair or orphan: matched, changed in
   substance (scope, severity, conclusion), new, or missing.
@@ -38,7 +39,7 @@ engagement froze, and compare the new draft with the confirmed result finding by
 |---|---|
 | How close a harness version comes to a result a reviewer already accepted, on the same inputs | Whether the confirmed result was right: the reviewer saw it, so it is not an independent check |
 | Which findings a version gains or loses, and where severity or scope moves | Live behaviour: a finding that rested on the state of a system at the time cannot be re-checked from a snapshot |
-| Whether a version needs information the earlier one did not ask for (a question it cannot answer from the snapshot) | The 70 % target in [agent-harness.md](../../method/agent-harness.md#measuring-the-harness): the share matched is reported as its own class, `replay`, and never counts towards it |
+| Whether a version needs information the earlier one did not ask for (a question it cannot answer from the snapshot) | The 70 % target in [agent-harness.md](../../method/agent-harness.md#measuring-the-harness): replay results are reported in a section of their own and never count towards it |
 
 The last row is the main guard against misuse. A replay share is a regression signal for the
 kit's authors, not a quality figure for a client or a sales claim.
@@ -68,21 +69,22 @@ The client does not use it and does not receive it. A replay is an internal meas
    question as "would ask" and goes on as the stage rules say for an unanswered question. The
    number of such questions is itself a result.
 4. **The confirmed engagement is not changed.** Its state file, reviews and reports stay as
-   they are. The replay keeps its own state and progress logs under `replay/VERSION/`.
+   they are. The replay keeps its own state, progress logs and outputs in its store.
 5. **Generic kit, private runs.** The method and the tools go into the kit. Snapshots, replay
    outputs and their reviews stay in the engagement's own repository, under the client's
    rules, and never enter the kit.
 
 ## Success criteria for the first version
 
-- A replay of all six stages of one confirmed engagement runs on a new kit version without any
-  client access, from the snapshot alone.
-- The comparison tool labels every finding of both sides, with no finding unlabelled and none
-  counted twice.
+- A replay of stage 4 of one confirmed engagement runs on the engagement's own kit version and
+  on a new one, under the same conditions, without any client access, from the snapshot alone
+  (scope narrowed in [02-prd.md](02-prd.md), D1 and D9).
+- The grouping tool places every finding of both sides in exactly one group, and a person
+  adjudicates agreement.
 - A person reviews the differences in a fraction of the original review time; the time is
   recorded as review hours, as for any review.
-- The replay share is printed by `harness-metrics.py` as class `replay`, beside the existing
-  classes and outside the target.
+- The replay results are printed by `harness-metrics.py` in a section of their own, outside the
+  review classes and the target.
 - The snapshot's retention is recorded as a decision with the client's leave, and its deletion
   date is in the state file.
 

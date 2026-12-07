@@ -18,7 +18,17 @@ document updated.
 
 ## Answers so far
 
-Questions 1, 2, 3, 5, 7, 9 and 10 have proposed answers in [02-prd.md](02-prd.md), "Decisions"
-(D2, D3, D4, D5, D8, D6, D7). Questions 4, 6 and 8 have proposed answers in
-[03-architecture.md](03-architecture.md): pairing and labels, the store and its manifest, and the
-replay workspace with unchanged prompts.
+All ten have **proposed** answers; none is closed until the owner confirms the decisions.
+
+| # | Proposed answer |
+|---|---|
+| 1 | Stage 4's inputs at the input commit, by artifact class; no code, no live access (D2) |
+| 2 | Stage 4 only, isolated (D1, D3) |
+| 3 | The register at the input commit, named by the person (D4) |
+| 4 | Connected components of a candidate graph; a person adjudicates agreement ([architecture](03-architecture.md#grouping-fr12-fr13-open-question-4), D11) |
+| 5 | Three runs per arm, baseline and candidate, exploratory (D5, D9) |
+| 6 | A store the leave names, outside git history; a manifest of hashes in the repository ([architecture](03-architecture.md#retention-and-storage-fr1-to-fr3-open-question-6)) |
+| 7 | Purpose, store, environment and model provider, who, data categories, period, deletion (D8) |
+| 8 | Prompts unchanged; a workspace with its own instructions file and a workflow adapter, in an isolated runner ([architecture](03-architecture.md#the-runner-and-the-workspace-fr8-to-fr11-d12-open-question-8)) |
+| 9 | Only questions and checks new against the input count (D6) |
+| 10 | Per finding group, by severity and dimension; agreement per run and arm (D7) |

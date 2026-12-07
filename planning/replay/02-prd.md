@@ -1,108 +1,156 @@
 # Replay: requirements (phase 2)
 
-**Status:** draft. Decisions marked *proposed* wait for the owner's confirmation.
-**Inputs:** [01-brief.md](01-brief.md), [open-questions.md](open-questions.md).
+**Status:** draft, revision 2 after the first architecture review. Decisions marked *proposed*
+wait for the owner's confirmation. **Inputs:** [01-brief.md](01-brief.md),
+[open-questions.md](open-questions.md).
+
+## What changed in revision 2
+
+The first review found that the draft compared a new harness with a result produced under
+other conditions (another model, live evidence, the owner at hand), so a difference could not be
+put down to the harness. Revision 2 makes a replay a **controlled experiment first and a
+comparison second**:
+
+- two arms, the engagement's own harness version and the candidate, under identical conditions
+  (D9); the confirmed result is the reference both are read against, not the control;
+- stage 4 only in the first version (D1), with the reference findings sorted by whether the
+  snapshot can support them at all (D10);
+- agreement is what a person adjudicates; the tool only groups findings that may correspond
+  (D11);
+- client data in a retention-controlled store outside ordinary git history, and an execution
+  boundary that is enforced, not instructed (D8, D12).
 
 ## What the stage inputs allow
 
-The stages differ in what they read, and that decides what a replay can do without the client:
-
 | Stage | Reads | Replay from a snapshot |
 |---|---|---|
-| 1 Inventory | code checkout, live monitoring estate | Only with a code snapshot; live estate reads cannot be repeated, only their recorded results |
-| 2 Target model | captures, code checkout, stage 1 scan and exports | With captures and a code snapshot |
-| 3 Gap | stage 2 spec, code checkout, live estate and logs | Partly: live queries cannot be repeated; their recorded results can be given as evidence |
-| 4 Findings | confirmed spec and gap, scan report, exports, facts ledger; and read queries and code lines of its own | In part: drafting from the evidence stages 1 to 3 recorded; its own new queries and code reads cannot be repeated ([architecture](03-architecture.md#one-correction-to-the-requirements-first)) |
-| 5 Maturity | findings with verdicts, gap, spec, inventory | Yes |
-| 6 Recommendations | findings, decision register, maturity, kickoff note | Yes |
+| 1 Inventory | code checkout, live monitoring estate | No: needs the code and the estate |
+| 2 Target model | captures, code checkout, stage 1 scan and exports | Not without a code snapshot |
+| 3 Gap | stage 2 spec, code checkout, live estate and logs | Not without live results |
+| 4 Findings | confirmed spec and gap, scan report, exports, facts ledger; and its own read queries and code reads | In part: drafting from the evidence stages 1 to 3 recorded; its own new reads cannot be repeated |
+| 5 Maturity | findings with verdicts, gap, spec, inventory | From committed files, but a comparison contract is not defined yet |
+| 6 Recommendations | findings, decision register, maturity, kickoff note | As stage 5 |
 
-Stage 4 is where the harness target is measured ([agent-harness.md](../../method/agent-harness.md#measuring-the-harness)),
-and stages 5 and 6 read only committed files; stage 4 reads committed files and may add
-queries and code reads of its own. The first version replays those three, stage 4 from recorded
-evidence only.
+Stage 4 is where the harness target is measured ([agent-harness.md](../../method/agent-harness.md#measuring-the-harness)).
+The first version replays stage 4 alone.
 
 ## Decisions
 
 | # | Question | Decision | State |
 |---|---|---|---|
-| D1 | Scope of the first version | Stages 4, 5 and 6. Stages 1 to 3 are a later version, needing a code snapshot and recorded live results | proposed |
-| D2 | What the snapshot holds | The committed inputs those stages name: confirmed spec and gap notes, scan report, exports, inventory, facts ledger, decision register, findings with verdicts (for 5 and 6), kickoff note. No code checkout and no live access in the first version | proposed |
-| D3 | Chain or isolated | Isolated by default: each stage reads the confirmed outputs of the stages before it, so a difference belongs to that stage. A chained mode (stage 5 reads the replay's stage 4) is an option, reported separately | proposed |
-| D4 | Owner answers | The decision register as it stood when the original stage started, read from git at that stage's gate commit. Later answers are not given | proposed |
-| D5 | Runs per version | Three runs of each replayed stage per version; a difference between versions is read against the spread of the runs of one version | proposed |
-| D6 | Questions the replay would ask | Recorded as "would ask" in the replay's progress log and owner-questions file, never sent; counted per stage and shown in the comparison | proposed |
-| D7 | Granularity of results | Per stage and per finding; for stage 4 also per severity and per dimension; for stage 5 per dimension level; never pooled across engagements | proposed |
-| D8 | Client leave | Written leave recorded in the decision register before the snapshot is kept: purpose (measuring later kit versions), the store, who may run a replay, the period, deletion. The kit gives a SOW clause; the edition words it for its own contracts | proposed |
+| D1 | Scope of the first version | Stage 4, isolated. Stages 5 and 6, chained runs and stages 1 to 3 are later versions | proposed |
+| D2 | What the snapshot holds | Stage 4's inputs as they stood at the input boundary (D4), sorted into artifact classes; no code checkout, no live access. The original stage's own drafts, reviews and verdicts are never inputs | proposed |
+| D3 | Chain or isolated | Isolated: the replay reads the confirmed outputs of stages 1 to 3 | proposed |
+| D4 | Input and reference boundaries | Two commits named by the person for the first version, each with a reason: the **input commit** (the last commit before the original stage 4 began drafting) and the **reference commit** (the confirmation that closed that same run of the stage). Recorded in the manifest. Automatic discovery is a later version; new engagements record the input commit when a stage starts | proposed |
+| D5 | Runs | Three runs per arm as an exploratory budget, more allowed when a difference could change a release decision. Reported as each value, the median and the range; no rule infers significance from overlap | proposed |
+| D6 | Questions and checks the replay would make | Recorded, never sent: "would ask" (owner question) and "would check" (a code or estate read). Counted against the questions already open at the input commit: only new ones count | proposed |
+| D7 | Granularity | Per finding group and per finding, by severity and dimension; never pooled across engagements | proposed |
+| D8 | Client leave | Written leave recorded as a decision before a snapshot is kept, naming: purpose, store, processing environment and model provider, who may run a replay, the data categories, the period, and deletion. The kit gives a SOW clause; an edition words it for its own contracts | proposed |
+| D9 | Control | Each replay runs two arms on the same snapshot, model configuration, workspace and comparison: the **baseline** (the harness version the engagement used) and the **candidate**. A version effect is read only between the arms. If the baseline cannot be run, the result is labelled "historical agreement under restricted evidence" and attributes nothing to the version | proposed |
+| D10 | Reference population | A person sorts the confirmed stage 4 findings before any run: **eligible** (supported by evidence in the snapshot), **unavailable** (rests on reads made during stage 4), **uncertain**. Agreement is computed on eligible findings with verdict confirmed or resolved. Refuted findings feed a separate measure, "refuted claim repeated". Disputed and inconclusive findings, and the uncertain ones, are reported and left out of both | proposed |
+| D11 | What the tool decides | The tool groups findings that may correspond and flags structural differences (severity, dimension, model, evidence). Whether two findings say the same thing is adjudicated by a person: equivalent, partial or different. No language model judges agreement in the first version | proposed |
+| D12 | Execution boundary | The replay agent runs where client credentials, client tool servers, git remotes and every network endpoint other than the approved model endpoint are absent; the frozen inputs and the kit are read-only; the confirmed reference is not present. A preflight check verifies this before each run. The technology (container, virtual machine, separate account) is the person's choice | proposed |
 
 ## Functional requirements
 
+**Retention and storage**
+
+- FR1. A retention record, kept with the snapshot, names the decision ref, the approved store,
+  the approved processing environment and model provider, the responsible person, the data
+  categories, and `delete_by` (a date, inclusive, read in UTC). The decision ref must resolve
+  to exactly one decision of the register, with the uniqueness rules the gate checks already
+  use.
+- FR2. Snapshots, run outputs, comparisons, reviews, agent transcripts and temporary workspaces
+  are client data under that record. They are kept in the approved store, outside ordinary git
+  history unless the leave names git history and how it is purged. The engagement repository
+  may keep control metadata only: the manifest of paths and hashes, the retention record, the
+  run ledger.
+- FR3. Every operation that reads or writes client data (snapshot, verify, prepare, collect,
+  compare, the measures) refuses after `delete_by` or once the leave is withdrawn (a later
+  decision). Deleting is the person's act; the tool lists what to delete and checks afterwards
+  that the store no longer holds it.
+
 **Snapshot**
 
-- FR1. A tool writes the snapshot of a confirmed engagement for the stages in scope: the files
-  named in D2, copied as they were at each stage's gate commit, with a manifest of paths and
-  SHA-256 hashes, the engagement's kit version and the source commit.
-- FR2. The snapshot refuses a stage that is not confirmed in the state file, and an engagement
-  whose decision register has no retention decision (D8).
-- FR3. The manifest records the retention decision ref and the deletion date. A check reports a
-  snapshot past its deletion date as an error.
-- FR4. Before a replay starts, the manifest is verified: a missing or changed file stops it.
+- FR4. A tool writes the snapshot of stage 4 from the input commit: each file with its artifact
+  class (confirmed earlier-stage output, owner answer before the boundary, pre-existing finding
+  written by a person, register, questions), its SHA-256, and the source commit. Pre-existing
+  findings are marked as supplied: reproducing one is not a discovery.
+- FR5. The reference is written from the reference commit, kept apart from the snapshot and
+  never placed where the replay agent can read it.
+- FR6. Before every run the manifest is verified against the stored files: a missing, changed
+  or unexpected file stops the run. Verification does not depend on the original repository
+  still holding the files.
+- FR7. A person records the eligibility of each reference finding (D10) before the first run;
+  the tool refuses to compare without it.
 
-**Replay run**
+**Run**
 
-- FR5. A replay runs a stage prompt of the new kit version unchanged, against the snapshot, into
-  `replay/VERSION/run-N/` of the engagement repository. The confirmed outputs are not written.
-- FR6. The replay has its own state file and progress logs under `replay/`, with the harness,
-  the agent and the model recorded as on a real stage, and `replay: true`.
-- FR7. A replay has no client access: its instructions file names the snapshot as the only
-  input, and the agent mode is approvals throughout, as stages 1 to 5.
-- FR8. A question the stage would put to the owner is recorded and not asked (D6). A check the
-  stage would run on the code or the estate is recorded as "would check" and nothing is drafted
-  from it; both are counted.
+- FR8. A run uses the stage 4 prompt and rule files of its arm's kit commit unchanged, in a
+  workspace laid out as an engagement repository, with an adapter for the workflow controls
+  (architecture, "The workflow adapter"). Each run starts in a fresh context with no earlier
+  run's output and no persistent agent memory.
+- FR9. A run records: arm, kit version and commit with a content hash, agent tool and version,
+  model identifier and settings, the execution environment, start and end time, and its state
+  (prepared, running, completed, blocked, failed, collected). A run id is never reused; a
+  collected run is never replaced.
+- FR10. A blocked or partly completed run is a valid outcome and is reported as such; nothing
+  instructs the agent to get around a block.
+- FR11. Would ask and would check items are written in the run (D6), never sent or executed.
 
 **Comparison**
 
-- FR9. A tool pairs each replayed finding with confirmed ones by the function it is about and
-  the evidence ids it cites, and labels every finding on both sides once: matched, changed
-  (scope, severity or conclusion), new, missing. One-to-many pairs are allowed; a pair the
-  rules do not decide is labelled undecided and left to the person.
-- FR10. For stage 5 the tool compares levels per dimension; for stage 6 the recommendation
-  cards by the findings they rest on.
-- FR11. The comparison prints per stage: counts per label, the share matched, the "would ask"
-  count, and the spread across runs (D5).
-- FR12. A person reviews the changed, new, missing and undecided items and records the round as
-  a review block of the replay's state file, with hours.
+- FR12. A tool builds the candidate graph between each run's findings and the reference, groups
+  connected findings, and assigns every finding on both sides to exactly one group: one to one,
+  split, merge, ambiguous, new (replay side only) or missing (reference side only). Ties are
+  kept as ambiguous, never broken by id order.
+- FR13. Each group carries difference flags: severity, dimension, model, evidence. Flags never
+  decide agreement.
+- FR14. A person adjudicates each group as equivalent, partial or different, or records that it
+  was not reviewed. If only a sample is reviewed, the sample and its size are recorded.
+- FR15. The report gives, per arm and per run: the reference counts (eligible, unavailable,
+  uncertain, refuted, left out), replay findings, groups; agreement as adjudicated-equivalent
+  eligible reference findings over eligible reference findings; new findings; refuted claims
+  repeated (person-checked); would ask and would check; and the baseline-to-candidate
+  difference with each arm's values, median and range.
 
-**Measures**
+**Measures, packaging, method**
 
-- FR13. `tools/harness-metrics.py` reads replay state files as class `replay`: printed beside
-  the other classes, never pooled with them and never read against the 70 % target.
-
-**Method and templates**
-
-- FR14. A method page describes when to replay, what it measures and what it does not, and the
-  data-handling conditions; `method/agent-data-handling.md` points at it.
-- FR15. `templates/sow.md` gets an optional retention clause for replay (D8).
+- FR16. `tools/harness-metrics.py` prints replay results in their own section and JSON key, not
+  as a review class, never pooled with the engagement's measures and never read against the 70 %
+  target. Adding a replay never changes the engagement's own figures.
+- FR17. Client packaging (`package.sh`) refuses a replay path, and no kit release, export or
+  init script copies one.
+- FR18. A method page describes when to replay, what it measures and what it does not, the
+  execution boundary and the data-handling conditions; `method/agent-data-handling.md` points at
+  it. `templates/sow.md` gets an optional retention clause (D8).
 
 ## Non-functional requirements
 
-- NFR1. No network access by the tools; standard library and the kit's existing dependencies.
-- NFR2. Deterministic outputs for the same inputs (sorting, no timestamps beyond those recorded).
-- NFR3. Nothing from a snapshot or a replay enters the kit; tests use fictional fixtures.
-- NFR4. A replay of three stages, three runs each, is reviewable in under two person-hours on an
-  engagement of the first engagement's size.
+- NFR1. The replay tools make no network calls; standard library and the kit's existing
+  dependencies.
+- NFR2. The comparison is deterministic for the same inputs. Agent runs are not, which is why
+  D5 and D9 exist.
+- NFR3. Nothing from a snapshot or a run enters the kit; tests use fictional fixtures and canary
+  content to prove it.
+- NFR4. Pilot hypothesis, not a requirement: the person's review of one replay (two arms, three
+  runs each) takes under two hours on an engagement of the first pilot's size. The pilot records
+  finding counts, the reviewed share and the actual hours.
 
 ## Out of scope for the first version
 
-- Replaying stages 1 to 3.
-- Comparing two replays of different versions directly; each is compared with the confirmed
-  result.
-- Any automatic change to prompts from replay results.
+Stages 1 to 3, 5 and 6; chained runs; automatic discovery of the boundaries; automatic split and
+merge resolution; a language model as judge; comparisons across models; statistical release
+thresholds.
 
 ## Acceptance
 
-- A fictional engagement in the kit's fixtures is snapshotted, replayed (with a stub agent
-  output in tests) and compared; every label appears at least once in the tests.
-- `harness-metrics.py` prints class `replay` and leaves the other classes and the target
-  unchanged on the same engagement.
-- A snapshot without a retention decision, past its deletion date or with a changed file is
-  refused.
+- A fictional engagement is snapshotted, both arms run (stub agent outputs in tests), grouped
+  and adjudicated; every grouping outcome appears in the tests, and both sides account for every
+  finding exactly once.
+- A run without the retention record, past `delete_by`, after a withdrawal, with a changed file,
+  or with a reachable reference is refused.
+- `harness-metrics.py` prints the replay section and leaves the engagement's own figures and the
+  target unchanged.
+- One real run of the stub-free workflow in the pilot's isolated environment completes or blocks
+  as the adapter says (phase 6).
