@@ -3,6 +3,27 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **Evidence source per dimension** (backlog 29): `tools/agent/reference/evidence-sources.md`
+  names, for each dimension of the observability model (1 to 15) and of the SRE model (1 to
+  10), where its evidence usually lives, by class of place (repository, telemetry backend,
+  alerting and on-call tool, tracker, wiki and documents, CI/CD system, provider consoles), and
+  when the owner is asked instead. Evidence not found where it usually lives is not an absence:
+  the search is recorded, no claim goes wider than the places searched, and the owner is asked
+  where it is through the owner-questions rule; incident and defect history is looked for in
+  the tracker, not the repository. Stages 1, 3, 4 and 5 of both types name the file in one
+  boundary line; `prompt.sh` does not append it. The largest assembled prompts grow to 2596
+  words (observability stage 5, SRE stage 4), within the 2600-word budget, which is unchanged.
+- **Mode of the second reading.** `tools/agent/review-findings.md` states its mode on a
+  **Mode** line like the stage prompts: approvals throughout, auto mode not allowed. It reads
+  only the files the person names, and approving each read is where that list is seen to hold;
+  it has no progress log for the harness note auto mode needs. `tools/agent/README.md`,
+  "Agent mode", has a row for it.
+- Tests: the evidence-collecting stages name the file in their boundaries and their assembled
+  prompts do not contain it; the file has a row per dimension of both models and the
+  owner-question rule; the second reading declares the canonical approvals-throughout line.
+
 ## 0.21.2 — 2026-12-06
 
 The agent's mode and the acceptance actor are explicit: every stage prompt states whether auto

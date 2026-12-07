@@ -31,6 +31,8 @@ binds as if it were in this prompt.
   file and row, the incident or pipeline run id, file:line in infrastructure as code or code,
   or the `S-`, `T-` or `B-` row.
 - Every finding is drafted with status **assumption**. You never write *confirmed*.
+- Look for evidence where [evidence sources](../../tools/agent/reference/evidence-sources.md)
+  says it usually lives; not there, ask the owner before concluding it is absent.
 
 ## Inputs
 

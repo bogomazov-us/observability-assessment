@@ -22,6 +22,8 @@ with N = 1. The boundaries below are this stage's own and add to the common ones
 
 - Read-only. You read the code checkout and query the monitoring estate through a read-only
   token, profile or MCP server: list, describe, get and read-only queries only.
+- Look for evidence where [evidence sources](reference/evidence-sources.md) says it usually
+  lives; not there, ask the owner before concluding it is absent.
 
 ## Inputs
 

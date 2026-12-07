@@ -29,6 +29,8 @@ below are this stage's own and add to the common ones.
   run it.
 - Count and classify incidents, postmortems and pages by their fields; quote no incident text.
 - A window read for an event starts before it, with margin.
+- Look for evidence where [evidence sources](../../tools/agent/reference/evidence-sources.md)
+  says it usually lives; not there, ask the owner before concluding it is absent.
 
 ## Inputs
 

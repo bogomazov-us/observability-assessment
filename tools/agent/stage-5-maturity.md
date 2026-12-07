@@ -27,6 +27,8 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
 - Every level is a proposal until the person sets it.
 - N/A outside dimensions 14 and 15, and N/A for a single criterion, need the client's agreement —
   propose it, do not set it.
+- Look for evidence where [evidence sources](reference/evidence-sources.md) says it usually
+  lives; not there, ask the owner before concluding it is absent.
 
 ## Inputs
 

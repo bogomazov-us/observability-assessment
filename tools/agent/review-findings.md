@@ -4,6 +4,8 @@
 during the review round. Optional: an engagement without it is complete, and its measures are
 too. It is not a stage: it opens no gate, and no gate waits for it. Both assessment types.*
 
+**Mode:** approvals throughout; auto mode is not allowed ([agent mode](README.md#agent-mode)).
+
 **What it is.** A second reader of each drafted finding against the claim rules, so the reviewer
 starts from a list of places to look. **What it is not.** Evidence, a re-check or a verdict. A
 reader run on the same model as the drafter tends to share its blind spots: a finding it passes

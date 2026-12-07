@@ -29,6 +29,8 @@ with N = 3. The boundaries below are this stage's own and add to the common ones
 - A window read for an event starts before it, with margin: a window that starts at the
   event's minute can miss it, and a counter that buckets by period reports at the end of its
   bucket.
+- Look for evidence where [evidence sources](reference/evidence-sources.md) says it usually
+  lives; not there, ask the owner before concluding it is absent.
 
 ## Inputs
 

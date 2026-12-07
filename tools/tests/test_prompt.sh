@@ -162,6 +162,23 @@ nolimit "about ten|ten per batch|batch of about ten|one sitting" templates/owner
 nolimit "[0-9]+ (questions )?(per|a|in a|to a) batch|(at most|up to|about) [0-9]+ questions" \
   tools/agent/rules/owner-questions.md templates/owner-questions.md
 
+# evidence source per dimension (backlog 29): the stages that gather evidence name the shared
+# reference in their boundaries; prompt.sh does not append it; it has a row per dimension of both models
+E=tools/agent/reference/evidence-sources.md
+for f in tools/agent/stage-[1345]-*.md sre/agent/stage-[1345]-*.md; do
+  n="${f##*/stage-}"; n="${n%%-*}"; t=obs; o="$T/s$n.md"; l="(reference/evidence-sources.md)"
+  case "$f" in sre/*) t=sre; o="$T/sre$n.md"; l="(../../tools/agent/reference/evidence-sources.md)";; esac
+  [ -f "$E" ] && sect "$f" Boundaries | grep -qF "Look for evidence where [evidence sources]$l" \
+    && pass "$t stage $n names the evidence sources" || fail "$t stage $n: evidence sources not named in its boundaries"
+  grep -qF "# Evidence sources per dimension" "$o" && fail "$t stage $n: evidence sources appended" || pass "$t stage $n: evidence sources not appended"
+done
+for d in $(seq 1 15); do grep -qE "^\| $d \| [^|]+\(\`[a-z_]+\`\) \|" "$E" || { fail "evidence sources: observability dimension $d missing"; d=x; break; }; done
+[ "$d" = x ] || pass "evidence sources: a row per observability dimension"
+[ "$(awk '/^## SRE dimensions/{p=1} p && /^\| [0-9]+ \|/' "$E" | wc -l)" -eq 10 ] && pass "evidence sources: a row per SRE dimension" \
+  || fail "evidence sources: not ten SRE rows"
+grep -qF "Not found there is not absent." "$E" && grep -qF "Ask the owner where it is" "$E" \
+  && pass "evidence sources: not found is not absent; the owner is asked" || fail "evidence sources: no owner-question rule"
+
 # agent mode per stage (backlog 24): each stage file declares its mode once, in its header, and the
 # whole declaration, normalised to one line, equals the canonical one for its stage
 mode_decl() {  # mode_decl FILE: the header's Mode paragraph on one line, plus a mark if "Mode:" recurs
@@ -179,6 +196,9 @@ for f in tools/agent/stage-[1-6]-*.md sre/agent/stage-[1-6]-*.md; do
   mode_ok "$f" "$t" "$n" && pass "$f: declares the canonical mode for stage $n" \
     || { fail "$f: mode declaration is not the canonical one"; echo "  got:  $(mode_decl "$f")"; echo "  want: $(mode_want "$t" "$n")"; }
 done
+# the second reading is not a stage but declares a mode the same way: approvals throughout
+mode_ok tools/agent/review-findings.md obs 1 && pass "second reading declares approvals throughout" \
+  || { fail "second reading: mode declaration is not the canonical one"; echo "  got:  $(mode_decl tools/agent/review-findings.md)"; }
 # negative cases on temporary copies: each must be refused
 M="$T/mode"; mkdir -p "$M"
 cp tools/agent/stage-3-gap.md "$M/exc.md"
