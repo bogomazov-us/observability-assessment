@@ -2659,6 +2659,29 @@ mx current sum-v.md "1 1 1 1" "G17 answered_by is free text \('product owner'\)"
 mx history sum-v.md "0 0 0 0" -
 mx frozen sum-tc.md "0 0 0 0" -
 mx frozen-validated sum-v.md "1 1 1 1" "free text frozen on a superseded question|the state file has errors"
+run "$tool" lint "$MX/frozen-validated.yml" --decisions "$MX/dec.md"
+grep -q "outstanding provisional answer Q-01 .*It is frozen (G12) and is not changed: answer the question that replaces it" <<<"$out" \
+  && ! grep -q "Supersede it with a new decision ref" <<<"$out" \
+  && ok "matrix frozen: G18 points to answering the replacement, not to changing the frozen record" || ko "matrix frozen advice: $out"
+# frozen to settled under --since: the replacement is answered, the superseded question's free text
+# is left byte for byte as it was; no G12, no G17
+FS="$T/frozen-since"; mkdir -p "$FS"; git -C "$FS" init -q
+cp "$MX/frozen.yml" "$FS/state.yml"; git -C "$FS" add state.yml; git -C "$FS" -c user.name=t -c user.email=t@t commit -q -m frozen
+python3 -I - "$FS/state.yml" <<'PY2'
+import sys
+p = sys.argv[1]; t = open(p).read()
+old = "- id: Q-02\n  question: y\n  to: owner\n  blocks: []\n"
+assert t.count(old) == 1, t
+t = t.replace(old, old + "  answer_ref: D-42\n  answered_by:\n    name: Dana Lee\n    role: owner\n")
+open(p, "w").write(t)
+PY2
+q01() { python3 -I -c 'import sys; t = open(sys.argv[1]).read(); print(t[t.index("- id: Q-01"):t.index("- id: Q-02")])' "$1"; }
+before="$(git -C "$FS" show HEAD:state.yml > "$FS/old.yml"; q01 "$FS/old.yml")"; after="$(q01 "$FS/state.yml")"
+run "$tool" lint "$FS/state.yml" --since HEAD --decisions "$MX/dec.md"
+[ $code -eq 0 ] && ! grep -qE " G1[27] " <<<"$out" && ! grep -q "W03" <<<"$out" && [ "$before" = "$after" ] \
+  && grep -q "answered_by: product owner" <<<"$after" \
+  && ok "since: frozen to settled when the replacement is answered, the free-text record unchanged; no G12 or G17" \
+  || ko "since frozen to settled: exit $code: $out"
 mx terminal sum-v.md "1 1 1 1" "G17 answered_by is free text \('Dana Lee'\)"
 mx register sum-v.md "0 0 0 0" -
 mx by-text sum-v.md "1 1 1 1" "G18 by is free text \('Dana Lee, sponsor'\)"

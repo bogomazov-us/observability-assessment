@@ -1497,7 +1497,11 @@ def lint_acceptance(doc, stages, rep, decisions=None):
             rep.error("acceptance", "G18",
                       f"outstanding provisional answer {pending[0]} is still the lead's, or given on an owner's behalf, "
                       "or free text frozen on a superseded question that has not settled. "
-                      f"Supersede it with a new decision ref before {state}. technically_complete may stand while it does. "
+                      + ("It is frozen (G12) and is not changed: answer the question that replaces it, with the "
+                         "owner's own decision, and lint with --decisions so the chain settles"
+                         if dict(answers(doc, decisions)).get(pending[0], {}).get("kind") == "frozen" else
+                         "Supersede it with a new decision ref")
+                      + f" before {state}. technically_complete may stand while it does. "
                       "A past acting_as_owner mark does not block this state.")
         for msg in authority_errors(state, acc, who, require=False):
             rep.error("acceptance", "G18", msg)
@@ -1972,8 +1976,8 @@ def main():
                     help="decision register; Decided by supplies a missing answered_by")
     for p in (li, ac):
         p.add_argument("--strict", action="store_true",
-                       help="accepted for compatibility: since 0.23.0 free text in acceptance.by (G18) and, "
-                            "with lint, in a current answered_by (G17) is refused without it")
+                       help="accepted for compatibility, changes nothing: since 0.23.0 free text in acceptance.by "
+                            "(G18) and in a current answered_by (G17) is refused by every command")
     su = sub.add_parser("summary", help="does summary.md say what the state says? (G21)")
     su.add_argument("summary")
     su.add_argument("state", nargs="+", help="the state file; in a combined engagement both")
