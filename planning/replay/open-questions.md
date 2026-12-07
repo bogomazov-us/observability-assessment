@@ -18,9 +18,9 @@ document updated.
 
 ## Answers so far
 
-All ten have **proposed** answers; none is closed until the owner confirms the decisions.
+All ten are closed: the owner confirmed D1 to D12 on 2026-12-07.
 
-| # | Proposed answer |
+| # | Answer |
 |---|---|
 | 1 | Stage 4's inputs at the input commit, by artifact class; no code, no live access (D2) |
 | 2 | Stage 4 only, isolated (D1, D3) |

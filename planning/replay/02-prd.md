@@ -1,7 +1,7 @@
 # Replay: requirements (phase 2)
 
-**Status:** draft, revision 2 after the first architecture review. Decisions marked *proposed*
-wait for the owner's confirmation. **Inputs:** [01-brief.md](01-brief.md),
+**Status:** draft, revision 2 after the first architecture review. Decisions D1 to D12 were
+confirmed by the owner on 2026-12-07. **Inputs:** [01-brief.md](01-brief.md),
 [open-questions.md](open-questions.md).
 
 ## What changed in revision 2
@@ -38,18 +38,18 @@ The first version replays stage 4 alone.
 
 | # | Question | Decision | State |
 |---|---|---|---|
-| D1 | Scope of the first version | Stage 4, isolated. Stages 5 and 6, chained runs and stages 1 to 3 are later versions | proposed |
-| D2 | What the snapshot holds | Stage 4's inputs as they stood at the input boundary (D4), sorted into artifact classes; no code checkout, no live access. The original stage's own drafts, reviews and verdicts are never inputs | proposed |
-| D3 | Chain or isolated | Isolated: the replay reads the confirmed outputs of stages 1 to 3 | proposed |
-| D4 | Input and reference boundaries | Two commits named by the person for the first version, each with a reason: the **input commit** (the last commit before the original stage 4 began drafting) and the **reference commit** (the confirmation that closed that same run of the stage). Recorded in the manifest. Automatic discovery is a later version; new engagements record the input commit when a stage starts | proposed |
-| D5 | Runs | Three runs per arm as an exploratory budget, more allowed when a difference could change a release decision. Reported as each value, the median and the range; no rule infers significance from overlap | proposed |
-| D6 | Questions and checks the replay would make | Recorded, never sent: "would ask" (owner question) and "would check" (a code or estate read). Counted against the input: a question already open at the input commit, or a check matching an entry of the input's evidence catalogs (same kind, source, query or path, and purpose), is not new | proposed |
-| D7 | Granularity | Per finding group and per finding, by severity and dimension; never pooled across engagements | proposed |
-| D8 | Client leave | Written leave recorded as a decision before a snapshot is kept, naming: purpose, store, processing environment and model provider, who may run a replay, the data categories, the period, and deletion. The kit gives a SOW clause; an edition words it for its own contracts | proposed |
-| D9 | Control | Each replay runs two arms on the same snapshot, model configuration, workspace and comparison: the **baseline** (the harness version the engagement used) and the **candidate**. A version effect is read only between the arms. If the baseline cannot be run, the result is labelled "historical agreement under restricted evidence" and attributes nothing to the version | proposed |
-| D10 | Reference population | A person sorts the confirmed stage 4 findings before any run: **eligible** (supported by evidence in the snapshot), **unavailable** (rests on reads made during stage 4), **uncertain**. Agreement is computed on eligible findings with verdict confirmed or resolved. Refuted findings feed a separate measure, "refuted claim repeated". Disputed and inconclusive findings, and the uncertain ones, are reported and left out of both | proposed |
-| D11 | What the tool decides | The tool groups findings that may correspond and flags structural differences (severity, dimension, model, evidence). Whether two findings say the same thing is adjudicated by a person: equivalent, partial or different. No language model judges agreement in the first version | proposed |
-| D12 | Execution boundary | The replay agent runs where client credentials, client tool servers, git remotes and every network endpoint other than the approved model endpoint are absent; the frozen inputs and the kit are read-only; the confirmed reference is not present. A preflight check verifies this before each run. The technology (container, virtual machine, separate account) is the person's choice | proposed |
+| D1 | Scope of the first version | Stage 4, isolated. Stages 5 and 6, chained runs and stages 1 to 3 are later versions | confirmed 2026-12-07 |
+| D2 | What the snapshot holds | Stage 4's inputs as they stood at the input boundary (D4), sorted into artifact classes; no code checkout, no live access. The original stage's own drafts, reviews and verdicts are never inputs | confirmed 2026-12-07 |
+| D3 | Chain or isolated | Isolated: the replay reads the confirmed outputs of stages 1 to 3 | confirmed 2026-12-07 |
+| D4 | Input and reference boundaries | Two commits named by the person for the first version, each with a reason: the **input commit** (the last commit before the original stage 4 began drafting) and the **reference commit** (the confirmation that closed that same run of the stage). Recorded in the manifest. Automatic discovery is a later version; new engagements record the input commit when a stage starts | confirmed 2026-12-07 |
+| D5 | Runs | Three runs per arm as an exploratory budget, more allowed when a difference could change a release decision. Reported as each value, the median and the range; no rule infers significance from overlap | confirmed 2026-12-07 |
+| D6 | Questions and checks the replay would make | Recorded, never sent: "would ask" (owner question) and "would check" (a code or estate read). Counted against the input: a question already open at the input commit, or a check matching an entry of the input's evidence catalogs (same kind, source, query or path, and purpose), is not new | confirmed 2026-12-07 |
+| D7 | Granularity | Per finding group and per finding, by severity and dimension; never pooled across engagements | confirmed 2026-12-07 |
+| D8 | Client leave | Written leave recorded as a decision before a snapshot is kept, naming: purpose, store, processing environment and model provider, who may run a replay, the data categories, the period, and deletion. The kit gives a SOW clause; an edition words it for its own contracts | confirmed 2026-12-07 |
+| D9 | Control | Each replay runs two arms on the same snapshot, model configuration, workspace and comparison: the **baseline** (the harness version the engagement used) and the **candidate**. A version effect is read only between the arms. If the baseline cannot be run, the result is labelled "historical agreement under restricted evidence" and attributes nothing to the version | confirmed 2026-12-07 |
+| D10 | Reference population | A person sorts the confirmed stage 4 findings before any run: **eligible** (supported by evidence in the snapshot), **unavailable** (rests on reads made during stage 4), **uncertain**. Agreement is computed on eligible findings with verdict confirmed or resolved. Refuted findings feed a separate measure, "refuted claim repeated". Disputed and inconclusive findings, and the uncertain ones, are reported and left out of both | confirmed 2026-12-07 |
+| D11 | What the tool decides | The tool groups findings that may correspond and flags structural differences (severity, dimension, model, evidence). Whether two findings say the same thing is adjudicated by a person: equivalent, partial or different. No language model judges agreement in the first version | confirmed 2026-12-07 |
+| D12 | Execution boundary | The replay agent runs where client credentials, client tool servers, git remotes and every network endpoint other than the approved model endpoint are absent; the frozen inputs and the kit are read-only; the confirmed reference is not present. A preflight check verifies this before each run. The technology (container, virtual machine, separate account) is the person's choice | confirmed 2026-12-07 |
 
 ## Functional requirements
 

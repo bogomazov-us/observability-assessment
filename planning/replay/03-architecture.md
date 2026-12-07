@@ -1,6 +1,6 @@
 # Replay: architecture (phase 3)
 
-**Status:** draft, revision 2, on the decisions proposed in [02-prd.md](02-prd.md) (D1 to D12).
+**Status:** revision 2, on the decisions confirmed in [02-prd.md](02-prd.md) (D1 to D12).
 It proposes answers to open questions 4, 6 and 8; they are proposals until the decisions are
 confirmed. The last section says what moves if a decision changes.
 

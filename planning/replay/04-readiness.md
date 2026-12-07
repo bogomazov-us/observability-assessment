@@ -1,9 +1,9 @@
 # Replay: readiness check (phase 4)
 
-**Status:** requirements and architecture traced; ready for stories once the owner confirms the
-decisions. An outside review of the planning took three rounds: no-go on revision 1 (3 P1,
-14 P2, 7 P3), no-go on revision 2 (1 P1, 5 P2, 3 P3), go on the round-2 fixes, with three P3
-items, since closed.
+**Status:** requirements and architecture traced; the owner confirmed the decisions on
+2026-12-07, so stories can start. An outside review of the planning took three rounds: no-go on
+revision 1 (3 P1, 14 P2, 7 P3), no-go on revision 2 (1 P1, 5 P2, 3 P3), go on the round-2
+fixes, with three P3 items, since closed.
 
 ## Requirements against architecture
 
@@ -39,8 +39,8 @@ Every requirement has a section and a story; no section is without a requirement
 
 | Condition | State |
 |---|---|
-| The owner confirms D1 to D12, or changes them (architecture, "If a decision changes") | open |
-| Release to carry it: after 0.23.0 (the strict W04 and W09) | proposed: 0.24.0 |
+| The owner confirms D1 to D12, or changes them (architecture, "If a decision changes") | confirmed 2026-12-07 |
+| Release to carry it: after 0.23.0 (released 2026-12-07) | 0.24.0 |
 
 ## Before the first real run (phase 6)
 

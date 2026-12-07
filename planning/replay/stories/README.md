@@ -1,6 +1,6 @@
 # Replay: epics and stories (phase 5)
 
-**Status:** draft, on the proposed decisions. Each story is one pull request with its tests;
+**Status:** ready, on the decisions confirmed 2026-12-07. Each story is one pull request with its tests;
 the order below respects the dependencies. Sizes: S (a day), M (two to three days), L (a week).
 Requirements and sections: [04-readiness.md](../04-readiness.md).
 
@@ -130,4 +130,4 @@ and the store is purged on its date.
 ## Order
 
 5.4 → 1.1 → 2.1 → 2.2 → 2.3 → 2.4 → 1.2 → 3.1 → 3.3 → 3.2 → 3.4 → 4.1 → 4.2 → 4.3 → 4.4 →
-5.1 → 5.2 → 5.3 → 6.1. Epics 1 to 5 fit one minor release (proposed 0.24.0); 6.1 follows it.
+5.1 → 5.2 → 5.3 → 6.1. Epics 1 to 5 fit one minor release (0.24.0); 6.1 follows it.
