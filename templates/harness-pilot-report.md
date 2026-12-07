@@ -25,14 +25,14 @@ them ([practice/pilot.md](../practice/pilot.md)).
 Copied from the tool's output, never retyped by hand. Every share with its numerator, its
 denominator and its interval; every value not recorded as "not measured".
 
-| Stage | Review hours (person) | Rework hours (person) | Agent span | Re-checks |
-|---|---|---|---|---|
-| 1 Inventory | | | | [n of n selected reproduced] |
-| 2 Target model | | | | |
-| 3 Gap | | | | |
-| 4 Findings | | | | |
-| 5 Maturity | | | | |
-| 6 Recommendations | | | | |
+| Stage | Review hours (person) | Rework hours (person) | Agent elapsed | Agent active | Person waiting | Harness notes | Re-checks |
+|---|---|---|---|---|---|---|---|
+| 1 Inventory | | | [h, rounds or single span] | | | | [n of n selected reproduced] |
+| 2 Target model | | | | | | | |
+| 3 Gap | | | | | | | |
+| 4 Findings | | | | | | | |
+| 5 Maturity | | | | | | | |
+| 6 Recommendations | | | | | | | |
 
 | Stage 4 findings | Value |
 |---|---|

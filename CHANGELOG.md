@@ -30,6 +30,26 @@ GitHub are taken from the section of the tagged version.
   name and id equal to `tools/maturity.py`; it states that it grants no access and the
   absence and owner-question rules; the second reading declares the canonical
   approvals-throughout line and the hand-over report.
+- **Agent time in three measures** (backlog 23; `tools/harness-metrics.py`, the progress log
+  rule): the progress log opens each round of work with `HH:MM round N — started` (round 1) or
+  `HH:MM round N — resumed` (after a review, a return or an answer), and marks a wait for a
+  person inside a round with `HH:MM waiting — <for what>`, which ends at the next line. The tool
+  reports per stage the agent elapsed time (the sum of the rounds, each from its first to its
+  last line; JSON `agent_minutes`, the "Agent span" column), the agent active time where every
+  round has an optional `HH:MM active — <minutes> min` line taken from the agent tool's own count
+  (otherwise "not measured": the log alone cannot tell running from waiting on an approval), the
+  person waiting time between rounds and inside them, and the number of harness notes, in a new
+  "Agent time" table and new JSON fields. Lines before the `round 1` line belong to round 1, and
+  plan and gate lines written just before a later round's line belong to that round, so a round
+  line written after the plan line does not move the start; both are warned (HW01), as is a
+  round number out of sequence (HW02). Warnings go to standard error and leave the exit code
+  as it was. A log without round lines is read as one round, the single span as before, its
+  waiting time "not measured"; existing results do not change. The rule files are shortened to
+  keep every prompt within the 2600-word budget: the largest prompt goes from 2585 to 2572
+  words; the goldens are refreshed. Tests: rounds, waits inside and between rounds, a wait left
+  open, active time partial and complete, a misplaced round line in round 1 and a later round,
+  a round number out of sequence, the harness note count, and a log without round lines read
+  as before.
 
 ## 0.21.2 — 2026-12-06
 

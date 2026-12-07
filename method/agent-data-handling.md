@@ -204,7 +204,7 @@ the window, not the personal data. An unchecked fragment is not sent.
 
 | Pros | Cons |
 |---|---|
-| Much of the inventory, gap and maturity work can be done from structure and aggregates, once those have been checked | Slower. Each fragment is a request and a wait. That wait is person waiting time. It is recorded apart from agent elapsed time once the harness measures split the two (backlog item 23). They do not split it yet |
+| Much of the inventory, gap and maturity work can be done from structure and aggregates, once those have been checked | Slower. Each fragment is a request and a wait. That wait is person waiting time, recorded apart from agent elapsed time ([agent time](../tools/harness-metrics.md#agent-time)) |
 | What reaches the model is listed | Needs a person or a client-side tool to run the query, and a person to check the fragment |
 | Each fragment that is sent has a query and a window | Findings that rest on code paths or payloads need more fragments, or a person |
 
@@ -227,6 +227,6 @@ and version, the agent configuration, and the data-handling option in force, so 
 comparison can be reproduced. It is not assumed to hold because a commercial API was used, and
 on the engagement measured so far it did not meet the target. A review prepared with an
 assistant is not an independent check of that share: the measure splits it out and reports
-the target with the class of review it was read from. Agent elapsed time and person waiting time are recorded apart (backlog item
-23; they are not split yet either). Until the quality targets hold on two engagements, every
+the target with the class of review it was read from. Agent elapsed time and person waiting time are recorded apart
+([agent time](../tools/harness-metrics.md#agent-time)). Until the quality targets hold on two engagements, every
 stage runs as a draft to compare against, and people write the findings.

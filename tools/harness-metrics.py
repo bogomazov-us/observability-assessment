@@ -12,7 +12,8 @@ Reads, and never writes:
   - the review files the review blocks name: the "Finding outcomes" table (stage 4), the
     "Re-checks" table (any stage) and the optional "Second reading" table (stage 4);
   - findings/F-NNN.md: the verdict, from the Status cell of the finding's first table;
-  - progress/stage-N.md beside the state file: the agent's first and last times.
+  - progress/stage-N.md beside the state file: its rounds, waits, active-time lines and
+    harness notes (a log without round lines is one span, first to last time).
 
 Exit: 0 measured (some values may be "not measured"), 1 the records break a rule (H01–H10;
 the measures are still printed), 2 usage or parse error. Rules and definitions:
@@ -142,9 +143,13 @@ def finding_class(classes):
 class Report:
     def __init__(self):
         self.errors = []
+        self.warnings = []
 
     def error(self, where, rule, msg):
         self.errors.append(f"{where}: {rule} {msg}")
+
+    def warn(self, where, rule, msg):
+        self.warnings.append(f"{where}: {rule} warning: {msg}")
 
 
 def is_hours(v):
@@ -256,24 +261,98 @@ def read_model(path):
     return m.group(1).lower() if m else None
 
 
-def agent_span(path):
-    """Minutes from the first to the last clock time in a progress log; None if unreadable."""
+CLOCK = re.compile(r"^(\d{2}):(\d{2})\s+(.*)$")
+DASH = r"\s+[—–-]+\s+"
+ROUND = re.compile(r"^round\s+(\d+)" + DASH + r"(started|resumed)\b")
+WAITING = re.compile(r"^waiting" + DASH + r"\S")
+ACTIVE = re.compile(r"^active" + DASH + r"(\d+)\s*min\b")
+OPENING = re.compile(r"^(plan|gate)" + DASH)
+NOTE = re.compile(r"^harness note\b")
+
+
+def minutes(a, b):
+    return int((b - a).total_seconds() // 60)
+
+
+def agent_time(path, where, rep):
+    """The agent's time in a progress log: rounds, waits, active minutes, harness notes.
+
+    A round opens at its `HH:MM round N — started|resumed` line and ends at its last line. Lines
+    before a `round 1` line belong to round 1; plan and gate lines written just before a later
+    round's line belong to that round (HW01). A `HH:MM waiting — <for what>` line waits until
+    the next line. A log without round lines is one round, the single span from its first to its
+    last clock line. None if there is no log."""
     if not os.path.isfile(path):
         return None
-    day, stamps = None, []
+    day, lines = None, []
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            m = re.match(r"^(\d{4}-\d{2}-\d{2})\s*$", line)
+        for raw in f:
+            m = re.match(r"^(\d{4}-\d{2}-\d{2})\s*$", raw)
             if m:
                 day = datetime.date.fromisoformat(m.group(1))
                 continue
-            m = re.match(r"^(\d{2}):(\d{2})\s", line)
+            m = CLOCK.match(raw.rstrip("\n"))
             if m:
                 d = day or datetime.date(2000, 1, 1)
-                stamps.append(datetime.datetime(d.year, d.month, d.day, int(m.group(1)), int(m.group(2))))
-    if len(stamps) < 2:
-        return None
-    return int((stamps[-1] - stamps[0]).total_seconds() // 60)
+                lines.append((datetime.datetime(d.year, d.month, d.day, int(m.group(1)), int(m.group(2))),
+                              m.group(3).strip()))
+    rounds, cur, explicit = [], [], False
+    for ts, body in lines:
+        r = ROUND.match(body)
+        if not r:
+            cur.append((ts, body))
+            continue
+        explicit = True
+        n = int(r.group(1))
+        if n == 1 and not rounds:
+            if cur:
+                rep.warn(where, "HW01", f"round 1 line at {ts:%H:%M} follows {len(cur)} line(s); "
+                                        "round 1 starts at the log's first line")
+            cur.append((ts, body))
+            continue
+        k = len(cur)
+        while k and OPENING.match(cur[k - 1][1]):
+            k -= 1
+        if k < len(cur):
+            rep.warn(where, "HW01", f"round {n} line at {ts:%H:%M} follows its plan or gate line; "
+                                    "the round starts at the first of them")
+        if cur[:k]:
+            rounds.append(cur[:k])
+        cur = cur[k:] + [(ts, body)]
+    if cur:
+        rounds.append(cur)
+    for i, rd in enumerate(rounds, 1):
+        n = next((int(ROUND.match(b).group(1)) for _, b in rd if ROUND.match(b)), None)
+        if explicit and n != i:
+            rep.warn(where, "HW02", f"the log's round {i} is "
+                                    + (f"marked round {n}" if n else "not marked") + f" (from {rd[0][0]:%H:%M})")
+    stamps = [ts for ts, _ in lines]
+    elapsed = sum(minutes(rd[0][0], rd[-1][0]) for rd in rounds)
+    between = sum(minutes(a[-1][0], b[0][0]) for a, b in zip(rounds, rounds[1:]))
+    inside, waits, waiting_open = 0, 0, False
+    for rd in rounds:
+        for j, (ts, body) in enumerate(rd):
+            if WAITING.match(body):
+                waits += 1
+                if j + 1 < len(rd):
+                    inside += minutes(ts, rd[j + 1][0])
+                elif rd is rounds[-1]:
+                    waiting_open = True
+    active = [[int(ACTIVE.match(b).group(1)) for _, b in rd if ACTIVE.match(b)] for rd in rounds]
+    measured = [a for a in active if a]
+    waited = explicit or waits > 0  # a log with neither round nor waiting lines does not record waits
+    return {
+        "form": "rounds" if explicit else "single span",
+        "rounds": len(rounds),
+        "elapsed": elapsed if len(stamps) >= 2 else None,
+        "active": sum(map(sum, measured)) if rounds and len(measured) == len(rounds) else None,
+        "active_rounds": len(measured),
+        "waiting": between + inside if waited else None,
+        "waiting_between": between if waited else None,
+        "waiting_inside": inside if waited else None,
+        "waiting_open": waiting_open,
+        "harness_notes": sum(1 for _, b in lines if NOTE.match(b)),
+    }
 
 
 def revision(paths):
@@ -355,6 +434,7 @@ def measure(state_path, findings_dir=None):
         log = os.path.join(base, "progress", f"stage-{n}.md")
         if os.path.isfile(log):
             inputs.append(log)
+        at = agent_time(log, f"{state_path}: stage {n} progress log", rep) or {}
         stages.append({
             "stage": n,
             "name": STAGES[n],
@@ -367,7 +447,16 @@ def measure(state_path, findings_dir=None):
             "review_hours": sum(good) if reviews and len(good) == len(reviews) else None,
             "review_hours_partial": sum(good) if good and len(good) < len(reviews) else None,
             "rework_hours": rework if s.get("status") == "confirmed" and "rework_hours" in s else None,
-            "agent_minutes": agent_span(log),
+            "agent_minutes": at.get("elapsed"),
+            "agent_time_form": at.get("form"),
+            "agent_rounds": at.get("rounds"),
+            "agent_active_minutes": at.get("active"),
+            "agent_active_rounds": at.get("active_rounds"),
+            "person_waiting_minutes": at.get("waiting"),
+            "person_waiting_between_rounds_minutes": at.get("waiting_between"),
+            "person_waiting_inside_rounds_minutes": at.get("waiting_inside"),
+            "waiting_open": at.get("waiting_open"),
+            "harness_notes": at.get("harness_notes"),
             "rechecks_selected": len(rechecks),
             "rechecks_reproduced": sum(1 for _, ok in rechecks if ok),
         })
@@ -602,6 +691,10 @@ def compare_text(c):
     return "\n".join(out)
 
 
+def hm(m):
+    return "not measured" if m is None else f"{m // 60}h{m % 60:02d}"
+
+
 def text(r):
     f = r["findings"]
     out = [f"Harness measures — {r['assessment']} assessment; inputs at {r['inputs_at']}",
@@ -613,11 +706,28 @@ def text(r):
         rv = hours(s["review_hours"]) if s["reviews"] else "no review"
         if s["review_hours_partial"] is not None:
             rv = f"{s['review_hours_partial']:g} h, {s['reviews_measured']} of {s['reviews']} reviews"
-        ag = "not measured" if s["agent_minutes"] is None else f"{s['agent_minutes'] // 60}h{s['agent_minutes'] % 60:02d}"
+        ag = hm(s["agent_minutes"])
         rc = (f"{s['rechecks_reproduced']} of {s['rechecks_selected']} selected reproduced"
               if s["rechecks_selected"] else "none recorded")
         rw = hours(s["rework_hours"]) if s["status"] == "confirmed" else "-"
         out.append(f"{s['stage']} {s['name']:<18} {str(s['status']):<12} {rv:<20} {rw:<16} {ag:<13} {rc}")
+    logged = [s for s in r["stages"] if s["agent_time_form"]]
+    if logged:
+        out += ["", "Agent time from the progress logs (elapsed: the rounds, each from its first to its last line, "
+                    "waits inside included; active: the tool's own count, where the log records it; "
+                    "waiting: the person's, between rounds and inside them)",
+                "Stage                Form         Rounds  Elapsed  Active          Waiting (person)           Harness notes"]
+        for s in logged:
+            act = hm(s["agent_active_minutes"]) if s["agent_active_minutes"] is not None else (
+                f"{s['agent_active_rounds']} of {s['agent_rounds']} rounds" if s["agent_active_rounds"] else "not measured")
+            w = s["person_waiting_minutes"]
+            wt = "not measured" if w is None else (
+                f"{hm(w)} ({hm(s['person_waiting_between_rounds_minutes'])} between, "
+                f"{hm(s['person_waiting_inside_rounds_minutes'])} inside)")
+            if s["waiting_open"]:
+                wt += ", one open"
+            out.append(f"{s['stage']} {s['name']:<18} {s['agent_time_form']:<12} {s['agent_rounds']:<7} "
+                       f"{hm(s['agent_minutes']):<8} {act:<15} {wt:<26} {s['harness_notes']}")
     n, miss = f["denominator"], len(f["verdict_without_outcome"])
     out += ["", "Stage 4 findings (count only findings with a verdict):",
             f"  strict unchanged:  {rate(f['strict_unchanged'], n, miss)}",
@@ -682,14 +792,14 @@ def main():
         r, rep = measure(a.state[0], a.findings)
         r.pop("findings_root")
         print(json.dumps(r, indent=2, sort_keys=True) if a.json else text(r))
-        errors = rep.errors
+        errors, warnings = rep.errors, rep.warnings
     else:
         real = [os.path.realpath(p) for p in a.state]
         dup = sorted({p for p in a.state if real.count(os.path.realpath(p)) > 1})
         if dup:
             print(f"harness-metrics.py: the same state file given more than once: {', '.join(dup)}", file=sys.stderr)
             return 2
-        results, errors, seen = [], [], {}
+        results, errors, warnings, seen = [], [], [], {}
         for path in a.state:
             r, rep = measure(path)
             key = (engagement_key(path, r), r["assessment"])
@@ -699,9 +809,10 @@ def main():
             seen[key] = path
             results.append((path, r, rep.errors))
             errors += rep.errors
+            warnings += rep.warnings
         c = compare(results)
         print(json.dumps(c, indent=2, sort_keys=True) if a.json else compare_text(c))
-    for e in errors:
+    for e in warnings + errors:
         print(e, file=sys.stderr)
     return 1 if errors else 0
 

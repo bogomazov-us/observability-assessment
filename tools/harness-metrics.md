@@ -26,7 +26,7 @@ reported number can be traced to the records it came from.
 | Who reviewed | `prepared` (person, or person_with_assistant with `assistant`) and `by` on each review block; the lead is the role or `scope.lead` | The reviewer, when the round is appended |
 | Harness version | `harness` and `agent` on each stage of the state file | The agent, with `draft` ([boundaries](agent/rules/boundaries.md)) |
 | Rework hours per stage | `rework_hours` with the stage's confirmation | The lead, when confirming |
-| Agent span | First and last clock time in `progress/stage-N.md` beside the state file, across its date lines | The agent, as it works ([progress log](agent/rules/progress-log.md)) |
+| Agent time and harness notes per stage | Round, waiting, active and harness note lines in `progress/stage-N.md` beside the state file, across its date lines ([agent time](#agent-time)) | The agent, as it works ([progress log](agent/rules/progress-log.md)); an active line also the person |
 | Re-checks | "Re-checks" table of each review file: `E-` id, reproduced or not reproduced | The reviewer ([review.md](../templates/review.md#re-checks)) |
 | Finding outcomes | "Finding outcomes" table of the stage 4 review files: `F-` id and labels | The reviewer ([review.md](../templates/review.md#finding-outcomes-stage-4)) |
 | Second reading (optional) | "Second reading" table of the stage 4 review files: flag and the reviewer's disposition | The reading writes it ([review-findings.md](agent/review-findings.md)); the reviewer sets acted, agreed_no_change or disagreed before the round is recorded |
@@ -89,12 +89,47 @@ without one counts for both.
   reviewer chose is not a measure of the whole draft; a blind sample is backlog 22, layer 2.
 - **Harness version:** the first lines name stage 4's `harness` and `agent` (JSON: `drafted`);
   each stage carries its own.
-- **Outcomes are recorded at stage 4 only.** Stages 1 to 3 and 5 to 6 report hours, span and
-  re-checks.
-- **Harness notes are not counted.** A `harness note` line in the progress log (a classifier
-  refusal of a read-only call, a change of agent mode;
-  [agent mode](agent/README.md#agent-mode)) is a clock line like any other: its time counts in
-  the span. The notes are read by a person with the measures.
+- **Outcomes are recorded at stage 4 only.** Stages 1 to 3 and 5 to 6 report hours, agent time
+  and re-checks.
+- **Harness notes are counted per stage** (JSON: `harness_notes`). A `harness note` line in the
+  progress log (a classifier refusal of a read-only call, a change of agent mode;
+  [agent mode](agent/README.md#agent-mode)) is also a clock line like any other: its time counts
+  in its round. The count says how often the harness got in the way; what each note means is
+  read by a person with the measures.
+
+## Agent time
+
+Three measures per stage, from the progress log. Each line starts `HH:MM`; a `YYYY-MM-DD` line
+sets the date of the lines after it. The tool reads these lines:
+
+| Line | Meaning |
+|---|---|
+| `HH:MM round N — started` (N = 1) or `HH:MM round N — resumed` | Opens a round of the agent's work: the stage's start, or its resumption after a review, a return, an answer or any other wait for a person between sessions |
+| `HH:MM waiting — <for what>` | The agent waits for a person inside a round (an approval, a query the person runs, an answer). The wait ends at the next line, whatever it is; `HH:MM resumed` may be written for that |
+| `HH:MM active — <minutes> min` | Optional: the time the agent was executing in this round, as the agent tool counts it, written by the agent or the person from the tool's own report |
+| `HH:MM harness note — …` | Counted, see above |
+
+- **Agent elapsed time** (JSON: `agent_minutes`; the table's "Agent span" column) is the sum of
+  the rounds, each from its first line to its last. A wait inside a round is part of it.
+- **Agent active time** (JSON: `agent_active_minutes`) is the sum of the active lines, read only
+  when every round has one; otherwise "not measured", with how many rounds have one
+  (`agent_active_rounds`). The log alone cannot give it: between two clock lines the agent may
+  run, wait for an approval or sit idle, and only the tool knows which.
+- **Person waiting time** (JSON: `person_waiting_minutes`, split into
+  `person_waiting_between_rounds_minutes` and `person_waiting_inside_rounds_minutes`) is the
+  time from a round's last line to the next round's first, plus each wait inside a round. A
+  wait still open at the end of the log is not counted and is flagged (`waiting_open`). The
+  person's own review hours are in the review records, not here: waiting time is the calendar
+  time the agent's work stood still for a person.
+- **Where a round starts.** Lines before the `round 1` line belong to round 1, which starts at
+  the log's first line: a round line written after the plan line does not move the start. Plan
+  and gate lines written just before a later round's line belong to that round, which starts at
+  the first of them. Both are reported as a warning (HW01). A round marked with a number out of
+  sequence is warned too (HW02). Warnings go to standard error and do not change the exit code.
+- **A log without round lines** is read as one round, the single span from its first to its
+  last clock line, as before round lines existed (JSON: `agent_time_form: "single span"`, else
+  `"rounds"`). Its waiting time is "not measured" unless it has waiting lines: an older log does
+  not record its waits.
 
 ## Comparing harness versions
 
@@ -143,4 +178,5 @@ a result.
 
 Tests: `tools/tests/test_harness_metrics.sh` (a fictional engagement of 14 findings in both
 layouts; every rule has a case; the class split in both layouts; a comparison of three
-engagements on two harness versions).
+engagements on two harness versions; agent time in rounds, waits, a misplaced round line,
+harness notes and a log without round lines).

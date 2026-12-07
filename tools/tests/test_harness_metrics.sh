@@ -147,6 +147,84 @@ grep -q "Second reading (optional, recommendations only): 4 flags; the reviewer 
   && ok "second reading: flags and the reviewer's four dispositions counted; a pass is not a flag; not called a precision" || ko "second reading: $out"
 grep -q "strict unchanged:  7/12" <<<"$out" && ok "second reading changes no rate" || ko "rates moved: $out"
 
+# agent time in three measures (backlog 23): rounds, waits, active minutes, harness notes
+run "$tool" "$O/engagement-state.yml"
+"$tool" "$O/engagement-state.yml" --json | python3 -c '
+import json, sys
+s4 = [s for s in json.load(sys.stdin)["stages"] if s["stage"] == 4][0]
+assert s4["agent_time_form"] == "single span" and s4["agent_rounds"] == 1 and s4["agent_minutes"] == 1485, s4
+assert s4["person_waiting_minutes"] is None and s4["agent_active_minutes"] is None and s4["harness_notes"] == 1, s4' \
+  && ok "a log without round lines is one round, the single span as before; waits and active time not measured; its harness note counted" \
+  || ko "legacy log read differently"
+grep -q "^4 Findings .* single span  1 .* 24h45 .* not measured .* not measured .* 1$" <<<"$out" \
+  && ok "agent time table: single span, elapsed 24h45, one harness note" || ko "single span row: $out"
+A="$T/time"; cp -R "$O" "$A"
+cat > "$A/progress/stage-2.md" <<'LOG'
+2027-01-10
+09:00 round 1 — started
+09:01 gate — stagegate check 2: stage 2 may start
+09:02 plan — 2 steps: 1 model, 2 report
+10:00 waiting — approval of a query
+10:30 resumed
+11:00 step 2/2 report — done
+11:05 harness note — the tool offered auto mode; declined
+11:10 commit abc1234 — draft; stage 2 handed_over
+2027-01-11
+14:00 round 2 — resumed
+14:05 plan — 1 step: rework from the review
+15:00 commit def5678 — rework
+15:01 active — 40 min
+LOG
+cat > "$A/progress/stage-3.md" <<'LOG'
+2027-01-13
+09:00 plan — 2 steps: 1 gaps, 2 report
+09:05 round 1 — started
+10:00 commit abc1234 — draft
+10:00 active — 45 min
+2027-01-14
+08:55 gate — stagegate check 3: stage 3 may start
+08:58 plan — 1 step: rework
+09:00 round 2 — resumed
+09:30 commit def5678 — rework
+09:30 active — 20 min
+LOG
+cat > "$A/progress/stage-5.md" <<'LOG'
+09:00 round 1 — started
+09:10 step 1/1 — started
+10:00 round 3 — resumed
+10:20 waiting — the owner's answer to Q-09
+LOG
+run "$tool" "$A/engagement-state.yml"
+[ $code -eq 0 ] && ok "round warnings leave the exit code at 0" || ko "exit $code: $out"
+"$tool" "$A/engagement-state.yml" --json 2>/dev/null | python3 -c '
+import json, sys
+st = {s["stage"]: s for s in json.load(sys.stdin)["stages"]}
+s2, s3, s5 = st[2], st[3], st[5]
+assert s2["agent_time_form"] == "rounds" and s2["agent_rounds"] == 2, s2
+assert s2["agent_minutes"] == 130 + 61, s2                               # 09:00-11:10, 14:00-15:01
+assert s2["person_waiting_between_rounds_minutes"] == 1610, s2           # 11:10 to 14:00 the next day
+assert s2["person_waiting_inside_rounds_minutes"] == 30, s2              # 10:00 to the next line, 10:30
+assert s2["person_waiting_minutes"] == 1640 and s2["waiting_open"] is False, s2
+assert s2["agent_active_minutes"] is None and s2["agent_active_rounds"] == 1, s2
+assert s2["harness_notes"] == 1, s2
+assert s3["agent_minutes"] == 60 + 35, s3                                # 09:00-10:00 and 08:55-09:30
+assert s3["person_waiting_between_rounds_minutes"] == 1375, s3           # 10:00 to 08:55 the next day
+assert s3["agent_active_minutes"] == 65 and s3["harness_notes"] == 0, s3
+assert s5["agent_rounds"] == 2 and s5["agent_minutes"] == 10 + 20 and s5["person_waiting_minutes"] == 50, s5
+assert s5["waiting_open"] is True, s5' \
+  && ok "rounds: elapsed is the sum of the rounds; waiting between rounds and inside them; active only when every round records it" \
+  || ko "rounds measured wrong"
+grep -q "stage 3 progress log: HW01 warning: round 1 line at 09:05 follows 1 line(s); round 1 starts at the log's first line" <<<"$out" \
+  && ok "HW01: a round 1 line after the plan line does not move the start" || ko "HW01 round 1: $out"
+grep -q "stage 3 progress log: HW01 warning: round 2 line at 09:00 follows its plan or gate line; the round starts at the first of them" <<<"$out" \
+  && ok "HW01: gate and plan lines just before a later round line open that round" || ko "HW01 round 2: $out"
+grep -q "stage 5 progress log: HW02 warning: the log's round 2 is marked round 3" <<<"$out" \
+  && ok "HW02: a round number out of sequence is warned" || ko "HW02: $out"
+grep -q "^2 Target model .* rounds  *2  *3h11  *1 of 2 rounds  *27h20 (26h50 between, 0h30 inside) *1$" <<<"$out" \
+  && ok "agent time table: rounds, elapsed, partial active, waiting split, harness notes" || ko "rounds row: $out"
+grep -q "^5 Maturity .* 0h50 (0h50 between, 0h00 inside), one open " <<<"$out" \
+  && ok "a wait still open at the end of the log is flagged" || ko "open wait: $out"
+
 "$tool" "$O/engagement-state.yml" --json > "$T/obs.json"
 "$tool" "$S/sre/engagement-state.yml" --json > "$T/sre.json"
 python3 - "$T/obs.json" "$T/sre.json" <<'PY' && ok "same records in sre/engagement-state.yml: same measures; the other model's finding left out" || ko "sre differs"
