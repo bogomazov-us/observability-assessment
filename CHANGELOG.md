@@ -3,7 +3,13 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.22.0 — 2026-12-07
+
+The agent's time is measured in three parts, corrections to recorded history are narrow and
+audited, and the stage prompts say where evidence usually lives: agent elapsed, active and
+waiting time from progress-log rounds; a superseded question and a corrected lead name, each
+resting on one decision of the register; and a shared reference of evidence sources that grants
+no access.
 
 - **Evidence source per dimension** (backlog 29): `tools/agent/reference/evidence-sources.md`
   names, for each dimension of the observability model (1 to 15) and of the SRE model (1 to
@@ -146,6 +152,13 @@ mistake. Free-text `answered_by` warns, as `acceptance.by` does.
 - Nothing else changes for an existing state file: `superseded_by`, `superseded_ref` and
   `scope.lead_corrections` are new and optional. A state file that used one of these names for
   something else fails G09 or G17.
+- Progress logs written before this release are read as before: a log with no round lines is
+  one span, labelled single span, with the same agent time as in 0.21.2. A log keeps the time
+  zone stated on its first line; only a new log is written in UTC.
+- **Announced for 0.23.0:** two warnings become errors without `--strict`. `tools/maturity.py`
+  W04 (a criterion N/A on a dimension the file does not list, backlog 35) and
+  `tools/stagegate.py` W09 (free text in `acceptance.by` or a current `answered_by`). Restate
+  them now; `--strict` already refuses W09.
 
 ## 0.21.2 — 2026-12-06
 
