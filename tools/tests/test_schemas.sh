@@ -83,6 +83,10 @@ same("stagegate prepared", E["definitions"]["review"]["properties"]["prepared"][
 same("stagegate acceptance state", E["properties"]["acceptance"]["properties"]["state"]["enum"], sc["ACCEPTANCE"])
 same("stagegate answer role", E["definitions"]["answer_actor"]["properties"]["role"]["enum"], sc["ANSWER_ROLES"])
 same("stagegate answer keys", sorted(E["definitions"]["answer_actor"]["properties"]), sorted(sc["ANSWER_KEYS"]))
+same("stagegate supersession keys", sorted(k for k in E["definitions"]["question"]["properties"] if k.startswith("superseded")),
+     sorted(sc["SUPERSEDE"]))
+same("stagegate lead correction keys", sorted(E["definitions"]["lead_correction"]["properties"]),
+     sorted(constants("parties.py")["CORRECTION_KEYS"]))
 typed_ok = True
 for label, node in (("v2_number", D["v2_number"]), ("stage_number", E["definitions"]["stage_number"]),
                     ("v1 number", D["v1_dimension"]["properties"]["number"]),
@@ -347,6 +351,28 @@ CASES = [
      STATE + CONFIRMED + "acceptance: {state: validated, 'on': 2027-01-20, by: sponsor, decision_ref: D-09}\n", True, False),
     ("acceptance.by as free text under --strict: both refuse it", "engagement-state", ["lint", "--strict"],
      STATE + CONFIRMED + "acceptance: {state: validated, 'on': 2027-01-20, by: sponsor, decision_ref: D-09}\n", False, False),
+    ("answered_by as free text: the tool reads it with W09, the schema accepts it", "engagement-state", ["lint"], STATE +
+     "  - {number: 1, status: draft, reviews: []}\n" + STAGES +
+     "questions:\n  - {id: Q-01, question: Which journeys, blocks: [3], answer_ref: D-06, answered_by: product owner}\n", True, True),
+    ("answered_by as free text under lint --strict: the tool refuses it", "engagement-state", ["lint", "--strict"], STATE +
+     "  - {number: 1, status: draft, reviews: []}\n" + STAGES +
+     "questions:\n  - {id: Q-01, question: Which journeys, blocks: [3], answer_ref: D-06, answered_by: product owner}\n", False, True),
+    ("a superseded question beside the one that replaces it", "engagement-state", ["lint"], STATE +
+     "  - {number: 1, status: draft, reviews: []}\n" + STAGES +
+     "questions:\n  - {id: Q-01, question: Which journeys, blocks: [3], answer_ref: D-06, answered_by: {name: Dana Lee, role: owner},"
+     " superseded_by: Q-02, superseded_ref: D-08}\n"
+     "  - {id: Q-02, question: Which journeys by tier, blocks: [3]}\n", True, True),
+    ("superseded_by naming no question: the schema checks the structure, the tool the target", "engagement-state", ["lint"], STATE +
+     "  - {number: 1, status: draft, reviews: []}\n" + STAGES +
+     "questions:\n  - {id: Q-01, question: Which journeys, blocks: [3], superseded_by: Q-09, superseded_ref: D-08}\n", False, True),
+    ("a lead correction, checked against the register", "engagement-state", ["lint", "--decisions", f"{T}/decisions.md"],
+     "scope: {decision_ref: D-01, access_granted_on: 2027-01-04, lead: Ada Smith,"
+     " lead_corrections: [{name: Bo Chen, decision_ref: D-06, date: 2027-01-09}]}\nstages:\n"
+     "  - {number: 1, status: draft, reviews: []}\n" + STAGES, True, True),
+    ("a lead correction whose decision is not in the register", "engagement-state", ["lint", "--decisions", f"{T}/decisions.md"],
+     "scope: {decision_ref: D-01, access_granted_on: 2027-01-04, lead: Ada Smith,"
+     " lead_corrections: [{name: Bo Chen, decision_ref: D-99, date: 2027-01-09}]}\nstages:\n"
+     "  - {number: 1, status: draft, reviews: []}\n" + STAGES, False, True),
     ("acceptance by a delegate with on_behalf_of at ready_for_delivery", "engagement-state", ["lint"], STATE + CONFIRMED +
      "acceptance: {state: ready_for_delivery, 'on': 2027-01-20, by: {name: Bo Chen, role: delegate}, on_behalf_of: sponsor,"
      " decision_ref: D-09}\n", True, True),
@@ -433,6 +459,13 @@ cases = [
     ("former_leads as text", "engagement-state", broken(state, lambda d: d["scope"].update(former_leads="Ada Smith"))),
     ("former_leads null", "engagement-state", broken(state, lambda d: d["scope"].update(former_leads=None))),
     ("blank former lead", "engagement-state", broken(state, lambda d: d["scope"].update(former_leads=[" "]))),
+    ("lead correction without decision_ref", "engagement-state", broken(state, lambda d: d["scope"].update(
+        lead_corrections=[{"name": "Bo Chen", "date": "2027-01-09"}]))),
+    ("lead correction with a reason key", "engagement-state", broken(state, lambda d: d["scope"].update(
+        lead_corrections=[{"name": "Bo Chen", "decision_ref": "D-50", "date": "2027-01-09", "reason": "typo"}]))),
+    ("lead_corrections as text", "engagement-state", broken(state, lambda d: d["scope"].update(lead_corrections="Bo Chen"))),
+    ("superseded_by without superseded_ref", "engagement-state", broken(state, lambda d: d["questions"][0].update(superseded_by="Q-02"))),
+    ("superseded_ref without superseded_by", "engagement-state", broken(state, lambda d: d["questions"][0].update(superseded_ref="D-30"))),
 ]
 # Structured answers the schema must accept: a delegate for the sponsor, a lead answer, former leads.
 good = [
@@ -440,6 +473,9 @@ good = [
         answered_by={"name": "Ada Smith", "role": "delegate"}, on_behalf_of="sponsor"))),
     ("lead answer", broken(state, lambda d: d["questions"][0].update(answered_by={"name": "engagement lead", "role": "lead"}))),
     ("former leads listed", broken(state, lambda d: d["scope"].update(former_leads=["Bo Lee"]))),
+    ("a lead correction", broken(state, lambda d: d["scope"].update(
+        lead_corrections=[{"name": "Bo Chen", "decision_ref": "D-50", "date": "2027-01-09"}]))),
+    ("a superseded question", broken(state, lambda d: d["questions"][0].update(superseded_by="Q-02", superseded_ref="D-30"))),
 ]
 refused = [label for label, doc in good if errors("engagement-state", doc)]
 if refused:

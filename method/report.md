@@ -127,6 +127,8 @@ decision.
    from a `ready_for_delivery` or `accepted` record that passes G18, every recorded answer with
    a known actor; in a combined engagement both state files have six confirmed stages and no
    provisional answer from `validated` on, and only the observability file records acceptance.
+   A state that records a supersession or a lead correction needs the decision register, which
+   the package passes to G18 and G21; without it the final package is refused.
    `--draft` builds at any state and always marks the version draft; a draft of an accepted
    engagement keeps its summary as it is. No source on any manifest line may be a working file
    (hidden, scratch, progress, reviews, exports, `__MACOSX`), outside the folder, or a link,

@@ -70,6 +70,82 @@ GitHub are taken from the section of the tagged version.
   and an empty log, active plus waiting at elapsed and one minute over, round lines with a
   wrong verb, no number or no separator, a one-digit hour, the harness note count, a log without round lines read as before, and the
   same engagement with logs in rounds changing no other measure.
+Two records that `lint --since` kept append-only can now be corrected, each through an explicit,
+audited record: an answered question replaced by a new one, and a name recorded as the lead by
+mistake. Free-text `answered_by` warns, as `acceptance.by` does.
+
+- **Superseding a question** (backlog 37; `tools/stagegate.py`, G09, G12): a question asked
+  wrongly is replaced by a new question with its own id, and the old one carries
+  `superseded_by` (the new id) and `superseded_ref` (the decision-register id of the
+  replacement). The supersession is a narrow, audited exception: the old question becomes
+  history (settled) only when the register is given (`--decisions`) and `superseded_ref` is
+  exactly one decision there, the whole chain is sound (both fields on every mark, every target
+  a question of the file, no cycle, no chain entering one), and the last question of the chain
+  is answered with an `answer_ref` that is one decision of the register and an actor that
+  passes G17. When that last answer is itself provisional, the superseded answer keeps counting
+  for G18 and G21. A settled question blocks no stage (`check`, G10), its answer is not current (no
+  W03) and, unless the last answer of its chain is provisional, not provisional either (G18,
+  G21); its recorded actor is history. Until then it stays
+  current: an open one keeps blocking what it lists, so replacing a blocker with a later one
+  opens nothing. G09 reports a broken chain on every question leading into it, in lint, `check`,
+  `acceptance` and `summary` alike. Ids compare exactly after stripping surrounding whitespace, and two ids equal after stripping
+  are one id listed twice.
+  Under `--since` a mark is added once, with `--decisions`, and is not removed or changed; the
+  superseded question's `question`, `blocks`, `answer_ref`, `answered_by` and `on_behalf_of` are
+  frozen from REV on, in the change that adds the mark too, and the question, open or answered,
+  is not removed (G12). That the replacement decision
+  names both questions is the reviewer's check. `tools/stagegate.md` ("Replacing a question"),
+  `templates/owner-questions.md` ("Superseded", with the Answer and Decision cell forms), the
+  template and the schema follow.
+- **Correcting the lead's names** (backlog 38; `tools/stagegate.py`, `tools/parties.py`, G12,
+  G17, new W10; `tools/harness-metrics.py`, H10): `scope.lead_corrections` lists
+  `{name, decision_ref, date}`, each a name removed from `scope.lead` or `scope.former_leads`
+  because it was recorded by mistake. Under `lint --since` a name may leave the lead's names
+  only through a correction added since REV, which names a name that was the lead at REV and
+  needs `--decisions`: its `decision_ref` must be exactly one decision of the register, not
+  absent and not listed more than once (G17, in lint, `check`, `acceptance` and `summary`;
+  without `--decisions` the correction cannot be checked and is refused). A correction that
+  cannot be verified changes no authorization: its name reads as a lead name. That the decision is about this name is the
+  reviewer's check. Corrections are
+  appended, never edited or removed; a corrected name is not a lead name in the same file nor
+  corrected twice, and its date is a date, not a timestamp (G17, and H10 in harness-metrics).
+  W10 lists, sorted, the records in the file now that read differently than they would with
+  the corrected names restored: reviews by that name (self to independent), answers that read
+  as the lead's (to final), and `acceptance.by`. In a combined engagement the `acceptance`
+  command (G18) and `summary` (G21) refuse files that disagree on the corrections (whole
+  records, in any order), or on the lead's names when both name a lead or either records a
+  correction: apply a correction to both files in one change. Those answers are not a rewrite on the same `answer_ref`;
+  an answer recorded as `{name, role: lead}` on the corrected name fails G17 while it is current,
+  and is history once its question is settled; an acceptance record is not reclassified.
+  `tools/harness-metrics.py` reads the same scope, so the corrected person's rounds count as
+  independent. `tools/stagegate.md` ("Correcting the lead's names"), `harness-metrics.md`,
+  `method/records.md`, the template and the schema follow.
+- **`--strict` for `answered_by`** (`tools/stagegate.py`, W09, G17): free text in
+  `answered_by` warns W09, the code `acceptance.by` uses, now defined as "an actor is free
+  text"; `lint --strict` refuses it as G17. Decided by recovered with `--decisions` and a
+  settled superseded question's answer do not warn: `--strict` is about current records, not a
+  whole-document guarantee. `acceptance --strict` still refuses only `acceptance.by`. The
+  schema keeps accepting text in `answered_by`, on purpose: an older answer may stand as
+  recorded, and a superseded one is frozen.
+
+**Upgrading**
+
+- A state file with free text in `answered_by` lints as before, plus one W09 per answer; `check`
+  prints it too. Restate each on the same `answer_ref`, for example `answered_by: product owner`
+  as `answered_by: {name: product owner, role: owner}`, and check it with `lint --since PREV`
+  (tools/stagegate.md, "Who answered, and on whose behalf"). A file that ran `lint --strict`
+  clean with free-text answers now fails it.
+- In a combined engagement, `stagegate.py acceptance` and `summary` now refuse an observability
+  and an SRE file that both name a lead and list different lead's names (`scope.lead`,
+  `scope.former_leads`). Copy the lead's names to both files.
+- `tools/package.sh` refuses a final package whose state records a supersession mark or
+  `scope.lead_corrections` without the decision register (`--decisions`, or `decisions.md`
+  committed beside the manifest or at the repository root), and passes it to G18 and G21.
+- A decision id listed more than once in the register no longer resolves for
+  `superseded_ref` or a correction's `decision_ref`, even with the same Decided by on each row.
+- Nothing else changes for an existing state file: `superseded_by`, `superseded_ref` and
+  `scope.lead_corrections` are new and optional. A state file that used one of these names for
+  something else fails G09 or G17.
 
 ## 0.21.2 — 2026-12-06
 

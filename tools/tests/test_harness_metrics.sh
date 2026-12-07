@@ -456,9 +456,33 @@ for c in "nolead:d['scope'].pop('lead', None); r1.update(by='Pat Lead'):unrecord
   case $v in nolead|placeholder) r="the target cannot be read";; *) r="the target is read on this engagement as self";; esac
   grep -q "$r" <<<"$out" && ok "lead $v: ${r#the target }" || ko "lead $v read: $out"
 done
+# Backlog 38: a lead correction removes a name recorded by mistake; that reviewer's rounds are read
+# as independent, as stagegate.py reads them (tools/parties.py)
+st="$(variant corrected "$O" engagement-state.yml "$base; r2.update(prepared='person'); d['scope'].update(lead='Bo New', lead_corrections=[{'name': 'Pat Lead', 'decision_ref': 'D-50', 'date': '2027-01-20'}]); r1.update(by='Pat Lead')")"
+run "$tool" "$st"
+[ $code -eq 0 ] && grep -q "^  self *2 findings" <<<"$out" && grep -q "^  independent   10 findings" <<<"$out" \
+  && ok "38: a corrected lead name is not the lead: its rounds are independent" || ko "38 corrected: exit $code: $out"
+# The correction changes who reviewed independently, never the stage times: agent_minutes,
+# review_hours and rework_hours per stage are the same as on the same state without it.
+st0="$(variant uncorrected "$O" engagement-state.yml "$base; r2.update(prepared='person'); d['scope'].update(lead='Bo New', former_leads=['Pat Lead']); r1.update(by='Pat Lead')")"
+set +e; python3 -I - <("$tool" "$st" --json 2>/dev/null) <("$tool" "$st0" --json 2>/dev/null) <<'PY'
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:3])
+keys = ("agent_minutes", "review_hours", "rework_hours")
+ta = [[s[k] for k in keys] for s in a["stages"]]
+tb = [[s[k] for k in keys] for s in b["stages"]]
+assert ta == tb, (ta, tb)
+assert any(v is not None for row in ta for v in row), ta
+assert a["findings"]["by_class"] != b["findings"]["by_class"], "the correction changes the classes"
+PY
+[ $? -eq 0 ] && ok "38: a lead correction leaves the per-stage times unchanged" || ko "38 times changed"; set -e
 # H10: a malformed scope is refused; reviews a person prepared are read as unrecorded (not self, not
 # independent), and the target is not read, whatever the classes
 for c in "scalar:d['scope'].update(lead='Bo New', former_leads='Pat Lead'); r1.update(by='Pat Lead')" \
+         "corrected-still-lead:d['scope'].update(lead='Bo New', former_leads=['Pat Lead'], lead_corrections=[{'name': 'Pat Lead', 'decision_ref': 'D-50', 'date': '2027-01-20'}]); r1.update(by='Pat Lead')" \
+         "correction-no-ref:d['scope'].update(lead='Bo New', lead_corrections=[{'name': 'Pat Lead', 'date': '2027-01-20'}]); r1.update(by='Pat Lead')" \
+         "correction-timestamp:d['scope'].update(lead='Bo New', lead_corrections=[{'name': 'Pat Lead', 'decision_ref': 'D-50', 'date': __import__('datetime').datetime(2027, 1, 25, 14, 30)}]); r1.update(by='Pat Lead')" \
+         "corrections-text:d['scope'].update(lead='Bo New', lead_corrections='Pat Lead'); r1.update(by='Pat Lead')" \
          "placeholder:d['scope'].update(lead='Bo New', former_leads=['Pat Lead', '[former lead]']); r1.update(by='Pat Lead')" \
          "mapping:d['scope'].update(lead={'name': 'Pat Lead'}); r1.update(by='Pat Lead')" \
          "scope-text:d['scope'] = 'Pat Lead'; r1.update(by='Pat Lead')"; do

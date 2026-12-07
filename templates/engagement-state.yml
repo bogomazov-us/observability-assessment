@@ -37,7 +37,8 @@
 #           answer; absent while the question is open. answered_by is who answered, required
 #           with answer_ref and absent while open: preferably {name, role}, role owner (the
 #           owner, in their own name), lead (the engagement lead, in the client's place) or
-#           delegate (someone else, for the owner); free text (role or name) still works.
+#           delegate (someone else, for the owner); free text (role or name) from an older
+#           record still works and warns W09 (lint --strict refuses it).
 #           on_behalf_of, beside it, names whose answer it is when someone answered for the
 #           owner; a delegate sets it. Role lead or delegate, or any on_behalf_of, is
 #           provisional: not the client's answer (W03), and no client acceptance state while
@@ -48,13 +49,21 @@
 #           warns (W03): the answer is not the client's. Changing it or on_behalf_of later, with
 #           the same answer_ref, is a rewrite (restating free text as {name, role} once, reading
 #           the same, is not); a new decision ref supersedes it.
+#           A question asked wrongly is replaced, not deleted: a new question with its own id,
+#           and on the old one superseded_by (the new id) and superseded_ref (the decision
+#           ref, recorded in the register). The old one and its answer stay, frozen. Once the
+#           new question is answered and lint runs with --decisions, the old one blocks nothing
+#           and is not current. The mark is set once, with --decisions, and kept (G09, G12).
 # lead:     under scope: the engagement lead's name; without it no review by name is classified. Set it when answered_by is a
 #           person's name; otherwise that name is not seen as the lead. The role "lead" is
 #           seen without it. A value still in square brackets is unfilled and matches nobody.
 #           former_leads, under scope: the names of leads replaced during the engagement, added
 #           when scope.lead changes; their answers and reviews stay the lead's for the whole
-#           engagement (G12, G17). Append-only under lint --since: a name recorded by
-#           mistake cannot be removed yet.
+#           engagement (G12, G17). Append-only under lint --since, except by a correction:
+#           a name recorded as the lead by mistake is removed from lead or former_leads and
+#           appended to lead_corrections as {name, decision_ref, date}, the decision recorded in
+#           the register first; run lint --since PREV --decisions on the register, which lists
+#           what the correction reclassifies (W10). Corrections are never edited or removed.
 # acting_as_owner: true on a confirmed stage when the lead confirmed in the client's place.
 #           The lead confirming a stage as lead is the lead's role and carries no mark and no
 #           warning. Set with the confirmation; a later edit is a rewrite (G12).
@@ -66,6 +75,7 @@ scope:
   access_granted_on: [YYYY-MM-DD]    # read-only access to the code and the client's tools; on the agent route, only after the data-handling decision (method/agent-data-handling.md)
   # lead: "[name of the engagement lead]"
   # former_leads: ["[name of a lead replaced during the engagement]"]
+  # lead_corrections: [{name: "[name recorded as the lead by mistake]", decision_ref: "[D-..]", date: [YYYY-MM-DD]}]
 
 stages:
   - number: 1                        # Inventory
@@ -109,6 +119,8 @@ questions: []
 #    answer_ref: "[D-..]"            # absent while open
 #    answered_by: {name: "[name or role]", role: owner}   # with answer_ref; owner | lead | delegate
 #    on_behalf_of: "[owner role]"    # only when someone answered for the owner; then provisional
+#    superseded_by: "[Q-..]"         # only when another question replaces this one
+#    superseded_ref: "[D-..]"        # with superseded_by: the decision to replace it
 
 # acceptance: the report's state after the six stages. Absent until the lead sets it.
 # Confirming stage 6 does not set it, and scope.access_granted_on does not either.

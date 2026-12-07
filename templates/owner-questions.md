@@ -28,6 +28,16 @@ answered for it: its row and id stay, the Answer reads *withdrawn*, and the Deci
 names the decision-register id that withdrew it. The lead empties its `blocks` in
 `engagement-state.yml`, so it blocks nothing; no answer is invented to close it.
 
+**Superseded.** A question asked wrongly, once answered, is not reworded or deleted: the lead
+asks a new question with a new `Q-` id, records the decision to replace it in the decision
+register, and marks the old one. Its row stays: the Answer cell reads `[original answer];
+superseded by Q-..` (an open question: `superseded by Q-..`), and the Decision cell reads
+`[D- id of the answer]; replacement [D- id]` (an open question: `replacement [D- id]`). The
+replacement decision names both questions. In `engagement-state.yml` the old question gets
+`superseded_by` and `superseded_ref`, and is frozen; it blocks nothing, and its answer is no
+longer current, once the question that replaces it is answered
+([stagegate.md](../tools/stagegate.md#replacing-a-question)).
+
 **Answered, not recorded.** A row with a substantive answer (not a placeholder or a pending
 mark) and no `D-` id in Decision is answered but not recorded (rule 7). Nothing cites it; the lead reconciles it, recording the
 decision or asking again, before the report is closed.

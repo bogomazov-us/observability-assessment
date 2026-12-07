@@ -11,7 +11,9 @@
 # --draft always marks the version, and a draft of an accepted engagement keeps its summary; a
 # stale summary (G21) or a missing evidence bundle stops it; a free-text acceptance actor builds and
 # shows W09, a structured one builds without it, accepted set by a delegate is refused; an existing package is kept unless
-# --replace, and kept when the replacement cannot be published or put in place.
+# --replace, and kept when the replacement cannot be published or put in place. A final package whose
+# state records a supersession or a lead correction is refused without the decision register, and
+# refused when a correction's ref does not resolve or the files of a combined engagement disagree.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tool="$here/../package.sh"
@@ -195,6 +197,47 @@ state ready_for_delivery "$E/sre/engagement-state.yml" sre; commit "combined, SR
 refused "the sre file has stages 1–5 confirmed" && ok "a combined engagement needs six confirmed stages in the SRE file too" || ko "combined: exit $code: $out"
 G rm -rq eng/sre; state ready_for_delivery; commit "observability alone"
 
+# A final package whose authorization rests on a correction record (a supersession mark, or
+# scope.lead_corrections) needs the decision register, and passes it to G18 and G21.
+corr() {  # $1 super | lead | none, $2 the correction's decision ref, $3 the state file
+  python3 -I - "${3:-$E/engagement-state.yml}" "$1" "${2:-D-50}" <<'PY'
+import sys, yaml
+f, kind, ref = sys.argv[1:4]
+d = yaml.safe_load(open(f)); d["scope"]["lead"] = "Ada Smith"
+if kind in ("super", "both"):
+    d["questions"][0].update(answered_by={"name": "Ada Smith", "role": "lead"}, superseded_by="Q-02", superseded_ref="D-41")
+    d["questions"].append({"id": "Q-02", "question": "y", "to": "owner", "blocks": [3], "answer_ref": "D-42",
+                           "answered_by": {"name": "Dana Lee", "role": "owner"}})
+if kind in ("lead", "both"):
+    d["scope"]["lead_corrections"] = [{"name": "Bo Chen", "decision_ref": ref, "date": "2026-01-25"}]
+yaml.safe_dump(d, open(f, "w"), sort_keys=False)
+PY
+}
+register() { { printf '| ID | Decision | Decided by |\n|---|---|---|\n'
+  for i in 01 06 21 22 23 24 25 26 40 41 42 50 51; do printf '| D-%s | x | sponsor |\n' "$i"; done; } > "$E/decisions.md"; }
+BY='{"name": "Sam Lee", "role": "owner"}' state accepted; summary 1–6 "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" accepted
+corr super; commit "superseded, no register"; pk
+refused "the state records a superseded question, which rests on a decision in the register" \
+  && ok "a supersession that settles a provisional answer, without the register, is refused" || ko "super no register: exit $code: $out"
+BY='{"name": "Sam Lee", "role": "owner"}' state accepted; corr lead; commit "lead correction, no register"; pk
+refused "the state records a lead correction, which rests on a decision in the register" \
+  && ok "a lead correction without the register is refused" || ko "lead no register: exit $code: $out"
+register; BY='{"name": "Sam Lee", "role": "owner"}' state accepted; corr lead D-98; commit "lead correction, unresolved"; pk
+refused "the acceptance record does not hold" && grep -q "G17 lead_corrections\[0\].decision_ref: D-98 is not in the decision register" <<<"$out" \
+  && ok "a lead correction whose ref is not in the register is refused" || ko "lead unresolved: exit $code: $out"
+mkdir -p "$E/sre"; BY='{"name": "Sam Lee", "role": "owner"}' state accepted; corr lead D-50
+BY='{"name": "Sam Lee", "role": "owner"}' state accepted "$E/sre/engagement-state.yml" sre; corr lead D-51 "$E/sre/engagement-state.yml"
+python3 -I - "$E/engagement-state.yml" "$E/sre/engagement-state.yml" <<'PY'
+import sys, yaml
+for f in sys.argv[1:]:
+    d = yaml.safe_load(open(f)); d["scope"]["combined"] = True; d["stages"][5]["status"] = "confirmed"
+    yaml.safe_dump(d, open(f, "w"), sort_keys=False)
+PY
+commit "combined, the corrections differ"; pk
+refused "the acceptance record does not hold" && grep -q "disagree on the lead corrections" <<<"$out" \
+  && ok "a combined engagement whose files record different corrections is refused" || ko "combined corrections: exit $code: $out"
+G rm -rq eng/sre eng/decisions.md; state ready_for_delivery; summary 1–6 draft "ready for delivery"; commit "no corrections"
+
 # The build itself needs the PDF tools (pdf_tools: skip, or fail in CI).
 # shellcheck source=tools/tests/pdf-tools.sh
 . "$here/pdf-tools.sh"
@@ -281,4 +324,18 @@ refused "no evidence PDF" && ok "a package without the evidence bundle is refuse
 summary 1–2 draft "ready for delivery"; printf '%s' "$MAN" > "$E/manifest.txt"; commit "stale summary"; pk
 refused "the report build failed" && grep -q "Stages accepted reads '1–2'" <<<"$out" \
   && ok "a summary that disagrees with the state stops the package (G21)" || ko "G21: exit $code: $out"
+rm -rf "$T/out"
+# Correction records with the register: built. Without any, no register is needed (as before).
+state ready_for_delivery; summary 1–6 draft "ready for delivery"; commit "plain again"; c="$(G rev-parse --short HEAD)"; pk
+[ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] && ok "no correction records and no register: built as before" || ko "plain: exit $code: $out"
+rm -rf "$T/out"
+register; BY='{"name": "Sam Lee", "role": "owner"}' state accepted; summary 1–6 "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" accepted
+corr super; commit "superseded, with the register"; c="$(G rev-parse --short HEAD)"; pk
+[ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] \
+  && ok "a supersession that settles a provisional answer, with the register beside the manifest, is built" || ko "super register: exit $code: $out"
+rm -rf "$T/out"
+BY='{"name": "Sam Lee", "role": "owner"}' state accepted; corr both; commit "both mechanisms, with the register"; c="$(G rev-parse --short HEAD)"; pk
+[ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] \
+  && ok "a supersession and a lead correction, both valid with the register, are built" || ko "both register: exit $code: $out"
+rm -rf "$T/out"
 exit $fail
