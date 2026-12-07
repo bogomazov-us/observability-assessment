@@ -1,11 +1,12 @@
 # Observability example: progress — stage 3, gap (excerpt)
 
 Larkfield Grocer, fictional. Written by the agent as it worked
-([rule](../../../tools/agent/rules/progress-log.md)); times local, CEST, read from the clock.
+([rule](../../../tools/agent/rules/progress-log.md)); times UTC, read from the clock.
 
 ```
+UTC
 2027-04-19
-09:04 gate — stagegate check 3: stage 3 (Gap) may start
+09:04 round 1 — started; gate: stagegate check 3: stage 3 (Gap) may start
 09:05 plan — 7 steps: 1 signals, 2 SLIs, 3 alerts, 4 detection matrix, 5 paging readiness, 6 blind spots and questions, 7 lint and report
 09:06 step 1/7 signals — started
 10:12 step 1/7 signals — done; 4 rows: 1 live (C2), 3 to_build; E-301, E-302

@@ -113,7 +113,8 @@ re-checks ([review.md](../templates/review.md#finding-outcomes-stage-4)); the re
 into the review's block in the engagement state file, the lead's rework hours with the stage's
 confirmation. `tools/harness-metrics.py` reads those records and prints the measures per stage:
 strict and lenient shares on findings with a verdict, pending apart, changes of granularity and
-severity apart, person hours, the agent's span and the re-checks as a selected sample
+severity apart, person hours, the agent's elapsed and active time, the person's waiting time,
+harness notes and the re-checks as a selected sample
 ([harness-metrics.md](../tools/harness-metrics.md)). A value not recorded reads "not measured".
 
 **The target is read with the class of review behind it.** Each review block records who

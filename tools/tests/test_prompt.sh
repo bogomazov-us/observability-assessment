@@ -130,12 +130,12 @@ flat() { tr -s ' \n' ' ' < "$1"; }  # the text on one line, so a phrase may wrap
 sect() { awk -v h="## $2" '$0 == h { f = 1; next } f && /^## / { exit } f' "$1" | tr -s ' \n' ' '; }
 for p in s1 s2 s3 s4 s5 s6 sre1 sre2 sre3 sre4 sre5 sre6; do
   t="$(flat "$T/$p.md")"
-  case "$t" in *'in the files the stage names under "Output" and `owner-questions.md`.'*) ;; *) false ;; esac \
-    && case "$t" in *"never edit a review or an existing question, only add new, unanswered ones."*) ;; *) false ;; esac \
+  case "$t" in *'the files the stage names under "Output" and `owner-questions.md`;'*) ;; *) false ;; esac \
+    && case "$t" in *"or edit a review or an existing question; only add new, unanswered ones."*) ;; *) false ;; esac \
     && case "$t" in *'lists under "Inputs", and `owner-questions.md`;'*) ;; *) false ;; esac \
-    && case "$t" in *"Every stage, stage 6 included, writes its open questions into \`owner-questions.md\`: one batch per stage, however many, never split by a count."*) ;; *) false ;; esac \
+    && case "$t" in *"Every stage, stage 6 included, writes its open questions into \`owner-questions.md\`: one batch per stage, never split by a count."*) ;; *) false ;; esac \
     && case "$t" in *"never reused or renumbered. On rework, only reword your own open questions; new substance or \`blocks\` takes a new \`Q-\` id"*) ;; *) false ;; esac \
-    && case "$t" in *"per item its claim, basis and candidates, then a one-line answer template"*) ;; *) false ;; esac \
+    && case "$t" in *"per item its claim, basis and candidates, then a one-line answer form"*) ;; *) false ;; esac \
     && pass "$p: owner-questions.md is every stage's output, appended, one batch per stage" \
     || fail "$p: owner-questions rule or boundary missing"
 done

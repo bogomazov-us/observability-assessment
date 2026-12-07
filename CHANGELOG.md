@@ -30,6 +30,46 @@ GitHub are taken from the section of the tagged version.
   name and id equal to `tools/maturity.py`; it states that it grants no access and the
   absence and owner-question rules; the second reading declares the canonical
   approvals-throughout line and the hand-over report.
+- **Agent time in three measures** (backlog 23; `tools/harness-metrics.py`, the progress log
+  rule): the progress log opens each round of work with `HH:MM round N — started` (round 1) or
+  `HH:MM round N — resumed` (every later round), which also holds the stage-gate check's
+  result; a wait for a person inside a round is `HH:MM waiting — <for what>`, ended by
+  `HH:MM resumed`. A log keeps the time zone it states at its top: a new log is UTC
+  (`date -u`), a log begun in local time stays local, and the agent reads the zone before
+  appending; a date line marks each new day. The agent instructions template and the progress
+  rule say the same. Harness notes are written as the event happens; a reviewer's later
+  observation goes into the review record, not the log. The tool reads the log with an
+  explicit state machine (`tools/harness-metrics.md`, "Agent time") and reports per stage:
+  agent elapsed time (the sum of the rounds, each to its last line other than an active line;
+  JSON `agent_minutes`, the "Agent span" column), agent active time where each round has one
+  `HH:MM active — <minutes> min` line from the agent tool's own count, no greater than the
+  round's elapsed time (otherwise "not measured": the log alone cannot tell running from
+  waiting on an approval), agent waiting for a person inside rounds, the between-round interval
+  (calendar time, uncapped, read beside the review and rework hours), calendar time, and the
+  number of harness notes recorded, in a new "Agent time" table and new JSON fields. Round
+  lines are authoritative: no line moves across a round line or a date line; plan and gate
+  lines that open the log on the day of a following `round 1 — started` line belong to round 1,
+  so a round line written after the plan line does not move the start (HW01); a plan or gate
+  line just before a later round line stays where it is written, warned, and the stage is
+  marked `attribution_uncertain` (HW01); a round number or verb out of sequence is warned and
+  still opens a round (HW02); an unreadable date or time (HW03) or a time going back (HW04)
+  leaves the stage's agent time "not measured", never negative; other lines before the first
+  round line are an unmarked span of their own (HW05); two active lines in a round, or active
+  time plus the round's waits above its elapsed time, leave its active time unmeasured (HW06).
+  A line starting with `round` that breaks the grammar still opens a round, warned (HW02) and
+  marked `attribution_uncertain`; a line that looks like a clock line but is not `HH:MM` is
+  HW03. Warnings go to standard error
+  and leave the exit code as it was. A log without round lines is read as one round, the
+  single span as before; existing results do not change. A log with one line or none gives no
+  time. The rule files are shortened to keep every prompt within the 2600-word budget: the
+  largest prompt goes from 2585 to 2573 words; the goldens are refreshed. Tests: rounds, waits
+  ended by `resumed` and not by a note, an open wait, active time complete, partial, repeated
+  and above elapsed, an active line written later, repeated and misnumbered round lines, a
+  round line after the plan and gate lines, a plan and gate line before a later round across a
+  date line, an unmarked prefix, an impossible date and time, a time going back, a one-line
+  and an empty log, active plus waiting at elapsed and one minute over, round lines with a
+  wrong verb, no number or no separator, a one-digit hour, the harness note count, a log without round lines read as before, and the
+  same engagement with logs in rounds changing no other measure.
 
 ## 0.21.2 — 2026-12-06
 

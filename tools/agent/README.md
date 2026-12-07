@@ -101,8 +101,9 @@ In every stage:
   the person. The person runs it, or changes the tool's permissions deliberately and only for
   that call or its kind, never automatically.
 
-A harness note is a progress log line ([progress log](rules/progress-log.md)), its time read
-from the clock, saying what happened and what was done, and nothing the log may not hold (no
+A harness note is a progress log line ([progress log](rules/progress-log.md)), written by the
+agent as the event happens, its time read from the clock, saying what happened and what was
+done (a reviewer's later observation goes into the review record, not the log), and nothing the log may not hold (no
 secret, account identifier or log body):
 
 ```
@@ -112,7 +113,7 @@ secret, account identifier or log body):
 14:50 harness note — auto mode off for a read-only V- check
 ```
 
-The notes are read with the
+The notes are counted per stage and read with the
 [harness measures](../../method/agent-harness.md#measuring-the-harness): the person decides for
 each whether the kit, the tool's settings or nothing should change. No tool checks the mode;
 `tools/tests/test_prompt.sh` checks that every stage prompt states it.
@@ -161,6 +162,10 @@ reviewed: it is discarded and the stage re-run.
 Record, per stage and engagement, from the progress logs and the review records: drafts handed
 over, drafts accepted without a change of substance, cited evidence that did not reproduce,
 agent elapsed time, and the person's hours confirming, at the end of the stage's review record
-([example](../../example/agent/reviews/stage-3-round-1.md)). The
+([example](../../example/agent/reviews/stage-3-round-1.md)). The progress log's round,
+waiting and `resumed` lines split the agent's elapsed time from its waits for a person and the
+interval between rounds; where the agent tool reports its own execution time, the person or the
+agent appends it once per round as `HH:MM active — <minutes> min`. The grammar and how each
+line is read: [harness-metrics.md](../harness-metrics.md#agent-time). The
 targets, how to count them and what the drafts count for until they hold:
 [agent-harness.md](../../method/agent-harness.md), "Measuring the harness".

@@ -26,7 +26,7 @@ reported number can be traced to the records it came from.
 | Who reviewed | `prepared` (person, or person_with_assistant with `assistant`) and `by` on each review block; the lead is the role or `scope.lead` | The reviewer, when the round is appended |
 | Harness version | `harness` and `agent` on each stage of the state file | The agent, with `draft` ([boundaries](agent/rules/boundaries.md)) |
 | Rework hours per stage | `rework_hours` with the stage's confirmation | The lead, when confirming |
-| Agent span | First and last clock time in `progress/stage-N.md` beside the state file, across its date lines | The agent, as it works ([progress log](agent/rules/progress-log.md)) |
+| Agent time and harness notes per stage | Round, waiting, resumed, active and harness note lines in `progress/stage-N.md` beside the state file, across its date lines ([agent time](#agent-time)) | The agent, as it works ([progress log](agent/rules/progress-log.md)); an active line also the person |
 | Re-checks | "Re-checks" table of each review file: `E-` id, reproduced or not reproduced | The reviewer ([review.md](../templates/review.md#re-checks)) |
 | Finding outcomes | "Finding outcomes" table of the stage 4 review files: `F-` id and labels | The reviewer ([review.md](../templates/review.md#finding-outcomes-stage-4)) |
 | Second reading (optional) | "Second reading" table of the stage 4 review files: flag and the reviewer's disposition | The reading writes it ([review-findings.md](agent/review-findings.md)); the reviewer sets acted, agreed_no_change or disagreed before the round is recorded |
@@ -89,12 +89,89 @@ without one counts for both.
   reviewer chose is not a measure of the whole draft; a blind sample is backlog 22, layer 2.
 - **Harness version:** the first lines name stage 4's `harness` and `agent` (JSON: `drafted`);
   each stage carries its own.
-- **Outcomes are recorded at stage 4 only.** Stages 1 to 3 and 5 to 6 report hours, span and
-  re-checks.
-- **Harness notes are not counted.** A `harness note` line in the progress log (a classifier
-  refusal of a read-only call, a change of agent mode;
-  [agent mode](agent/README.md#agent-mode)) is a clock line like any other: its time counts in
-  the span. The notes are read by a person with the measures.
+- **Outcomes are recorded at stage 4 only.** Stages 1 to 3 and 5 to 6 report hours, agent time
+  and re-checks.
+- **Harness notes are counted per stage** (JSON: `harness_notes`). A `harness note` line in the
+  progress log (a classifier refusal of a read-only call, a change of agent mode;
+  [agent mode](agent/README.md#agent-mode)) is also a line of work: its time counts in its
+  round. The count is of harness events recorded, not of every event that happened; what each
+  note means is read by a person with the measures.
+
+## Agent time
+
+Measured per stage from the progress log. Each line starts `HH:MM`; a `YYYY-MM-DD` line sets the
+date of the lines after it. **A log keeps the time zone it started with**, stated at its top: a
+new log states UTC and is written with `date -u`; a log begun in local time (as before this
+rule) stays in local time, and the agent reads the zone line before appending. The tool does not
+convert zones: a log that changes zone midway reads as times going back (HW04) or as a wrong
+interval. The tool reads these lines:
+
+| Line | Meaning |
+|---|---|
+| `HH:MM round N — started` (round 1) or `HH:MM round N — resumed` (every later round), optionally followed by `; gate: …` with the stage-gate check's result | Opens a round of the agent's work: the stage's start, or its resumption after a review, a return, an answer or any other wait between sessions |
+| `HH:MM waiting — <for what>` | The agent waits for a person inside a round (an approval, a query the person runs, an answer) |
+| `HH:MM resumed` | Ends the wait. Any other line of work ends it too; a harness note does not |
+| `HH:MM active — <minutes> min` | Optional, one per round: the time the agent was executing in the round, as the agent tool counts it, written by the agent or the person from the tool's own report |
+| `HH:MM harness note — …` | Counted, see above; a line of work for the round's end. Notes are written as the event happens, by the agent; a reviewer's later observation goes into the review record, never into the log, where it would lengthen the round |
+
+**The state machine.** The tool reads the clock lines in order:
+
+1. **Unreadable or out of order.** A date that is not a date, a time that is not a time, or a
+   line that looks like a clock line but is not `HH:MM` (such as `9:10`) (HW03),
+   or a time earlier than the line before it (HW04: usually a missing date line after
+   midnight), leaves the stage's agent time "not measured". Times are never clamped. Two lines
+   in the same minute are in order.
+2. **No round line:** the log is one round, the single span from its first to its last clock
+   line, as before round lines existed (`agent_time_form: "single span"`). Its waits and active
+   time are "not measured": an older log does not record them.
+3. **Round lines are authoritative.** Each round line opens a new round, whatever its number;
+   no line is ever moved across a round line or a date line. `round` at the start of a line is
+   reserved: a line that starts with it but does not follow the grammar (a wrong verb, no
+   number, no separator) is warned (HW02), still opens a round, and marks the stage
+   `attribution_uncertain`. The first round line is expected
+   to be `round 1 — started` and every later one `round K — resumed`, K counting up by one;
+   any other number or verb is warned (HW02) and the line still opens the next round.
+4. **Before the first round line.** Plan and gate lines alone, on the same day as a
+   `round 1 — started` line that follows them, belong to round 1, which starts at the first of
+   them (HW01): a round line written after the plan line does not move the start later. Any
+   other lines there are an unmarked span (HW05), measured from its first to its last line as
+   a round of its own, with its waits and active time "not measured"; the first round line
+   after it is expected to be `round 2 — resumed` (`agent_time_form:
+   "unmarked span and rounds"`).
+5. **A plan or gate line just before a later round line** stays in the round it is written in.
+   It is warned (HW01) and the stage is marked `attribution_uncertain`, since the line may
+   belong to the next round.
+6. **A round ends at its last line other than an `active` line,** so an active line a person
+   appends later does not lengthen it.
+7. **A wait** runs from its `waiting` line to the next `resumed` or other line of work; harness
+   notes and active lines do not end it. A wait still open at a round's last line is counted to
+   that line; what follows is the interval between rounds. A wait still open at the end of the
+   log is flagged (`waiting_open`).
+8. **Active time** is read for a round that has exactly one active line, whose minutes plus the
+   round's waits for a person are no greater than the round's elapsed time (equal is accepted);
+   two or more, or more than that, is warned (HW06) and the round's active time is "not
+   measured".
+
+**The measures:**
+
+- **Agent elapsed time** (JSON `agent_minutes`; the "Agent span" column): the sum of the rounds,
+  each from its first line to its last.
+- **Agent active time** (`agent_active_minutes`): the sum over the rounds, only when every round
+  has a readable active line; otherwise "not measured", with how many rounds have one
+  (`agent_active_rounds`). The log alone cannot give it: between two clock lines the agent may
+  run, wait for an approval or sit idle, and only the tool knows which.
+- **Agent waiting for a person** (`waiting_for_person_minutes`): the waits inside rounds. It and
+  the active time are part of the elapsed time.
+- **Between-round interval** (`between_rounds_minutes`): from each round's last line to the
+  next round's first. It is calendar time, uncapped: nights, weekends and the person's review
+  are all in it. Read it beside the review and rework hours, which are the person's working
+  time.
+- **Calendar time** (`calendar_minutes`) = elapsed + between-round interval.
+- A log with one clock line or none establishes no time: every measure is "not measured", and
+  the form is empty.
+
+Warnings go to standard error as `where: HWnn warning: message` and do not change the exit
+code.
 
 ## Comparing harness versions
 
@@ -143,4 +220,5 @@ a result.
 
 Tests: `tools/tests/test_harness_metrics.sh` (a fictional engagement of 14 findings in both
 layouts; every rule has a case; the class split in both layouts; a comparison of three
-engagements on two harness versions).
+engagements on two harness versions; agent time in rounds, waits, a misplaced round line,
+harness notes and a log without round lines).
