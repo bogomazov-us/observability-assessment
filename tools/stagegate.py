@@ -850,7 +850,9 @@ def auth_scope(doc, decisions=None, conflicts=()):
         return scope
     out = dict(scope)
     out["lead_corrections"] = keep
-    out["former_leads"] = list(scope.get("former_leads") or []) + [c["name"] for c in back if is_text(c.get("name"))]
+    prior = scope.get("former_leads")
+    prior = list(prior) if isinstance(prior, list) else []  # a malformed list is G17's to report
+    out["former_leads"] = prior + [c["name"] for c in back if is_text(c.get("name"))]
     return out
 
 
@@ -1657,7 +1659,8 @@ def since_leads(old_doc, new_doc, rev, rep, decisions=None):
     if not fixed:
         return None
     restored = dict(new_scope)
-    restored["former_leads"] = list(new_scope.get("former_leads") or []) + fixed
+    prior = new_scope.get("former_leads")
+    restored["former_leads"] = (list(prior) if isinstance(prior, list) else []) + fixed
     rep.warn("scope", "W10", f"lead correction since {rev} removes {', '.join(shown[n] for n in fixed)} from the lead's names. "
                              "Records in the file now that read differently than they would with those names "
                              f"restored: {'; '.join(reclassified(new_doc, restored, new_scope, decisions)) or 'none'}. "

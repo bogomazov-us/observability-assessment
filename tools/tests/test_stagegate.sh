@@ -2230,6 +2230,19 @@ s38 "a correction whose decision is in the register twice, with different Decide
   "scope: G17 lead_corrections[0].decision_ref: D-52 is in the decision register more than once"
 s38 "a correction on an existing but unrelated decision passes: its substance is the reviewer's check" \
   'sc.pop("former_leads"); sc["lead_corrections"] = [dict(FIX, decision_ref="D-51")]' ok
+# A malformed former_leads beside an unverified correction is G17's to report, not a crash.
+python3 -I - "$S38/state.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["scope"]["former_leads"] = 42
+d["scope"]["lead_corrections"] = [{"name": "Bo Chen", "decision_ref": "D-99", "date": "2026-01-25"}]
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PY2
+for cmd in lint summary; do
+  if [ $cmd = lint ]; then run "$tool" lint "$S38/state.yml" --decisions "$S38/decisions.md"; else run "$tool" summary "$T/sum-ok.md" "$S38/state.yml" --decisions "$S38/decisions.md"; fi
+  [ $code -eq 1 ] && ! grep -q Traceback <<<"$out" && grep -q "former_leads" <<<"$out" \
+    && ok "38: malformed former_leads with an unverified correction is reported by $cmd, no crash" || ko "38 malformed former_leads $cmd: exit $code: $out"
+done
+git -C "$S38" checkout -q -- state.yml
 s38 "a correction of a name that was not the lead" 'sc["lead_corrections"] = [dict(FIX, name="Cy Park")]' \
   "scope: G12 lead correction D-50 names 'Cy Park', who was not the lead at HEAD"
 s38 "a corrected name still in former_leads" 'sc["lead_corrections"] = [FIX]' \

@@ -84,7 +84,8 @@ mistake. Free-text `answered_by` warns, as `acceptance.by` does.
   is answered with an `answer_ref` that is one decision of the register and an actor that
   passes G17. When that last answer is itself provisional, the superseded answer keeps counting
   for G18 and G21. A settled question blocks no stage (`check`, G10), its answer is not current (no
-  W03) nor provisional (G18, G21), and its recorded actor is history. Until then it stays
+  W03) and, unless the last answer of its chain is provisional, not provisional either (G18,
+  G21); its recorded actor is history. Until then it stays
   current: an open one keeps blocking what it lists, so replacing a blocker with a later one
   opens nothing. G09 reports a broken chain on every question leading into it, in lint, `check`,
   `acceptance` and `summary` alike. Ids compare exactly after stripping surrounding whitespace, and two ids equal after stripping
