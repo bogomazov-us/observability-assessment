@@ -100,8 +100,11 @@ without one counts for both.
 ## Agent time
 
 Measured per stage from the progress log. Each line starts `HH:MM`; a `YYYY-MM-DD` line sets the
-date of the lines after it. Logs are written in UTC (`date -u`); a log written before that rule,
-in local time with the zone at the top, is read the same way. The tool reads these lines:
+date of the lines after it. **A log keeps the time zone it started with**, stated at its top: a
+new log states UTC and is written with `date -u`; a log begun in local time (as before this
+rule) stays in local time, and the agent reads the zone line before appending. The tool does not
+convert zones: a log that changes zone midway reads as times going back (HW04) or as a wrong
+interval. The tool reads these lines:
 
 | Line | Meaning |
 |---|---|
@@ -109,11 +112,12 @@ in local time with the zone at the top, is read the same way. The tool reads the
 | `HH:MM waiting — <for what>` | The agent waits for a person inside a round (an approval, a query the person runs, an answer) |
 | `HH:MM resumed` | Ends the wait. Any other line of work ends it too; a harness note does not |
 | `HH:MM active — <minutes> min` | Optional, one per round: the time the agent was executing in the round, as the agent tool counts it, written by the agent or the person from the tool's own report |
-| `HH:MM harness note — …` | Counted, see above; a line of work for the round's end |
+| `HH:MM harness note — …` | Counted, see above; a line of work for the round's end. Notes are written as the event happens, by the agent; a reviewer's later observation goes into the review record, never into the log, where it would lengthen the round |
 
 **The state machine.** The tool reads the clock lines in order:
 
-1. **Unreadable or out of order.** A date that is not a date or a time that is not a time (HW03),
+1. **Unreadable or out of order.** A date that is not a date, a time that is not a time, or a
+   line that looks like a clock line but is not `HH:MM` (such as `9:10`) (HW03),
    or a time earlier than the line before it (HW04: usually a missing date line after
    midnight), leaves the stage's agent time "not measured". Times are never clamped. Two lines
    in the same minute are in order.
@@ -121,7 +125,10 @@ in local time with the zone at the top, is read the same way. The tool reads the
    line, as before round lines existed (`agent_time_form: "single span"`). Its waits and active
    time are "not measured": an older log does not record them.
 3. **Round lines are authoritative.** Each round line opens a new round, whatever its number;
-   no line is ever moved across a round line or a date line. The first round line is expected
+   no line is ever moved across a round line or a date line. `round` at the start of a line is
+   reserved: a line that starts with it but does not follow the grammar (a wrong verb, no
+   number, no separator) is warned (HW02), still opens a round, and marks the stage
+   `attribution_uncertain`. The first round line is expected
    to be `round 1 — started` and every later one `round K — resumed`, K counting up by one;
    any other number or verb is warned (HW02) and the line still opens the next round.
 4. **Before the first round line.** Plan and gate lines alone, on the same day as a
@@ -140,9 +147,10 @@ in local time with the zone at the top, is read the same way. The tool reads the
    notes and active lines do not end it. A wait still open at a round's last line is counted to
    that line; what follows is the interval between rounds. A wait still open at the end of the
    log is flagged (`waiting_open`).
-8. **Active time** is read for a round that has exactly one active line, no greater than the
-   round's elapsed time; two or more, or more than the elapsed time, is warned (HW06) and the
-   round's active time is "not measured".
+8. **Active time** is read for a round that has exactly one active line, whose minutes plus the
+   round's waits for a person are no greater than the round's elapsed time (equal is accepted);
+   two or more, or more than that, is warned (HW06) and the round's active time is "not
+   measured".
 
 **The measures:**
 

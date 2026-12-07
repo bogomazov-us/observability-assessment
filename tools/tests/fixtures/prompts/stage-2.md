@@ -239,7 +239,7 @@ tick each item against every claim.*
 - Each follows `templates/owner-questions.md`: plain words, one decision, what it blocks,
   candidates (one card or record each) and what they rest on. Those blocking a stage are also
   added, unanswered, to `engagement-state.yml` `questions`; `blocks` names the first stage
-  that cannot start without the answer, often not the next (template, rule 3).
+  that cannot start without the answer, often not the next.
 - Show the batch inline too: per item its claim, basis and candidates, then a one-line answer
   form (`Q-07: B; F-012: confirmed`).
 - An answer counts once the lead records it in the decision register, dated, with who decided;
@@ -256,12 +256,13 @@ already decided in the register, and no candidate written as an answer.
 
 *Applies to every stage. N = 2.*
 
-Keep `progress/stage-2.md` in the engagement repository while you work, so a person sees
-where the stage is without asking. Each round opens with a round line holding the gate check's
-result, then the plan: the steps, numbered. Then a line when a step starts and ends,
-one per commit with its hash, one when you wait for a person and resume, and one when you stop:
+Keep `progress/stage-2.md` while you work, so a person sees where the stage is without
+asking. Each round opens with a round line holding the gate check's result, then the plan:
+the steps, numbered. Then a line when a step starts and ends, one per commit with its hash,
+one when you wait for a person and resume, one when you stop:
 
 ```
+UTC
 2027-01-18
 14:05 round 1 — started; gate: may start
 14:06 plan — 3 steps: 1 sources, 2 functions, 3 lint
@@ -272,8 +273,9 @@ one per commit with its hash, one when you wait for a person and resume, and one
 14:50 resumed
 ```
 
-A later round, after a review, return or answer, is `resumed`. Append, never rewrite. Times
-are UTC from the clock (`date -u`), with a date line when the day changes; an estimated
-time is corrected by an appended note. The log is committed with the stage's output.
+A later round, after a review, return or answer, is `resumed`. Append, never rewrite, in the
+time zone the log states at its top; a new log states UTC (`date -u`). Add a date line when
+the day changes; correct an estimated time by an appended note. Commit it with the stage's
+output.
 
 **Before handing over:** the progress log ends with the last step done and the last commit.

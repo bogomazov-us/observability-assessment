@@ -104,8 +104,9 @@ the client's raw data exports unless the stage prompt lists them.
 4. Keep `assessment/progress/stage-N.md`: a round line with the gate check's result
    (`round 1 — started`, later `round N — resumed`), the plan, each step started and done,
    each commit, each wait for a person (`waiting — <for what>`) and `resumed`, each stop.
-   Times are UTC from the clock (`date -u`), with a date line when the day changes, never
-   estimated.
+   Before appending, read the time zone the log states at its top and keep it; a new log
+   states UTC and uses `date -u`. Add a date line when the day changes. Times are read from
+   the clock, never estimated.
 5. Commit only your own files, by path. Pull before you push.
 6. Stop at the end of the stage and hand over the list of what you could not cite, and the
    open owner questions as one batch. The next stage starts only when a person has confirmed

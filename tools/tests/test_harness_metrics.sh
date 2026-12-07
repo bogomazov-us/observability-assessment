@@ -311,7 +311,56 @@ w "stage 3 progress log: HW01 warning: line 5: a plan or gate line just before t
   "HW01: lines are never moved across a round line or a date line"
 w "stage 5 progress log: HW05 warning: 4 line(s) before the first round line (line 7): measured as an unmarked span" "HW05: an unmarked prefix is its own span"
 w "stage 6 progress log: HW06 warning: round 1 has 2 active lines" "HW06: two active lines in a round"
-w "stage 6 progress log: HW06 warning: round 2: active 60 min is more than its elapsed 10 min" "HW06: active time above elapsed"
+w "stage 6 progress log: HW06 warning: round 2: active 60 min and waiting for a person 0 min are more than its elapsed 10 min" "HW06: active time above elapsed"
+# C: review round 2 — active plus waiting bounded by elapsed; malformed round and clock lines
+C="$T/time-c"; cp -R "$O" "$C"
+cat > "$C/progress/stage-1.md" <<'LOG'
+09:00 round 1 — started
+09:10 waiting — approval of a query
+09:50 resumed
+10:00 commit abc1234 — a
+10:00 active — 20 min
+LOG
+cat > "$C/progress/stage-2.md" <<'LOG'
+09:00 round 1 — started
+09:10 waiting — approval of a query
+09:50 resumed
+10:00 commit abc1234 — a
+10:00 active — 21 min
+LOG
+cat > "$C/progress/stage-3.md" <<'LOG'
+09:00 round 1 — started
+09:30 commit abc1234 — a
+10:00 round 2 — resume
+10:30 commit def5678 — b
+11:00 round — resumed
+11:10 commit 0a1b2c3 — c
+12:00 round 4 resumed
+12:20 commit 4d5e6f7 — d
+LOG
+cat > "$C/progress/stage-5.md" <<'LOG'
+09:00 round 1 — started
+9:10 waiting — approval of a query
+10:00 commit abc1234 — a
+LOG
+run "$tool" "$C/engagement-state.yml"
+[ $code -eq 0 ] && ok "review round 2 cases: exit 0" || ko "exit $code: $out"
+"$tool" "$C/engagement-state.yml" --json 2>/dev/null | python3 -c '
+import json, sys
+st = {s["stage"]: s for s in json.load(sys.stdin)["stages"]}
+s1, s2, s3, s5 = st[1], st[2], st[3], st[5]
+assert s1["agent_minutes"] == 60 and s1["waiting_for_person_minutes"] == 40 and s1["agent_active_minutes"] == 20, s1
+assert s2["agent_active_minutes"] is None and s2["agent_active_rounds"] == 0, s2
+assert s3["agent_rounds"] == 4 and s3["agent_minutes"] == 30 + 30 + 10 + 20 and s3["between_rounds_minutes"] == 30 + 30 + 50, s3
+assert s3["attribution_uncertain"] is True, s3
+assert s5["agent_minutes"] is None, s5' \
+  && ok "active plus waiting equal to elapsed passes, one minute more is not measured; malformed round lines still open rounds; a malformed time leaves agent time not measured" \
+  || ko "review round 2 cases measured wrong"
+w "stage 2 progress log: HW06 warning: round 1: active 21 min and waiting for a person 40 min are more than its elapsed 60 min" "HW06: active plus waiting above elapsed"
+w "stage 3 progress log: HW02 warning: line 3: 'round 2 — resume' is not a round line by the grammar" "HW02: a round line with a wrong verb opens a round"
+w "stage 3 progress log: HW02 warning: line 5: 'round — resumed' is not a round line by the grammar" "HW02: a round line without a number opens a round"
+w "stage 3 progress log: HW02 warning: line 7: 'round 4 resumed' is not a round line by the grammar" "HW02: a round line without its separator opens a round"
+w "stage 5 progress log: HW03 warning: line 2: '9:10 waiting — appro' is not an HH:MM time" "HW03: a one-digit hour is not dropped silently"
 : > "$B/progress/stage-4.md"
 "$tool" "$B/engagement-state.yml" --json 2>/dev/null | python3 -c '
 import json, sys

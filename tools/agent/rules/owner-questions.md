@@ -14,7 +14,7 @@
 - Each follows `templates/owner-questions.md`: plain words, one decision, what it blocks,
   candidates (one card or record each) and what they rest on. Those blocking a stage are also
   added, unanswered, to `engagement-state.yml` `questions`; `blocks` names the first stage
-  that cannot start without the answer, often not the next (template, rule 3).
+  that cannot start without the answer, often not the next.
 - Show the batch inline too: per item its claim, basis and candidates, then a one-line answer
   form (`Q-07: B; F-012: confirmed`).
 - An answer counts once the lead records it in the decision register, dated, with who decided;

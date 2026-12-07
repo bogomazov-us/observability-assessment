@@ -101,8 +101,9 @@ In every stage:
   the person. The person runs it, or changes the tool's permissions deliberately and only for
   that call or its kind, never automatically.
 
-A harness note is a progress log line ([progress log](rules/progress-log.md)), its time read
-from the clock, saying what happened and what was done, and nothing the log may not hold (no
+A harness note is a progress log line ([progress log](rules/progress-log.md)), written by the
+agent as the event happens, its time read from the clock, saying what happened and what was
+done (a reviewer's later observation goes into the review record, not the log), and nothing the log may not hold (no
 secret, account identifier or log body):
 
 ```

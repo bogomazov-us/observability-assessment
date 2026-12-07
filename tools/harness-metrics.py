@@ -265,6 +265,8 @@ CLOCK = re.compile(r"^(\d{2}):(\d{2})\s+(.*)$")
 DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$")
 DASH = r"\s+[—–-]+\s+"
 ROUND = re.compile(r"^round\s+(\d+)" + DASH + r"(started|resumed)\b")
+ROUND_WORD = re.compile(r"^round\b")  # reserved: a line starting with it opens a round, well formed or not
+CLOCKISH = re.compile(r"^\s*\d{1,2}\s*[:.h]\s*\d{1,2}\b")  # looks like a clock line
 WAITING = re.compile(r"^waiting" + DASH + r"\S")
 RESUMED = re.compile(r"^resumed\b")
 ACTIVE = re.compile(r"^active" + DASH + r"(\d+)\s*min\b")
@@ -304,6 +306,9 @@ def read_log(path, where, rep):
                     bad = True
                     continue
                 lines.append((ts, d, m.group(3).strip(), no))
+            elif CLOCKISH.match(raw):
+                rep.warn(where, "HW03", f"line {no}: {raw.strip()[:20]!r} is not an HH:MM time; agent time not measured")
+                bad = True
     return lines, bad
 
 
@@ -327,7 +332,7 @@ def agent_time(path, where, rep):
                                     "a date line missing or a time wrong; agent time not measured")
             bad = True
             break
-    markers = [i for i, ln in enumerate(lines) if ROUND.match(ln[2])]
+    markers = [i for i, ln in enumerate(lines) if ROUND_WORD.match(ln[2])]
     if not markers:
         el = None if bad else minutes(lines[0][0], lines[-1][0])
         return dict(out, form="single span", rounds=1, elapsed=el, calendar=el)
@@ -337,7 +342,7 @@ def agent_time(path, where, rep):
     prefix, segs, unmarked = lines[:first], [], False
     if prefix:
         if (all(OPENING.match(ln[2]) for ln in prefix) and all(ln[1] == lines[first][1] for ln in prefix)
-                and m1.group(1) == "1" and m1.group(2) == "started"):
+                and m1 and m1.group(1) == "1" and m1.group(2) == "started"):
             rep.warn(where, "HW01", f"line {lines[first][3]}: the round 1 line follows the log's plan or gate "
                                     "line(s); round 1 starts at the first of them")
         else:
@@ -353,7 +358,11 @@ def agent_time(path, where, rep):
         m = ROUND.match(lines[i][2])
         want = k + 1 + unmarked
         verb = "started" if want == 1 else "resumed"
-        if int(m.group(1)) != want or m.group(2) != verb:
+        if not m:
+            out["attribution_uncertain"] = True
+            rep.warn(where, "HW02", f"line {lines[i][3]}: {lines[i][2][:40]!r} is not a round line by the grammar "
+                                    f"(round N — started|resumed); read as opening round {want}, attribution uncertain")
+        elif int(m.group(1)) != want or m.group(2) != verb:
             rep.warn(where, "HW02", f"line {lines[i][3]}: round {m.group(1)} — {m.group(2)}, where round {want} — "
                                     f"{verb} is expected; measured as the log's round {want}")
         if k and OPENING.match(lines[i - 1][2]):
@@ -378,13 +387,13 @@ def agent_time(path, where, rep):
             if n == len(segs):
                 out["waiting_open"] = True
         given = [int(ACTIVE.match(ln[2]).group(1)) for ln in seg if ACTIVE.match(ln[2])]
-        if marked and len(given) == 1 and given[0] <= el:
+        if marked and len(given) == 1 and given[0] + inside <= el:
             active = given[0]
         elif len(given) > 1:
             rep.warn(where, "HW06", f"round {n} has {len(given)} active lines, one is read; its active time not measured")
         elif given and marked:
-            rep.warn(where, "HW06", f"round {n}: active {given[0]} min is more than its elapsed {el} min; "
-                                    "its active time not measured")
+            rep.warn(where, "HW06", f"round {n}: active {given[0]} min and waiting for a person {inside} min are "
+                                    f"more than its elapsed {el} min; its active time not measured")
         rounds.append({"start": start, "end": end, "elapsed": el,
                        "inside": inside if marked else None, "active": active})
     measured = [r["active"] for r in rounds if r["active"] is not None]
