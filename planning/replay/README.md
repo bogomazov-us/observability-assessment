@@ -9,7 +9,7 @@ tools and the templates as the work is done.
 | Phase | Document | State |
 |---|---|---|
 | 1. Analyst brief | [01-brief.md](01-brief.md), [open-questions.md](open-questions.md) | draft |
-| 2. Requirements | 02-prd.md | not started |
+| 2. Requirements | [02-prd.md](02-prd.md) | draft, decisions proposed |
 | 3. Architecture | 03-architecture.md | not started |
 | 4. Readiness check | requirements against architecture | not started |
 | 5. Epics and stories | stories/ | not started |

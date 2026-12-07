@@ -1,7 +1,6 @@
 # Replay: analyst brief (phase 1)
 
-**Status:** draft for review. **Backlog:** item 33. **Next phase:** requirements
-([02-prd.md](README.md#phases), not yet written).
+**Status:** draft for review. **Backlog:** item 33. **Next phase:** requirements, [02-prd.md](02-prd.md).
 
 ## Problem
 

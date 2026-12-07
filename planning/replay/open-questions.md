@@ -15,3 +15,8 @@ document updated.
 | 8 | Does a replay reuse the stage prompts unchanged, with a replay mode in the rules, or a separate wrapper? | Changing the prompts for replay would measure a different harness | Architecture |
 | 9 | How are "would ask" questions counted and shown? | A version that asks more is not worse by itself | Requirements |
 | 10 | Is the replay share shown per stage, per dimension, per severity? | Decides what a maintainer can act on | Requirements |
+
+## Answers so far
+
+Questions 1, 2, 3, 5, 7, 9 and 10 have proposed answers in [02-prd.md](02-prd.md), "Decisions"
+(D2, D3, D4, D5, D8, D6, D7). Questions 4, 6 and 8 stay open for the architecture.
