@@ -19,4 +19,6 @@ document updated.
 ## Answers so far
 
 Questions 1, 2, 3, 5, 7, 9 and 10 have proposed answers in [02-prd.md](02-prd.md), "Decisions"
-(D2, D3, D4, D5, D8, D6, D7). Questions 4, 6 and 8 stay open for the architecture.
+(D2, D3, D4, D5, D8, D6, D7). Questions 4, 6 and 8 have proposed answers in
+[03-architecture.md](03-architecture.md): pairing and labels, the store and its manifest, and the
+replay workspace with unchanged prompts.

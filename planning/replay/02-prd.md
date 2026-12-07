@@ -12,12 +12,14 @@ The stages differ in what they read, and that decides what a replay can do witho
 | 1 Inventory | code checkout, live monitoring estate | Only with a code snapshot; live estate reads cannot be repeated, only their recorded results |
 | 2 Target model | captures, code checkout, stage 1 scan and exports | With captures and a code snapshot |
 | 3 Gap | stage 2 spec, code checkout, live estate and logs | Partly: live queries cannot be repeated; their recorded results can be given as evidence |
-| 4 Findings | confirmed spec and gap, scan report, exports, facts ledger | Yes: every input is a committed file |
+| 4 Findings | confirmed spec and gap, scan report, exports, facts ledger; and read queries and code lines of its own | In part: drafting from the evidence stages 1 to 3 recorded; its own new queries and code reads cannot be repeated ([architecture](03-architecture.md#one-correction-to-the-requirements-first)) |
 | 5 Maturity | findings with verdicts, gap, spec, inventory | Yes |
 | 6 Recommendations | findings, decision register, maturity, kickoff note | Yes |
 
 Stage 4 is where the harness target is measured ([agent-harness.md](../../method/agent-harness.md#measuring-the-harness)),
-and stages 4 to 6 read only committed files. The first version replays those three.
+and stages 5 and 6 read only committed files; stage 4 reads committed files and may add
+queries and code reads of its own. The first version replays those three, stage 4 from recorded
+evidence only.
 
 ## Decisions
 
@@ -53,7 +55,9 @@ and stages 4 to 6 read only committed files. The first version replays those thr
   the agent and the model recorded as on a real stage, and `replay: true`.
 - FR7. A replay has no client access: its instructions file names the snapshot as the only
   input, and the agent mode is approvals throughout, as stages 1 to 5.
-- FR8. A question the stage would put to the owner is recorded and not asked (D6).
+- FR8. A question the stage would put to the owner is recorded and not asked (D6). A check the
+  stage would run on the code or the estate is recorded as "would check" and nothing is drafted
+  from it; both are counted.
 
 **Comparison**
 

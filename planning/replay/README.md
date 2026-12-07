@@ -10,7 +10,7 @@ tools and the templates as the work is done.
 |---|---|---|
 | 1. Analyst brief | [01-brief.md](01-brief.md), [open-questions.md](open-questions.md) | draft |
 | 2. Requirements | [02-prd.md](02-prd.md) | draft, decisions proposed |
-| 3. Architecture | 03-architecture.md | not started |
+| 3. Architecture | [03-architecture.md](03-architecture.md) | draft, on the proposed decisions |
 | 4. Readiness check | requirements against architecture | not started |
 | 5. Epics and stories | stories/ | not started |
 | 6. First run | in the engagement's own repository, never here | not started |
