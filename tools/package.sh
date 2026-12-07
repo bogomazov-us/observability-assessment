@@ -42,6 +42,10 @@
 #   beside the manifest, and sre/engagement-state.yml; a combined engagement needs both, each
 #   with six stages confirmed, the SRE file without an acceptance record and, from validated on,
 #   no provisional answer; from validated on every recorded answer has a known actor;
+# - a state file records a correction (a supersession, superseded_by or superseded_ref, or
+#   scope.lead_corrections) and no decision register is found: the correction changes who
+#   authorized what only once its decision is verified there (tools/stagegate.md); the register
+#   is passed to both the acceptance check (G18) and the summary check (G21);
 # - the report build fails, including on G21, or it does not give both the report and the
 #   evidence PDF;
 # - NAME-VERSION or its zip already exists in DIR, unless --replace.
@@ -174,6 +178,25 @@ fi
 if [ $DRAFT -eq 0 ]; then
   [ $SUMMARY -eq 1 ] && [ "$FIRST" = summary.md ] || refuse "the final package opens with the summary: 'report summary.md' is the first report line of $MNAME (a draft may go without it)"
   [ ${#STATES[@]} -gt 0 ] || refuse "no engagement state is committed beside the manifest; a package is built from ready_for_delivery on, or with --draft"
+  # A correction record (a supersession, a lead correction) changes who authorized what only when
+  # its decision is verified in the register: without one, the final package is refused.
+  if [ ${#DEC[@]} -eq 0 ]; then
+    set +e; corr="$(python3 -I - "${STATES[@]}" <<'PY'
+import sys, yaml
+found = []
+for p in sys.argv[1:]:
+    d = yaml.safe_load(open(p, encoding="utf-8")) or {}
+    d = d if isinstance(d, dict) else {}
+    if any(isinstance(q, dict) and ("superseded_by" in q or "superseded_ref" in q) for q in d.get("questions") or []):
+        found.append("a superseded question")
+    if isinstance(d.get("scope"), dict) and "lead_corrections" in d["scope"]:
+        found.append("a lead correction")
+print(" and ".join(sorted(set(found))))
+PY
+)"; ccode=$?; set -e
+    [ $ccode -eq 0 ] || refuse "the state files could not be read for correction records"
+    [ -z "$corr" ] || refuse "the state records $corr, which rests on a decision in the register: give the decision register (--decisions PATH, or decisions.md committed beside the manifest or at the repository root)"
+  fi
   set +e; acc="$(python3 "$HERE/stagegate.py" acceptance "${STATES[@]}" ${DEC[@]+"${DEC[@]}"} 2>&1)"; code=$?; set -e
   ok="$(sed -n 's/^acceptance ok: //p' <<<"$acc")"
   if [ $code -ne 0 ] || [ -z "$ok" ]; then
