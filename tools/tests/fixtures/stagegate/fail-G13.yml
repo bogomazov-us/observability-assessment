@@ -10,5 +10,5 @@ stages:
   - {number: 5, status: not_started, reviews: []}
   - {number: 6, status: not_started, reviews: []}
 questions:
-  - {id: Q-01, question: Which journeys page at night, to: owner, blocks: [3], answer_ref: D-06, answered_by: owner}
+  - {id: Q-01, question: Which journeys page at night, to: owner, blocks: [3], answer_ref: D-06, answered_by: {name: owner, role: owner}}
   - {id: Q-02, question: Is the batch export in scope, to: owner, blocks: [4]}

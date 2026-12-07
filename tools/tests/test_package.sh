@@ -9,8 +9,10 @@
 # engagement whose SRE file is not done, and an acceptance check that fails or says nothing. With
 # the PDF tools: a ready engagement packages the two PDFs, the deliver files and SHA256SUMS;
 # --draft always marks the version, and a draft of an accepted engagement keeps its summary; a
-# stale summary (G21) or a missing evidence bundle stops it; a free-text acceptance actor builds and
-# shows W09, a structured one builds without it, accepted set by a delegate is refused; an existing package is kept unless
+# stale summary (G21) or a missing evidence bundle stops it; a current free-text answer is refused
+# (G17), in a combined SRE file and at the end of a supersession chain too, a frozen one holds back
+# accepted, a settled one builds; a free-text acceptance actor is refused
+# (G18; it built with W09 until 0.22.0), a structured one builds, accepted set by a delegate is refused; an existing package is kept unless
 # --replace, and kept when the replacement cannot be published or put in place. A final package whose
 # state records a supersession or a lead correction is refused without the decision register, and
 # refused when a correction's ref does not resolve or the files of a combined engagement disagree.
@@ -36,18 +38,19 @@ printf 'raw\n' > "$E/exports/raw.md"
 printf 'raw\n' > "$E/.scratch/export.csv"
 printf '.scratch/\nlocal-*\n' > "$E/.gitignore"
 # The state: six stages confirmed, the owner answered, acceptance as given (recorded by the lead when
-# ready_for_delivery, else by the sponsor; free text unless BY gives the actor as JSON, OBO beside it).
+# ready_for_delivery, else by the sponsor, as {name, role}; BY gives another actor as JSON, OBO beside it).
 state() { python3 -I - "${2:-$E/engagement-state.yml}" "$1" "${3:-}" <<'PY'
 import json, os, sys, yaml
 st = [{"number": n, "status": "confirmed", "confirmed_by": "lead", "confirmed_on": f"2026-02-0{n}",
        "decision_ref": f"D-2{n}", "reviews": []} for n in range(1, 7)]
 d = {"scope": {"decision_ref": "D-01", "access_granted_on": "2026-01-05"}, "stages": st,
      "questions": [{"id": "Q-01", "question": "x", "to": "owner", "blocks": [3], "answer_ref": "D-06",
-                    "answered_by": "product owner"}]}
+                    "answered_by": {"name": "product owner", "role": "owner"}}]}
 if sys.argv[3]:  # sre, combined, with stage 6 in draft
     d["assessment"] = "sre"; d["scope"]["combined"] = True; st[5]["status"] = "draft"
 if sys.argv[2] != "none":
-    by = "lead" if sys.argv[2] == "ready_for_delivery" else "Sam Lee, sponsor"
+    by = ({"name": "engagement lead", "role": "lead"} if sys.argv[2] == "ready_for_delivery"
+          else {"name": "Sam Lee", "role": "owner"})
     if os.environ.get("BY"):
         by = json.loads(os.environ["BY"])
     d["acceptance"] = {"state": sys.argv[2], "on": "2026-03-01", "by": by, "decision_ref": "D-40"}
@@ -181,7 +184,7 @@ refused "acceptance.state is unset" && ok "an unset acceptance is refused" || ko
 python3 -I - "$E/engagement-state.yml" <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1])); d["stages"][5]["status"] = "draft"
-d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-03-01", "by": "lead", "decision_ref": "D-40"}
+d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-03-01", "by": {"name": "engagement lead", "role": "lead"}, "decision_ref": "D-40"}
 yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
 PY
 commit "ready with stage 6 in draft"; pk
@@ -236,6 +239,50 @@ PY
 commit "combined, the corrections differ"; pk
 refused "the acceptance record does not hold" && grep -q "disagree on the lead corrections" <<<"$out" \
   && ok "a combined engagement whose files record different corrections is refused" || ko "combined corrections: exit $code: $out"
+
+# Who answered: the acceptance check reads every answer with lint's form rule (G17). A current
+# free-text answer is refused, in a combined engagement's SRE file too; a superseded answer
+# frozen in free text while its replacement is open is provisional and holds back accepted; once
+# the replacement is answered and the register given, it is history (built, below).
+ans() {  # $1 the answered_by of Q-01 as JSON; $2 super | open | none; $3 the state file
+  python3 -I - "${3:-$E/engagement-state.yml}" "$1" "${2:-none}" <<'PY'
+import json, sys, yaml
+f, by, kind = sys.argv[1:4]
+d = yaml.safe_load(open(f)); d["questions"][0]["answered_by"] = json.loads(by)
+if kind in ("super", "open"):
+    d["questions"][0].update(superseded_by="Q-02", superseded_ref="D-41")
+    q2 = {"id": "Q-02", "question": "y", "to": "owner", "blocks": []}
+    if kind == "super":
+        q2.update(answer_ref="D-42", answered_by={"name": "Dana Lee", "role": "owner"})
+    d["questions"].append(q2)
+yaml.safe_dump(d, open(f, "w"), sort_keys=False)
+PY
+}
+G rm -rq eng/sre; register; state accepted; ans '"product owner"'; commit "accepted, a free-text answer"; pk
+refused "the acceptance record does not hold" && grep -q "G17 answered_by is free text ('product owner')" <<<"$out" \
+  && ok "a current free-text answer is refused by the acceptance check (G17), as lint refuses it" || ko "free-text answer: exit $code: $out"
+state accepted; ans '"product owner"' open; commit "accepted, frozen free text, replacement open"; pk
+refused "the acceptance record does not hold" && grep -q "Q-01 is still the lead's, or given on an owner's behalf, or free text frozen on a superseded question" <<<"$out" \
+  && ! grep -q "G17 answered_by is free text" <<<"$out" \
+  && ok "a superseded answer frozen in free text is not refused for its form, and is provisional: accepted waits" || ko "frozen: exit $code: $out"
+state accepted; ans '{"name": "product owner", "role": "owner"}' super; python3 -I - "$E/engagement-state.yml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["questions"][1]["answered_by"] = "sponsor"
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PY
+commit "accepted, a free-text last answer"; pk
+refused "the acceptance record does not hold" && grep -q "G17 answered_by is free text ('sponsor')" <<<"$out" \
+  && ok "a free-text answer at the end of a chain is refused" || ko "free-text terminal: exit $code: $out"
+mkdir -p "$E/sre"; state accepted; state none "$E/sre/engagement-state.yml" sre; ans '"platform owner"' none "$E/sre/engagement-state.yml"
+python3 -I - "$E/engagement-state.yml" "$E/sre/engagement-state.yml" <<'PY'
+import sys, yaml
+for f in sys.argv[1:]:
+    d = yaml.safe_load(open(f)); d["scope"]["combined"] = True; d["stages"][5]["status"] = "confirmed"
+    yaml.safe_dump(d, open(f, "w"), sort_keys=False)
+PY
+commit "combined, a free-text answer in the SRE file"; pk
+refused "the acceptance record does not hold" && grep -q "G17 answered_by is free text ('platform owner')" <<<"$out" \
+  && ok "a combined engagement with a free-text answer in the SRE file is refused" || ko "combined free text: exit $code: $out"
 G rm -rq eng/sre eng/decisions.md; state ready_for_delivery; summary 1–6 draft "ready for delivery"; commit "no corrections"
 
 # The build itself needs the PDF tools (pdf_tools: skip, or fail in CI).
@@ -292,11 +339,11 @@ B="$(find "$T/out" -maxdepth 1 -name '.package-old.*')"
   && [ "$(cd "$B" && shasum -a 256 "$(basename "$P").zip" | cut -d' ' -f1)" = "${before%% *}" ] && [ -f "$B/$(basename "$P")/mark" ] \
   && ok "when even the restore fails, the earlier package is kept in the named backup" || ko "restore fail: exit $code: $out"
 rm -rf "$T/out"
-# who set the state (backlog 36): free text builds and says W09; the structured form builds without
-# it; accepted set by a delegate is refused; accepted set by the owner builds
-pk
-[ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] && grep -q "acceptance: W09 by is free text ('lead')" <<<"$out"   && ok "ready_for_delivery with a free-text actor is built, and W09 is shown" || ko "legacy actor: exit $code: $out"
-rm -rf "$T/out"
+# who set the state (backlog 36): free text is refused (G18 since 0.23.0; it built with W09 until
+# 0.22.0); the structured form builds; accepted set by a delegate is refused; by the owner builds
+BY='"lead"' state ready_for_delivery; commit "ready, free-text actor"; pk
+refused "the acceptance record does not hold" && grep -q "acceptance: G18 by is free text ('lead')" <<<"$out" && ! grep -q " W09 " <<<"$out" \
+  && ok "ready_for_delivery with a free-text actor is refused (G18), without --strict" || ko "legacy actor: exit $code: $out"
 BY='{"name": "Ada Smith", "role": "lead"}' state ready_for_delivery; commit "ready, structured"; c="$(G rev-parse --short HEAD)"; pk
 [ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] && ! grep -q " W09 " <<<"$out"   && ok "ready_for_delivery with a structured actor is built, without W09" || ko "structured actor: exit $code: $out"
 rm -rf "$T/out"
@@ -307,7 +354,12 @@ BY='{"name": "Sam Lee", "role": "owner"}' state accepted
 summary 1–6 "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" accepted; commit "accepted by the owner"; c="$(G rev-parse --short HEAD)"; pk
 [ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] && ! grep -q " W09 " <<<"$out"   && ok "accepted set by the owner in their own name is built" || ko "owner accepted: exit $code: $out"
 rm -rf "$T/out"
-state accepted; summary 1–6 "accepted by Sam Lee, sponsor on 2026-03-01 (D-40)" accepted; commit "accepted"
+register; BY='{"name": "Sam Lee", "role": "owner"}' state accepted; ans '"product owner"' super
+commit "accepted, free text kept as settled history"; c="$(G rev-parse --short HEAD)"; pk
+[ $code -eq 0 ] && [ -f "$T/out/observability-assessment-$c.zip" ] && ! grep -q "G17" <<<"$out" \
+  && ok "a settled superseded answer in free text is history: the package is built" || ko "settled history: exit $code: $out"
+rm -rf "$T/out"; G rm -q eng/decisions.md; state accepted; commit "accepted, no register"
+# the state and summary committed just above, accepted by the owner: the draft is built from them
 c="$(G rev-parse --short HEAD)"; pk --draft
 [ $code -eq 0 ] && pdftotext "$T/out/observability-assessment-$c-draft/observability-assessment-report-$c-draft.pdf" - | tr -s ' \n' '  ' | grep -q "accepted by Sam Lee" \
   && ok "a draft of an accepted engagement keeps its summary, acceptance included" || ko "draft accepted: exit $code: $out"

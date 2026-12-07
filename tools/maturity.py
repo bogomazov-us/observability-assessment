@@ -265,10 +265,11 @@ def check(doc, rep):
                 rep.error(f"na_criteria[{j}]", "M18", "a criterion N/A names the dimension number, the criterion, "
                           "the reason and who on the client side agreed (agreed_by)")
             elif c["dimension"] not in seen:
-                # A warning, not an error: a version 2 file valid in 0.20.1 stays valid (backlog item 35)
-                rep.warn(f"na_criteria[{j}]", "W04", f"a criterion N/A refers to dimension {c['dimension']}, "
-                         "which the file does not list: add the dimension, or keep the exclusion where it is "
-                         "meaningful; do not drop an agreed exclusion silently, it records a client decision")
+                # An error since 0.23.0 (warning W04 from 0.21.0, announced in 0.22.0; backlog item 35)
+                rep.error(f"na_criteria[{j}]", "M19", f"a criterion N/A refers to dimension {c['dimension']}, "
+                          "which the file does not list: list the dimension (scored, partial, not_scored or na) and "
+                          "keep the exclusion; do not drop an agreed exclusion silently, it records a client "
+                          "decision")
 
     for k in ("average", "overall", "score"):
         if isinstance(doc, dict) and k in doc:

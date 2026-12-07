@@ -87,19 +87,26 @@ out="$("$tool" "$fx/v2-15-not-scored.yml" 2>&1)" && grep -q '^| 15 AI and LLM sy
 out="$("$tool" "$here/../../example/maturity.yml")"
 ! grep -q '^| 15 ' <<<"$out" && ! grep -q 'AI and LLM' <<<"$out" && grep -q '^\*\*Distribution:\*\* 1 dimension at 1, 4 at 2, 8 not scored$' <<<"$out" \
   && echo "✓ 15: an older version 2 profile without 15 gets no new row; distribution unchanged" || { echo "✗ older v2 profile changed"; fail=1; }
-for f in warn-W04-15.yml warn-W04-2.yml; do
+# M19 (backlog 35; warning W04 until 0.22.0, announced there): a criterion N/A on a dimension the
+# file does not list is an error, whichever dimension; the profile is not printed.
+for f in fail-15-M19.yml fail-M19.yml; do
   chk "$f"; n="$(sed -n 's/.*dimension: \([0-9]*\),.*/\1/p' "$fx/$f")"
-  [ $code -eq 0 ] && grep -q "na_criteria\[0\]: W04 a criterion N/A refers to dimension $n, which the file does not list" <<<"$err" \
-    && echo "✓ W04 (warning, exit 0): a criterion N/A on dimension $n, absent from the file" || { echo "✗ W04 $f: exit $code, $err"; fail=1; }
+  [ $code -eq 1 ] && grep -q "na_criteria\[0\]: M19 a criterion N/A refers to dimension $n, which the file does not list" <<<"$err" \
+    && ! grep -q ' W04 ' <<<"$err" && echo "✓ M19 (error, exit 1): a criterion N/A on dimension $n, absent from the file; no W04" \
+    || { echo "✗ M19 $f: exit $code, $err"; fail=1; }
 done
-w04err="$(mktemp)"; set +e; out="$("$tool" "$fx/warn-W04-2.yml" 2>"$w04err")"; code=$?; set -e
-if [ $code -eq 0 ] && grep -q 'na_criteria\[0\]: W04 ' "$w04err" && ! grep -q 'W04' <<<"$out" \
-   && grep -q '^\*\*Criteria N/A:\*\* 2 Telemetry coverage: level 4: profiling — managed service with no code to profile (platform owner, kick-off)$' <<<"$out" \
-   && ! grep -q '^| 2 ' <<<"$out" && grep -q '^\*\*Distribution:\*\* 1 dimension at 2$' <<<"$out"; then
-  echo "✓ W04 rendering: exit 0, warning on stderr, the agreed exclusion under Criteria N/A, no row for dimension 2, distribution unchanged"
-else echo "✗ W04 rendering: exit $code, $(cat "$w04err"), $out"; fail=1; fi
-rm -f "$w04err"
-chk v2-pass.yml; [ $code -eq 0 ] && ! grep -q ' W04 ' <<<"$err" && echo "✓ W04 not raised when the criterion's dimension is listed" || { echo "✗ W04 positive: $err"; fail=1; }
+set +e; out="$("$tool" "$fx/fail-M19.yml" 2>/dev/null)"; code=$?; set -e
+[ $code -eq 1 ] && [ -z "$out" ] && echo "✓ M19: no profile is printed for the file" || { echo "✗ M19 profile: exit $code, $out"; fail=1; }
+chk v2-pass.yml; [ $code -eq 0 ] && ! grep -q -e ' M19 ' -e ' W04 ' <<<"$err" && echo "✓ M19 not raised when the criterion's dimension is listed" || { echo "✗ M19 positive: $err"; fail=1; }
+# Restated: the dimension listed, with any status, and the exclusion kept.
+m19="$(mktemp)"
+awk '{print} /^dimensions:$/ {print "  - {number: 2, id: telemetry_coverage, status: na, reason: managed service only, agreed_by: \"platform owner, kick-off\"}"}' "$fx/fail-M19.yml" > "$m19"
+set +e; out="$("$tool" "$m19" 2>&1)"; code=$?; set -e
+[ $code -eq 0 ] && ! grep -q ' M19 ' <<<"$out" && grep -q '^\*\*Criteria N/A:\*\* 2 Telemetry coverage: level 4: profiling' <<<"$out" \
+  && echo "✓ M19 restated: the dimension listed (N/A, agreed) passes and keeps the criterion N/A" || { echo "✗ M19 listed na: exit $code, $out"; fail=1; }
+awk '{print} /^dimensions:$/ {print "  - {number: 2, id: telemetry_coverage, status: not_scored, reason: no read access yet}"}' "$fx/fail-M19.yml" > "$m19"
+set +e; err="$("$tool" --check "$m19" 2>&1)"; code=$?; set -e; rm -f "$m19"
+[ $code -eq 0 ] && ! grep -q ' M19 ' <<<"$err" && echo "✓ M19 restated: the dimension listed not_scored passes" || { echo "✗ M19 listed not_scored: exit $code, $err"; fail=1; }
 set +e; err="$("$tool" --pair "$fx/pair-obs-v1.yml" "$fx/pair-sre-ref15.yml" 2>&1)"; code=$?; set -e
 [ $code -eq 1 ] && grep -q 'dimension 5: P02 refers_to observability/ai_llm_systems is not a dimension of observability version 1' <<<"$err" \
   && echo "✓ pair: observability/ai_llm_systems against a version 1 file is P02" || { echo "✗ pair 15 v1: exit $code, $err"; fail=1; }

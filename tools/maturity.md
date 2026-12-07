@@ -38,7 +38,7 @@ What a version 2 file says about the dimensions:
 | Catalog | The dimensions the model defines: 1–15 |
 | Optional | 14 and 15: they apply only where the client uses them (14) or a function in scope is served by a language model (15); their N/A needs no `agreed_by` |
 | Structurally valid file | A non-empty list of dimensions from the catalog, each listed once, each entry passing the rules below. The check has never required every dimension to be listed |
-| Older version 2 file | One written before 15 existed (0.21.0): valid as it is, with 15 absent. What it was valid under in 0.20.1 it stays valid under; at most a warning is added (W04) |
+| Older version 2 file | One written before 15 existed (0.21.0): valid as it is, with 15 absent. What it was valid under in 0.20.1 it stayed valid under through 0.22.0 (a warning, W04, was added); since 0.23.0 a criterion N/A on a dimension it does not list is an error (M19) |
 | Listed | Present in the file, with one of the four statuses |
 | Absent | Not listed: not assessed. The profile shows nothing for it and no rule asks for it |
 | Assessed | Its applicability or its maturity was examined: a listed dimension whose status rests on that examination. A listed dimension can still be awaiting it (`not_scored` with that reason) |
@@ -47,9 +47,10 @@ What a version 2 file says about the dimensions:
 | `na` | Does not apply, with the reason (and `agreed_by` outside 14 and 15); left out of the profile and listed under it |
 
 `na_criteria:` a criterion that does not apply to the scope (scoring rule 5): the dimension, the
-criterion, the reason and `agreed_by`. A criterion of a dimension the file does not list is a
-warning (W04), not an error, so older files stay valid. The
-profile lists them under the table.
+criterion, the reason and `agreed_by`. A criterion of a dimension the file does not list is an
+error (M19; warning W04 from 0.21.0 to 0.22.0, announced there): list the dimension, with any of
+the four statuses (`not_scored` while it is not assessed, `na` where it does not apply), and keep
+the exclusion. The profile lists them under the table.
 
 In the combined format a dimension may carry `refers_to: <other model>/<n or id>`, e.g.
 `refers_to: observability/alert_quality` or `refers_to: sre/4`: the topic is scored there. An
@@ -112,13 +113,14 @@ the files this tool accepts in its tests.
 | M16 | `model_version` is the integer 1 or 2 (observability); the SRE model has none, so any `model_version` in an SRE file is refused | Model versions |
 | M17 | Every version 2 dimension carries the id of its number; version 1 and SRE carry none | Model versions |
 | M18 | `na_criteria` only in version 2; each item names the dimension, criterion, reason and `agreed_by` | 5 N/A |
+| M19 | A `na_criteria` item names a dimension the file lists (any status). List the dimension and keep the exclusion: an agreed exclusion records a client decision and is not dropped silently. Warning W04 until 0.22.0 | 5 N/A |
 | P01 | `--pair`: an overlap topic is scored in both files (except releases, scored in both) | combined format |
 | P02 | `--pair`: `refers_to` points at a dimension not scored in the other file, or not in its version | combined format |
 | P03 | `--pair`: a dimension of an overlap topic refers to anything but the topic's counterpart in the paired version | combined format |
 | W01 | Warning: N/A without `agreed_by` outside an optional dimension (observability 14 and 15; version 1: 12) | 5 the client agrees |
 | W02 | Warning: an observability file of model version 1 | Model versions |
 | W03 | Warning (`--pair`): an SRE file refers to observability by number, not id | Model versions |
-| W04 | Warning: a `na_criteria` item names a dimension the file does not list. Add the dimension, or keep the exclusion where it is meaningful; an agreed exclusion records a client decision and is not dropped silently | 5 N/A |
+| W04 | Retired in 0.23.0: now M19, an error. The code is not reused | 5 N/A |
 
 ## Output
 

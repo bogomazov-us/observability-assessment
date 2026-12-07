@@ -35,14 +35,14 @@
 # questions: owner questions that block a stage, asked in the format of
 #           templates/owner-questions.md. answer_ref is the decision-register id of the
 #           answer; absent while the question is open. answered_by is who answered, required
-#           with answer_ref and absent while open: preferably {name, role}, role owner (the
+#           with answer_ref and absent while open: {name, role}, role owner (the
 #           owner, in their own name), lead (the engagement lead, in the client's place) or
-#           delegate (someone else, for the owner); free text (role or name) from an older
-#           record still works and warns W09 (lint --strict refuses it).
+#           delegate (someone else, for the owner); free text (role or name) is refused on a
+#           current answer (G17); a superseded answer keeps the form it was recorded in.
 #           on_behalf_of, beside it, names whose answer it is when someone answered for the
 #           owner; a delegate sets it. Role lead or delegate, or any on_behalf_of, is
 #           provisional: not the client's answer (W03), and no client acceptance state while
-#           it stands (G18). Free text that reads as a proxy warns (W08). A value still in square
+#           it stands (G18). Decided by that reads as a proxy warns (W08). A value still in square
 #           brackets is a placeholder and fails. When it is absent, resume with
 #           stagegate.py lint --decisions on the register (tools/stagegate.md); the check
 #           reads Decided by and does not guess. When answered_by is the lead, stagegate
@@ -129,7 +129,7 @@ questions: []
 # not a value here. validated, ready_for_delivery and accepted also record 'on' (YYYY-MM-DD),
 # by, and decision_ref (the client's decision). A square-bracket placeholder is not a value.
 # by is {name, role}, as answered_by: role owner, lead or delegate, with on_behalf_of beside it
-# when someone acted for the owner. Free text from an older record warns W09.
+# when someone acted for the owner. Free text is refused (G18): restate it as {name, role}.
 # Write the key quoted, 'on': a bare on is read as true, and the date is not seen.
 # 'on' is not before stage 6's confirmation. Under lint --since the state moves one step; a new
 # decision_ref reopens or corrects it. A client state waits until no question is still

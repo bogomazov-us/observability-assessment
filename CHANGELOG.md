@@ -3,6 +3,70 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+The two warnings announced in 0.22.0 are errors without `--strict`: a criterion N/A on a
+dimension the scoring file does not list, and an actor recorded as free text.
+
+- **Criterion N/A on an unlisted dimension** (backlog 35; `tools/maturity.py`, new M19, W04
+  retired): a `na_criteria` item whose dimension the file does not list fails M19 and exits 1;
+  no profile is printed. It warned W04 from 0.21.0. W04 is retired and not reused.
+- **Actor as free text** (`tools/stagegate.py`, G17, G18, W09 retired): one form rule, read
+  wherever an actor is read. Free text in a current `answered_by` fails G17 and free text in
+  `acceptance.by` fails G18 (the codes `--strict` used) in `lint`, `check` (which then blocks
+  every stage, as on any error), `acceptance` and `summary` (G21). So `tools/package.sh` and
+  `tools/assessment-pdf.sh`, which run the acceptance and summary checks, refuse it too, and a
+  free-text answer at the end of a supersession chain settles nothing (G09). Three records keep
+  the form they were recorded in: Decided by recovered from the register with `--decisions`;
+  the answer of a settled superseded question (history); and the answer of a superseded question
+  that has not settled yet (its replacement still open, or no register given). G12 freezes that
+  last one, so restating it is not possible: it is not refused, and reads as provisional
+  instead (W03), never final, so G18 refuses validated, ready_for_delivery and accepted and G21
+  needs "not yet the client's" until the chain settles. Free text is still read from its
+  wording, so W03, W08 and the other checks report on it beside the error. `--strict` is
+  accepted on `lint` and `acceptance` and changes nothing. W09 is retired and not reused.
+- The template, the schema descriptions, `tools/maturity.md`, `tools/stagegate.md` and the test
+  fixtures follow: every answer and acceptance actor in the kit is `{name, role}`.
+- Tests: M19 on dimension 2 and 15 with no profile, M19 not raised where the dimension is
+  listed, the two ways to restate it (listed `na` or `not_scored`); free-text `answered_by` and
+  `acceptance.by` refused without `--strict`, `--strict` giving the same output, `check`
+  blocking on it, the register's Decided by and a settled superseded answer not refused, the
+  wording still read beside the error; a consumer matrix (lint, check, acceptance, summary) over a
+  current free-text answer, settled history, a frozen answer with its replacement open, a
+  free-text last answer of a chain, a register actor and free-text `acceptance.by`, and a
+  combined engagement; `package.sh` refusing a free-text answer (also in a combined SRE file and
+  at the end of a chain), holding back accepted on a frozen one, building on settled history, and
+  refusing a free-text acceptance actor; the schema cases for both.
+
+**Upgrading**
+
+As announced in 0.22.0 ("Announced for 0.23.0"), what warned now fails:
+
+- `tools/maturity.py`: a file with W04 now fails M19 (exit 1, no profile). List the dimension
+  the criterion belongs to, with any status, and keep the exclusion; for example, beside
+  `na_criteria: [{dimension: 2, criterion: "level 4: profiling", …}]` add
+  `- {number: 2, id: telemetry_coverage, status: not_scored, reason: not assessed yet}` (or
+  `status: na` with its reason and `agreed_by`). Do not drop the exclusion: it records a
+  client decision.
+- `tools/stagegate.py lint`, `check`, `acceptance` and `summary`, and so `tools/package.sh` and
+  the report build: a current `answered_by` in free text fails G17. Restate
+  it on the same `answer_ref`, for example `answered_by: product owner` as
+  `answered_by: {name: product owner, role: owner}`, `"Bo, acting for the sponsor"` as
+  `{name: Bo, role: delegate}` with `on_behalf_of: sponsor`, and the lead's name as
+  `{name: Ada Smith, role: lead}`; check it with `lint --since PREV` (tools/stagegate.md, "Who
+  answered, and on whose behalf"). A superseded question is left as it is: it is frozen (G12)
+  and not refused. Until its replacement is answered and the chain settles, its free-text answer
+  is provisional: a client acceptance state waits for it. A replacement answered in free text
+  settles nothing: restate it too.
+- `tools/stagegate.py lint`, `acceptance` and `summary`, and so `tools/package.sh` and the
+  report build (`tools/assessment-pdf.sh` runs the summary check): `acceptance.by` in free text
+  fails G18, at any state; the summary check refuses it as G21 too. Restate it on the same decision ref, for example `by: "Dana Lee, sponsor"` as
+  `by: {name: Dana Lee, role: owner}` (tools/stagegate.md, "Who set the state").
+- A script that matched ` W04 ` from `maturity.py` or ` W09 ` from `stagegate.py` matches
+  ` M19 `, ` G17 ` or ` G18 ` now. `stagegate.py`'s own W04 (six stages confirmed, acceptance
+  unset) is unchanged.
+- `--strict` stays accepted, so existing commands keep working; it may be dropped.
+
 ## 0.22.0 — 2026-12-07
 
 The agent's time is measured in three parts, corrections to recorded history are narrow and
