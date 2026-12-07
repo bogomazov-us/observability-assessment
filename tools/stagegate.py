@@ -635,7 +635,7 @@ def lint_prepared(r, where, measuring, rep):
                                 "person_with_assistant")
 
 
-def lint(doc, rep, decisions=None, conflicts=None, strict=False):
+def lint(doc, rep, decisions=None, conflicts=None):
     kind = doc.get("assessment", "observability") if isinstance(doc, dict) else "observability"
     if kind not in ASSESSMENTS:
         rep.error("assessment", "G13", f"must be one of {', '.join(ASSESSMENTS)}, or absent for observability; got {kind!r}")
@@ -762,14 +762,12 @@ def lint(doc, rep, decisions=None, conflicts=None, strict=False):
             rep.warn(where, "W03", f"answered {answer_who(ans)}{note}, acting as owner: not the client's answer; "
                                   "the report states that targets and verdicts are not yet the client's")
         if current and ans["source"] == "state" and isinstance(ans["value"], str):
-            legacy = (f"answered_by is free text ({ans['value']!r}), read from its wording. Record answered_by: "
-                      "{name, role: owner|lead|delegate}, with on_behalf_of beside it when someone answered for the "
-                      "owner; restating it on the same answer_ref is allowed within G12's grammar "
-                      "(tools/stagegate.md, \"Who answered, and on whose behalf\")")
-            if strict:
-                rep.error(where, "G17", legacy + ". --strict refuses free text")
-            else:
-                rep.warn(where, "W09", legacy)
+            # An error since 0.23.0, with or without --strict (W09 until 0.22.0); a settled superseded
+            # answer is history and keeps the form it was recorded in.
+            rep.error(where, "G17", f"answered_by is free text ({ans['value']!r}): an actor is recorded, not "
+                      "parsed. Record answered_by: {name, role: owner|lead|delegate}, with on_behalf_of beside "
+                      "it when someone answered for the owner; restating it on the same answer_ref is allowed "
+                      "within G12's grammar (tools/stagegate.md, \"Who answered, and on whose behalf\")")
         if ans["hint"] and current:
             field = "Decided by on the register" if ans["source"] == "register" else "answered_by"
             rep.warn(where, "W08", f"ambiguous authority: {field} is free text ({ans['value']!r}) whose wording "
@@ -779,7 +777,7 @@ def lint(doc, rep, decisions=None, conflicts=None, strict=False):
             if is_stage(b) and b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")) \
                     and current:
                 rep.error(where, "G10", f"still open, but stage {b}, which it blocks, is confirmed")
-    lint_acceptance(doc, stages, rep, decisions, strict)
+    lint_acceptance(doc, stages, rep, decisions)
     return stages
 
 
@@ -1326,7 +1324,7 @@ def check_summary(path, states, rep, decisions=None):
             rep.error(where, "G21", f"line {line_of(text, m.start())}: '[{inner[:60]}]' is a placeholder left at {state}")
 
 
-def check_acceptance(states, rep, decisions=None, strict=False):
+def check_acceptance(states, rep, decisions=None):
     """G18 for a package: the acceptance record holds, read from the commit's state files.
 
     The record is the observability file's, or the SRE file's when the SRE assessment is alone. It
@@ -1357,12 +1355,9 @@ def check_acceptance(states, rep, decisions=None, strict=False):
             rep.error(where, "G18", msg)
     authority = obs[0] if obs else sre[0]
     inner = Report("state")
-    lint_acceptance(authority, stages_by_number(authority, Report("state")), inner, decisions, strict)
+    lint_acceptance(authority, stages_by_number(authority, Report("state")), inner, decisions)
     for e in inner.errors:
         rep.error(where, "G18", e.split(" G18 ", 1)[-1])
-    for w in inner.warnings:
-        if " W09 " in w:
-            rep.warn(where, "W09", w.split(" W09 ", 1)[-1])
     acc = authority.get("acceptance") if isinstance(authority.get("acceptance"), dict) else {}
     state = acc.get("state")
     if obs and sre and sre[0].get("acceptance") is not None:
@@ -1389,7 +1384,7 @@ def check_acceptance(states, rep, decisions=None, strict=False):
     return None if rep.errors else (state or "unset")
 
 
-def lint_acceptance(doc, stages, rep, decisions=None, strict=False):
+def lint_acceptance(doc, stages, rep, decisions=None):
     """The report's acceptance is its own state. Six confirmed stages do not set it, and
     access granted does not either. Absent is allowed until the stages are all confirmed,
     and then it is a warning (W04), not a closed gate.
@@ -1437,14 +1432,11 @@ def lint_acceptance(doc, stages, rep, decisions=None, strict=False):
     for msg in who["errors"]:
         rep.error("acceptance", "G18", msg)
     if who["legacy"]:
-        legacy = (f"by is free text ({acc.get('by')!r}), read from its wording. Record "
-                  "by: {name, role: owner|lead|delegate}, with on_behalf_of beside it when someone acted "
+        # An error since 0.23.0, with or without --strict (W09 until 0.22.0).
+        rep.error("acceptance", "G18", f"by is free text ({acc.get('by')!r}): an actor is recorded, not parsed. "
+                  "Record by: {name, role: owner|lead|delegate}, with on_behalf_of beside it when someone acted "
                   "for the owner; restating it on the same decision ref is allowed (tools/stagegate.md, "
                   "\"Who set the state\")")
-        if strict:
-            rep.error("acceptance", "G18", legacy + ". --strict refuses free text")
-        else:
-            rep.warn("acceptance", "W09", legacy)
     confirmed6 = as_date((stages.get(6) or {}).get("confirmed_on"))
     if not all(n in stages and stages[n].get("status") == "confirmed" for n in STAGES):
         missing = next(n for n in STAGES if stages.get(n, {}).get("status") != "confirmed")
@@ -1949,8 +1941,8 @@ def main():
                     help="decision register; Decided by supplies a missing answered_by")
     for p in (li, ac):
         p.add_argument("--strict", action="store_true",
-                       help="refuse acceptance.by (G18) and, with lint, answered_by (G17) as free text "
-                            "instead of warning (W09)")
+                       help="accepted for compatibility: since 0.23.0 free text in acceptance.by (G18) and, "
+                            "with lint, in a current answered_by (G17) is refused without it")
     su = sub.add_parser("summary", help="does summary.md say what the state says? (G21)")
     su.add_argument("summary")
     su.add_argument("state", nargs="+", help="the state file; in a combined engagement both")
@@ -1961,7 +1953,7 @@ def main():
     if a.cmd == "acceptance":
         rep = Report(", ".join(a.state))
         decisions, _ = load_decisions(a.decisions) if a.decisions else (None, None)
-        state = check_acceptance([(p, load(p)) for p in a.state], rep, decisions, a.strict)
+        state = check_acceptance([(p, load(p)) for p in a.state], rep, decisions)
         for line in rep.errors + rep.warnings:
             print(line, file=sys.stderr)
         if rep.errors or state is None:
@@ -2002,7 +1994,7 @@ def main():
         print(f"stage {a.stage} ({STAGES[a.stage]}) may start")
         return 0
 
-    lint(doc, rep, decisions, conflicts, a.strict)
+    lint(doc, rep, decisions, conflicts)
     if a.since:
         since(doc, a.state, a.since, rep, decisions)
     for line in rep.errors + rep.warnings:

@@ -41,7 +41,8 @@
 #   "acceptance ok: ready_for_delivery" or "acceptance ok: accepted". It reads engagement-state.yml
 #   beside the manifest, and sre/engagement-state.yml; a combined engagement needs both, each
 #   with six stages confirmed, the SRE file without an acceptance record and, from validated on,
-#   no provisional answer; from validated on every recorded answer has a known actor;
+#   no provisional answer; from validated on every recorded answer has a known actor; and
+#   acceptance.by is {name, role}, not free text (G18; warning W09 until 0.22.0);
 # - a state file records a correction (a supersession, superseded_by or superseded_ref, or
 #   scope.lead_corrections) and no decision register is found: the correction changes who
 #   authorized what only once its decision is verified there (tools/stagegate.md); the register
@@ -206,7 +207,6 @@ PY
     ready_for_delivery|accepted) ;;
     *) refuse "acceptance.state is $ok at $COMMIT; a package is built from ready_for_delivery on, or with --draft" ;;
   esac
-  grep ' W09 ' <<<"$acc" >&2 || true   # free-text acceptance.by: built, and said (tools/stagegate.md)
   ACC="$ok"; VERSION="$COMMIT"
 else
   ACC="not checked"; VERSION="$COMMIT-draft"

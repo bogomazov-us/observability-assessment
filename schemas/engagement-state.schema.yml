@@ -79,9 +79,8 @@ properties:
         description: >-
           Who set the state, as {name, role} with role owner, lead or delegate (tools/stagegate.md,
           "Acceptance"). validated and accepted are authorized by role owner with no on_behalf_of,
-          and the name is not the lead's. Free text from an older record is read by
-          stagegate.py with warning W09 (an error with --strict); the schema keeps the
-          structured form.
+          and the name is not the lead's. Free text is refused by stagegate.py (G18; warning
+          W09 until 0.22.0); the schema keeps the structured form.
         anyOf:
           - {type: 'null'}
           - $ref: '#/definitions/answer_actor'
@@ -198,8 +197,9 @@ definitions:
       answered_by:
         description: >-
           Who answered, with answer_ref: {name, role} with role owner, lead or delegate
-          (tools/stagegate.md, "Who answered, and on whose behalf"), or free text from an older
-          record, which stagegate.py reads with warning W09 (an error with lint --strict). Empty
+          (tools/stagegate.md, "Who answered, and on whose behalf"), or free text kept on a
+          settled superseded answer, which is frozen; stagegate.py refuses free text on a
+          current answer (G17; warning W09 until 0.22.0). Empty
           (null) on an answer recorded before the field existed: stagegate.py --decisions then
           reads Decided by from the register. Only the owner's own answer (role owner, no
           on_behalf_of) is final.

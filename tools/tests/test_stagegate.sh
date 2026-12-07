@@ -11,6 +11,17 @@ fail=0
 ok() { echo "✓ $*"; }
 ko() { echo "✗ $*"; fail=1; }
 run() { set +e; out="$("$@" 2>&1)"; code=$?; set -e; }
+# Free text in a current answered_by (G17) or in acceptance.by (G18) is an error since 0.23.0
+# (warning W09 until 0.22.0), and is still read from its wording, as Decided by from the register
+# and a settled superseded answer are. A test of that wording runs, then ft: ft requires the
+# free-text error, drops it, and sets code 0 when no other error is left.
+FT=' (G17 answered_by|G18 by) is free text '
+ft() {
+  if ! grep -qE "$FT" <<<"$out"; then out="free text not refused (exit $code): $out"; code=99; return; fi
+  out="$(grep -vE "$FT" <<<"$out" || true)"
+  [ $code -eq 1 ] && ! grep -qE ': G[0-9]{2} ' <<<"$out" && ! grep -q ' blocked: ' <<<"$out" && code=0
+  return 0
+}
 
 run "$tool" lint "$fx/ok-stage3.yml"
 [ $code -eq 0 ] && [ -z "$out" ] && ok "sound file lints clean" || ko "sound file: exit $code: $out"
@@ -349,6 +360,8 @@ def dump(name, doc):
 lead = yaml.safe_load(open(sys.argv[1]))
 lead["questions"][0]["answered_by"] = "lead"
 dump("who-lead.yml", lead)
+lead["questions"][0]["answered_by"] = {"name": "engagement lead", "role": "lead"}
+dump("who-lead-structured.yml", lead)
 role = yaml.safe_load(open(sys.argv[1]))
 role["questions"][0]["answered_by"] = "Engagement Lead"
 dump("who-role.yml", role)
@@ -398,34 +411,37 @@ openq = yaml.safe_load(open(sys.argv[1]))
 openq["questions"][1]["answered_by"] = "owner"
 dump("who-open.yml", openq)
 PY
-run "$tool" lint "$T/who-lead.yml"
+run "$tool" lint "$T/who-lead.yml"; ft
 [ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead, acting as owner" <<<"$out" \
-  && ok "W03 the lead answered: warning, lint still clean" || ko "W03 lead answered: exit $code: $out"
+  && ok "W03 the lead answered (free text): G17 for the form, W03 for the wording" || ko "W03 lead answered: exit $code: $out"
 run "$tool" check "$T/who-lead.yml" 3
+[ $code -eq 1 ] && grep -q "stage 3 blocked: the state file has errors" <<<"$out" && grep -q "question Q-01: G17 answered_by is free text ('lead')" <<<"$out" \
+  && ok "check: a free-text answered_by is an error and blocks the gate (W09 until 0.22.0)" || ko "check free text: exit $code: $out"
+run "$tool" check "$T/who-lead-structured.yml" 3
 [ $code -eq 0 ] && grep -q "stage 3 (Gap) may start" <<<"$out" && grep -q "W03" <<<"$out" \
   && ok "W03 does not shut the gate" || ko "W03 gate: exit $code: $out"
-run "$tool" lint "$T/who-role.yml"
+run "$tool" lint "$T/who-role.yml"; ft
 [ $code -eq 0 ] && grep -q "W03" <<<"$out" && ok "W03 role 'Engagement Lead' is the lead" || ko "W03 role: exit $code: $out"
-run "$tool" lint "$T/who-name.yml"
+run "$tool" lint "$T/who-name.yml"; ft
 [ $code -eq 0 ] && grep -q "question Q-01: W03" <<<"$out" && ok "W03 answered_by matches scope.lead" || ko "W03 name: exit $code: $out"
 run "$tool" lint "$T/who-unfilled-lead.yml"
 [ $code -eq 0 ] && [ -z "$out" ] && ok "an unfilled scope.lead matches nobody" || ko "unfilled lead: exit $code: $out"
 run "$tool" lint "$T/who-placeholder.yml"
 [ $code -eq 1 ] && grep -q "question Q-01: G17 answered_by is still a template placeholder" <<<"$out" \
   && ok "G17 a placeholder is not who answered" || ko "placeholder answered_by: exit $code: $out"
-run "$tool" lint "$T/who-name-unscoped.yml"
+run "$tool" lint "$T/who-name-unscoped.yml"; ft
 [ $code -eq 0 ] && ! grep -q "W03" <<<"$out" \
   && ok "a personal name without scope.lead is not treated as the lead" || ko "unscoped name: exit $code: $out"
 for v in who-compound who-compound-named; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead" <<<"$out" \
     && ok "W03 $v: the lead's role or name as one comma part, no proxy wording" || ko "W03 $v: exit $code: $out"
 done
-run "$tool" lint "$T/who-proxy.yml"
+run "$tool" lint "$T/who-proxy.yml"; ft
 [ $code -eq 0 ] && grep -q "question Q-01: W03 answered on an owner's behalf" <<<"$out" \
   && ok "W03 an answer for someone else is provisional, and its actor is not called the lead" || ko "W03 proxy: exit $code: $out"
 for v in who-other-role who-not-proxy who-part-name; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && ! grep -q "W03" <<<"$out" || ko "no W03 $v: exit $code: $out"
 done; ok "an owner with a role, 'not acting for', a name containing the lead's are not provisional"
 printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | Journeys | Ada Smith, engagement lead |\n' > "$T/dec-lead.md"
@@ -498,16 +514,16 @@ python3 - "$M/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
 d["questions"][0]["answer_ref"] = "D-06"
-d["questions"][0]["answered_by"] = "product owner"
+d["questions"][0]["answered_by"] = {"name": "product owner", "role": "owner"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$M/state.yml" --since HEAD --decisions "$M/decisions.md"
-[ $code -eq 0 ] && ok "migration: first answered_by matches Decided by, same answer_ref" \
+[ $code -eq 0 ] && ok "migration: first answered_by, {name, role}, matches Decided by, same answer_ref" \
   || ko "migration match: exit $code: $out"
 python3 - "$M/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["questions"][0]["answered_by"] = "lead"
+d["questions"][0]["answered_by"] = {"name": "lead", "role": "lead"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$M/state.yml" --since HEAD --decisions "$M/decisions.md"
@@ -516,7 +532,7 @@ run "$tool" lint "$M/state.yml" --since HEAD --decisions "$M/decisions.md"
 python3 - "$M/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["questions"][0]["answered_by"] = "product owner"
+d["questions"][0]["answered_by"] = {"name": "product owner", "role": "owner"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 git -C "$M" add state.yml
@@ -524,7 +540,7 @@ git -C "$M" -c user.name=t -c user.email=t@t commit -q -m migrated
 python3 - "$M/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["questions"][0]["answered_by"] = "sponsor"
+d["questions"][0]["answered_by"] = {"name": "sponsor", "role": "owner"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$M/state.yml" --since HEAD
@@ -534,7 +550,7 @@ python3 - "$M/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
 d["questions"][0]["answer_ref"] = "D-31"
-d["questions"][0]["answered_by"] = "sponsor"
+d["questions"][0]["answered_by"] = {"name": "sponsor", "role": "owner"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$M/state.yml" --since HEAD
@@ -669,7 +685,7 @@ def confirm_all(doc):
     return doc
 prov = confirm_all(copy.deepcopy(base))
 prov["stages"][0]["acting_as_owner"] = True
-prov["questions"][0]["answered_by"] = "lead"
+prov["questions"][0]["answered_by"] = {"name": "lead", "role": "lead"}
 prov["acceptance"] = {"state": "technically_complete"}
 yaml.safe_dump(prov, open(sys.argv[2], "w"), sort_keys=False)
 early = confirm_all(copy.deepcopy(base))
@@ -758,7 +774,7 @@ H="$T/hist"; mkdir -p "$H"; git -C "$H" init -q
 python3 - "$T/acc-unset.yml" "$H/state.yml" <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
-d["questions"][0]["answered_by"] = "lead"
+d["questions"][0]["answered_by"] = {"name": "lead", "role": "lead"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
 git -C "$H" add state.yml
@@ -766,7 +782,7 @@ git -C "$H" -c user.name=t -c user.email=t@t commit -q -m unset
 python3 - "$H/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": "sponsor", "decision_ref": "D-40"}
+d["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": {"name": "sponsor", "role": "owner"}, "decision_ref": "D-40"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$H/state.yml" --since HEAD
@@ -788,8 +804,8 @@ python3 - "$H/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
 d["questions"][0]["answer_ref"] = "D-31"
-d["questions"][0]["answered_by"] = "product owner"
-d["acceptance"] = {"state": "validated", "on": "2026-02-20", "by": "product owner", "decision_ref": "D-40"}
+d["questions"][0]["answered_by"] = {"name": "product owner", "role": "owner"}
+d["acceptance"] = {"state": "validated", "on": "2026-02-20", "by": {"name": "product owner", "role": "owner"}, "decision_ref": "D-40"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$H/state.yml" --since HEAD
@@ -801,7 +817,7 @@ git -C "$H" -c user.name=t -c user.email=t@t commit -q -m validated
 python3 - "$H/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-02-28", "by": "sponsor", "decision_ref": "D-41"}
+d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-02-28", "by": {"name": "sponsor", "role": "owner"}, "decision_ref": "D-41"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$H/state.yml" --since HEAD
@@ -818,7 +834,7 @@ run "$tool" lint "$H/state.yml" --since HEAD
 python3 - "$H/state.yml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
-d["acceptance"] = {"state": "validated", "on": "2026-02-20", "by": "someone else", "decision_ref": "D-40"}
+d["acceptance"] = {"state": "validated", "on": "2026-02-20", "by": {"name": "someone else", "role": "owner"}, "decision_ref": "D-40"}
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 run "$tool" lint "$H/state.yml" --since HEAD
@@ -1283,7 +1299,7 @@ d = yaml.safe_load(open(sys.argv[1])); d["scope"]["lead"] = "Ada Smith"
 d["acceptance"]["by"] = "Sam Lee, sponsor"; yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 d["acceptance"]["by"] = "Ada Smith, architect"; yaml.safe_dump(d, open(sys.argv[3], "w"), sort_keys=False)
 PY2
-run "$tool" lint "$T/acc-by-ok.yml"
+run "$tool" lint "$T/acc-by-ok.yml"; ft
 [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" && ok "G18 a named client approver with a role is accepted" || ko "G18 by ok: exit $code: $out"
 run "$tool" lint "$T/acc-by-lead.yml"
 [ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "G18 the lead's name in a compound by is the lead" || ko "G18 by lead: exit $code: $out"
@@ -1299,7 +1315,7 @@ d["acceptance"]["state"] = "technically_complete"; d["acceptance"].pop("by")
 d["questions"][0]["answered_by"] = "Ada Smith, principal architect"
 yaml.safe_dump(d, open(sys.argv[2] + "/who-lead-compound.yml", "w"), sort_keys=False)
 PY2
-run "$tool" lint "$T/who-lead-compound.yml"
+run "$tool" lint "$T/who-lead-compound.yml"; ft
 [ $code -eq 0 ] && grep -q "W03 answered by the lead" <<<"$out" && ok "W03 a compound scope.lead matches the same whole actor" || ko "W03 lead compound: exit $code: $out"
 run "$tool" lint "$T/acc-by-lead-compound.yml"
 [ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "G18 a compound scope.lead as by is the lead" || ko "G18 lead compound: exit $code: $out"
@@ -1308,7 +1324,9 @@ run "$tool" lint "$T/acc-by-lead-compound.yml"
 # back every client state; the owner's own answer, or the register's, decides it
 python3 -I - "$T/acc-accepted.yml" "$T" <<'PY2'
 import sys, yaml
-for st, by in (("validated", "product owner"), ("ready_for_delivery", "lead"), ("accepted", "sponsor")):
+for st, by in (("validated", {"name": "product owner", "role": "owner"}),
+               ("ready_for_delivery", {"name": "engagement lead", "role": "lead"}),
+               ("accepted", {"name": "sponsor", "role": "owner"})):
     d = yaml.safe_load(open(sys.argv[1]))
     d["acceptance"].update(state=st, by=by)
     d["questions"][0]["answered_by"] = "Bo, acting for DevOps"
@@ -1322,12 +1340,12 @@ ref="$(python3 -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))[
 printf '| ID | Decision | Decided by |\n|---|---|---|\n| %s | x | Bo, acting for DevOps |\n' "$ref" > "$T/dec-proxy.md"
 printf '| ID | Decision | Decided by |\n|---|---|---|\n| %s | x | platform owner |\n' "$ref" > "$T/dec-owner.md"
 for st in validated ready_for_delivery accepted; do
-  run "$tool" lint "$T/proxy-$st.yml"
+  run "$tool" lint "$T/proxy-$st.yml"; ft
   [ $code -eq 1 ] && grep -q "W03 answered on an owner's behalf" <<<"$out" && grep -q "G18.*still the lead's, or given on an owner's behalf" <<<"$out" \
     || ko "G18 proxy $st: exit $code: $out"
   run "$tool" lint "$T/reg-$st.yml" --decisions "$T/dec-proxy.md"
   [ $code -eq 1 ] && grep -q "G18.*given on an owner's behalf" <<<"$out" || ko "G18 proxy register $st: exit $code: $out"
-  run "$tool" lint "$T/owner-$st.yml"
+  run "$tool" lint "$T/owner-$st.yml"; ft
   [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" || ko "G18 owner $st: exit $code: $out"
   run "$tool" lint "$T/reg-$st.yml" --decisions "$T/dec-owner.md"
   [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" || ko "G18 owner register $st: exit $code: $out"
@@ -1379,31 +1397,31 @@ for name, (lead, by, obo) in cases.items():
         if obo is not None:
             q["on_behalf_of"] = obo
         if tag:
-            d["acceptance"].update(state="validated", by="Dana Lee, sponsor")
+            d["acceptance"].update(state="validated", by={"name": "Dana Lee", "role": "owner"})
         yaml.safe_dump(d, open(f"{T}/{tag}{name}.yml", "w"), sort_keys=False)
 d = yaml.safe_load(open(src)); d["questions"][1]["on_behalf_of"] = "sponsor"
 yaml.safe_dump(d, open(f"{T}/bad-obo-open.yml", "w"), sort_keys=False)
 d = yaml.safe_load(open(src)); del d["questions"][0]["answered_by"]; d["questions"][0]["on_behalf_of"] = "sponsor"
 yaml.safe_dump(d, open(f"{T}/reg-obo.yml", "w"), sort_keys=False)
-d = yaml.safe_load(open(acc)); d["acceptance"].update(state="validated", by="Dana Lee, sponsor")
+d = yaml.safe_load(open(acc)); d["acceptance"].update(state="validated", by={"name": "Dana Lee", "role": "owner"})
 del d["questions"][0]["answered_by"]
 yaml.safe_dump(d, open(f"{T}/acc-reg-lead.yml", "w"), sort_keys=False)
 PY2
 for v in fx-lead-paren fx-lead-paren-unscoped fx-lead-paren-role; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead" <<<"$out" && grep -q "question Q-01: W08 " <<<"$out" \
     && ok "W03 free text $v: a lead role in brackets is the lead, and W08 points to the structured form" || ko "W03 $v: exit $code: $out"
 done
 for v in fx-behalf fx-delegated fx-authorized fx-authorised; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && grep -q "question Q-01: W03 answered on an owner's behalf" <<<"$out" && grep -q "question Q-01: W08 " <<<"$out" \
     && ok "W03 free text $v is a proxy, and W08 points to the structured form" || ko "W03 $v: exit $code: $out"
 done
-run "$tool" lint "$T/fx-text-obo.yml"
+run "$tool" lint "$T/fx-text-obo.yml"; ft
 [ $code -eq 0 ] && grep -q "question Q-01: W03 answered on an owner's behalf" <<<"$out" && ! grep -q "W08" <<<"$out" \
   && ok "W03 on_behalf_of beside a free-text actor is a proxy" || ko "text obo: exit $code: $out"
 for v in fx-hint fx-not-behalf; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && grep -q "question Q-01: W08 ambiguous authority: answered_by is free text" <<<"$out" && ! grep -q "W03" <<<"$out" \
     && ok "W08 $v: wording that may be a proxy warns, and is not read as one" || ko "W08 $v: exit $code: $out"
 done
@@ -1427,7 +1445,7 @@ for v in fx-lead-paren fx-behalf fx-delegated fx-authorized fx-authorised fx-tex
     || ko "G18 validated with $v: exit $code: $out"
 done; ok "G18 validated is refused while the answer is the lead's or a proxy, in free text and structured"
 for v in st-owner fx-hint; do
-  run "$tool" lint "$T/acc-$v.yml"
+  run "$tool" lint "$T/acc-$v.yml"; [ "$v" = st-owner ] || ft
   [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" || ko "G18 validated with $v: exit $code: $out"
 done; ok "G18 validated stands on the owner's own answer, structured or with a role 'for' a scope"
 summ "1–2" draft "the client's" "not yet technically complete" sum-st-ok.md
@@ -1463,7 +1481,7 @@ run "$tool" lint "$T/acc-reg-lead.yml" --decisions "$T/dec-paren.md"
 # answer_ref stays; each answer is read with its own file's scope. A positive case exits 0 with no
 # G12 or G17; a negative one exits 1 with the code named.
 W="$T/restate"; mkdir -p "$W"; git -C "$W" init -q; echo "# review" > "$W/r.md"
-hist() {  # $1 label, $2 ok | a rule id (on question Q-01) | a grep pattern, $3 old patch, $4 new patch
+hist() {  # $1 label, $2 ok | ft | a rule id (on question Q-01) | a grep pattern, $3 old patch, $4 new patch
   # (JSON: scope, q, acc, review_by, drop; null deletes a key), $5 optional --decisions file; base: $HIST_BASE
   python3 -I - "${HIST_BASE:-$fx/ok-stage3.yml}" "$W/state.yml" "$3" <<'PY2'
 import json, sys, yaml
@@ -1515,7 +1533,8 @@ yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
 PY2
   if [ -n "${5:-}" ]; then run "$tool" lint "$W/state.yml" --since HEAD --decisions "$5"; else run "$tool" lint "$W/state.yml" --since HEAD; fi
   local want="$2"; [[ "$2" =~ ^G[0-9]+$ ]] && want="question Q-01: $2 "
-  if [ "$2" = ok ]; then
+  if [ "$2" = ok ] || [ "$2" = ft ]; then
+    [ "$2" = ok ] || ft   # ft: the change passes --since, and the free text it leaves is refused (G17)
     [ $code -eq 0 ] && ! grep -qE " G1[278] " <<<"$out" && ok "since: $1" || ko "since $1: exit $code: $out"
   else
     [ $code -eq 1 ] && grep -qF "$want" <<<"$out" && ok "since ($want): $1" || ko "since ($want) $1: exit $code: $out"
@@ -1529,7 +1548,7 @@ hist "a proxy restated as delegate with on_behalf_of" ok "$(by '"Bo, acting for 
 hist "'on behalf of the sponsor' restated, the article ignored" ok "$(by '"Bo, on behalf of the sponsor"')" "$(by '{"name": "Bo", "role": "delegate"}' '"sponsor"')"
 hist "'Principal, delegated to Name' restated" ok "$(by '"sponsor, delegated to Bo"')" "$(by '{"name": "Bo", "role": "delegate"}' '"sponsor"')"
 hist "'Name (lead)' restated as role lead" ok "$(by '"Ada Smith (lead)"')" "$(by '{"name": "Ada Smith", "role": "lead"}')"
-hist "on_behalf_of added beside proxy text, the same principal" ok "$(by '"Bo, acting for DevOps"')" "$(by '"Bo, acting for DevOps"' '"DevOps"')"
+hist "on_behalf_of added beside proxy text, the same principal" ft "$(by '"Bo, acting for DevOps"')" "$(by '"Bo, acting for DevOps"' '"DevOps"')"
 hist "case and spacing are not a rewrite" ok "$(by '{"name": "Bo", "role": "delegate"}' '"sponsor"')" "$(by '{"name": "bo", "role": "delegate"}' '"Sponsor"')"
 hist "actor and principal reversed" G12 "$(by '"Alice Smith, acting for Bob Jones"')" "$(by '{"name": "Bob Jones", "role": "delegate"}' '"Alice Smith"')"
 hist "a partial name" G12 "$(by '"Alice Smith, product owner"')" "$(by '{"name": "Smith", "role": "owner"}')"
@@ -1544,7 +1563,7 @@ hist "a structured answer is not turned back into text" G12 "$(by '{"name": "Bo"
 hist "lead replaced: the former lead's text answer now reads as the owner's" G12 \
   '{"scope": {"lead": "Ada Smith"}, "q": {"answered_by": "Ada Smith"}}' '{"scope": {"lead": "Bob Jones"}}'
 hist "lead replaced and listed in scope.former_leads" ok \
-  '{"scope": {"lead": "Ada Smith"}, "q": {"answered_by": "Ada Smith"}}' '{"scope": {"lead": "Bob Jones", "former_leads": ["Ada Smith"]}}'
+  '{"scope": {"lead": "Ada Smith"}, "q": {"answered_by": "Ada Smith"}}' '{"scope": {"lead": "Bob Jones", "former_leads": ["Ada Smith"]}, "q": {"answered_by": {"name": "Ada Smith", "role": "lead"}}}'
 hist "a structured lead answer after the lead is replaced and listed" ok \
   '{"scope": {"lead": "Ada Smith"}, "q": {"answered_by": {"name": "Ada Smith", "role": "lead"}}}' '{"scope": {"lead": "Bob Jones", "former_leads": ["Ada Smith"]}}'
 hist "a structured lead answer after the lead is replaced and not listed" G17 \
@@ -1563,7 +1582,7 @@ printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | x | Bo, acting f
 printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | x | Alice Smith, acting for Bob Jones |\n' > "$W/dec-rev.md"
 printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | x | Ada Smith (lead) |\n' > "$W/dec-lead.md"
 hist "migration: Decided by restated as {name, role} with on_behalf_of" ok "$(by null)" "$(by '{"name": "Bo", "role": "delegate"}' '"DevOps"')" "$W/dec.md"
-hist "migration: Decided by copied as text" ok "$(by null)" "$(by '"Bo, acting for DevOps"')" "$W/dec.md"
+hist "migration: Decided by copied as text" ft "$(by null)" "$(by '"Bo, acting for DevOps"')" "$W/dec.md"
 hist "migration: a proxy restated as the owner's" G12 "$(by null)" "$(by '{"name": "Bo", "role": "owner"}')" "$W/dec.md"
 hist "migration: actor and principal reversed" G12 "$(by null)" "$(by '{"name": "Bob Jones", "role": "delegate"}' '"Alice Smith"')" "$W/dec-rev.md"
 hist "migration: the lead restated as the owner" G12 "$(by null)" "$(by '{"name": "Ada Smith", "role": "owner"}')" "$W/dec-lead.md"
@@ -1601,23 +1620,24 @@ d = yaml.safe_load(open(src)); del d["questions"][0]["answered_by"]
 yaml.safe_dump(d, open(f"{T}/reg-hint.yml", "w"), sort_keys=False)
 PY2
 for v in ft-delegate ft-delegate-paren ft-possessive ft-possessive-curly ft-representing ft-behalf-possessive ft-never ft-not-only; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && grep -q "question Q-01: W03 answered on an owner's behalf" <<<"$out" \
     && ok "W03 free text $v reads as a proxy" || ko "W03 $v: exit $code: $out"
 done
 for v in ft-lead-square ft-lead-fullwidth ft-nfc; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead" <<<"$out" \
     && ok "W03 free text $v is the lead" || ko "W03 $v: exit $code: $out"
 done
 for v in ft-deputy ft-delegate-word ft-not; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && ! grep -q "W03" <<<"$out" && grep -q "question Q-01: W08 ambiguous authority" <<<"$out" \
     && ok "W08 only, no W03: $v (deputy, a word containing delegate, 'not acting for')" || ko "W08 $v: exit $code: $out"
 done
 run "$tool" lint "$T/ft-owner.yml"
-[ $code -eq 0 ] && ! grep -qE " W0[38] " <<<"$out" && [ "$(grep -c " W09 answered_by is free text" <<<"$out")" -eq 1 ] \
-  && ok "'Name, product owner' is the owner's answer: no W03 or W08, only W09 for the free text" || ko "ft owner: exit $code: $out"
+[ $code -eq 1 ] && ! grep -qE " W0[38] " <<<"$out" && [ "$(grep -c " G17 answered_by is free text" <<<"$out")" -eq 1 ] \
+  && [ "$(grep -c ': [GW][0-9][0-9] ' <<<"$out")" -eq 1 ] \
+  && ok "'Name, product owner' is the owner's answer: no W03 or W08, only G17 for the free text" || ko "ft owner: exit $code: $out"
 for v in self-text self-text-role; do
   run "$tool" lint "$T/$v.yml"
   [ $code -eq 1 ] && grep -q "question Q-01: G17 on_behalf_of names who answered" <<<"$out" \
@@ -1646,7 +1666,7 @@ src, T = sys.argv[1], sys.argv[2]
 for name, q in (("nested", {"answered_by": {"name": "Bo Chen", "role": "owner", "on_behalf_of": "sponsor"}}),
                 ("obo-null", {"answered_by": {"name": "Bo Chen", "role": "owner"}, "on_behalf_of": None}),
                 ("self", {"answered_by": "Bo Chen", "on_behalf_of": "Bo Chen"})):
-    d = yaml.safe_load(open(src)); d["acceptance"].update(state="validated", by="Dana Lee, sponsor")
+    d = yaml.safe_load(open(src)); d["acceptance"].update(state="validated", by={"name": "Dana Lee", "role": "owner"})
     d["questions"][0].update(q)
     yaml.safe_dump(d, open(f"{T}/pk-{name}.yml", "w"), sort_keys=False)
     d["acceptance"] = None; d.pop("acceptance")
@@ -1676,7 +1696,7 @@ for v in acc-proxy-validated acc-proxy-accepted acc-representing; do
   [ $code -eq 1 ] && grep -q "G18 by reads as someone acting for the client" <<<"$out" || ko "acceptance $v: exit $code: $out"
 done
 for v in acc-lead-ready acc-proxy-ready; do
-  run "$tool" lint "$T/$v.yml"
+  run "$tool" lint "$T/$v.yml"; ft
   [ $code -eq 0 ] && ! grep -q "G18" <<<"$out" && ok "G18 $v: ready_for_delivery is a record, not an authorization" || ko "G18 $v: exit $code: $out"
 done
 
@@ -1701,7 +1721,7 @@ hist "text principal and on_behalf_of disagree" G12 "$(by '"Bo, acting for DevOp
 hist "answer_ref deleted" G12 "$(by '"product owner"')" '{"q": {"answer_ref": null}}'
 hist "answer_ref set to null" G12 "$(by '"product owner"')" '{"q": {"answer_ref": "<null>"}}'
 hist "answer_ref set to empty" G12 "$(by '"product owner"')" '{"q": {"answer_ref": ""}}'
-hist "answer_ref superseded by a new ref" ok "$(by '"product owner"')" '{"q": {"answer_ref": "D-31", "answered_by": "sponsor"}}'
+hist "answer_ref superseded by a new ref" ok "$(by '"product owner"')" '{"q": {"answer_ref": "D-31", "answered_by": {"name": "sponsor", "role": "owner"}}}'
 hist "lead replaced, the former lead only in a review" "scope: G12 pat lead was the lead at HEAD" \
   '{"scope": {"lead": "Pat Lead"}, "review_by": "Pat Lead"}' '{"scope": {"lead": "Bo New"}}'
 hist "lead replaced and kept in former_leads" ok \
@@ -1718,7 +1738,7 @@ HIST_BASE="$T/acc-base.yml" hist "acceptance.by: lead replaced, the actor only i
 HIST_BASE="$T/acc-base.yml" hist "acceptance.by: removed from former_leads" "acceptance: G18 by 'Bo Chen, sponsor' read as the lead" \
   '{"scope": {"lead": "Ada Smith", "former_leads": ["Bo Chen"]}, "acc": {"state": "accepted", "by": "Bo Chen, sponsor"}}' '{"scope": {"former_leads": null}}'
 HIST_BASE="$T/acc-base.yml" hist "acceptance.by: a client approver stays the client's" ok \
-  '{"scope": {"lead": "Ada Smith"}, "acc": {"state": "validated", "by": "Dana Lee, sponsor"}}' '{"scope": {"lead": "Ada Smith", "former_leads": []}}'
+  '{"scope": {"lead": "Ada Smith"}, "acc": {"state": "validated", "by": "Dana Lee, sponsor"}}' '{"scope": {"lead": "Ada Smith", "former_leads": []}, "acc": {"by": {"name": "Dana Lee", "role": "owner"}}}'
 
 python3 -I - "$fx/ok-stage3.yml" "$T/acc-accepted.yml" "$T" <<'PY2'
 import sys, yaml
@@ -1736,10 +1756,10 @@ for name, change in (("open", lambda d: d["questions"].append({"id": "Q-07", "qu
                      ("former-placeholder", lambda d: d["scope"].update(former_leads=["Ada Smith", "[former lead]"])),
                      ("former-blank", lambda d: d["scope"].update(former_leads=["Ada Smith", " "])),
                      ("lead-mapping", lambda d: d["scope"].update(lead={"name": "Ada Smith"}))):
-    d = yaml.safe_load(open(acc)); d["acceptance"].update(state="validated", by="Dana Lee, sponsor"); change(d)
+    d = yaml.safe_load(open(acc)); d["acceptance"].update(state="validated", by={"name": "Dana Lee", "role": "owner"}); change(d)
     dump(f"r3-pk-{name}", d)
     del d["acceptance"]; dump(f"r3-sm-{name}", d)
-d = yaml.safe_load(open(acc)); d["acceptance"].update(state="validated", by="Dana Lee, sponsor")
+d = yaml.safe_load(open(acc)); d["acceptance"].update(state="validated", by={"name": "Dana Lee", "role": "owner"})
 del d["questions"][0]["answered_by"]; dump("r3-pk-conflict", d)
 PY2
 run "$tool" lint "$T/r3-principal.yml"
@@ -1770,7 +1790,7 @@ run "$tool" lint "$T/r3-pk-conflict.yml" --decisions "$T/dec-conflict.md"
 # A scope that is not a mapping is refused by every consumer (parties.validate_scope)
 python3 -I - "$T/acc-accepted.yml" "$T" <<'PY2'
 import sys, yaml
-d = yaml.safe_load(open(sys.argv[1])); d["scope"] = "Ada Smith"; d["acceptance"].update(state="validated", by="Dana Lee, sponsor")
+d = yaml.safe_load(open(sys.argv[1])); d["scope"] = "Ada Smith"; d["acceptance"].update(state="validated", by={"name": "Dana Lee", "role": "owner"})
 yaml.safe_dump(d, open(sys.argv[2] + "/r5-scope-text.yml", "w"), sort_keys=False)
 PY2
 run "$tool" lint "$T/r5-scope-text.yml"
@@ -1838,22 +1858,25 @@ for c in "delegate-no-obo:by.role is delegate without on_behalf_of: name whose d
   run "$tool" lint "$T/b36-$v.yml"
   [ $code -eq 1 ] && grep -qF "acceptance: G18 $msg" <<<"$out" && ok "36: G18 $v" || ko "36 $v: exit $code: $out"
 done
+# Free-text by: an error since 0.23.0 without --strict (W09 until 0.22.0), still read from its wording.
 run "$tool" lint "$T/b36-legacy.yml"
-[ $code -eq 0 ] && grep -q "acceptance: W09 by is free text ('Dana Lee, sponsor')" <<<"$out" && ! grep -q "G18" <<<"$out" \
-  && ok "36: free-text by is read, with W09" || ko "36 legacy: exit $code: $out"
-run "$tool" lint "$T/b36-legacy.yml" --strict
-[ $code -eq 1 ] && grep -q "acceptance: G18 by is free text .*--strict refuses free text" <<<"$out" \
-  && ok "36: --strict refuses free-text by" || ko "36 legacy strict: exit $code: $out"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is free text ('Dana Lee, sponsor'): an actor is recorded, not parsed" <<<"$out" \
+  && [ "$(grep -c ': [GW][0-9][0-9] ' <<<"$out")" -eq 1 ] && ! grep -q " W09 " <<<"$out" \
+  && ok "36: free-text by is refused (G18) without --strict, and no W09" || ko "36 legacy: exit $code: $out"
+lg="$out"; run "$tool" lint "$T/b36-legacy.yml" --strict
+[ $code -eq 1 ] && [ "$out" = "$lg" ] && ok "36: --strict is accepted and changes nothing for free-text by" || ko "36 legacy strict: exit $code: $out"
 run "$tool" lint "$T/b36-owner.yml" --strict
-[ $code -eq 0 ] && ok "36: --strict passes the structured form" || ko "36 owner strict: exit $code: $out"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "36: --strict passes the structured form" || ko "36 owner strict: exit $code: $out"
 run "$tool" lint "$T/b36-legacy-lead.yml"
-[ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && ok "36: free text still reads the lead's name" || ko "36 legacy lead: exit $code: $out"
-run "$tool" acceptance "$T/b36-legacy.yml"
-[ $code -eq 0 ] && grep -q "^acceptance ok: accepted$" <<<"$out" && grep -q "acceptance: W09 by is free text" <<<"$out" \
-  && ok "36: the acceptance command passes free text and prints W09" || ko "36 acc legacy: exit $code: $out"
-run "$tool" acceptance "$T/b36-legacy.yml" --strict
-[ $code -eq 1 ] && grep -q "acceptance: G18 by is free text" <<<"$out" && ! grep -q "acceptance ok" <<<"$out" \
-  && ok "36: acceptance --strict refuses free text" || ko "36 acc legacy strict: exit $code: $out"
+[ $code -eq 1 ] && grep -q "acceptance: G18 by is the lead" <<<"$out" && grep -q "acceptance: G18 by is free text ('Ada Smith')" <<<"$out" \
+  && ok "36: free text still reads the lead's name" || ko "36 legacy lead: exit $code: $out"
+for f in "" --strict; do
+  run "$tool" acceptance "$T/b36-legacy.yml" $f
+  [ $code -eq 1 ] && grep -q "acceptance: G18 by is free text" <<<"$out" && ! grep -q "acceptance ok" <<<"$out" && ! grep -q " W09 " <<<"$out" \
+    && ok "36: acceptance ${f:-without --strict} refuses free text" || ko "36 acc legacy $f: exit $code: $out"
+done
+run "$tool" acceptance "$T/b36-owner.yml"
+[ $code -eq 0 ] && grep -q "^acceptance ok: accepted$" <<<"$out" && ok "36: the acceptance command passes the structured form" || ko "36 acc owner: exit $code: $out"
 run "$tool" acceptance "$T/b36-delegate.yml"
 [ $code -eq 1 ] && grep -q "G18 by is role delegate" <<<"$out" && ok "36: the acceptance command refuses a delegate's validated" || ko "36 acc delegate: exit $code: $out"
 # G21 reads the name
@@ -1971,23 +1994,30 @@ for v in absent null placeholder; do
 done
 g21 "$T/sum-r2.md" "$T/b36-delegate.yml"
 [ $code -eq 1 ] && grep -q "G18 by is role delegate" <<<"$out" && ok "36 r2: G21 still refuses a delegate's validated" || ko "36 r2 delegate: exit $code: $out"
-# --strict for answered_by: free text warns W09 (the acceptance.by code), and lint --strict refuses
-# it as G17. The register's Decided by, the resume path, is not free text in the state file.
+# Free text in a current answered_by: G17 since 0.23.0, with or without --strict (W09 until 0.22.0,
+# announced there). The register's Decided by, the resume path, is not free text in the state file.
 sed 's/answered_by: {name: owner, role: owner}}/answered_by: product owner}/' "$fx/ok-stage3.yml" > "$T/s-text.yml"
 run "$tool" lint "$T/s-text.yml"
-[ $code -eq 0 ] && grep -q "question Q-01: W09 answered_by is free text ('product owner')" <<<"$out" && ! grep -q " G17 " <<<"$out" \
-  && ok "W09 free-text answered_by warns by default" || ko "W09 answered_by: exit $code: $out"
-run "$tool" lint "$T/s-text.yml" --strict
-[ $code -eq 1 ] && grep -q "question Q-01: G17 answered_by is free text ('product owner').*--strict refuses free text" <<<"$out" \
-  && ok "G17 lint --strict refuses free-text answered_by" || ko "strict answered_by: exit $code: $out"
+[ $code -eq 1 ] && grep -q "question Q-01: G17 answered_by is free text ('product owner'): an actor is recorded, not parsed" <<<"$out" \
+  && [ "$(grep -c ': [GW][0-9][0-9] ' <<<"$out")" -eq 1 ] && ! grep -q " W09 " <<<"$out" \
+  && ok "G17 free-text answered_by is refused without --strict, and no W09" || ko "G17 answered_by: exit $code: $out"
+st="$out"; run "$tool" lint "$T/s-text.yml" --strict
+[ $code -eq 1 ] && [ "$out" = "$st" ] && ok "lint --strict is accepted and changes nothing for free-text answered_by" || ko "strict answered_by: exit $code: $out"
 run "$tool" lint "$fx/ok-stage3.yml" --strict
 [ $code -eq 0 ] && [ -z "$out" ] && ok "lint --strict passes structured answers" || ko "strict structured: exit $code: $out"
+run "$tool" lint "$fx/ok-stage3.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "lint passes structured answers" || ko "structured: exit $code: $out"
 run "$tool" check "$T/s-text.yml" 3
-[ $code -eq 0 ] && grep -q "W09 answered_by is free text" <<<"$out" && ok "check: free-text answered_by warns, the gate stays open" || ko "check W09: exit $code: $out"
+[ $code -eq 1 ] && grep -q "question Q-01: G17 answered_by is free text" <<<"$out" && grep -q "stage 3 blocked: the state file has errors" <<<"$out" \
+  && ok "check: free-text answered_by is an error, and the gate is shut" || ko "check free text: exit $code: $out"
+run "$tool" acceptance "$T/b36-owner.yml" --strict
+[ $code -eq 0 ] && grep -q "^acceptance ok: accepted$" <<<"$out" && ok "acceptance --strict is still accepted" || ko "acc strict flag: exit $code: $out"
 sed 's/answered_by: {name: owner, role: owner}}/answered_by: null}/' "$fx/ok-stage3.yml" > "$T/s-reg.yml"
 printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | x | product owner |\n' > "$T/s-reg.md"
-run "$tool" lint "$T/s-reg.yml" --decisions "$T/s-reg.md" --strict
-[ $code -eq 0 ] && ! grep -q "W09\|G17" <<<"$out" && ok "--strict does not refuse Decided by recovered from the register" || ko "strict register: exit $code: $out"
+for f in "" --strict; do
+  run "$tool" lint "$T/s-reg.yml" --decisions "$T/s-reg.md" $f
+  [ $code -eq 0 ] && ! grep -q "W09\|G17" <<<"$out" && ok "Decided by recovered from the register is not refused as free text ${f:-(default)}" || ko "register $f: exit $code: $out"
+done
 
 # Backlog 37: a question replaced by another (superseded_by, superseded_ref). The old question and its
 # answer stay. It is history (settled) only when its whole chain is sound, the last question is
@@ -2189,13 +2219,16 @@ s37 "a superseded open question answered later" 'q[1].update(answer_ref="D-40", 
 # Backlog 38: a name recorded as the lead by mistake is removed by a correction in
 # scope.lead_corrections, backed by a decision ref that resolves in the register (--decisions).
 S38="$T/since38"; mkdir -p "$S38/reviews"; git -C "$S38" init -q; echo "# review" > "$S38/reviews/stage-1.md"
-printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-50 | Bo Chen was never the lead | sponsor |\n| D-51 | an unrelated decision | sponsor |\n| D-52 | x | sponsor |\n| D-52 | y | Bo Chen |\n' > "$S38/decisions.md"
+# Q-01's actor is Decided by on the register: free text there is read from its wording, so the
+# correction reclassifies it (a current answered_by is structured, and role lead on a corrected
+# name fails G17, tested below).
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | journeys | Bo Chen |\n| D-50 | Bo Chen was never the lead | sponsor |\n| D-51 | an unrelated decision | sponsor |\n| D-52 | x | sponsor |\n| D-52 | y | Bo Chen |\n' > "$S38/decisions.md"
 python3 -I - "$fx/ok-stage3.yml" "$S38/state.yml" <<'PY2'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 d["scope"].update(lead="Ada Smith", former_leads=["Bo Chen"])
 d["stages"][0]["reviews"] = [{"date": "2026-01-11", "by": "Bo Chen", "file": "reviews/stage-1.md", "prepared": "person"}]
-d["questions"][0]["answered_by"] = "Bo Chen"
+d["questions"][0].pop("answered_by")
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY2
 git -C "$S38" add -A; c "$S38" base

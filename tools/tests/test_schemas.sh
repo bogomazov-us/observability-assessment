@@ -278,7 +278,7 @@ fx = f"{root}/tools/tests/fixtures"
 EXPECTED = {
     "maturity --check": ["pair-fail-P01", "pair-fail-P02", "pair-obs-v1", "pair-obs-v2-stale", "pair-obs", "pair-sre-v1",
                          "pair-sre", "pair-sre-ref15", "sre-pass", "sre-warn-W01", "v1-W02", "v2-pass",
-                         "v2-15-na", "v2-15-not-scored", "v2-15-scored", "warn-W01", "warn-W04-15", "warn-W04-2"],
+                         "v2-15-na", "v2-15-not-scored", "v2-15-scored", "warn-W01"],
     "maturity --migrate": ["pair-obs-v1", "v1-W02"],
     "stagegate lint": ["ok-stage3"],
 }
@@ -333,6 +333,9 @@ CASES = [
      "  - {number: 7, id: slos, status: not_scored, reason: later}\n", True, False),
     ("refers_to sre/04: the tool reads it, the schema keeps the canonical form", "maturity", ["--check"], V2 + "dimensions:\n"
      "  - {number: 9, id: incident_response, status: not_scored, reason: scored in sre, refers_to: sre/04}\n", True, False),
+    ("a criterion N/A on a dimension the file does not list: the tool refuses it (M19; W04 until 0.22.0), the schema "
+     "checks the item alone", "maturity", ["--check"], V2 + "dimensions:\n  - {number: 7, id: slos, status: not_scored, reason: later}\n"
+     "na_criteria:\n  - {dimension: 2, criterion: 'level 4: profiling', reason: managed service, agreed_by: platform owner}\n", False, True),
     ("a not_started stage with empty confirmation fields", "engagement-state", ["lint"], STATE +
      "  - {number: 1, status: not_started, confirmed_by: null, confirmed_on: null, decision_ref: null, recheck: null, reviews: []}\n"
      + STAGES, True, True),
@@ -347,13 +350,13 @@ CASES = [
      "acceptance: {state: validated, 'on': 2027-01-20, by: {name: Dana Lee, role: owner}, decision_ref: D-09}\n", True, True),
     ("acceptance with a bare on: the tool reads it as true, so both refuse it", "engagement-state", ["lint"], STATE + CONFIRMED +
      "acceptance: {state: validated, on: 2027-01-20, by: {name: Dana Lee, role: owner}, decision_ref: D-09}\n", False, False),
-    ("acceptance.by as free text: the tool reads it with W09, the schema keeps the structured form", "engagement-state", ["lint"],
-     STATE + CONFIRMED + "acceptance: {state: validated, 'on': 2027-01-20, by: sponsor, decision_ref: D-09}\n", True, False),
+    ("acceptance.by as free text: both refuse it (G18; W09 until 0.22.0)", "engagement-state", ["lint"],
+     STATE + CONFIRMED + "acceptance: {state: validated, 'on': 2027-01-20, by: sponsor, decision_ref: D-09}\n", False, False),
     ("acceptance.by as free text under --strict: both refuse it", "engagement-state", ["lint", "--strict"],
      STATE + CONFIRMED + "acceptance: {state: validated, 'on': 2027-01-20, by: sponsor, decision_ref: D-09}\n", False, False),
-    ("answered_by as free text: the tool reads it with W09, the schema accepts it", "engagement-state", ["lint"], STATE +
-     "  - {number: 1, status: draft, reviews: []}\n" + STAGES +
-     "questions:\n  - {id: Q-01, question: Which journeys, blocks: [3], answer_ref: D-06, answered_by: product owner}\n", True, True),
+    ("answered_by as free text on a current answer: the tool refuses it (G17; W09 until 0.22.0), the schema accepts it",
+     "engagement-state", ["lint"], STATE + "  - {number: 1, status: draft, reviews: []}\n" + STAGES +
+     "questions:\n  - {id: Q-01, question: Which journeys, blocks: [3], answer_ref: D-06, answered_by: product owner}\n", False, True),
     ("answered_by as free text under lint --strict: the tool refuses it", "engagement-state", ["lint", "--strict"], STATE +
      "  - {number: 1, status: draft, reviews: []}\n" + STAGES +
      "questions:\n  - {id: Q-01, question: Which journeys, blocks: [3], answer_ref: D-06, answered_by: product owner}\n", False, True),
