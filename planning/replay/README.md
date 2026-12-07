@@ -1,0 +1,19 @@
+# Replay planning
+
+Planning documents for backlog item 33, replay on a new harness version. They are not kit
+pages: the PDF build leaves `planning/` out. What is decided here moves into the method, the
+tools and the templates as the work is done.
+
+## Phases
+
+| Phase | Document | State |
+|---|---|---|
+| 1. Analyst brief | [01-brief.md](01-brief.md), [open-questions.md](open-questions.md) | draft |
+| 2. Requirements | 02-prd.md | not started |
+| 3. Architecture | 03-architecture.md | not started |
+| 4. Readiness check | requirements against architecture | not started |
+| 5. Epics and stories | stories/ | not started |
+| 6. First run | in the engagement's own repository, never here | not started |
+
+Nothing about a particular client goes into these files. A first run is planned and recorded in
+the engagement's repository.
