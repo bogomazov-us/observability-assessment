@@ -13,7 +13,8 @@ description: >-
   the six stages and their statuses, dates as YYYY-MM-DD with nothing around them, hours,
   review and question fields, the acceptance states. It does not check the gate rules that tie
   fields together (the order of confirmations, a confirmation by status, open questions that
-  block a stage, who answered, acceptance against the stages, history under --since): run
+  block a stage, who answered, a supersession's target, a lead correction against the
+  register, acceptance against the stages, history under --since): run
   tools/stagegate.py, which is the authority. An unquoted template placeholder such as
   [YYYY-MM-DD] is a list and shows as an error until it is filled; a quoted one is text and is
   not flagged here (stagegate.py refuses it where a value is required).
@@ -38,10 +39,20 @@ properties:
       former_leads:
         description: >-
           Names of leads replaced during the engagement; each stays the lead for every rule
-          that reads one. Under lint --since the lead's names only grow (G12). A list when
-          present: null, like text, is refused (G17, H10).
+          that reads one. Under lint --since the lead's names only grow (G12), except by a
+          correction in lead_corrections. A list when present: null, like text, is refused
+          (G17, H10).
         type: array
         items: {$ref: '#/definitions/text'}
+      lead_corrections:
+        description: >-
+          Names recorded as the lead by mistake, each removed from scope.lead or
+          scope.former_leads by a decision in the register. A corrected name is not a lead name
+          in the same file. Appended, never edited or removed (G12); a correction added under
+          lint --since needs --decisions, where its decision_ref resolves (G17). A list when
+          present (G17, H10).
+        type: array
+        items: {$ref: '#/definitions/lead_correction'}
       combined: {type: [boolean, 'null'], description: True when the engagement has both types.}
   stages:
     description: The six stages, each once.
@@ -83,6 +94,15 @@ properties:
       other_type_checked: {$ref: '#/definitions/optional_date'}
       other_type_provisional_checked: {$ref: '#/definitions/optional_date'}
 definitions:
+  lead_correction:
+    description: A name removed from the lead's names, the decision that removed it, and its date.
+    type: object
+    additionalProperties: false
+    required: [name, decision_ref, date]
+    properties:
+      name: {$ref: '#/definitions/text'}
+      decision_ref: {$ref: '#/definitions/text'}
+      date: {$ref: '#/definitions/date'}
   answer_actor:
     description: >-
       A structured actor: who answered a question (answered_by) or set the acceptance state
@@ -158,6 +178,9 @@ definitions:
     type: object
     additionalProperties: false
     required: [id, question]
+    dependencies:
+      superseded_by: [superseded_ref]
+      superseded_ref: [superseded_by]
     properties:
       id: {$ref: '#/definitions/text'}
       question: {$ref: '#/definitions/text'}
@@ -174,11 +197,12 @@ definitions:
         type: [string, 'null']
       answered_by:
         description: >-
-          Who answered, with answer_ref: free text, or {name, role} with role owner, lead or
-          delegate (tools/stagegate.md, "Who answered, and on whose behalf"). Empty (null) on an
-          answer recorded before the field existed: stagegate.py --decisions then reads Decided
-          by from the register. Only the owner's own answer (role owner, no on_behalf_of) is
-          final.
+          Who answered, with answer_ref: {name, role} with role owner, lead or delegate
+          (tools/stagegate.md, "Who answered, and on whose behalf"), or free text from an older
+          record, which stagegate.py reads with warning W09 (an error with lint --strict). Empty
+          (null) on an answer recorded before the field existed: stagegate.py --decisions then
+          reads Decided by from the register. Only the owner's own answer (role owner, no
+          on_behalf_of) is final.
         anyOf:
           - {type: [string, 'null']}
           - $ref: '#/definitions/answer_actor'
@@ -186,4 +210,13 @@ definitions:
         description: >-
           Whose answer it is, when someone answered for them (a name or role); beside
           answered_by, never inside it. Any on_behalf_of makes the answer provisional.
+        $ref: '#/definitions/text'
+      superseded_by:
+        description: >-
+          The id of the question that replaces this one, with superseded_ref. The question and
+          its answer stay, readable; it blocks no stage, and its answer is not current. Set
+          once and kept under lint --since (G09, G12).
+        $ref: '#/definitions/text'
+      superseded_ref:
+        description: The decision-register id of the replacement, with superseded_by.
         $ref: '#/definitions/text'

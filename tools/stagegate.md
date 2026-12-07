@@ -24,8 +24,8 @@ does not set `access_granted_on` until the data-handling decision is recorded
 not read that decision. A state file with errors blocks every stage.
 
 `lint` exits 0 when clean (warnings may be printed), 1 on rule violations, one line each as
-`file: where: RULE message`. `--strict` refuses `acceptance.by` as free text (G18) instead of
-warning W09. Exit 2: the file or the revision cannot be read. Needs Python 3.10+
+`file: where: RULE message`. `--strict` refuses `acceptance.by` (G18) and `answered_by` (G17)
+as free text instead of warning W09; `acceptance --strict` refuses `acceptance.by` only. Exit 2: the file or the revision cannot be read. Needs Python 3.10+
 and PyYAML; `--since` needs git and the file under version control. The script imports `tools/parties.py` from its own folder: run it from the kit checkout, or ship
 the two together.
 
@@ -43,8 +43,8 @@ to flag structural errors while typing. Three contracts, from the narrowest:
   `acceptance`. Unknown field names are refused.
 - **This tool: what is accepted, older records included.** It ignores unknown fields, strips the
   spaces around a date or `harness`, reads `answered_by` from the register with `--decisions`,
-  and checks the gate rules that tie fields together (G05–G07, G10–G12, G16–G18, G21), which no
-  schema does. It is the authority.
+  and checks the gate rules that tie fields together (G05–G07, G09–G12, G16–G18, G21), which no
+  schema does: a supersession's target and cycles, a lead correction against the register. It is the authority.
 - **What draft-07 validation establishes.** Only the structure. Draft-07 takes `2.0` as the
   integer 2, where this tool requires an integer stage number (G02, G09); a date's format is
   checked only by a validator that checks formats.
@@ -80,15 +80,15 @@ list of the files this tool accepts in its tests.
 | G06 | A stage is confirmed only when the stage before it is | a stage starts only on confirmed output of the stage before it |
 | G07 | No stage confirmed on a date before the stage before it | same |
 | G08 | A review has a date, who reviewed and the review file | a review appends a record |
-| G09 | A question has an id and the question, and the id is not listed twice; it blocks stages 1–6, as integers; its answer is a decision-register id | owner questions |
+| G09 | A question has an id and the question, and the id is not listed twice; it blocks stages 1–6, as integers; its answer is a decision-register id. `superseded_by`, when present, names another question of the file by its id, with `superseded_ref`, the decision-register id of the replacement (both, neither a placeholder); a chain is allowed, a cycle is not. A superseded question is history: it blocks no stage (`check`, G10), and its answer is not current (W03, W08, W09), nor provisional for G18 and G21 once the question that replaces it is answered; G17 still reads it. A mark that breaks this rule supersedes nothing ("Replacing a question") | owner questions |
 | G10 | No stage is confirmed while a question that blocks it is open | open questions that block a stage need answers |
 | G11 | With `--since`: reviews only grow; none edited or removed | a review never rewrites history |
-| G12 | With `--since`: a confirmation is not rewritten; re-opening a stage is a new decision. An answered question is not removed or renumbered, and its `answer_ref` is not deleted, set to null or emptied: a later answer is a new, non-empty decision ref. The lead's names only grow: every name that was `scope.lead` or in `scope.former_leads` at REV still is one, so replacing the lead means moving the old name into `scope.former_leads`, strictly: correcting a name recorded by mistake is not supported yet (backlog 38). `answered_by` and `on_behalf_of` are not rewritten while `answer_ref` stays the same; supersede them with a new decision ref (a corrective decision). Each answer is read with its own file's scope: the old with the scope at REV, the new with the current one. An answer that read as the lead's or a proxy's and now reads as the owner's, with the same `answer_ref`, is a rewrite: a replaced lead is listed in `scope.former_leads`. Free text may be restated once in the structured form within a narrow grammar, and nothing else is restated automatically: one part ("Bo Chen", "product owner"); "Name, ROLE" with ROLE from a small list (an owner: owner, or product, service, system, business, data, technical, platform, process or risk owner; sponsor or executive sponsor; lead or engagement lead; a three- or four-letter C-level title such as CTO; head, director or VP of something), restated with the name exactly as the first part or as the whole text ("Alice Smith, product owner", "Ada Smith (lead)"); any other two parts only as the whole text ("Smith, Alice" is `{name: "Smith, Alice"}`, never `Smith`); "Name, PROXY Principal" ("Bo, acting for DevOps", "Bo (on behalf of the sponsor)", "Bo, on the sponsor's behalf") and "Principal, delegated to Name", restated with the name exactly as the actor and `on_behalf_of` exactly as the principal (a leading "the" ignored). The role is what the text read: owner, lead, or delegate for a proxy. When the text names a principal and `on_behalf_of` names another, nothing is restated (and lint reports G17). A partial name, actor and principal swapped, or text outside the grammar is refused. A structured answer is kept as it is; case, spacing and Unicode form are ignored. The legacy exception is the first `answered_by` on an `answer_ref` that had none: with `--decisions` it must be that row's Decided by, or restate it under the same grammar; without `--decisions` it is the person's reconciliation, not a verified identity | a decision nobody can find is read as a proposal |
+| G12 | With `--since`: a confirmation is not rewritten; re-opening a stage is a new decision. An answered question is not removed or renumbered, and its `answer_ref` is not deleted, set to null or emptied: a later answer is a new, non-empty decision ref. A question replaced by another keeps its place: `superseded_by` and `superseded_ref` are added once and not changed or removed afterwards, and a superseded question, open or answered, is not removed. The lead's names only grow: every name that was `scope.lead` or in `scope.former_leads` at REV still is one, so replacing the lead means moving the old name into `scope.former_leads`. The one exception is a lead correction added since REV in `scope.lead_corrections`: it names a name that was the lead at REV, and needs `--decisions`, where its `decision_ref` is a recorded decision (G17); W10 lists what it reclassifies. Corrections are appended, never edited or removed ("Correcting the lead's names"). `answered_by` and `on_behalf_of` are not rewritten while `answer_ref` stays the same; supersede them with a new decision ref (a corrective decision). Each answer is read with its own file's scope: the old with the scope at REV, the new with the current one. An answer that read as the lead's or a proxy's and now reads as the owner's, with the same `answer_ref`, is a rewrite: a replaced lead is listed in `scope.former_leads`. A lead correction added since REV is the exception for the answers it reclassifies. Free text may be restated once in the structured form within a narrow grammar, and nothing else is restated automatically: one part ("Bo Chen", "product owner"); "Name, ROLE" with ROLE from a small list (an owner: owner, or product, service, system, business, data, technical, platform, process or risk owner; sponsor or executive sponsor; lead or engagement lead; a three- or four-letter C-level title such as CTO; head, director or VP of something), restated with the name exactly as the first part or as the whole text ("Alice Smith, product owner", "Ada Smith (lead)"); any other two parts only as the whole text ("Smith, Alice" is `{name: "Smith, Alice"}`, never `Smith`); "Name, PROXY Principal" ("Bo, acting for DevOps", "Bo (on behalf of the sponsor)", "Bo, on the sponsor's behalf") and "Principal, delegated to Name", restated with the name exactly as the actor and `on_behalf_of` exactly as the principal (a leading "the" ignored). The role is what the text read: owner, lead, or delegate for a proxy. When the text names a principal and `on_behalf_of` names another, nothing is restated (and lint reports G17). A partial name, actor and principal swapped, or text outside the grammar is refused. A structured answer is kept as it is; case, spacing and Unicode form are ignored. The legacy exception is the first `answered_by` on an `answer_ref` that had none: with `--decisions` it must be that row's Decided by, or restate it under the same grammar; without `--decisions` it is the person's reconciliation, not a verified identity | a decision nobody can find is read as a proposal |
 | G13 | `assessment`, when present, is observability or sre; absent means observability | a stage is checked against its own type's file |
 | G14 | `recheck`, when present, is done or not_done; not_done carries `recheck_reason` | a stage confirmed without the sample re-check says so |
 | G15 | `review_hours` on a review and `rework_hours` on a confirmation are a number of hours, 0 or more; `rework_hours` only on a confirmed stage (else G05), and not added or changed after the confirmation (G12) | the harness is measured on person hours recorded as the work happens |
 | G16 | With `--since`: every review file the state file named at REV is unchanged since REV, byte for byte; one deleted, edited, or that git cannot show at REV (not committed with the state) is an error. New rounds and their new files pass. Paths are read beside the state file, or one folder up (`sre/` inside a report). `check` and `lint` without `--since` read no history | a recorded review is part of the record: G11 keeps the list, G16 its content |
-| G17 | An answered question (`answer_ref` set) names who answered (`answered_by`); a value still in square brackets does not count. An open question carries neither `answered_by` nor `on_behalf_of`. `answered_by` is text or the structured form `{name, role}`: `name` is who answered (a name or a role, not a placeholder), `role` is owner, lead or delegate, and no other key (`on_behalf_of` nested inside it is an error). `on_behalf_of`, beside it on the question, names whose answer it is: text, not a placeholder, not null, and not the one who answered, whatever the actor's source (structured, free text, or Decided by). A delegate names it. The structured form does not contradict itself: role owner or delegate on the lead's name (a lead name, or a lead role), role owner with proxy wording in the name and no `on_behalf_of`, is an error. Role lead names the lead exactly as `scope.lead` (or `scope.former_leads`) has it, once `scope.lead` names the lead; a bare lead role ("engagement lead") is accepted only while `scope.lead` names nobody. With free text, an `on_behalf_of` that disagrees with the principal the text names ("Bo, acting for DevOps" with `on_behalf_of: sponsor`) is an error, and the actor compared with `on_behalf_of` is the one the text names ("sponsor, delegated to Bo Chen": Bo Chen). A placeholder is a value wholly in square brackets, ASCII or full-width. `scope.lead`, when present, is text; `scope.former_leads`, when present, lists the names of leads replaced during the engagement, each the lead for every rule that reads one. Every consumer (lint, check, acceptance, summary) checks these scope fields and every question, open or answered. The same reading is used by `lint`, `check`, `acceptance` (G18) and `summary` (G21): an answer that breaks this rule is not read as anyone's. When `answered_by` is absent, `--decisions` reads Decided by from a table whose header has ID and Decided by, and does not guess. A missing or placeholder cell, or the same id with two different actors, is reconciled by hand and is not an actor. A later table with another header is not more rows. `acting_as_owner`, when present on a confirmed stage, is `true` | the state records who answered each owner question |
+| G17 | An answered question (`answer_ref` set) names who answered (`answered_by`); a value still in square brackets does not count. An open question carries neither `answered_by` nor `on_behalf_of`. `answered_by` is text or the structured form `{name, role}`: `name` is who answered (a name or a role, not a placeholder), `role` is owner, lead or delegate, and no other key (`on_behalf_of` nested inside it is an error). `on_behalf_of`, beside it on the question, names whose answer it is: text, not a placeholder, not null, and not the one who answered, whatever the actor's source (structured, free text, or Decided by). A delegate names it. The structured form does not contradict itself: role owner or delegate on the lead's name (a lead name, or a lead role), role owner with proxy wording in the name and no `on_behalf_of`, is an error. Role lead names the lead exactly as `scope.lead` (or `scope.former_leads`) has it, once `scope.lead` names the lead; a bare lead role ("engagement lead") is accepted only while `scope.lead` names nobody. With free text, an `on_behalf_of` that disagrees with the principal the text names ("Bo, acting for DevOps" with `on_behalf_of: sponsor`) is an error, and the actor compared with `on_behalf_of` is the one the text names ("sponsor, delegated to Bo Chen": Bo Chen). A placeholder is a value wholly in square brackets, ASCII or full-width. `scope.lead`, when present, is text; `scope.former_leads`, when present, lists the names of leads replaced during the engagement, each the lead for every rule that reads one. `scope.lead_corrections`, when present, lists `{name, decision_ref, date}`, no other key: a name that is not a placeholder, corrected once, and not `scope.lead` nor in `scope.former_leads`; a decision ref that is not a placeholder; a date. With `--decisions`, each `decision_ref` is an ID of the register's decision table. Role lead on a corrected name is an error: the record says they acted as lead, and a new decision ref supersedes it. Free text in `answered_by` warns W09; `lint --strict` refuses it here. Every consumer (lint, check, acceptance, summary) checks these scope fields and every question, open or answered. The same reading is used by `lint`, `check`, `acceptance` (G18) and `summary` (G21): an answer that breaks this rule is not read as anyone's. When `answered_by` is absent, `--decisions` reads Decided by from a table whose header has ID and Decided by, and does not guess. A missing or placeholder cell, or the same id with two different actors, is reconciled by hand and is not an actor. A later table with another header is not more rows. `acting_as_owner`, when present on a confirmed stage, is `true` | the state records who answered each owner question |
 | G18 | `acceptance.state`, when present, is technically_complete, validated, ready_for_delivery or accepted, and only once all six stages are confirmed. validated, ready_for_delivery and accepted also name who set the state, the date and the decision-register id; a square-bracket placeholder does not count. The date is not before stage 6's confirmation. Under `--since` the state moves one step; a new decision ref reopens or corrects it, and the date is not before the previous one. Entering accepted needs a new decision ref; an unchanged accepted record passes. A client state is refused while an owner answer is still provisional: the lead's, or given on an owner's behalf. `by` is `{name, role}` (role owner, lead or delegate), with `on_behalf_of` beside it on the record when someone acted for the owner, read with G17's rules for `answered_by`: no other key, a name that is not a placeholder, role lead naming `scope.lead` (or `scope.former_leads`) once it names the lead, role owner or delegate not on a lead name, role delegate with `on_behalf_of`, and `on_behalf_of` not the actor. validated and accepted are authorized by role owner with no `on_behalf_of`, on a name that is not the lead's: role lead, the lead's name in any role, role delegate or any `on_behalf_of` is refused, read from the fields, not from wording. Free text in `by`, kept from an older record, is read from its wording as before (the lead's name or role, or the proxy wording of W03: "Bo, on behalf of the sponsor", "Bo Chen, delegate") and warns W09; `--strict` refuses it. The lead, or anyone, may record ready_for_delivery. The `acceptance` command reads answers as lint does (G17): one that breaks G17 fails the record, and a question with no actor is reported with the resolver's reason (a register conflict included). Under `--since`, `by` and `on_behalf_of` are not changed on the same decision ref, and an actor is not added to a decision ref that recorded none: the first actor comes with the first decision ref or a new one. Free text may be restated once as `{name, role}` (not as text with `on_behalf_of` added) within G12's grammar for answers ("Dana Lee, sponsor" as `{name: Dana Lee, role: owner}`; "Ada Smith" as `{name: Ada Smith, role: lead}` when she was the lead at REV). A validated or accepted `by` that read as the lead or a proxy under the scope at REV and reads as the client's now, with the same `by` and decision ref, fails: changing the lead's names does not authorize it. A combined engagement records acceptance on the observability file, after the person has linted the other file; those recorded dates are not after `acceptance.on` | six confirmed stages are not acceptance of the report |
 | G19 | `prepared` on a review, when present, is person or person_with_assistant. With an assistant, `assistant` names the tool and model, with its version; a square-bracket placeholder does not count. `assistant` is not set on a review a person prepared alone, nor without `prepared`. Reviews only grow (G11), so neither is changed afterwards | the harness target is read from the weakest class of review, and reported with it |
 | G20 | `harness` on a stage, when present, is the kit version the prompts came from (`0.18.0`, `v0.18.0`, `0.18.0+1a2b3c4`); `agent` names the agent's tool and model. They are set together, neither is a placeholder, and neither is set on a stage not started. `mixed_harness`, when present, is `true`. Under `--since`, a stage keeps the `harness` and `agent` that first drafted it, at any status: a later round on another version leaves them and adds `mixed_harness: true`, which is not removed. After the confirmation all three are part of it (G12) | a measure names the harness version that produced it |
@@ -101,7 +101,8 @@ list of the files this tool accepts in its tests.
 | W06 | Warning: the file records hours, but a stage in draft, handed over, returned or confirmed lacks `harness` | same |
 | W07 | Warning: a review prepared by a person, by someone other than the lead's role, while `scope.lead` names no lead. [harness-metrics.md](harness-metrics.md) cannot tell it from the lead's and counts it as unrecorded, so the target is not read | same |
 | W08 | Warning: ambiguous authority. `answered_by` as free text, or Decided by recovered from the register (the message names which), has wording the check parses but cannot settle: the proxy wording of W03, brackets, or `for`, `behalf`, `delegat…`, `authori…`, `proxy`, `deputy` or `represent…` anywhere ("product owner for payments", "not acting for the sponsor", "Bo Chen, deputy"). Only W03's grammar makes an answer provisional; the rest is read as written. Record `answered_by: {name, role}` and, when someone answered for the owner, `on_behalf_of`; restating it with the same `answer_ref` is allowed within G12's grammar. Not raised on the structured form | the structured form says who answered and for whom; wording is only parsed |
-| W09 | Warning, for a migration period: `acceptance.by` is free text. It is read from its wording (G18), which is parsed, not understood. The check cannot tell a record written before the structured form from text written today, so it warns on both; use `lint --strict` on a new engagement. Record `by: {name, role}` and, when someone acted for the owner, `on_behalf_of` beside it; restating it on the same decision ref is allowed within G12's grammar. `--strict` makes it a G18 error. A later release may refuse it without `--strict` | who authorized a client state is recorded, not parsed |
+| W09 | Warning, for a migration period: an actor is free text, `acceptance.by` or `answered_by` in the state file (not Decided by recovered with `--decisions`, and not on a superseded question). It is read from its wording (G17, G18), which is parsed, not understood. The check cannot tell a record written before the structured form from text written today, so it warns on both; use `lint --strict` on a new engagement. Record `{name, role}` and, when someone acted for the owner, `on_behalf_of` beside it; restating it on the same decision ref or `answer_ref` is allowed within G12's grammar. `--strict` makes it an error: G18 for `acceptance.by`, G17 for `answered_by`. A later release may refuse it without `--strict` | who answered and who authorized a client state are recorded, not parsed |
+| W10 | Warning, under `--since`: a lead correction was added since REV. It names the names it removes and lists what reads differently without them: each review by that name (self to independent, or unrecorded or assisted as harness-metrics.md reads it), each answer that was the lead's (now final, or provisional on an owner's behalf), and `acceptance.by`. The person checks each before committing; the correction stays in `scope.lead_corrections` as the record | a correction that changes classifications says which |
 
 ## In a stage run
 
@@ -134,8 +135,9 @@ After `answered_by` is recorded, changing it while `answer_ref` stays the same i
 
 ## Who answered, and on whose behalf
 
-Prefer the structured form. Free text keeps working, and W08 points to the structured form
-where the wording may be a proxy:
+Prefer the structured form. Free text keeps working for a migration period: it warns W09, as
+`acceptance.by` does, and W08 where the wording may be a proxy; `lint --strict` refuses it
+(G17), so a new engagement runs `lint --strict` and records:
 
 ```yaml
 questions:
@@ -174,12 +176,45 @@ Three kinds of change are told apart:
 - **Lead replacement** (supported): the new name goes into `scope.lead` and the old one into
   `scope.former_leads`. The former lead's classifications stay as they were: the former lead's answers stay
   provisional, their reviews stay self, their acceptance stays the lead's. The new lead's own earlier reviews and answers become the lead's too, since the classification is engagement-wide.
-- **Identity correction** (not supported yet): a name recorded as the lead by mistake cannot be
-  removed. `lint --since` refuses any name leaving the lead's names (G12). A correction backed by
-  a resolvable decision ref, with an audit record of the reviews it reclassifies, is backlog 38.
+- **Identity correction** (supported, "Correcting the lead's names" below): a name recorded as
+  the lead by mistake is removed by a correction in `scope.lead_corrections`, backed by a decision
+  in the register. Without one, `lint --since` refuses any name leaving the lead's names (G12).
 - **Authorization correction** (supported): an answer or an acceptance that was not the client's
   is superseded by a new decision ref that records the client's own decision (G12 for answers,
   G18 for acceptance). Editing who answered, or the lead's names, never does it.
+
+### Correcting the lead's names
+
+A name recorded as the lead by mistake (a typo of the lead's name, the wrong person) is removed
+by a correction, not by editing the lead's names alone:
+
+```yaml
+scope:
+  lead: Ada Smith
+  former_leads: []                 # Bo Chen was listed here by mistake
+  lead_corrections:
+    - {name: Bo Chen, decision_ref: D-50, date: 2027-01-25}
+```
+
+Record the decision in the register first: who decided that the person was never the lead, and
+why. Then remove the name from `scope.lead` or `scope.former_leads`, append the correction, and
+run `lint --since PREV --decisions decisions.md`. The correction names a name that was the lead
+at PREV, and its `decision_ref` is an ID of the register's decision table; without
+`--decisions` the check refuses it, since it cannot be checked (G12). A corrected name is not a
+lead name in the same file, and is corrected once (G17). Corrections are appended, never edited
+or removed: the list is the audit of what was removed and by which decision.
+
+The correction is engagement-wide, as `former_leads` is: the person was never the lead. W10
+lists what it reclassifies: their reviews read as independent instead of self (when prepared by
+a person alone and `scope.lead` names the lead), their free-text answers and answers recovered
+from the register as the owner's instead of the lead's, so their answers stop being provisional
+on the same `answer_ref` without a rewrite (G12). An answer recorded as `{name, role: lead}` on
+the corrected name is not reclassified: it says they acted as lead, and fails G17 until a new
+decision ref supersedes it. An acceptance state is not reclassified either: a validated or
+accepted `by` that read as the lead's at PREV still fails G18 on the same decision ref.
+`tools/harness-metrics.py` reads the same scope (`tools/parties.py`): the corrected name is not
+the lead, and a malformed `lead_corrections` is H10. Replacing a lead who was the lead is not a
+correction: the old name goes into `scope.former_leads`.
 
 A register conflict (the same decision id with two different Decided by values) is detected
 when the check recovers an actor from the register for a question without `answered_by`. The
@@ -189,6 +224,39 @@ When people are named rather than recorded as the role `lead`, `scope.lead` hold
 name. Until it does, a personal name does not warn, and a structured `role: lead` may carry a
 bare lead role; once it does, the structured name is exactly that name. An unfilled `scope.lead`, still in square
 brackets, matches nobody and may stay that way. The role `lead` warns without it.
+
+## Replacing a question
+
+A question asked wrongly, or one a later decision makes moot, is not deleted once answered (G12),
+and an open one may stay as the record of what was asked. A new question with its own id
+replaces it, and the old one carries the mark:
+
+```yaml
+questions:
+  - id: Q-03
+    question: Which journeys page at night
+    blocks: [3]
+    answer_ref: D-07
+    answered_by: {name: Ada Smith, role: lead}       # provisional (W03) while current
+    superseded_by: Q-11
+    superseded_ref: D-19                             # the decision to replace it
+  - id: Q-11
+    question: Which journeys page at night, per tier
+    blocks: [3]
+    answer_ref: D-20
+    answered_by: {name: Dana Lee, role: owner}
+```
+
+The old question and its answer stay readable; its answer is not changed (G12). It blocks no
+stage, and its answer is not current: no W03 for it, and once the question that replaces it is
+answered, it does not keep a client acceptance state (G18) or the summary's "not yet the
+client's" (G21). While that question is open, a provisional answer it replaces still counts:
+the targets rest on no other answer yet. The question that replaces it is
+current and blocks what it lists. `superseded_by` names a question of the same file, and a chain
+(Q-03 by Q-11, Q-11 by Q-14) ends at the current one; a cycle is an error (G09). Under `--since`
+the mark is added once and kept: removing it, or pointing it at another question or another
+decision, fails G12. In [owner-questions.md](../templates/owner-questions.md) the old row stays,
+its Answer reads *superseded by Q-11*, and the Decision column names the decision ref.
 
 ## Acceptance
 

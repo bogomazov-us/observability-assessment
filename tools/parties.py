@@ -6,6 +6,7 @@ A value is compared after normalize(): Unicode NFC, full-width brackets and comm
 their ASCII separators, a typographic apostrophe as ', case and runs of space ignored. Nothing
 is transliterated: "José" is not "Jose".
 """
+import datetime
 import re
 import unicodedata
 
@@ -93,6 +94,23 @@ def lead_names(scope):
     return [n for n in (normalize(x) for x in names) if n and not is_placeholder(n)]
 
 
+# A lead correction: a name recorded as the lead by mistake, removed from the lead's names by a
+# decision in the register (scope.lead_corrections; tools/stagegate.md, "Correcting the lead's names").
+CORRECTION_KEYS = ("name", "decision_ref", "date")
+
+
+def corrections(scope):
+    """scope.lead_corrections as a list of mappings; [] when absent or malformed (validate_scope
+    reports a malformed one)."""
+    v = scope.get("lead_corrections") if isinstance(scope, dict) else None
+    return [c for c in v if isinstance(c, dict)] if isinstance(v, list) else []
+
+
+def corrected_names(scope):
+    """The names removed from the lead's names by a correction, normalized."""
+    return [n for n in (normalize(c.get("name")) for c in corrections(scope)) if n]
+
+
 def is_lead(v, scope):
     """True when v is the lead: v is a lead name as a whole ("Ada Smith, architect" for that same
     compound scope.lead), or one whole part of v is a lead role or a lead name ("Name, engagement
@@ -111,7 +129,8 @@ def validate_scope(scope):
     """Messages for the scope fields that say who the lead is, empty when sound. A malformed one
     would silently change who is the lead (a former lead's review read as independent), so every
     reader refuses it: stagegate.py (G17) and harness-metrics.py (H10). scope.lead, when present,
-    is text; scope.former_leads, when present, is a list of names, none blank or a placeholder.
+    is text; scope.former_leads, when present, is a list of names, none blank or a placeholder;
+    scope.lead_corrections, when present, is validate_corrections()'s list.
     Pass the value as the file has it: absent (None) is sound, anything else that is not a
     mapping is not."""
     out = []
@@ -127,4 +146,51 @@ def validate_scope(scope):
         if not (isinstance(former, list) and all(isinstance(x, str) and normalize(x) and not is_placeholder(x)
                                                  for x in former)):
             out.append(f"former_leads lists the names of leads replaced during the engagement; got {former!r}")
+    if "lead_corrections" in scope:
+        out += validate_corrections(scope)
+    return out
+
+
+def is_date(v):
+    if isinstance(v, datetime.date):
+        return True
+    try:
+        return isinstance(v, str) and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", v.strip())) \
+            and bool(datetime.date.fromisoformat(v.strip()))
+    except ValueError:
+        return False
+
+
+def validate_corrections(scope):
+    """scope.lead_corrections: a list of {name, decision_ref, date}, each a name removed from the
+    lead's names by mistake, the decision that removed it and its date. A corrected name is not a
+    lead name in the same file (scope.lead or scope.former_leads), nor corrected twice: the
+    correction says the person was never the lead, for the whole engagement."""
+    v = scope.get("lead_corrections")
+    if not isinstance(v, list):
+        return [f"lead_corrections lists {{name, decision_ref, date}}, one per name removed by mistake; got {v!r}"]
+    out, seen, leads = [], set(), lead_names(scope)
+    for i, c in enumerate(v):
+        where = f"lead_corrections[{i}]"
+        if not isinstance(c, dict):
+            out.append(f"{where} is {{name, decision_ref, date}}; got {c!r}")
+            continue
+        extra = sorted(str(k) for k in c if k not in CORRECTION_KEYS)
+        if extra:
+            out.append(f"{where} has name, decision_ref and date only; got {', '.join(extra)}")
+        name = c.get("name")
+        if not (isinstance(name, str) and normalize(name) and not is_placeholder(name)):
+            out.append(f"{where}.name is the name removed from the lead's names; got {name!r}")
+        elif normalize(name) in seen:
+            out.append(f"{where}.name {name!r} is corrected twice")
+        elif normalize(name) in leads:
+            out.append(f"{where}.name {name!r} is still scope.lead or in scope.former_leads: a correction "
+                       "removes the name it names")
+        else:
+            seen.add(normalize(name))
+        ref = c.get("decision_ref")
+        if not (isinstance(ref, str) and normalize(ref) and not is_placeholder(ref)):
+            out.append(f"{where}.decision_ref is the decision-register id of the correction; got {ref!r}")
+        if not is_date(c.get("date")):
+            out.append(f"{where}.date is the date of the correction (YYYY-MM-DD); got {c.get('date')!r}")
     return out

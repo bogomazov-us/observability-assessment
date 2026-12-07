@@ -70,6 +70,54 @@ GitHub are taken from the section of the tagged version.
   and an empty log, active plus waiting at elapsed and one minute over, round lines with a
   wrong verb, no number or no separator, a one-digit hour, the harness note count, a log without round lines read as before, and the
   same engagement with logs in rounds changing no other measure.
+Two records that `lint --since` kept append-only can now be corrected, each through an explicit,
+audited record: an answered question replaced by a new one, and a name recorded as the lead by
+mistake. Free-text `answered_by` warns, as `acceptance.by` does.
+
+- **Superseding a question** (backlog 37; `tools/stagegate.py`, G09, G12): a question asked
+  wrongly is replaced by a new question with its own id, and the old one carries
+  `superseded_by` (the new id) and `superseded_ref` (the decision-register id of the
+  replacement). The old question and its answer stay readable and unchanged; it blocks no stage
+  (`check`, G10), and its answer is no longer current: no W03, and once the question that
+  replaces it is answered, it does not hold back a client acceptance state (G18) or the
+  summary's "the client's" (G21). G09: the target is
+  another question of the file, the decision ref is required, both fields are set together, a
+  chain is allowed and a cycle is not; a broken mark supersedes nothing. Under `--since` the
+  mark is added once and is not removed or changed, and a superseded question, open or
+  answered, is not removed (G12). `tools/stagegate.md` ("Replacing a question"),
+  `templates/owner-questions.md` ("Superseded"), the template and the schema follow.
+- **Correcting the lead's names** (backlog 38; `tools/stagegate.py`, `tools/parties.py`, G12,
+  G17, new W10; `tools/harness-metrics.py`, H10): `scope.lead_corrections` lists
+  `{name, decision_ref, date}`, each a name removed from `scope.lead` or `scope.former_leads`
+  because it was recorded by mistake. Under `lint --since` a name may leave the lead's names
+  only through a correction added since REV, which names a name that was the lead at REV and
+  needs `--decisions`: its `decision_ref` must be an ID of the register's decision table (G17;
+  without `--decisions` the correction cannot be checked and is refused). Corrections are
+  appended, never edited or removed; a corrected name is not a lead name in the same file nor
+  corrected twice (G17, and H10 in harness-metrics). W10 lists what the correction
+  reclassifies: reviews by that name (self to independent), answers that read as the lead's
+  (to final), and `acceptance.by`. Those answers are not a rewrite on the same `answer_ref`;
+  an answer recorded as `{name, role: lead}` on the corrected name fails G17 until a new
+  decision ref supersedes it, and an acceptance record is not reclassified.
+  `tools/harness-metrics.py` reads the same scope, so the corrected person's rounds count as
+  independent. `tools/stagegate.md` ("Correcting the lead's names"), `harness-metrics.md`,
+  `method/records.md`, the template and the schema follow.
+- **`--strict` for `answered_by`** (`tools/stagegate.py`, W09, G17): free text in
+  `answered_by` warns W09, the code `acceptance.by` uses, now defined as "an actor is free
+  text"; `lint --strict` refuses it as G17. Decided by recovered with `--decisions` and a
+  superseded question's answer do not warn. `acceptance --strict` still refuses only
+  `acceptance.by`. The schema keeps accepting text in `answered_by`.
+
+**Upgrading**
+
+- A state file with free text in `answered_by` lints as before, plus one W09 per answer; `check`
+  prints it too. Restate each on the same `answer_ref`, for example `answered_by: product owner`
+  as `answered_by: {name: product owner, role: owner}`, and check it with `lint --since PREV`
+  (tools/stagegate.md, "Who answered, and on whose behalf"). A file that ran `lint --strict`
+  clean with free-text answers now fails it.
+- Nothing else changes for an existing state file: `superseded_by`, `superseded_ref` and
+  `scope.lead_corrections` are new and optional. A state file that used one of these names for
+  something else fails G09 or G17.
 
 ## 0.21.2 — 2026-12-06
 

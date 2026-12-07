@@ -34,7 +34,10 @@ Restating changes how an answer is recorded, not who authorized it. The report's
 records who set its state the same way, as `acceptance.by: {name, role}`
 ([stagegate.md](../tools/stagegate.md#who-set-the-state)). When the lead changes during
 the engagement, the former lead's name goes into `scope.former_leads`, so that their answers
-stay the lead's.
+stay the lead's. A name recorded as the lead by mistake is removed only by a correction backed by
+a decision in the register ([stagegate.md](../tools/stagegate.md#correcting-the-leads-names)), and
+a question asked wrongly is replaced by a new one, never deleted
+([stagegate.md](../tools/stagegate.md#replacing-a-question)).
 The lead confirming a stage is the lead's own role and is not that warning; `acting_as_owner:
 true` on the confirmation is the mark that the lead confirmed in the client's place. When the
 actor is a person's name rather than the role `lead`, `scope.lead` in the state file holds

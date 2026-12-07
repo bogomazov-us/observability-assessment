@@ -30,6 +30,7 @@ except ImportError:
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from parties import PROXY_ROLES, is_lead, lead_names, normalize, parts_of  # noqa: E402
 from parties import is_placeholder as parties_placeholder, validate_scope  # noqa: E402
+from parties import corrected_names, corrections  # noqa: E402
 
 STAGES = {
     1: "Inventory",
@@ -78,6 +79,9 @@ PROXY_HINT = re.compile(r"[()\[\]]|\bfor\b|\bbehalf\b|\bdelegat\w*|\bauthori[sz]
 # owner is the client's own answer; lead and delegate, or any on_behalf_of, are provisional.
 ANSWER_ROLES = ("owner", "lead", "delegate")
 ANSWER_KEYS = ("name", "role")
+# A question replaced by another: superseded_by names the question that replaces it, and
+# superseded_ref the decision-register id of the replacement. The old question and its answer stay.
+SUPERSEDE = ("superseded_by", "superseded_ref")
 RECHECK = ("done", "not_done")  # optional: the sample re-check by another path
 ASSESSMENTS = ("observability", "sre")  # absent: observability
 # Who prepared a review: a person alone, or a person working with an assistant (an AI tool),
@@ -275,6 +279,10 @@ def read_actor(a, v, scope, raw_obo=None, words=ANSWER_WORDS):
         elif role != "lead" and is_lead(name, scope):
             a["errors"].append(f"{field}.name is the lead and role is {role}. The lead acting is "
                                f"role lead: not {what} of the client's.")
+        elif role == "lead" and a["actor"] in corrected_names(scope):
+            a["errors"].append(f"{field}.role is lead, and {name!r} was removed from the lead's names by a "
+                               "correction (scope.lead_corrections): the record says they acted as lead. "
+                               "Supersede it with a new decision ref.")
         elif role == "lead" and leads and a["actor"] not in leads:
             a["errors"].append(f"{field}.role is lead, and {name!r} is not scope.lead "
                                f"({scope.get('lead')!r}) nor in scope.former_leads. Write the lead's name "
@@ -709,6 +717,16 @@ def lint(doc, rep, decisions=None, conflicts=None, strict=False):
     conflicts = conflicts or set()
     for msg in scope_errors(doc.get("scope") if isinstance(doc, dict) else None):
         rep.error("scope", "G17", msg)
+    if decisions is not None:
+        known = set(decisions) | set(conflicts) | set(getattr(decisions, "conflicts", ()))
+        for i, c in enumerate(corrections(scope)):
+            ref = c.get("decision_ref")
+            if is_text(ref) and not is_placeholder(ref) and ref.strip() not in known:
+                rep.error("scope", "G17", f"lead_corrections[{i}].decision_ref {ref} is not in the decision register: "
+                                          "a correction of the lead's names is backed by a recorded decision")
+    superseded, supersede_errors = supersession(doc)
+    for qid, msg in supersede_errors:
+        rep.error(f"question {qid}", "G09", msg)
     for i, q in enumerate(doc.get("questions") or [] if isinstance(doc, dict) else []):
         where = f"question {q.get('id', i + 1) if isinstance(q, dict) else i + 1}"
         if isinstance(q, dict) and is_text(q.get("id")):
@@ -727,18 +745,29 @@ def lint(doc, rep, decisions=None, conflicts=None, strict=False):
         ans = resolve_answer(q, scope, decisions, conflicts)
         for msg in ([ans["missing"]] if ans["missing"] else []) + ans["errors"]:
             rep.error(where, "G17", msg)
-        if ans["actor"] and ans["kind"]:
+        current = q["id"] not in superseded
+        if ans["actor"] and ans["kind"] and current:
             note = " (Decided by on the register; answered_by is not in the state file yet)" \
                 if ans["source"] == "register" else ""
             rep.warn(where, "W03", f"answered {answer_who(ans)}{note}, acting as owner: not the client's answer; "
                                   "the report states that targets and verdicts are not yet the client's")
-        if ans["hint"]:
+        if current and ans["source"] == "state" and isinstance(ans["value"], str):
+            legacy = (f"answered_by is free text ({ans['value']!r}), read from its wording. Record answered_by: "
+                      "{name, role: owner|lead|delegate}, with on_behalf_of beside it when someone answered for the "
+                      "owner; restating it on the same answer_ref is allowed within G12's grammar "
+                      "(tools/stagegate.md, \"Who answered, and on whose behalf\")")
+            if strict:
+                rep.error(where, "G17", legacy + ". --strict refuses free text")
+            else:
+                rep.warn(where, "W09", legacy)
+        if ans["hint"] and current:
             field = "Decided by on the register" if ans["source"] == "register" else "answered_by"
             rep.warn(where, "W08", f"ambiguous authority: {field} is free text ({ans['value']!r}) whose wording "
                                   "is parsed, not understood. Record answered_by: {name, role: owner|lead|delegate}, "
                                   "and on_behalf_of when someone answered for the owner.")
         for b in blocks if isinstance(blocks, list) else []:
-            if is_stage(b) and b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")):
+            if is_stage(b) and b in stages and stages[b].get("status") == "confirmed" and not is_text(q.get("answer_ref")) \
+                    and current:
                 rep.error(where, "G10", f"still open, but stage {b}, which it blocks, is confirmed")
     lint_acceptance(doc, stages, rep, decisions, strict)
     return stages
@@ -751,6 +780,61 @@ def answers(doc, decisions):
     for q in doc.get("questions") or [] if isinstance(doc, dict) else []:
         if isinstance(q, dict) and is_text(q.get("id")):
             out.append((q["id"], resolve_answer(q, scope, decisions)))
+    return out
+
+
+def supersession(doc):
+    """(superseded, errors): the ids of questions another question replaces, and G09 messages as
+    (question id, message). superseded_by names another question of the file, superseded_ref the
+    decision-register id of the replacement; both or neither. A chain (Q-01 by Q-02, Q-02 by Q-03)
+    is allowed, a cycle is not. A superseded question is history: it blocks no stage, and its
+    answer is not current (W03, G18, G21 do not read it). A mark that breaks a rule supersedes
+    nothing: the question stays current."""
+    qs = questions_by_id(doc)
+    marks, errors = {}, []
+    for qid, q in qs.items():
+        if not any(k in q for k in SUPERSEDE):
+            continue
+        to, ref = q.get("superseded_by"), q.get("superseded_ref")
+        bad = len(errors)
+        if not is_text(to) or is_placeholder(to):
+            errors.append((qid, f"superseded_by names the question that replaces this one, by its id; got {to!r}"))
+        elif to.strip() == qid:
+            errors.append((qid, "superseded_by names this question itself"))
+        elif to.strip() not in qs:
+            errors.append((qid, f"superseded_by names {to.strip()}, which is not a question in this file: the "
+                                "question that replaces it is listed, with its own id"))
+        if not is_text(ref) or is_placeholder(ref):
+            errors.append((qid, "superseded_ref is the decision-register id of the replacement, required with "
+                                f"superseded_by; got {ref!r}"))
+        if len(errors) == bad:
+            marks[qid] = to.strip()
+    cyclic = set()
+    for qid in marks:
+        path, cur = [qid], marks[qid]
+        while cur in marks and cur not in path:
+            path.append(cur)
+            cur = marks[cur]
+        if cur == qid:
+            cyclic.add(qid)
+            errors.append((qid, "superseded_by makes a cycle (" + " → ".join(path + [qid])
+                                + "): the last question of a chain is the current one"))
+    return {q for q in marks if q not in cyclic}, errors
+
+
+def settled(doc):
+    """The superseded questions whose chain ends at an answered question: their answers are
+    history. While the question that replaces one is still open, a superseded provisional answer
+    still counts as outstanding (G18, G21): the targets rest on no other answer yet."""
+    gone, qs = supersession(doc)[0], questions_by_id(doc)
+    out = set()
+    for qid in gone:
+        cur, seen = qid, set()
+        while cur in gone and cur not in seen:
+            seen.add(cur)
+            cur = qs[cur]["superseded_by"].strip()
+        if is_text(qs.get(cur, {}).get("answer_ref")):
+            out.add(qid)
     return out
 
 
@@ -770,7 +854,8 @@ def unknown_reason(doc, decisions, qid):
 
 def unknown_actors(doc, decisions):
     """Answered questions with no actor that can be read: they cannot be told from provisional ones."""
-    return [qid for qid, a in answers(doc, decisions) if a["answered"] and not a["actor"]]
+    gone = supersession(doc)[0]
+    return [qid for qid, a in answers(doc, decisions) if a["answered"] and not a["actor"] and qid not in gone]
 
 
 def invalid_answers(doc, decisions):
@@ -782,10 +867,13 @@ def outstanding_provisional(doc, decisions):
     """Questions whose current answer is still provisional: given by the lead, or on an owner's
     behalf (wording, role lead or delegate, or on_behalf_of).
 
-    A superseded answer points at a new decision ref and a client actor, so it is not listed.
-    acting_as_owner on a stage is history and is not an outstanding answer.
+    A superseded answer points at a new decision ref and a client actor, so it is not listed; nor
+    is the answer of a question another question replaced (superseded_by), once the question that
+    replaces it is answered (settled). acting_as_owner on a stage is history and is not an
+    outstanding answer.
     """
-    return [qid for qid, a in answers(doc, decisions) if a["actor"] and a["kind"]]
+    gone = settled(doc)
+    return [qid for qid, a in answers(doc, decisions) if a["actor"] and a["kind"] and qid not in gone]
 
 
 ACCEPTANCE_PHRASE = {
@@ -889,7 +977,7 @@ def state_shape(states, rep, where, rule="G21", decisions=None):
             bad("questions is a list, each with an id")
         elif isinstance(qs, list):
             for q in qs:
-                for k in ("answer_ref", "answered_by", "on_behalf_of"):
+                for k in ("answer_ref", "answered_by", "on_behalf_of") + SUPERSEDE:
                     if k in q and q[k] is not None and not is_text(q[k]) \
                             and not (k == "answered_by" and isinstance(q[k], dict)):
                         bad(f"question {q['id']}: {k} is text" + (" or {name, role}" if k == "answered_by" else "")
@@ -1280,8 +1368,10 @@ def gate(doc, n, rep, decisions=None, conflicts=None):
         elif any(not is_text(prev.get(k)) and as_date(prev.get(k)) is None for k in CONFIRMATION):
             blocked.append(f"stage {n - 1} ({STAGES[n - 1]}) is marked confirmed, but its confirmation "
                            f"lacks one of {', '.join(CONFIRMATION)}")
+    gone = supersession(doc)[0]
     for q in doc.get("questions") or []:
-        if isinstance(q, dict) and isinstance(q.get("blocks"), list) and n in q["blocks"] and not is_text(q.get("answer_ref")):
+        if isinstance(q, dict) and isinstance(q.get("blocks"), list) and n in q["blocks"] and not is_text(q.get("answer_ref")) \
+                and q.get("id") not in gone:
             blocked.append(f"question {q.get('id')} is open and blocks stage {n}")
     return blocked
 
@@ -1295,7 +1385,7 @@ def questions_by_id(doc):
     return out
 
 
-def since_answers(old_doc, new_doc, rev, rep, decisions):
+def since_answers(old_doc, new_doc, rev, rep, decisions, restored=None):
     """answered_by and on_behalf_of stay with their answer_ref. A new decision ref is how they are
     superseded.
 
@@ -1307,6 +1397,9 @@ def since_answers(old_doc, new_doc, rev, rep, decisions):
     had none. With --decisions that value must be the register's Decided by, or restate it the
     same way. Without it, the write is the person's reconciliation, not a verified identity. An
     answered question does not disappear: deleting or renumbering it would skip this comparison.
+    restored is the current scope with the names a lead correction removed since REV put back
+    (since_leads): an answer that reads as the owner's only because of that correction is not a
+    rewrite, and the correction's audit (W10) lists it.
     """
     def scope_of(doc):
         return doc.get("scope") if isinstance(doc, dict) and isinstance(doc.get("scope"), dict) else {}
@@ -1353,7 +1446,8 @@ def since_answers(old_doc, new_doc, rev, rep, decisions):
         if not found:
             o = resolve_answer(old, old_scope, decisions)
             n = resolve_answer(new, new_scope, decisions)
-            if o["actor"] and o["kind"] and n["actor"] and not n["kind"]:
+            corrected = restored is not None and resolve_answer(new, restored, decisions)["kind"] == "lead"
+            if o["actor"] and o["kind"] and n["actor"] and not n["kind"] and not corrected:
                 found = (f"answer {old_ref} read as provisional ({answer_who(o)}) at {rev} and now reads as the "
                          "owner's. Only a new decision ref records the owner's answer; a lead replaced since "
                          "is listed in scope.former_leads.")
@@ -1361,17 +1455,103 @@ def since_answers(old_doc, new_doc, rev, rep, decisions):
             rep.error(where, "G12", found)
 
 
-def since_leads(old_doc, new_doc, rev, rep):
+def scope_of(doc):
+    return doc.get("scope") if isinstance(doc, dict) and isinstance(doc.get("scope"), dict) else {}
+
+
+def since_leads(old_doc, new_doc, rev, rep, decisions=None):
     """The lead's names are append-only: every name that was the lead at REV (scope.lead and
     scope.former_leads) is still the lead now, so a former lead's answers, reviews and acceptance
-    stay the lead's. Correcting a name recorded by mistake is not supported yet (backlog 38)."""
-    old_scope = old_doc.get("scope") if isinstance(old_doc, dict) and isinstance(old_doc.get("scope"), dict) else {}
-    new_scope = new_doc.get("scope") if isinstance(new_doc, dict) and isinstance(new_doc.get("scope"), dict) else {}
-    dropped = [n for n in lead_names(old_scope) if n not in lead_names(new_scope)]
+    stay the lead's. The one exception is a lead correction added since REV
+    (scope.lead_corrections): it removes a name recorded by mistake, names a name that was the
+    lead at REV, and needs --decisions, where lint checks that its decision_ref resolves (G17).
+    The corrections themselves are append-only. Returns the current scope with the names
+    corrected since REV put back, for since_answers, or None when no correction was added; warns
+    W10 with the reviews and answers the correction reclassifies."""
+    old_scope, new_scope = scope_of(old_doc), scope_of(new_doc)
+    old_c, new_c = old_scope.get("lead_corrections"), new_scope.get("lead_corrections")
+    old_c = old_c if isinstance(old_c, list) else []
+    added = []
+    if old_c and not (isinstance(new_c, list) and new_c[:len(old_c)] == old_c):
+        rep.error("scope", "G12", f"lead_corrections changed since {rev}: a correction is appended, never edited or removed")
+    elif isinstance(new_c, list):
+        added = [c for c in new_c[len(old_c):] if isinstance(c, dict)]
+    old_leads, new_leads = lead_names(old_scope), lead_names(new_scope)
+    fixed, shown = set(), {}
+    for c in added:
+        name, ref = normalize(c.get("name")), c.get("decision_ref")
+        if name and name not in old_leads:
+            rep.error("scope", "G12", f"lead correction {ref} names {c.get('name')!r}, who was not the lead at {rev}: "
+                                      "a correction removes a name the lead's names held")
+            continue
+        if decisions is None:
+            rep.error("scope", "G12", f"lead correction {ref} added since {rev} cannot be checked: give the decision "
+                                      "register with --decisions, where its decision_ref is a recorded decision")
+            continue
+        fixed.add(name)
+        shown[name] = c.get("name").strip()
+    dropped = [n for n in old_leads if n not in new_leads and n not in fixed]
     if dropped:
         rep.error("scope", "G12", f"{', '.join(dropped)} was the lead at {rev} and is no longer: a replaced lead "
-                                  "goes into scope.former_leads, and the lead's names only grow. Correcting a name "
-                                  "recorded by mistake is not supported yet (backlog 38).")
+                                  "goes into scope.former_leads, and the lead's names only grow. A name recorded "
+                                  "by mistake is removed by a correction in scope.lead_corrections, backed by a "
+                                  "decision in the register (--decisions).")
+    fixed = [n for n in fixed if n in old_leads and n not in new_leads]
+    if not fixed:
+        return None
+    restored = dict(new_scope)
+    restored["former_leads"] = list(new_scope.get("former_leads") or []) + fixed
+    rep.warn("scope", "W10", f"lead correction since {rev} removes {', '.join(shown[n] for n in fixed)} from the lead's names. "
+                             f"It reclassifies: {'; '.join(reclassified(new_doc, restored, new_scope, decisions)) or 'nothing recorded so far'}. "
+                             "Check each before committing; the correction stays in scope.lead_corrections.")
+    return restored
+
+
+def reclassified(doc, before, after, decisions=None):
+    """What reads differently under the scope after a lead correction than before it: reviews no
+    longer the lead's (self), answers no longer the lead's (provisional), and acceptance.by."""
+    out = []
+    for n, s in sorted(stages_by_number(doc, Report("audit")).items()):
+        for j, r in enumerate(s.get("reviews") or []):
+            by = r.get("by") if isinstance(r, dict) else None
+            if is_text(by) and is_lead(by, before) and not is_lead(by, after):
+                to = {"person": "independent" if lead_named(after) else "unrecorded",
+                      "person_with_assistant": "assisted"}.get(r.get("prepared"), "unrecorded")
+                out.append(f"stage {n} review {j + 1} by {by!r}: self → {to}")
+    gone = supersession(doc)[0]
+    for q in doc.get("questions") or [] if isinstance(doc, dict) else []:
+        if not (isinstance(q, dict) and is_text(q.get("id"))):
+            continue
+        o, a = resolve_answer(q, before, decisions), resolve_answer(q, after, decisions)
+        if o["kind"] == "lead" and a["kind"] != "lead" and a["actor"]:
+            to = "final, the owner's" if a["kind"] is None else "provisional, on an owner's behalf"
+            out.append(f"question {q['id']} ({q.get('answer_ref')}): the lead's → {to}"
+                       + (" (superseded)" if q["id"] in gone else ""))
+    acc = doc.get("acceptance") if isinstance(doc, dict) else None
+    if isinstance(acc, dict) and has_by(acc.get("by")):
+        o, a = resolve_by(acc, before), resolve_by(acc, after)
+        if o["kind"] == "lead" and a["kind"] != "lead":
+            out.append(f"acceptance.by {by_name(acc.get('by'))!r}: no longer the lead's")
+    return out
+
+
+def since_supersession(old_doc, new_doc, rev, rep):
+    """A supersession is recorded once: superseded_by and superseded_ref, once set, stay as they
+    were, and the superseded question stays (an answered one is also kept by since_answers)."""
+    news = questions_by_id(new_doc)
+    for qid, old in questions_by_id(old_doc).items():
+        if not any(k in old for k in SUPERSEDE):
+            continue
+        new = news.get(qid)
+        if not isinstance(new, dict):
+            if not is_text(old.get("answer_ref")):
+                rep.error(f"question {qid}", "G12", f"superseded at {rev} and since removed or renumbered: a "
+                                                    "superseded question stays, readable, beside the one that replaces it")
+            continue
+        changed = [k for k in SUPERSEDE if party(old.get(k)) != party(new.get(k))]
+        if changed:
+            rep.error(f"question {qid}", "G12", f"{' and '.join(changed)} changed or removed since {rev}: a "
+                                                "supersession is recorded once and kept")
 
 
 def since_acceptance(old_doc, new_doc, rev, rep):
@@ -1505,8 +1685,9 @@ def since(doc, path, rev, rep, decisions=None):
             changed = [k for k in CONFIRMATION + CONFIRMATION_OPTIONAL + OWNER_MARK + DRAFTED if o.get(k) != s.get(k)]
             if changed:
                 rep.error(f"stage {n}", "G12", f"confirmation rewritten since {rev}: {', '.join(changed)}")
-    since_leads(old_doc, doc, rev, rep)
-    since_answers(old_doc, doc, rev, rep, decisions)
+    restored = since_leads(old_doc, doc, rev, rep, decisions)
+    since_answers(old_doc, doc, rev, rep, decisions, restored)
+    since_supersession(old_doc, doc, rev, rep)
     since_acceptance(old_doc, doc, rev, rep)
     recorded_reviews(old, d, rev, rep)
 
@@ -1575,7 +1756,8 @@ def main():
                     help="decision register; Decided by supplies a missing answered_by")
     for p in (li, ac):
         p.add_argument("--strict", action="store_true",
-                       help="refuse acceptance.by as free text (G18) instead of warning (W09)")
+                       help="refuse acceptance.by (G18) and, with lint, answered_by (G17) as free text "
+                            "instead of warning (W09)")
     su = sub.add_parser("summary", help="does summary.md say what the state says? (G21)")
     su.add_argument("summary")
     su.add_argument("state", nargs="+", help="the state file; in a combined engagement both")

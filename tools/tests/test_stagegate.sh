@@ -358,7 +358,7 @@ named["questions"][0]["answered_by"] = "Ada"
 dump("who-name.yml", named)
 blank = yaml.safe_load(open(sys.argv[1]))
 blank["scope"]["lead"] = "[name]"
-blank["questions"][0]["answered_by"] = "product owner"
+blank["questions"][0]["answered_by"] = {"name": "product owner", "role": "owner"}
 dump("who-unfilled-lead.yml", blank)
 ph = yaml.safe_load(open(sys.argv[1]))
 ph["questions"][0]["answered_by"] = "[name]"
@@ -609,7 +609,7 @@ def confirm_all(doc):
         s["reviews"] = []
     for q in doc.get("questions") or []:
         q.setdefault("answer_ref", "D-30")
-        q.setdefault("answered_by", "product owner")
+        q.setdefault("answered_by", {"name": "product owner", "role": "owner"})
     return doc
 done = confirm_all(copy.deepcopy(base))
 dump("acc-unset.yml", done)
@@ -665,7 +665,7 @@ def confirm_all(doc):
         s["reviews"] = []
     for q in doc.get("questions") or []:
         q.setdefault("answer_ref", "D-30")
-        q.setdefault("answered_by", "product owner")
+        q.setdefault("answered_by", {"name": "product owner", "role": "owner"})
     return doc
 prov = confirm_all(copy.deepcopy(base))
 prov["stages"][0]["acting_as_owner"] = True
@@ -864,7 +864,7 @@ for i, s in enumerate(d["stages"]):
     s["reviews"] = []
 for q in d["questions"]:
     q.setdefault("answer_ref", "D-30")
-    q["answered_by"] = "product owner"
+    q["answered_by"] = {"name": "product owner", "role": "owner"}
 d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-02-28", "by": {"name": "product owner", "role": "owner"}, "decision_ref": "D-41"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
@@ -1616,7 +1616,8 @@ for v in ft-deputy ft-delegate-word ft-not; do
     && ok "W08 only, no W03: $v (deputy, a word containing delegate, 'not acting for')" || ko "W08 $v: exit $code: $out"
 done
 run "$tool" lint "$T/ft-owner.yml"
-[ $code -eq 0 ] && [ -z "$out" ] && ok "'Name, product owner' is the owner's answer, no warning" || ko "ft owner: exit $code: $out"
+[ $code -eq 0 ] && ! grep -qE " W0[38] " <<<"$out" && [ "$(grep -c " W09 answered_by is free text" <<<"$out")" -eq 1 ] \
+  && ok "'Name, product owner' is the owner's answer: no W03 or W08, only W09 for the free text" || ko "ft owner: exit $code: $out"
 for v in self-text self-text-role; do
   run "$tool" lint "$T/$v.yml"
   [ $code -eq 1 ] && grep -q "question Q-01: G17 on_behalf_of names who answered" <<<"$out" \
@@ -1970,4 +1971,226 @@ for v in absent null placeholder; do
 done
 g21 "$T/sum-r2.md" "$T/b36-delegate.yml"
 [ $code -eq 1 ] && grep -q "G18 by is role delegate" <<<"$out" && ok "36 r2: G21 still refuses a delegate's validated" || ko "36 r2 delegate: exit $code: $out"
+# --strict for answered_by: free text warns W09 (the acceptance.by code), and lint --strict refuses
+# it as G17. The register's Decided by, the resume path, is not free text in the state file.
+sed 's/answered_by: {name: owner, role: owner}}/answered_by: product owner}/' "$fx/ok-stage3.yml" > "$T/s-text.yml"
+run "$tool" lint "$T/s-text.yml"
+[ $code -eq 0 ] && grep -q "question Q-01: W09 answered_by is free text ('product owner')" <<<"$out" && ! grep -q " G17 " <<<"$out" \
+  && ok "W09 free-text answered_by warns by default" || ko "W09 answered_by: exit $code: $out"
+run "$tool" lint "$T/s-text.yml" --strict
+[ $code -eq 1 ] && grep -q "question Q-01: G17 answered_by is free text ('product owner').*--strict refuses free text" <<<"$out" \
+  && ok "G17 lint --strict refuses free-text answered_by" || ko "strict answered_by: exit $code: $out"
+run "$tool" lint "$fx/ok-stage3.yml" --strict
+[ $code -eq 0 ] && [ -z "$out" ] && ok "lint --strict passes structured answers" || ko "strict structured: exit $code: $out"
+run "$tool" check "$T/s-text.yml" 3
+[ $code -eq 0 ] && grep -q "W09 answered_by is free text" <<<"$out" && ok "check: free-text answered_by warns, the gate stays open" || ko "check W09: exit $code: $out"
+sed 's/answered_by: {name: owner, role: owner}}/answered_by: null}/' "$fx/ok-stage3.yml" > "$T/s-reg.yml"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | x | product owner |\n' > "$T/s-reg.md"
+run "$tool" lint "$T/s-reg.yml" --decisions "$T/s-reg.md" --strict
+[ $code -eq 0 ] && ! grep -q "W09\|G17" <<<"$out" && ok "--strict does not refuse Decided by recovered from the register" || ko "strict register: exit $code: $out"
+
+# Backlog 37: a question replaced by another (superseded_by, superseded_ref). The old question and its
+# answer stay; it blocks nothing and its answer is not current (W03, G18, G21).
+python3 -I - "$fx/ok-stage3.yml" "$T" <<'PY2'
+import sys, yaml
+src, T = sys.argv[1], sys.argv[2]
+def write(name, change):
+    d = yaml.safe_load(open(src)); d["scope"]["lead"] = "Ada Smith"
+    d["questions"].append({"id": "Q-03", "question": "Which journeys page at night, by tier", "to": "owner", "blocks": [3],
+                           "answer_ref": "D-20", "answered_by": {"name": "Dana Lee", "role": "owner"}})
+    change(d)
+    yaml.safe_dump(d, open(f"{T}/s37-{name}.yml", "w"), sort_keys=False)
+q = lambda d, i: d["questions"][i]
+write("ok", lambda d: q(d, 0).update(superseded_by="Q-03", superseded_ref="D-21"))
+write("lead", lambda d: q(d, 0).update(answered_by={"name": "Ada Smith", "role": "lead"}))
+write("lead-superseded", lambda d: q(d, 0).update(answered_by={"name": "Ada Smith", "role": "lead"}, superseded_by="Q-03", superseded_ref="D-21"))
+write("open", lambda d: (q(d, 1).update(superseded_by="Q-04", superseded_ref="D-22"),
+                         d["questions"].append({"id": "Q-04", "question": "Is the nightly export in scope", "to": "owner", "blocks": [5]})))
+write("chain", lambda d: (q(d, 0).update(superseded_by="Q-03", superseded_ref="D-21"), q(d, 2).update(superseded_by="Q-04", superseded_ref="D-23"),
+                          d["questions"].append({"id": "Q-04", "question": "x", "to": "owner", "blocks": [3], "answer_ref": "D-24",
+                                                 "answered_by": {"name": "Dana Lee", "role": "owner"}})))
+write("missing", lambda d: q(d, 0).update(superseded_by="Q-09", superseded_ref="D-21"))
+write("self", lambda d: q(d, 0).update(superseded_by="Q-01", superseded_ref="D-21"))
+write("no-ref", lambda d: q(d, 0).update(superseded_by="Q-03"))
+write("ref-only", lambda d: q(d, 0).update(superseded_ref="D-21"))
+write("placeholder-ref", lambda d: q(d, 0).update(superseded_by="Q-03", superseded_ref="[D-..]"))
+write("placeholder-by", lambda d: q(d, 0).update(superseded_by="[Q-..]", superseded_ref="D-21"))
+write("cycle", lambda d: (q(d, 0).update(superseded_by="Q-03", superseded_ref="D-21"), q(d, 2).update(superseded_by="Q-01", superseded_ref="D-22")))
+PY2
+run "$tool" lint "$T/s37-ok.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "37: a superseded question lints clean" || ko "37 ok: exit $code: $out"
+run "$tool" lint "$T/s37-chain.yml"
+[ $code -eq 0 ] && [ -z "$out" ] && ok "37: a chain of supersessions lints clean" || ko "37 chain: exit $code: $out"
+run "$tool" lint "$T/s37-lead.yml"
+[ $code -eq 0 ] && grep -q "question Q-01: W03" <<<"$out" && ok "37: the lead's answer warns W03 while it is current" || ko "37 lead: exit $code: $out"
+run "$tool" lint "$T/s37-lead-superseded.yml"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" && ok "37: a superseded lead's answer is not current: no W03" || ko "37 lead superseded: exit $code: $out"
+run "$tool" check "$T/s37-open.yml" 4
+[ $code -eq 1 ] && ! grep -q "question Q-02 is open" <<<"$out" && grep -q "stage 3 (Gap) is draft" <<<"$out" \
+  && ok "37: a superseded open question blocks nothing" || ko "37 open check: exit $code: $out"
+run "$tool" check "$T/s37-open.yml" 5
+[ $code -eq 1 ] && grep -q "question Q-04 is open and blocks stage 5" <<<"$out" && ok "37: the question that replaces it blocks its stage" || ko "37 open check 5: exit $code: $out"
+for c in "missing:superseded_by names Q-09, which is not a question in this file" "self:superseded_by names this question itself" \
+         "no-ref:superseded_ref is the decision-register id of the replacement, required with superseded_by; got None" \
+         "ref-only:superseded_by names the question that replaces this one, by its id; got None" \
+         "placeholder-ref:superseded_ref is the decision-register id" "placeholder-by:superseded_by names the question that replaces this one" \
+         "cycle:superseded_by makes a cycle (Q-01 → Q-03 → Q-01)"; do
+  v="${c%%:*}"; msg="${c#*:}"
+  run "$tool" lint "$T/s37-$v.yml"
+  [ $code -eq 1 ] && grep -qF "question Q-01: G09 $msg" <<<"$out" && ok "37: G09 $v" || ko "37 $v: exit $code: $out"
+done
+run "$tool" check "$T/s37-missing.yml" 3
+[ $code -eq 1 ] && grep -q "G09 superseded_by names Q-09" <<<"$out" && ok "37: check refuses a broken supersession" || ko "37 check missing: exit $code: $out"
+# G18 and G21: a superseded provisional answer does not hold back a client state, or the summary
+python3 -I - "$T/b36-owner.yml" "$T" <<'PY2'
+import sys, yaml
+src, T = sys.argv[1], sys.argv[2]
+for name, mark in (("prov", {}), ("prov-superseded", {"superseded_by": "Q-09", "superseded_ref": "D-39"})):
+    d = yaml.safe_load(open(src))
+    d["questions"][0].update(answered_by={"name": "Ada Smith", "role": "lead"}, **mark)
+    d["questions"].append({"id": "Q-09", "question": "Which journeys page at night, by tier", "to": "owner", "blocks": [3],
+                           "answer_ref": "D-39", "answered_by": {"name": "Dana Lee", "role": "owner"}})
+    yaml.safe_dump(d, open(f"{T}/s37-{name}.yml", "w"), sort_keys=False)
+PY2
+run "$tool" lint "$T/s37-prov.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 outstanding provisional answer Q-01" <<<"$out" && ok "37: a current lead's answer blocks accepted (G18)" || ko "37 prov: exit $code: $out"
+run "$tool" lint "$T/s37-prov-superseded.yml"
+[ $code -eq 0 ] && ok "37: a superseded lead's answer does not block accepted" || ko "37 prov superseded: exit $code: $out"
+python3 -I - "$T/s37-prov-superseded.yml" "$T/s37-prov-open.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); q = d["questions"][-1]
+for k in ("answer_ref", "answered_by"):
+    q.pop(k)
+q["blocks"] = []
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY2
+run "$tool" lint "$T/s37-prov-open.yml"
+[ $code -eq 1 ] && grep -q "acceptance: G18 outstanding provisional answer Q-01" <<<"$out" && ! grep -q "question Q-01: W03" <<<"$out" \
+  && ok "37: a superseded lead's answer still counts while the question replacing it is open" || ko "37 prov open: exit $code: $out"
+run "$tool" acceptance "$T/s37-prov-superseded.yml"
+[ $code -eq 0 ] && grep -q "^acceptance ok: accepted$" <<<"$out" && ok "37: the acceptance command reads the current answer" || ko "37 acc: exit $code: $out"
+g21 "$T/sum-b36.md" "$T/s37-prov-superseded.yml"
+[ $code -eq 0 ] && ok "37: G21 'the client's' once the lead's answer is superseded" || ko "37 G21: exit $code: $out"
+g21 "$T/sum-b36.md" "$T/s37-prov.yml"
+[ $code -eq 1 ] && grep -q "Q-01 still provisional" <<<"$out" && ok "37: G21 still reads a current lead's answer" || ko "37 G21 prov: exit $code: $out"
+# --since: the mark is added once and kept; the superseded question stays
+S37="$T/since37"; mkdir -p "$S37"; git -C "$S37" init -q
+cp "$T/s37-lead.yml" "$S37/state.yml"; mkdir -p "$S37/reviews"; echo "# review" > "$S37/reviews/stage-1.md"
+git -C "$S37" add -A; c "$S37" base
+cp "$T/s37-lead-superseded.yml" "$S37/state.yml"
+run "$tool" lint "$S37/state.yml" --since HEAD
+[ $code -eq 0 ] && ! grep -q "G12" <<<"$out" && ok "37 since: adding the mark once passes; the lead's answer stays as it was" || ko "37 since add: exit $code: $out"
+c "$S37" superseded
+s37() {  # $1 label, $2 python change on d, $3 expected message
+  python3 -I - "$S37/state.yml" "$2" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); q = d["questions"]; exec(sys.argv[2])
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PY2
+  run "$tool" lint "$S37/state.yml" --since HEAD
+  [ $code -eq 1 ] && grep -qF "$3" <<<"$out" && ok "37 since: $1" || ko "37 since $1: exit $code: $out"
+  git -C "$S37" checkout -q -- state.yml
+}
+s37 "the mark removed" 'q[0].pop("superseded_by"); q[0].pop("superseded_ref")' "question Q-01: G12 superseded_by and superseded_ref changed or removed since HEAD"
+s37 "superseded_by changed" 'q[0]["superseded_by"] = "Q-02"' "question Q-01: G12 superseded_by changed or removed since HEAD"
+s37 "superseded_ref changed" 'q[0]["superseded_ref"] = "D-29"' "question Q-01: G12 superseded_ref changed or removed since HEAD"
+s37 "the superseded answered question removed" 'q.pop(0)' "question Q-01: G12 answered (D-06) at HEAD and since removed or renumbered"
+s37 "the superseded answer rewritten" 'q[0]["answered_by"] = {"name": "Dana Lee", "role": "owner"}' "question Q-01: G12 answered_by rewritten since HEAD"
+python3 -I - "$S37/state.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["questions"][1].update(superseded_by="Q-03", superseded_ref="D-25")
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PY2
+c "$S37" open-superseded
+s37 "a superseded open question removed" 'q.pop(1)' "question Q-02: G12 superseded at HEAD and since removed or renumbered"
+
+# Backlog 38: a name recorded as the lead by mistake is removed by a correction in
+# scope.lead_corrections, backed by a decision ref that resolves in the register (--decisions).
+S38="$T/since38"; mkdir -p "$S38/reviews"; git -C "$S38" init -q; echo "# review" > "$S38/reviews/stage-1.md"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-50 | Bo Chen was never the lead | sponsor |\n' > "$S38/decisions.md"
+python3 -I - "$fx/ok-stage3.yml" "$S38/state.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["scope"].update(lead="Ada Smith", former_leads=["Bo Chen"])
+d["stages"][0]["reviews"] = [{"date": "2026-01-11", "by": "Bo Chen", "file": "reviews/stage-1.md", "prepared": "person"}]
+d["questions"][0]["answered_by"] = "Bo Chen"
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY2
+git -C "$S38" add -A; c "$S38" base
+s38() {  # $1 label, $2 python change on d (scope as sc), $3 ok | expected message, $4 optional: nodec
+  python3 -I - "$S38/state.yml" "$2" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); sc = d["scope"]
+FIX = {"name": "Bo Chen", "decision_ref": "D-50", "date": "2026-01-25"}
+exec(sys.argv[2])
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PY2
+  if [ "${4:-}" = nodec ]; then run "$tool" lint "$S38/state.yml" --since HEAD; else run "$tool" lint "$S38/state.yml" --since HEAD --decisions "$S38/decisions.md"; fi
+  if [ "$3" = ok ]; then
+    [ $code -eq 0 ] && ! grep -qE " G1[27] " <<<"$out" && ok "38 since: $1" || ko "38 since $1: exit $code: $out"
+  else
+    [ $code -eq 1 ] && grep -qF "$3" <<<"$out" && ok "38 since: $1" || ko "38 since $1: exit $code: $out"
+  fi
+  git -C "$S38" checkout -q -- state.yml
+}
+s38 "a correction removes a former lead's name" 'sc.pop("former_leads"); sc["lead_corrections"] = [FIX]' ok
+grep -q "scope: W10 lead correction since HEAD removes Bo Chen from the lead's names. It reclassifies: stage 1 review 1 by 'Bo Chen': self → independent; question Q-01 (D-06): the lead's → final, the owner's." <<<"$out" \
+  && ok "38: W10 audits the review and the answer the correction reclassifies" || ko "38 W10: $out"
+git -C "$S38" checkout -q -- state.yml
+run "$tool" lint "$S38/state.yml" --since HEAD --decisions "$S38/decisions.md"
+[ $code -eq 0 ] && grep -q "question Q-01: W03 answered by the lead" <<<"$out" && ok "38: before the correction Bo Chen's answer is the lead's (W03)" || ko "38 before: exit $code: $out"
+s38 "the name removed with no correction" 'sc.pop("former_leads")' "scope: G12 bo chen was the lead at HEAD and is no longer"
+s38 "a correction without --decisions" 'sc.pop("former_leads"); sc["lead_corrections"] = [FIX]' \
+  "scope: G12 lead correction D-50 added since HEAD cannot be checked: give the decision register with --decisions" nodec
+s38 "a correction whose decision is not in the register" 'sc.pop("former_leads"); sc["lead_corrections"] = [dict(FIX, decision_ref="D-99")]' \
+  "scope: G17 lead_corrections[0].decision_ref D-99 is not in the decision register"
+s38 "a correction of a name that was not the lead" 'sc["lead_corrections"] = [dict(FIX, name="Cy Park")]' \
+  "scope: G12 lead correction D-50 names 'Cy Park', who was not the lead at HEAD"
+s38 "a corrected name still in former_leads" 'sc["lead_corrections"] = [FIX]' \
+  "scope: G17 lead_corrections[0].name 'Bo Chen' is still scope.lead or in scope.former_leads"
+git -C "$S38" checkout -q -- state.yml
+python3 -I - "$S38/state.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); d["scope"] = {**d["scope"], "lead": "Bo Chen", "former_leads": []}
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PY2
+c "$S38" bo-as-lead
+s38 "scope.lead recorded by mistake, corrected" 'sc["lead"] = "Ada Smith"; sc["lead_corrections"] = [FIX]' ok
+grep -q "W10 .*question Q-01 (D-06): the lead's → final" <<<"$out" && ok "38: W10 on a corrected scope.lead" || ko "38 W10 lead: $out"
+git -C "$S38" checkout -q -- state.yml
+s38 "a structured role lead answer by the corrected name" \
+  'sc["lead"] = "Ada Smith"; sc["lead_corrections"] = [FIX]; d["questions"][0]["answer_ref"] = "D-30"; d["questions"][0]["answered_by"] = {"name": "Bo Chen", "role": "lead"}' \
+  "question Q-01: G17 answered_by.role is lead, and 'Bo Chen' was removed from the lead's names by a correction"
+for c38 in "missing ref:del FIX['decision_ref']:lead_corrections[0].decision_ref is the decision-register id" \
+           "placeholder name:FIX['name'] = '[name]':lead_corrections[0].name is the name removed" \
+           "bad date:FIX['date'] = 'last week':lead_corrections[0].date is the date of the correction" \
+           "extra key:FIX['reason'] = 'typo':lead_corrections[0] has name, decision_ref and date only; got reason" \
+           "twice:sc['lead_corrections'] = [FIX, FIX]:lead_corrections[1].name 'Bo Chen' is corrected twice"; do
+  IFS=: read -r label code msg <<<"$c38"
+  s38 "G17 $label" "sc['lead'] = 'Ada Smith'; $code; sc.setdefault('lead_corrections', [FIX])" "scope: G17 $msg"
+done
+s38 "G17 not a list" 'sc["lead"] = "Ada Smith"; sc["lead_corrections"] = "Bo Chen"' "scope: G17 lead_corrections lists {name, decision_ref, date}"
+# the correction is append-only
+python3 -I - "$S38/state.yml" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["scope"].update(lead="Ada Smith", lead_corrections=[{"name": "Bo Chen", "decision_ref": "D-50", "date": "2026-01-25"}])
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PY2
+run "$tool" lint "$S38/state.yml" --since HEAD --decisions "$S38/decisions.md"
+[ $code -eq 0 ] && c "$S38" corrected && ok "38: correction committed" || ko "38 commit: exit $code: $out"
+s38 "a recorded correction removed" 'sc.pop("lead_corrections"); sc["former_leads"] = ["Bo Chen"]' "scope: G12 lead_corrections changed since HEAD"
+s38 "a recorded correction edited" 'sc["lead_corrections"][0]["date"] = "2026-01-26"' "scope: G12 lead_corrections changed since HEAD"
+s38 "a recorded correction kept, nothing added" 'pass' ok
+! grep -q "W10" <<<"$out" && ok "38: W10 only when a correction is added" || ko "38 W10 once: $out"
+run "$tool" lint "$S38/state.yml" --decisions "$S38/decisions.md"
+[ $code -eq 0 ] && ! grep -q "W03" <<<"$out" && ok "38: after the correction Bo Chen's answer is the owner's" || ko "38 after: exit $code: $out"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-51 | x | sponsor |\n' > "$T/d38-other.md"
+run "$tool" lint "$S38/state.yml" --decisions "$T/d38-other.md"
+[ $code -eq 1 ] && grep -q "scope: G17 lead_corrections\[0\].decision_ref D-50 is not in the decision register" <<<"$out" \
+  && ok "38: lint --decisions checks a recorded correction against the register" || ko "38 register: exit $code: $out"
+run "$tool" check "$S38/state.yml" 3 --decisions "$T/d38-other.md"
+[ $code -eq 1 ] && grep -q "G17 lead_corrections\[0\].decision_ref D-50" <<<"$out" && ok "38: check reads it too" || ko "38 check: exit $code: $out"
+
 exit $fail

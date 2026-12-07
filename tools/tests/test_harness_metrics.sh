@@ -456,9 +456,18 @@ for c in "nolead:d['scope'].pop('lead', None); r1.update(by='Pat Lead'):unrecord
   case $v in nolead|placeholder) r="the target cannot be read";; *) r="the target is read on this engagement as self";; esac
   grep -q "$r" <<<"$out" && ok "lead $v: ${r#the target }" || ko "lead $v read: $out"
 done
+# Backlog 38: a lead correction removes a name recorded by mistake; that reviewer's rounds are read
+# as independent, as stagegate.py reads them (tools/parties.py)
+st="$(variant corrected "$O" engagement-state.yml "$base; r2.update(prepared='person'); d['scope'].update(lead='Bo New', lead_corrections=[{'name': 'Pat Lead', 'decision_ref': 'D-50', 'date': '2027-01-20'}]); r1.update(by='Pat Lead')")"
+run "$tool" "$st"
+[ $code -eq 0 ] && grep -q "^  self *2 findings" <<<"$out" && grep -q "^  independent   10 findings" <<<"$out" \
+  && ok "38: a corrected lead name is not the lead: its rounds are independent" || ko "38 corrected: exit $code: $out"
 # H10: a malformed scope is refused; reviews a person prepared are read as unrecorded (not self, not
 # independent), and the target is not read, whatever the classes
 for c in "scalar:d['scope'].update(lead='Bo New', former_leads='Pat Lead'); r1.update(by='Pat Lead')" \
+         "corrected-still-lead:d['scope'].update(lead='Bo New', former_leads=['Pat Lead'], lead_corrections=[{'name': 'Pat Lead', 'decision_ref': 'D-50', 'date': '2027-01-20'}]); r1.update(by='Pat Lead')" \
+         "correction-no-ref:d['scope'].update(lead='Bo New', lead_corrections=[{'name': 'Pat Lead', 'date': '2027-01-20'}]); r1.update(by='Pat Lead')" \
+         "corrections-text:d['scope'].update(lead='Bo New', lead_corrections='Pat Lead'); r1.update(by='Pat Lead')" \
          "placeholder:d['scope'].update(lead='Bo New', former_leads=['Pat Lead', '[former lead]']); r1.update(by='Pat Lead')" \
          "mapping:d['scope'].update(lead={'name': 'Pat Lead'}); r1.update(by='Pat Lead')" \
          "scope-text:d['scope'] = 'Pat Lead'; r1.update(by='Pat Lead')"; do
