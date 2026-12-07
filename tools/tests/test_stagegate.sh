@@ -14,12 +14,12 @@ run() { set +e; out="$("$@" 2>&1)"; code=$?; set -e; }
 # Free text in a current answered_by (G17) or in acceptance.by (G18) is an error since 0.23.0
 # (warning W09 until 0.22.0), and is still read from its wording, as Decided by from the register
 # and a settled superseded answer are. A test of that wording runs, then ft: ft requires the
-# free-text error, drops it, and sets code 0 when no other error is left.
+# free-text error and exit 1, drops the error, and sets code 0 when no other error is left.
 FT=' (G17 answered_by|G18 by) is free text '
 ft() {
-  if ! grep -qE "$FT" <<<"$out"; then out="free text not refused (exit $code): $out"; code=99; return; fi
+  if [ $code -ne 1 ] || ! grep -qE "$FT" <<<"$out"; then out="free text not refused with exit 1 (exit $code): $out"; code=99; return 0; fi
   out="$(grep -vE "$FT" <<<"$out" || true)"
-  [ $code -eq 1 ] && ! grep -qE ': G[0-9]{2} ' <<<"$out" && ! grep -q ' blocked: ' <<<"$out" && code=0
+  ! grep -qE ': G[0-9]{2} ' <<<"$out" && ! grep -q ' blocked: ' <<<"$out" && code=0
   return 0
 }
 
@@ -362,6 +362,9 @@ lead["questions"][0]["answered_by"] = "lead"
 dump("who-lead.yml", lead)
 lead["questions"][0]["answered_by"] = {"name": "engagement lead", "role": "lead"}
 dump("who-lead-structured.yml", lead)
+proxy = yaml.safe_load(open(sys.argv[1]))
+proxy["questions"][0].update(answered_by={"name": "Bo", "role": "delegate"}, on_behalf_of="DevOps")
+dump("who-proxy-structured.yml", proxy)
 role = yaml.safe_load(open(sys.argv[1]))
 role["questions"][0]["answered_by"] = "Engagement Lead"
 dump("who-role.yml", role)
@@ -636,7 +639,7 @@ ok = copy.deepcopy(done)
 ok["acceptance"] = {"state": "accepted", "on": "2026-03-01", "by": {"name": "Sam Lee", "role": "owner"}, "decision_ref": "D-40"}
 dump("acc-accepted.yml", ok)
 legacy = copy.deepcopy(ok)
-legacy["acceptance"]["by"] = "sponsor"
+legacy["acceptance"]["by"] = {"name": "sponsor", "role": "owner"}
 dump("acc-legacy.yml", legacy)
 vald = copy.deepcopy(done)
 vald["acceptance"] = {"state": "validated", "on": "2026-02-20", "by": "product owner"}
@@ -965,11 +968,11 @@ summ "1–2" draft "not yet the client's" "not yet technically complete" sum-tar
 g21 "$T/sum-targets.md" "$fx/ok-stage3.yml"
 [ $code -eq 1 ] && grep -q "G21 Targets and verdicts reads 'not yet the client's'; it reads 'the client's'" <<<"$out" \
   && ok "G21 targets line against W03" || ko "G21 targets: exit $code: $out"
-g21 "$T/sum-ok.md" "$T/who-lead.yml"
-grep -q "G21 Targets and verdicts reads 'the client's'; it reads 'not yet the client's' (Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" \
+g21 "$T/sum-ok.md" "$T/who-lead-structured.yml"
+grep -q "G21 Targets and verdicts reads 'the client's'; it reads 'not yet the client's' (Q-01 still provisional: the lead's, or given on an owner's behalf, or free text frozen on a superseded question)" <<<"$out" \
   && ok "G21 the lead's answer needs 'not yet the client's'" || ko "G21 lead answer: exit $code: $out"
-g21 "$T/sum-ok.md" "$T/who-proxy.yml"
-[ $code -eq 1 ] && grep -q "(Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" \
+g21 "$T/sum-ok.md" "$T/who-proxy-structured.yml"
+[ $code -eq 1 ] && grep -q "(Q-01 still provisional: the lead's, or given on an owner's behalf, or free text frozen on a superseded question)" <<<"$out" \
   && ok "G21 an answer on an owner's behalf by someone else needs 'not yet the client's'" || ko "G21 proxy answer: exit $code: $out"
 python3 -I - "$fx/ok-stage3.yml" "$T/acc-list.yml" <<'PY2'
 import sys, yaml
@@ -980,13 +983,13 @@ g21 "$T/sum-ok.md" "$T/acc-list.yml"
 [ $code -eq 1 ] && grep -q "G21 .*the state a word" <<<"$out" && ! grep -q "G21 ok" <<<"$out" \
   && ok "G21 a state that is not a word is a finding, not a crash" || ko "G21 acc list: exit $code: $out"
 summ "1–2" draft "not yet the client's" "not yet technically complete" sum-proxy.md
-g21 "$T/sum-proxy.md" "$T/who-proxy.yml"
+g21 "$T/sum-proxy.md" "$T/who-proxy-structured.yml"
 [ $code -eq 0 ] && ok "G21 'not yet the client's' holds with an answer on an owner's behalf" || ko "G21 proxy not yet: exit $code: $out"
 summ "1–2" draft "the clients, mostly" "not yet technically complete" sum-tx.md
 g21 "$T/sum-tx.md" "$fx/ok-stage3.yml"
 grep -q "G21 Targets and verdicts reads 'the clients, mostly'; it reads one of" <<<"$out" && ok "G21 targets text is one of two values" || ko "G21 targets text: $out"
 # a known lead answer wins over an answer with no actor; an unknown actor alone leaves 'the client's' unconfirmed
-python3 -I - "$T/who-lead.yml" "$T/mixed.yml" "$fx/ok-stage3.yml" "$T/unknown.yml" <<'PY2'
+python3 -I - "$T/who-lead-structured.yml" "$T/mixed.yml" "$fx/ok-stage3.yml" "$T/unknown.yml" <<'PY2'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 d["questions"].append({"id": "Q-03", "question": "x", "to": "owner", "blocks": [4], "answer_ref": "D-08"})
@@ -996,7 +999,7 @@ del d["questions"][0]["answered_by"]
 yaml.safe_dump(d, open(sys.argv[4], "w"), sort_keys=False)
 PY2
 g21 "$T/sum-ok.md" "$T/mixed.yml"
-grep -q "it reads 'not yet the client's' (Q-01 still provisional: the lead's, or given on an owner's behalf)" <<<"$out" && ok "G21 a known lead answer is not hidden by an unknown actor" || ko "G21 mixed: $out"
+grep -q "it reads 'not yet the client's' (Q-01 still provisional: the lead's, or given on an owner's behalf, or free text frozen on a superseded question)" <<<"$out" && ok "G21 a known lead answer is not hidden by an unknown actor" || ko "G21 mixed: $out"
 g21 "$T/sum-ok.md" "$T/unknown.yml"
 [ $code -eq 1 ] && grep -q "Q-01 has no recorded actor" <<<"$out" && ok "G21 an unknown actor does not confirm 'the client's'" || ko "G21 unknown: exit $code: $out"
 summ "1–2" draft "not yet the client's" "not yet technically complete" sum-notyet.md
@@ -1039,7 +1042,7 @@ g21 "$T/sum-final.md" "$T/acc-accepted.yml"
 [ $lc -eq 0 ] && [ $code -eq 0 ] && ok "G21 a valid accepted engagement and its summary pass" || ko "G21 final: lint $lc, exit $code: $out"
 summ "1–6" "accepted by Sam Lee, product owner on 2026-03-02 (D-41)" "the client's" "accepted" sum-wrong.md
 g21 "$T/sum-wrong.md" "$T/acc-legacy.yml"
-grep -q "acceptance has by 'sponsor', on 2026-03-01, decision_ref D-40" <<<"$out" \
+grep -q "acceptance has by.name 'sponsor', on 2026-03-01, decision_ref D-40" <<<"$out" \
   && ok "G21 document status names acceptance's by, date and ref" || ko "G21 doc metadata: $out"
 summ "1–6" draft "the client's" "accepted" sum-draft6.md
 g21 "$T/sum-draft6.md" "$T/acc-accepted.yml"
@@ -1059,7 +1062,7 @@ done; ok "G21 a pending mark is stage N or stages N–M, 1 to 6, upwards, of thi
 python3 -I - "$T/acc-accepted.yml" "$T/acc-ready.yml" <<'PY2'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
-d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-03-01", "by": "lead", "decision_ref": "D-41"}
+d["acceptance"] = {"state": "ready_for_delivery", "on": "2026-03-01", "by": {"name": "lead", "role": "lead"}, "decision_ref": "D-41"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY2
 summ "1–6" draft "the client's" "ready for delivery" sum-clean.md
@@ -1085,7 +1088,7 @@ for st in s["stages"][2:4]:
     st.update(status="confirmed", confirmed_by="lead", confirmed_on="2026-01-25", decision_ref="D-09", reviews=[])
 yaml.safe_dump(s, open(sys.argv[3], "w"), sort_keys=False)
 for src, dst in ((s, sys.argv[4]), (o, sys.argv[5])):
-    d = copy.deepcopy(src); d["scope"]["lead"] = "Alex Doe"; d["questions"][0]["answered_by"] = "engagement lead"
+    d = copy.deepcopy(src); d["scope"]["lead"] = "Alex Doe"; d["questions"][0]["answered_by"] = {"name": "Alex Doe", "role": "lead"}
     yaml.safe_dump(d, open(dst, "w"), sort_keys=False)
 PY2
 summ "observability 1–2, SRE 1–4" draft "the client's" "not yet technically complete" sum-c.md
@@ -1122,7 +1125,7 @@ grep -q "the header has no 'Stages accepted:' line" <<<"$out" && ok "G21 a heade
 for who in "Sam Lee, assistant to the sponsor" "Sam Lee, not the sponsor" "Sam Lee, former sponsor" "Sponsorship Office, owner"; do
   summ "1–6" "accepted by $who on 2026-03-01 (D-40)" "the client's" "accepted" sum-who.md
   g21 "$T/sum-who.md" "$T/acc-legacy.yml"
-  grep -q "acceptance has by 'sponsor'" <<<"$out" || ko "G21 identity '$who' passed: $out"
+  grep -q "acceptance has by.name 'sponsor'" <<<"$out" || ko "G21 identity '$who' passed: $out"
 done; ok "G21 document status names acceptance's by as a whole part, not a substring"
 # the state G21 reads must be there: a malformed state is not certified
 printf '[]\n' > "$T/bad-root.yml"
@@ -1165,7 +1168,7 @@ grep -q "'\[name\]' is a placeholder" <<<"$out" && ok "G21 a header placeholder 
 # round four: a compound by matches whole; stage status and answer fields are values G21 reads
 python3 -I - "$T/acc-accepted.yml" "$T/acc-compound.yml" "$fx/ok-stage3.yml" "$T" <<'PY2'
 import copy, sys, yaml
-d = yaml.safe_load(open(sys.argv[1])); d["acceptance"]["by"] = "Sam Lee, sponsor"
+d = yaml.safe_load(open(sys.argv[1])); d["acceptance"]["by"] = {"name": "Sam Lee, sponsor", "role": "owner"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 b = yaml.safe_load(open(sys.argv[3])); T = sys.argv[4]
 d = copy.deepcopy(b); d["stages"][0]["status"] = "conifrmed"; yaml.safe_dump(d, open(f"{T}/bad-status.yml", "w"), sort_keys=False)
@@ -1176,7 +1179,7 @@ g21 "$T/sum-final.md" "$T/acc-compound.yml"
 [ $code -eq 0 ] && ok "G21 a compound acceptance.by matches the same compound" || ko "G21 compound by: exit $code: $out"
 summ "1–6" "accepted by Sam Lee, product owner on 2026-03-01 (D-40)" "the client's" "accepted" sum-po.md
 g21 "$T/sum-po.md" "$T/acc-compound.yml"
-grep -q "acceptance has by 'Sam Lee, sponsor'" <<<"$out" && ok "G21 a compound by does not match another role" || ko "G21 compound other: $out"
+grep -q "acceptance has by.name 'Sam Lee, sponsor'" <<<"$out" && ok "G21 a compound by does not match another role" || ko "G21 compound other: $out"
 summ "none" draft "the client's" "not yet technically complete" sum-none.md
 for f in bad-status bad-ref bad-by; do
   g21 "$T/sum-none.md" "$T/$f.yml"
@@ -1246,7 +1249,8 @@ st = [{"number": n, "status": "confirmed", "confirmed_by": "lead", "confirmed_on
        "decision_ref": f"D-2{n}", "reviews": []} for n in range(1, 7)]
 d = {"scope": {"decision_ref": "D-01", "access_granted_on": "2026-01-05"}, "stages": st,
      "questions": [{"id": "Q-01", "question": "x", "to": "owner", "blocks": [3], "answer_ref": "D-06",
-                    "answered_by": "lead" if extra == "provisional" else "product owner"}]}
+                    "answered_by": {"name": "lead", "role": "lead"} if extra == "provisional"
+                    else {"name": "product owner", "role": "owner"}}]}
 if extra == "noactor":
     del d["questions"][0]["answered_by"]
 if extra == "sreacc":
@@ -1451,7 +1455,7 @@ done; ok "G18 validated stands on the owner's own answer, structured or with a r
 summ "1–2" draft "the client's" "not yet technically complete" sum-st-ok.md
 g21 "$T/sum-st-ok.md" "$T/st-owner.yml"
 [ $code -eq 0 ] && ok "G21 reads a structured owner answer as the client's" || ko "G21 st owner: exit $code: $out"
-for v in st-delegate fx-lead-paren fx-delegated; do
+for v in st-delegate st-lead st-owner-obo; do
   g21 "$T/sum-st-ok.md" "$T/$v.yml"
   [ $code -eq 1 ] && grep -q "(Q-01 still provisional" <<<"$out" || ko "G21 $v: exit $code: $out"
 done; ok "G21 a structured or free-text proxy needs 'not yet the client's'"
@@ -1693,7 +1697,7 @@ for v in acc-proxy-validated acc-proxy-accepted acc-representing; do
   [ $code -eq 1 ] && grep -q "acceptance: G18 by reads as someone acting for the client" <<<"$out" \
     && ok "G18 $v: a proxy does not authorize a client state" || ko "G18 $v: exit $code: $out"
   run "$tool" acceptance "$T/$v.yml"
-  [ $code -eq 1 ] && grep -q "G18 by reads as someone acting for the client" <<<"$out" || ko "acceptance $v: exit $code: $out"
+  [ $code -eq 1 ] && grep -q "G18 by is free text" <<<"$out" && ! grep -q "acceptance ok" <<<"$out" || ko "acceptance $v: exit $code: $out"
 done
 for v in acc-lead-ready acc-proxy-ready; do
   run "$tool" lint "$T/$v.yml"; ft
@@ -2494,15 +2498,16 @@ src, T = sys.argv[1], sys.argv[2]
 for name, ref in (("ok", "D-50"), ("missing", "D-98"), ("dup", "D-27")):
     d = yaml.safe_load(open(src))
     d["scope"]["lead_corrections"] = [{"name": "Bo Chen", "decision_ref": ref, "date": "2026-01-25"}]
-    d["questions"][0]["answered_by"] = "Bo Chen"
+    # Bo Chen's answer is Decided by on the register (D-60), read from its wording there
+    d["questions"][0]["answer_ref"] = "D-60"; d["questions"][0].pop("answered_by")
     yaml.safe_dump(d, open(f"{T}/r2-lc-{name}.yml", "w"), sort_keys=False)
 PY2
-{ cat "$R2"; printf '| D-50 | Bo Chen was never the lead | sponsor |\n'; } > "$T/r2-reg-lc.md"
+{ cat "$R2"; printf '| D-50 | Bo Chen was never the lead | sponsor |\n| D-60 | x | Bo Chen |\n'; } > "$T/r2-reg-lc.md"
 run "$tool" acceptance "$T/r2-lc-ok.yml" --decisions "$T/r2-reg-lc.md"
 [ $code -eq 0 ] && grep -q "^acceptance ok: accepted$" <<<"$out" && ok "r2: a verified correction makes Bo Chen's answer the owner's (acceptance)" || ko "r2 lc ok: exit $code: $out"
 run "$tool" acceptance "$T/r2-lc-ok.yml"
-[ $code -eq 1 ] && grep -q "outstanding provisional answer Q-01" <<<"$out" \
-  && ok "r2: without the register the correction does not apply: Bo Chen's answer is the lead's (fail closed)" || ko "r2 lc no reg: exit $code: $out"
+[ $code -eq 1 ] && grep -q "Q-01 has no recorded actor" <<<"$out" && ! grep -q "acceptance ok" <<<"$out" \
+  && ok "r2: without the register neither the correction nor Bo Chen's answer can be read (fail closed)" || ko "r2 lc no reg: exit $code: $out"
 for v in missing:"D-98 is not in the decision register" dup:"D-27 is in the decision register more than once"; do
   f="${v%%:*}"; msg="${v#*:}"
   run "$tool" acceptance "$T/r2-lc-$f.yml" --decisions "$T/r2-reg-lc.md"
@@ -2572,5 +2577,109 @@ PY2
 run "$tool" lint "$S2/state.yml" --since HEAD --decisions "$R37"
 ! grep -q "question Q-05: G12" <<<"$out" && ok "r2 since: a question created with a mark has creation-time checks only" || ko "r2 since created: exit $code: $out"
 git -C "$S2" checkout -q -- state.yml
+
+
+# The form rule for answers (G17) and for acceptance.by (G18), read by every consumer: lint, check,
+# acceptance and summary. Rows: a current free-text answer; free text kept on a settled superseded
+# question (history); free text frozen on a superseded question whose replacement is open
+# (provisional, not refused); a free-text last answer of a chain; an actor recovered from the
+# register. Each row runs every consumer with the register given.
+MX="$T/matrix"; mkdir -p "$MX"
+printf '| ID | Decision | Decided by |\n|---|---|---|\n| D-06 | x | product owner |\n| D-07 | x | platform owner |\n| D-40 | x | Dana Lee |\n| D-41 | replace Q-01 by Q-02 | Dana Lee |\n| D-42 | y | Dana Lee |\n' > "$MX/dec.md"
+python3 -I - "$MX" <<'PY2'
+import copy, sys, yaml
+T = sys.argv[1]
+st = [{"number": n, "status": "confirmed", "confirmed_by": "lead", "confirmed_on": f"2026-02-0{n}",
+       "decision_ref": f"D-2{n}", "reviews": []} for n in range(1, 7)]
+base = {"scope": {"decision_ref": "D-01", "access_granted_on": "2026-01-05"}, "stages": st,
+        "questions": [{"id": "Q-01", "question": "x", "to": "owner", "blocks": [3], "answer_ref": "D-06",
+                       "answered_by": "product owner"}]}
+OWNER = {"name": "Dana Lee", "role": "owner"}
+def write(name, state, change=None, extra=None):
+    d = copy.deepcopy(base)
+    if change:
+        change(d)
+    d["acceptance"] = {"state": state, "on": "2026-03-01", "decision_ref": "D-40", "by": OWNER, **(extra or {})}
+    if state == "technically_complete":
+        d["acceptance"] = {"state": state}
+    yaml.safe_dump(d, open(f"{T}/{name}.yml", "w"), sort_keys=False)
+def mark(d, answer=None):
+    d["questions"][0].update(superseded_by="Q-02", superseded_ref="D-41")
+    q2 = {"id": "Q-02", "question": "y", "to": "owner", "blocks": []}
+    if answer is not None:
+        q2.update(answer_ref="D-42", answered_by=answer)
+    d["questions"].append(q2)
+write("current", "validated")
+write("history", "validated", lambda d: mark(d, OWNER))
+write("frozen", "technically_complete", lambda d: mark(d))
+write("frozen-validated", "validated", lambda d: mark(d))
+write("terminal", "validated", lambda d: mark(d, "Dana Lee"))
+write("register", "validated", lambda d: d["questions"][0].pop("answered_by"))
+write("by-text", "validated", lambda d: d["questions"][0].update(answered_by=OWNER), {"by": "Dana Lee, sponsor"})
+write("by-text-tc", "technically_complete", lambda d: d["questions"][0].update(answered_by=OWNER))
+d = yaml.safe_load(open(f"{T}/by-text-tc.yml")); d["acceptance"]["by"] = "Dana Lee, sponsor"
+yaml.safe_dump(d, open(f"{T}/by-text-tc.yml", "w"), sort_keys=False)
+# a combined engagement: the observability file sound, the SRE file with a free-text answer or a register actor
+for name, by in (("free", "platform owner"), ("reg", None)):
+    o = copy.deepcopy(base); o["questions"][0]["answered_by"] = OWNER; o["scope"]["combined"] = True
+    o["acceptance"] = {"state": "validated", "on": "2026-03-01", "decision_ref": "D-40", "by": OWNER,
+                       "other_type_checked": "2026-03-01", "other_type_provisional_checked": "2026-03-01"}
+    r = copy.deepcopy(base); r["assessment"] = "sre"; r["scope"]["combined"] = True
+    r["questions"][0]["answer_ref"] = "D-07"
+    if by is None:
+        r["questions"][0].pop("answered_by")
+    else:
+        r["questions"][0]["answered_by"] = by
+    import os; os.makedirs(f"{T}/c-{name}/sre", exist_ok=True)
+    yaml.safe_dump(o, open(f"{T}/c-{name}/engagement-state.yml", "w"), sort_keys=False)
+    yaml.safe_dump(r, open(f"{T}/c-{name}/sre/engagement-state.yml", "w"), sort_keys=False)
+PY2
+printf '# Observability assessment — summary\n\nProject: Demo · Version: abc1234 · Date: 2026-03-01 · Stages accepted: 1–6 ·\nDocument status: draft\nTargets and verdicts: %s\nAcceptance: %s\n\n## 1. Answer\n\nText.\n' \
+  "the client's" "validated by the client's owners" > "$MX/sum-v.md"
+printf '# Observability assessment — summary\n\nProject: Demo · Version: abc1234 · Date: 2026-03-01 · Stages accepted: 1–6 ·\nDocument status: draft\nTargets and verdicts: %s\nAcceptance: %s\n\n## 1. Answer\n\nText.\n' \
+  "not yet the client's" "technically complete" > "$MX/sum-tc.md"
+printf '# Observability assessment — summary\n\nProject: Demo · Version: abc1234 · Date: 2026-03-01 · Stages accepted: observability 1–6, SRE 1–6 ·\nDocument status: draft\nTargets and verdicts: %s\nAcceptance: %s\n\n## 1. Answer\n\nText.\n' \
+  "the client's" "validated by the client's owners" > "$MX/sum-c.md"
+mx() {  # $1 row, $2 summary file, $3 expected exits "lint check acceptance summary", $4 a pattern each failing consumer prints, or -
+  local f="$MX/$1.yml" got="" c
+  for c in lint check acceptance summary; do
+    case $c in
+      lint) run "$tool" lint "$f" --decisions "$MX/dec.md" ;;
+      check) run "$tool" check "$f" 6 --decisions "$MX/dec.md" ;;
+      acceptance) run "$tool" acceptance "$f" --decisions "$MX/dec.md" ;;
+      summary) run "$tool" summary "$MX/$2" "$f" --decisions "$MX/dec.md" ;;
+    esac
+    got="$got${got:+ }$code"
+    if [ $code -ne 0 ] && [ "$4" != - ] && ! grep -qE "$4" <<<"$out"; then got="$got(no match)"; fi
+    if [ $code -eq 0 ] && grep -q "is free text" <<<"$out"; then got="$got(free text named)"; fi
+  done
+  [ "$got" = "$3" ] && ok "matrix $1: lint, check, acceptance, summary exit $3" || ko "matrix $1: want $3, got $got: $out"
+}
+mx current sum-v.md "1 1 1 1" "G17 answered_by is free text \('product owner'\)"
+mx history sum-v.md "0 0 0 0" -
+mx frozen sum-tc.md "0 0 0 0" -
+mx frozen-validated sum-v.md "1 1 1 1" "free text frozen on a superseded question|the state file has errors"
+mx terminal sum-v.md "1 1 1 1" "G17 answered_by is free text \('Dana Lee'\)"
+mx register sum-v.md "0 0 0 0" -
+mx by-text sum-v.md "1 1 1 1" "G18 by is free text \('Dana Lee, sponsor'\)"
+mx by-text-tc sum-tc.md "1 1 1 1" "G18 by is free text \('Dana Lee, sponsor'\)"
+run "$tool" lint "$MX/frozen.yml" --decisions "$MX/dec.md"
+grep -q "question Q-01: W03 answered in free text on a superseded question, kept as recorded ('product owner')" <<<"$out" \
+  && ! grep -q "G17" <<<"$out" && ok "matrix frozen: W03 names the frozen answer as provisional, no G17" || ko "matrix frozen W03: $out"
+run "$tool" lint "$MX/terminal.yml" --decisions "$MX/dec.md"
+grep -q "question Q-01: G09 its chain ends at Q-02, and its answer has no actor that passes G17" <<<"$out" \
+  && ok "matrix terminal: a free-text last answer settles nothing (G09)" || ko "matrix terminal G09: $out"
+run "$tool" lint "$MX/history.yml"
+[ $code -eq 1 ] && grep -q "question Q-01: W03 answered in free text on a superseded question" <<<"$out" \
+  && grep -q "G18 outstanding provisional answer Q-01" <<<"$out" && ! grep -q " G17 " <<<"$out" \
+  && ok "matrix history without the register: not settled, so frozen and provisional (validated waits), not refused as free text" || ko "matrix history no register: exit $code: $out"
+for v in free reg; do
+  want=1; [ $v = reg ] && want=0
+  run "$tool" acceptance "$MX/c-$v/engagement-state.yml" "$MX/c-$v/sre/engagement-state.yml" --decisions "$MX/dec.md"; a=$code
+  run "$tool" summary "$MX/sum-c.md" "$MX/c-$v/engagement-state.yml" "$MX/c-$v/sre/engagement-state.yml" --decisions "$MX/dec.md"; s=$code
+  run "$tool" lint "$MX/c-$v/sre/engagement-state.yml" --decisions "$MX/dec.md"; l=$code
+  [ "$a $s $l" = "$want $want $want" ] && ok "matrix combined, SRE answer $v: acceptance, summary and lint of the SRE file exit $want" \
+    || ko "matrix combined $v: acceptance $a, summary $s, lint $l: $out"
+done
 
 exit $fail

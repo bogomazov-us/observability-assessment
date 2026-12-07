@@ -42,7 +42,8 @@
 #   beside the manifest, and sre/engagement-state.yml; a combined engagement needs both, each
 #   with six stages confirmed, the SRE file without an acceptance record and, from validated on,
 #   no provisional answer; from validated on every recorded answer has a known actor; and
-#   acceptance.by is {name, role}, not free text (G18; warning W09 until 0.22.0);
+#   acceptance.by and every current answered_by are {name, role}, not free text (G18, G17;
+#   warning W09 until 0.22.0);
 # - a state file records a correction (a supersession, superseded_by or superseded_ref, or
 #   scope.lead_corrections) and no decision register is found: the correction changes who
 #   authorized what only once its decision is verified there (tools/stagegate.md); the register

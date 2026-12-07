@@ -252,7 +252,37 @@ def resolve_answer(q, scope, decisions=None, conflicts=frozenset(), historical=F
         return a
     if a["value"] is not None:
         read_actor(a, a["value"], scope, q.get("on_behalf_of"), historical=historical)
+        free_text_rule(a, q, historical)
     return a
+
+
+def free_text_rule(a, q, historical=False):
+    """The one form rule for an answer's actor, applied wherever an answer is read (lint, check,
+    acceptance, summary, and the settlement of a supersession chain): free text in answered_by is
+    refused (G17; warning W09 until 0.22.0). Two records keep the form they were recorded in:
+    Decided by recovered from the register (source "register"), and the answer of a settled
+    superseded question (historical). A third is frozen but not yet settled: a question that
+    carries a superseded_by mark, whose replacement is still open or unverified. G12 forbids
+    restating it, so it is not refused; it is read as provisional (kind "frozen"), never final,
+    so it authorizes nothing until the chain settles."""
+    if a["source"] != "state" or not isinstance(a["value"], str) or historical:
+        return a
+    if is_text(q.get("superseded_by")):
+        a["kind"] = a["kind"] or "frozen"
+        return a
+    a["errors"].append(free_text_message("answered_by", a["value"]))
+    return a
+
+
+def free_text_message(field, value):
+    if field == "answered_by":
+        return (f"answered_by is free text ({value!r}): an actor is recorded, not parsed. Record answered_by: "
+                "{name, role: owner|lead|delegate}, with on_behalf_of beside it when someone answered for the "
+                "owner; restating it on the same answer_ref is allowed within G12's grammar "
+                "(tools/stagegate.md, \"Who answered, and on whose behalf\")")
+    return (f"by is free text ({value!r}): an actor is recorded, not parsed. Record by: {{name, role: "
+            "owner|lead|delegate}, with on_behalf_of beside it when someone acted for the owner; restating it "
+            "on the same decision ref is allowed (tools/stagegate.md, \"Who set the state\")")
 
 
 # How read_actor words its messages: (field, who acted, what they gave, where on_behalf_of goes).
@@ -349,7 +379,11 @@ def resolve_by(acc, scope):
         a["errors"].append(f"by is {{name, role}}; got {by!r}")
         return a
     a.update(source="state", value=by)
-    return read_actor(a, by, scope, obo, ACCEPTANCE_WORDS)
+    read_actor(a, by, scope, obo, ACCEPTANCE_WORDS)
+    if a["legacy"]:
+        # the same form rule as an answer's (free_text_rule): refused, still read from its wording
+        a["errors"].append(free_text_message("by", by))
+    return a
 
 
 def authority_errors(state, acc, who, require=True):
@@ -390,6 +424,8 @@ def has_by(v):
 
 
 def answer_who(a):
+    if a["kind"] == "frozen":
+        return "in free text on a superseded question, kept as recorded"
     return "by the lead" if a["kind"] == "lead" else "on an owner's behalf"
 
 
@@ -759,15 +795,14 @@ def lint(doc, rep, decisions=None, conflicts=None):
         if ans["actor"] and ans["kind"] and current:
             note = " (Decided by on the register; answered_by is not in the state file yet)" \
                 if ans["source"] == "register" else ""
-            rep.warn(where, "W03", f"answered {answer_who(ans)}{note}, acting as owner: not the client's answer; "
-                                  "the report states that targets and verdicts are not yet the client's")
-        if current and ans["source"] == "state" and isinstance(ans["value"], str):
-            # An error since 0.23.0, with or without --strict (W09 until 0.22.0); a settled superseded
-            # answer is history and keeps the form it was recorded in.
-            rep.error(where, "G17", f"answered_by is free text ({ans['value']!r}): an actor is recorded, not "
-                      "parsed. Record answered_by: {name, role: owner|lead|delegate}, with on_behalf_of beside "
-                      "it when someone answered for the owner; restating it on the same answer_ref is allowed "
-                      "within G12's grammar (tools/stagegate.md, \"Who answered, and on whose behalf\")")
+            if ans["kind"] == "frozen":
+                rep.warn(where, "W03", f"answered {answer_who(ans)} ({ans['value']!r}): frozen by the supersession "
+                                      "(G12), so not refused as free text, and provisional, not the client's answer, "
+                                      "until the question that replaces it is answered and the chain settles "
+                                      "(--decisions)")
+            else:
+                rep.warn(where, "W03", f"answered {answer_who(ans)}{note}, acting as owner: not the client's answer; "
+                                      "the report states that targets and verdicts are not yet the client's")
         if ans["hint"] and current:
             field = "Decided by on the register" if ans["source"] == "register" else "answered_by"
             rep.warn(where, "W08", f"ambiguous authority: {field} is free text ({ans['value']!r}) whose wording "
@@ -1148,8 +1183,8 @@ def check_summary(path, states, rep, decisions=None):
     header lines are read in the visible text only (not in a comment or a code block), each once:
     Stages accepted ("none", "1" or "1–N"; in a combined engagement "observability 1–N, SRE
     1–M"), the last stage confirmed in order; Document status, "draft" until acceptance.state is
-    accepted, then "accepted by NAME[, TITLE] on DATE (REF)" with by.name (or by as free text in an
-    older record), the date and the ref; the title is optional and not checked against by.role;
+    accepted, then "accepted by NAME[, TITLE] on DATE (REF)" with by.name (free text in by is refused,
+    G18, before this is read), the date and the ref; the title is optional and not checked against by.role;
     Targets and verdicts, "not yet the client's" while any owner answer in either file is still
     provisional (the lead's, or given on an owner's behalf), else "the client's", which a question with no recorded actor leaves
     unconfirmed; Acceptance, the phrase for acceptance.state, read from the observability file.
@@ -1277,7 +1312,8 @@ def check_summary(path, states, rep, decisions=None):
             rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads one of: {', '.join(TARGETS)}")
         elif lead and v.lower() != TARGETS[1]:
             rep.error(where, "G21", f"Targets and verdicts reads '{v}'; it reads '{TARGETS[1]}' "
-                                    f"({', '.join(lead)} still provisional: the lead's, or given on an owner's behalf)")
+                                    f"({', '.join(lead)} still provisional: the lead's, or given on an owner's behalf, "
+                                    "or free text frozen on a superseded question)")
         elif not lead and unknown and v.lower() == TARGETS[0]:
             rep.error(where, "G21", f"Targets and verdicts reads '{v}', and {', '.join(unknown)} has no recorded "
                                     "actor: record answered_by, or give the decision register (--decisions)." + why)
@@ -1431,12 +1467,6 @@ def lint_acceptance(doc, stages, rep, decisions=None):
     who = resolve_by(acc, scope)
     for msg in who["errors"]:
         rep.error("acceptance", "G18", msg)
-    if who["legacy"]:
-        # An error since 0.23.0, with or without --strict (W09 until 0.22.0).
-        rep.error("acceptance", "G18", f"by is free text ({acc.get('by')!r}): an actor is recorded, not parsed. "
-                  "Record by: {name, role: owner|lead|delegate}, with on_behalf_of beside it when someone acted "
-                  "for the owner; restating it on the same decision ref is allowed (tools/stagegate.md, "
-                  "\"Who set the state\")")
     confirmed6 = as_date((stages.get(6) or {}).get("confirmed_on"))
     if not all(n in stages and stages[n].get("status") == "confirmed" for n in STAGES):
         missing = next(n for n in STAGES if stages.get(n, {}).get("status") != "confirmed")
@@ -1465,7 +1495,8 @@ def lint_acceptance(doc, stages, rep, decisions=None):
         pending = outstanding_provisional(doc, decisions)
         if pending:
             rep.error("acceptance", "G18",
-                      f"outstanding provisional answer {pending[0]} is still the lead's, or given on an owner's behalf. "
+                      f"outstanding provisional answer {pending[0]} is still the lead's, or given on an owner's behalf, "
+                      "or free text frozen on a superseded question that has not settled. "
                       f"Supersede it with a new decision ref before {state}. technically_complete may stand while it does. "
                       "A past acting_as_owner mark does not block this state.")
         for msg in authority_errors(state, acc, who, require=False):

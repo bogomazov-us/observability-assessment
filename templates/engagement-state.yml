@@ -38,7 +38,7 @@
 #           with answer_ref and absent while open: {name, role}, role owner (the
 #           owner, in their own name), lead (the engagement lead, in the client's place) or
 #           delegate (someone else, for the owner); free text (role or name) is refused on a
-#           current answer (G17); a settled superseded answer keeps the form it was recorded in.
+#           current answer (G17); a superseded answer keeps the form it was recorded in.
 #           on_behalf_of, beside it, names whose answer it is when someone answered for the
 #           owner; a delegate sets it. Role lead or delegate, or any on_behalf_of, is
 #           provisional: not the client's answer (W03), and no client acceptance state while
