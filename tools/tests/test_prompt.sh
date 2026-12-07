@@ -172,12 +172,22 @@ for f in tools/agent/stage-[1345]-*.md sre/agent/stage-[1345]-*.md; do
     && pass "$t stage $n names the evidence sources" || fail "$t stage $n: evidence sources not named in its boundaries"
   grep -qF "# Evidence sources per dimension" "$o" && fail "$t stage $n: evidence sources appended" || pass "$t stage $n: evidence sources not appended"
 done
-for d in $(seq 1 15); do grep -qE "^\| $d \| [^|]+\(\`[a-z_]+\`\) \|" "$E" || { fail "evidence sources: observability dimension $d missing"; d=x; break; }; done
-[ "$d" = x ] || pass "evidence sources: a row per observability dimension"
-[ "$(awk '/^## SRE dimensions/{p=1} p && /^\| [0-9]+ \|/' "$E" | wc -l)" -eq 10 ] && pass "evidence sources: a row per SRE dimension" \
-  || fail "evidence sources: not ten SRE rows"
-grep -qF "Not found there is not absent." "$E" && grep -qF "Ask the owner where it is" "$E" \
-  && pass "evidence sources: not found is not absent; the owner is asked" || fail "evidence sources: no owner-question rule"
+# the tables list the models' dimensions exactly, in order: number, name and id against tools/maturity.py
+# (DIMENSIONS_V2, SRE_DIMENSIONS), which the calculator checks every maturity file against
+want="$(cd tools && python3 -c 'import maturity as m
+for n, (a, i) in m.DIMENSIONS_V2.items(): print(f"obs|{n}|{a}|{i}")
+for n, a in m.SRE_DIMENSIONS.items(): print(f"sre|{n}|{a}")')"
+got="$(awk -F' [|] ' '/^## Observability dimensions/{t="obs"} /^## SRE dimensions/{t="sre"}
+  t && /^[|] [0-9]+ [|]/ { sub(/^[|] /, ""); d = $2
+    if (t == "obs") { sub(/ [(]`/, "|", d); sub(/`[)]$/, "", d) }
+    print t "|" $1 "|" d }' "$E")"
+[ -n "$want" ] && [ "$got" = "$want" ] && pass "evidence sources: every dimension of both models, in order, with its name and id" \
+  || { fail "evidence sources: dimension tables differ from tools/maturity.py"; diff <(echo "$want") <(echo "$got") || true; }
+f="$(flat "$E")"
+case "$f" in *"it grants no access.** Search only the locations the stage's \"Inputs\" list and the data-handling decision allow."*) true ;; *) false ;; esac \
+  && pass "evidence sources: grants no access; only the stage's inputs are searched" || fail "evidence sources: no access precedence"
+case "$f" in *"Not found there is not shown absent."*"Missing in one place does not undo sufficient evidence from another."*"Ask the owner where it is"*) true ;; *) false ;; esac \
+  && pass "evidence sources: not found is not absent; other evidence still counts; the owner is asked" || fail "evidence sources: absence or owner-question rule missing"
 
 # agent mode per stage (backlog 24): each stage file declares its mode once, in its header, and the
 # whole declaration, normalised to one line, equals the canonical one for its stage
@@ -199,6 +209,8 @@ done
 # the second reading is not a stage but declares a mode the same way: approvals throughout
 mode_ok tools/agent/review-findings.md obs 1 && pass "second reading declares approvals throughout" \
   || { fail "second reading: mode declaration is not the canonical one"; echo "  got:  $(mode_decl tools/agent/review-findings.md)"; }
+case "$(flat tools/agent/review-findings.md)" in *"The person checks the active mode against that line before starting the reading"*"the hand-over to the reviewer names a mode that differed and any read the tool's classifier refused"*) true ;; *) false ;; esac \
+  && pass "second reading: the person's mode check; a mismatch or refusal reported in the hand-over" || fail "second reading: no mode check or hand-over report"
 # negative cases on temporary copies: each must be refused
 M="$T/mode"; mkdir -p "$M"
 cp tools/agent/stage-3-gap.md "$M/exc.md"

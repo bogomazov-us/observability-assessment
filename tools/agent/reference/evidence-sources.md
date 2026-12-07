@@ -2,7 +2,13 @@
 
 *Reference for the stages that gather evidence: 1, 3, 4 and 5 of both assessment types.
 `prompt.sh` does not append it; each of those prompts names it in one line, and the agent reads
-it before looking for a dimension's evidence. A rule here binds as if it were in the prompt.*
+it before looking for a dimension's evidence.*
+
+**This reference names likely evidence locations; it grants no access.** Search only the
+locations the stage's "Inputs" list and the data-handling decision allow. A location the table
+names that the stage does not list is not searched: ask the owner whether the evidence is there,
+and the person for the access, before anything in it is read. Where this file and the stage
+prompt or its rules seem to differ, the prompt and the rules decide.
 
 Where the evidence of each maturity dimension usually lives, by class of place. Tool names are
 examples of a class, not requirements. *What* counts as evidence for a level is in the maturity
@@ -25,19 +31,26 @@ first.
 
 ## When the evidence is not where it usually lives
 
-1. **Look first where the table says**, then in the places the inputs name. Record each search
-   (place, query or path, window) whether it found anything or not.
-2. **Not found there is not absent.** Write no claim wider than the places searched
+1. **Look first where the table says, among the locations the stage allows.** Record each
+   search (place, query or path, window) whether it found anything or not.
+2. **Not found there is not shown absent.** Write no claim wider than the places searched
    ([claims](../rules/claims.md)). Defect and incident history in particular lives in the
    tracker, not in the repository: an empty `git log` search says nothing about incidents.
-3. **Ask the owner where it is** when the usual place is empty, out of the access granted, or
-   the client keeps it elsewhere: an owner question
+3. **Missing in one place does not undo sufficient evidence from another.** Instrumentation a
+   platform injects leaves nothing in the repository, yet the telemetry backend may show it in
+   full: score from what the allowed evidence establishes. A criterion or dimension is left
+   `not_scored` only where the evidence available is not enough to establish its level; that
+   is *not established*, not level 1 and not *shown absent*. N/A follows the maturity model's
+   N/A rules, not this file.
+4. **Ask the owner where it is** when the usual place is empty, not among the locations the
+   stage allows, or the client keeps the evidence elsewhere, and what the allowed locations
+   show does not settle the question: an owner question
    ([owner questions](../rules/owner-questions.md)) that names the dimension, the places already
-   searched and what record would show it. What depends on it waits, and the dimension is
-   `not_scored` until the answer, not level 1.
-4. **The answer decides the next search.** A place it names is searched like any other, and the
-   new access goes through the person. An owner's answer, recorded in the decision register,
-   that no such record exists is what an absence then cites, with the searches.
+   searched and what record would show it. Only what depends on the answer waits.
+5. **The answer decides the next search.** A place it names is searched only once the stage's
+   inputs or the person grant access to it, like any new access. An owner's answer, recorded in
+   the decision register, that no such record exists is what a claim of absence then cites,
+   with the searches: *shown absent*, as far as the owner can say.
 
 ## Observability dimensions
 

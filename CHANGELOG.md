@@ -9,20 +9,27 @@ GitHub are taken from the section of the tagged version.
   names, for each dimension of the observability model (1 to 15) and of the SRE model (1 to
   10), where its evidence usually lives, by class of place (repository, telemetry backend,
   alerting and on-call tool, tracker, wiki and documents, CI/CD system, provider consoles), and
-  when the owner is asked instead. Evidence not found where it usually lives is not an absence:
-  the search is recorded, no claim goes wider than the places searched, and the owner is asked
-  where it is through the owner-questions rule; incident and defect history is looked for in
-  the tracker, not the repository. Stages 1, 3, 4 and 5 of both types name the file in one
+  when the owner is asked instead. It grants no access: only the locations the stage's inputs
+  and the data-handling decision allow are searched, and the owner and the person are asked
+  before any other. Evidence not found where it usually lives is not shown absent: the search
+  is recorded, no claim goes wider than the places searched, sufficient evidence from another
+  allowed place still scores the dimension, a level is `not_scored` only where the evidence
+  available does not establish it, and the owner is asked where the rest is through the
+  owner-questions rule; incident and defect history is looked for in the tracker, not the
+  repository. Stages 1, 3, 4 and 5 of both types name the file in one
   boundary line; `prompt.sh` does not append it. The largest assembled prompts grow to 2596
   words (observability stage 5, SRE stage 4), within the 2600-word budget, which is unchanged.
 - **Mode of the second reading.** `tools/agent/review-findings.md` states its mode on a
   **Mode** line like the stage prompts: approvals throughout, auto mode not allowed. It reads
-  only the files the person names, and approving each read is where that list is seen to hold;
-  it has no progress log for the harness note auto mode needs. `tools/agent/README.md`,
-  "Agent mode", has a row for it.
+  only the files the person names, and approving each read is where that list is seen to hold.
+  The person checks the mode before starting it, as before a stage; with no progress log, the
+  second reader reports a mode mismatch or a classifier refusal to the reviewer in its
+  hand-over. `tools/agent/README.md`, "Agent mode", has a row for it.
 - Tests: the evidence-collecting stages name the file in their boundaries and their assembled
-  prompts do not contain it; the file has a row per dimension of both models and the
-  owner-question rule; the second reading declares the canonical approvals-throughout line.
+  prompts do not contain it; its tables list the dimensions of both models in order, number,
+  name and id equal to `tools/maturity.py`; it states that it grants no access and the
+  absence and owner-question rules; the second reading declares the canonical
+  approvals-throughout line and the hand-over report.
 
 ## 0.21.2 — 2026-12-06
 

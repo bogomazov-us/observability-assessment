@@ -6,6 +6,11 @@ too. It is not a stage: it opens no gate, and no gate waits for it. Both assessm
 
 **Mode:** approvals throughout; auto mode is not allowed ([agent mode](README.md#agent-mode)).
 
+The person checks the active mode against that line before starting the reading, as before a
+stage. If auto mode is on, stop before the next read. The reading is not a stage and keeps no
+progress log: the hand-over to the reviewer names a mode that differed and any read the tool's
+classifier refused, which is not retried another way.
+
 **What it is.** A second reader of each drafted finding against the claim rules, so the reviewer
 starts from a list of places to look. **What it is not.** Evidence, a re-check or a verdict. A
 reader run on the same model as the drafter tends to share its blind spots: a finding it passes
@@ -85,3 +90,4 @@ had not run.
 - [ ] The review file is not named by any review in the state file: the round is still open.
 - [ ] Every row names a finding, a rule and the excerpt it rests on; every Reviewer cell is `open`.
 - [ ] No row says a claim is true, confirmed or proven.
+- [ ] The hand-over names any mode mismatch or classifier refusal, or says there was none.
