@@ -3,7 +3,7 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.23.0 — 2026-12-07
 
 The two warnings announced in 0.22.0 are errors without `--strict`: a criterion N/A on a
 dimension the scoring file does not list, and an actor recorded as free text.
