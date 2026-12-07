@@ -27,11 +27,11 @@ engagement froze, and compare the new draft with the confirmed result finding by
 - **Separate output:** the replay writes into a store the client's leave names, outside the
   engagement's git history; the confirmed result is read, never written. (Revised in
   [02-prd.md](02-prd.md), D8.)
-- **Comparison:** a tool pairs each replayed finding with a confirmed one, by the evidence it
-  cites and the function it is about, and labels each pair or orphan: matched, changed in
-  substance (scope, severity, conclusion), new, or missing.
-- **Review of differences only:** a person reads the changed, new and missing findings, not the
-  whole report again.
+- **Comparison:** a tool groups each replayed finding with the confirmed ones that may
+  correspond, by the evidence it cites and the function it is about; a person decides whether
+  they agree. (Revised in [03-architecture.md](03-architecture.md#grouping-fr12-fr13-open-question-4).)
+- **Review of correspondence groups:** a person adjudicates each reference finding against the
+  replay findings grouped with it, and each new replay finding, not the whole report again.
 
 ## What it measures, and what it does not
 
@@ -71,8 +71,8 @@ The client does not use it and does not receive it. A replay is an internal meas
 4. **The confirmed engagement is not changed.** Its state file, reviews and reports stay as
    they are. The replay keeps its own state, progress logs and outputs in its store.
 5. **Generic kit, private runs.** The method and the tools go into the kit. Snapshots, replay
-   outputs and their reviews stay in the engagement's own repository, under the client's
-   rules, and never enter the kit.
+   outputs and their reviews stay in the store the client's leave names, under the client's
+   rules, and never enter the kit; the engagement repository keeps only control metadata.
 
 ## Success criteria for the first version
 

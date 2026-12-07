@@ -43,7 +43,9 @@ The first version replays stage 4 alone.
 | D3 | Chain or isolated | Isolated: the replay reads the confirmed outputs of stages 1 to 3 | proposed |
 | D4 | Input and reference boundaries | Two commits named by the person for the first version, each with a reason: the **input commit** (the last commit before the original stage 4 began drafting) and the **reference commit** (the confirmation that closed that same run of the stage). Recorded in the manifest. Automatic discovery is a later version; new engagements record the input commit when a stage starts | proposed |
 | D5 | Runs | Three runs per arm as an exploratory budget, more allowed when a difference could change a release decision. Reported as each value, the median and the range; no rule infers significance from overlap | proposed |
-| D6 | Questions and checks the replay would make | Recorded, never sent: "would ask" (owner question) and "would check" (a code or estate read). Counted against the questions already open at the input commit: only new ones count | proposed |
+| D6 | Questions and checks the replay would make | Recorded, never sent: "would ask" (owner question) and "would check" (a code or estate read). Counted against the input: a question already open at the input commit, or a check matching an
+entry of the input's evidence catalogs (same kind, source, query or path, and purpose), is not
+new | proposed |
 | D7 | Granularity | Per finding group and per finding, by severity and dimension; never pooled across engagements | proposed |
 | D8 | Client leave | Written leave recorded as a decision before a snapshot is kept, naming: purpose, store, processing environment and model provider, who may run a replay, the data categories, the period, and deletion. The kit gives a SOW clause; an edition words it for its own contracts | proposed |
 | D9 | Control | Each replay runs two arms on the same snapshot, model configuration, workspace and comparison: the **baseline** (the harness version the engagement used) and the **candidate**. A version effect is read only between the arms. If the baseline cannot be run, the result is labelled "historical agreement under restricted evidence" and attributes nothing to the version | proposed |
@@ -65,14 +67,21 @@ The first version replays stage 4 alone.
   history unless the leave names git history and how it is purged. The engagement repository
   may keep control metadata only: the manifest of paths and hashes, the retention record, the
   run ledger.
-- FR3. Every operation that reads or writes client data (snapshot, verify, prepare, collect,
-  compare, the measures) refuses after `delete_by` or once the leave is withdrawn (a later
-  decision). Deleting is the person's act; the tool lists what to delete and checks afterwards
-  that the store no longer holds it.
+- FR3. Every operation that processes client data (snapshot, verify, eligibility, prepare,
+  collect, group, report, the measures) refuses after `delete_by` or once the leave is withdrawn
+  (a later decision). Stopping a run and deleting are exempt and stay available. On expiry or
+  withdrawal an active run is stopped and its outputs are not collected; the person deletes the
+  store, every registered workspace, backups and any copy the model provider retains (as the
+  leave names it), and the tool lists what to delete and checks afterwards what it can see.
 
 **Snapshot**
 
-- FR4. A tool writes the snapshot of stage 4 from the input commit: each file with its artifact
+- FR4. A tool checks the two boundaries before writing anything: the input commit is an ancestor
+  of the reference commit; at the input commit stages 1 to 3 are confirmed and stage 4 is not;
+  at the reference commit stage 4 is confirmed, and it is the first confirmation of stage 4 after
+  the input commit (so both belong to one run of the stage). The person's reasons are recorded
+  beside these checks, not instead of them. It then writes the snapshot of stage 4 from the
+  input commit: each file with its artifact
   class (confirmed earlier-stage output, owner answer before the boundary, pre-existing finding
   written by a person, register, questions), its SHA-256, and the source commit. Pre-existing
   findings are marked as supplied: reproducing one is not a discovery.
@@ -81,8 +90,10 @@ The first version replays stage 4 alone.
 - FR6. Before every run the manifest is verified against the stored files: a missing, changed
   or unexpected file stops the run. Verification does not depend on the original repository
   still holding the files.
-- FR7. A person records the eligibility of each reference finding (D10) before the first run;
-  the tool refuses to compare without it.
+- FR7. A person records the eligibility of each reference finding (D10) before the first run:
+  every reference finding exactly once, no other id. `prepare` refuses until it is complete; its
+  hash is then frozen in the manifest, both arms run under the same hash, and grouping refuses if
+  it changed.
 
 **Run**
 
@@ -92,10 +103,12 @@ The first version replays stage 4 alone.
   run's output and no persistent agent memory.
 - FR9. A run records: arm, kit version and commit with a content hash, agent tool and version,
   model identifier and settings, the execution environment, start and end time, and its state
-  (prepared, running, completed, blocked, failed, collected). A run id is never reused; a
+  two separate fields: the execution outcome (completed, blocked, failed, stopped) and the
+  collection status (prepared, running, collected, discarded). A run id is never reused; a
   collected run is never replaced.
 - FR10. A blocked or partly completed run is a valid outcome and is reported as such; nothing
-  instructs the agent to get around a block.
+  instructs the agent to get around a block. Agreement per arm is computed over completed runs;
+  blocked, failed and stopped runs are counted and shown beside it.
 - FR11. Would ask and would check items are written in the run (D6), never sent or executed.
 
 **Comparison**
@@ -106,11 +119,15 @@ The first version replays stage 4 alone.
   kept as ambiguous, never broken by id order.
 - FR13. Each group carries difference flags: severity, dimension, model, evidence. Flags never
   decide agreement.
-- FR14. A person adjudicates each group as equivalent, partial or different, or records that it
-  was not reviewed. If only a sample is reviewed, the sample and its size are recorded.
+- FR14. A person adjudicates **each reference finding** within its group: equivalent, partial,
+  different or not reviewed; for a refuted one, claim repeated or not. Each replay finding of a
+  new group is adjudicated supported, unsupported or not reviewed. If only a sample is reviewed,
+  the sample and its size are recorded.
 - FR15. The report gives, per arm and per run: the reference counts (eligible, unavailable,
   uncertain, refuted, left out), replay findings, groups; agreement as adjudicated-equivalent
-  eligible reference findings over eligible reference findings; new findings; refuted claims
+  eligible reference findings over eligible reference findings ("not measured" when there are
+  none; with a sample, the share within the sample and the lower bound over all eligible
+  findings, both labelled); new findings; refuted claims
   repeated (person-checked); would ask and would check; and the baseline-to-candidate
   difference with each arm's values, median and range.
 
@@ -119,8 +136,9 @@ The first version replays stage 4 alone.
 - FR16. `tools/harness-metrics.py` prints replay results in their own section and JSON key, not
   as a review class, never pooled with the engagement's measures and never read against the 70 %
   target. Adding a replay never changes the engagement's own figures.
-- FR17. Client packaging (`package.sh`) refuses a replay path, and no kit release, export or
-  init script copies one.
+- FR17. Client packaging (`package.sh`) refuses any path under `replay/` or in the store, by path
+  and provenance (never by content hash: the engagement's own files are identical to their frozen
+  copies), and no kit release, export or init script copies one.
 - FR18. A method page describes when to replay, what it measures and what it does not, the
   execution boundary and the data-handling conditions; `method/agent-data-handling.md` points at
   it. `templates/sow.md` gets an optional retention clause (D8).

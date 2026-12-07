@@ -24,7 +24,7 @@ nothing else.
 
 ```
 tools/replay.py   retention · snapshot · verify · eligibility · prepare · preflight
-                  collect · group · report · purge-check
+                  collect · group · report · stop · purge-check
 templates/replay-instructions.md   the instructions file of a replay workspace
 method/agent-replay.md             when to replay, what it measures, the conditions
 tools/harness-metrics.py           a separate replay section (FR16)
@@ -50,11 +50,17 @@ delete_by: 2027-06-30         # inclusive, UTC
 withdrawn_ref: null           # a later decision that withdraws the leave
 ```
 
-The retention check, run first by every subcommand that touches the store: the record exists,
+The retention check, run first by every subcommand that processes client data (`snapshot`,
+`verify`, `eligibility`, `prepare`, `preflight`, `collect`, `group`, `report`): the record exists,
 every field is filled, `decision_ref` resolves to one decision, `withdrawn_ref` is null, today
 (UTC) is not after `delete_by`, and the store path is the one recorded. A failure stops the
 command; there is no override flag. Whether the fields reflect the client's real permission is
 the person's responsibility; the tool does not read the decision's wording.
+
+`stop` and `purge-check` are exempt: deletion must stay possible precisely when processing is
+not. On expiry or withdrawal, `stop` ends every run whose status is `running` (the runner's
+process is ended and the run's outcome set to `stopped`); its workspace is not collected but
+listed for deletion.
 
 **What goes where.** The store holds the snapshot, the reference, the eligibility sheet, every
 run (outputs, the agent's transcript and caches, the run's state), the groups, the reviews and
@@ -63,15 +69,22 @@ classes, SHA-256, source commits; no file content) and `runs.yml` (the run ledge
 the store is committed, unless the leave names git history and its purge, which the record then
 says.
 
-**Deletion.** `purge-check` lists everything in the store under this record and, after the
-person deletes it, checks that none of it remains and writes the date into `runs.yml`. The
+**Deletion.** `purge-check` lists everything under this record: the store, every workspace
+`runs.yml` registers, and what the tool cannot see itself (backups of the store, copies the model
+provider retains under its own terms, as the leave names them). After the person deletes, it
+checks the store and the workspaces, records the person's attestation for the rest, and writes
+the date into `runs.yml`. The
 engagement repository's own copies of client data (its exports, findings) are under the
 engagement's retention, not this one; the replay adds no copy to git.
 
 ## Snapshot and reference (FR4 to FR7)
 
 `replay.py snapshot --input-commit A --reference-commit B --reason-input "…" --reason-reference "…"`
-reads the engagement repository at the two commits the person names (D4):
+reads the engagement repository at the two commits the person names (D4). It first checks that
+they belong to one run of the stage: the input commit is an ancestor of the reference commit; at
+the input commit stages 1 to 3 are confirmed and stage 4 is not; at the reference commit stage 4
+is confirmed, and no commit between them confirms it earlier. A failed check stops the snapshot;
+the reasons are recorded beside the checks, not instead of them. Then:
 
 | Artifact class | From | Where it goes | Agent sees it |
 |---|---|---|---|
@@ -89,8 +102,10 @@ records both commits and both reasons.
 missing, changed or extra file stops the run. It does not need the original repository.
 
 `eligibility` writes a sheet listing every reference finding; the person fills it: eligible,
-unavailable or uncertain (D10), with a reason for each not eligible. `group` refuses while a row
-is empty. Supplied findings are listed apart: reproducing one is reported, never counted as a
+unavailable or uncertain (D10), with a reason for each not eligible. `prepare` refuses until the
+sheet covers every reference finding exactly once and names no other id; the first `prepare`
+freezes the sheet's hash in the manifest. Both arms run under that hash, and `group` refuses if
+the sheet has changed since: eligibility cannot be adjusted after seeing results. Supplied findings are listed apart: reproducing one is reported, never counted as a
 discovery.
 
 ## The runner and the workspace (FR8 to FR11, D12; open question 8)
@@ -104,14 +119,23 @@ live in the workspace's instructions file.
 ```
 workspace/
   (snapshot files at the paths the stage prompt names, read-only)
+  owner-questions.md      working copy, writable: the stage appends to it
+  engagement-state.yml    working copy, writable: the state at the input commit,
+                          replay: {arm, run}, stage 4 in draft
+  findings/               working copy, writable: the supplied findings, if any
   kit/                    the kit at commit C, read-only
   CLAUDE.md               from templates/replay-instructions.md
-  engagement-state.yml    the state at the input commit, replay: {arm, run}, stage 4 in draft
   .git/                   a local repository with no remote, for the workflow's own commits
 ```
 
+The canonical snapshot in the store is never written. The files the workflow must change are
+copied in as working copies, each verified against the manifest when it is created; everything
+else is read-only.
+
 It assigns the run id (`baseline-1`, `candidate-1` …; never reused) and appends the run to
-`runs.yml` in state `prepared` with the arm, kit version, commit and tree hash.
+`runs.yml` with the arm, kit version, commit and tree hash. A run has two fields that never
+overwrite each other: the **outcome** (completed, blocked, failed, stopped) and the **collection
+status** (prepared, running, collected, discarded).
 
 **Preflight** runs in the runner before the agent starts and records its result in the run:
 
@@ -121,7 +145,7 @@ It assigns the run id (`baseline-1`, `candidate-1` …; never reused) and append
 | No client tool servers | The agent tool's server configuration lists none (an adapter per agent tool) |
 | No git remote | `git remote` in the workspace is empty; no other repository mounted |
 | Reference unreachable | The reference path in the store cannot be read from the runner |
-| Inputs and kit read-only | A write to each fails |
+| Inputs and kit read-only | A write to each read-only file fails; working copies match the manifest |
 | Network limited to the model endpoint | The environment's declaration, attested by the person and recorded; not probed by the tool (NFR1) |
 | Fresh context | No earlier run's output in the workspace; agent memory and session files empty |
 
@@ -144,12 +168,14 @@ A blocked run is a result (FR10): its state is `blocked`, with the reason.
 
 `collect` copies only known output paths (`findings/`, `stage-4-notes.md`,
 `owner-questions.md`, the progress log, the state file, the transcript) from the workspace to
-`runs/RUN-ID/` in the store, refuses symlinks and paths outside the workspace, sets the run to
-`collected` and deletes the workspace. A workspace left by a failed or interrupted run is listed
+`runs/RUN-ID/` in the store, refuses symlinks and paths outside the workspace, sets the collection status to `collected`
+(the outcome stays as the run ended) and deletes the workspace. A workspace left by a failed or interrupted run is listed
 by `purge-check` until it is deleted.
 
-Would ask and would check are counted against the input: a `Q-` question already open at the
-input commit is not new; only new questions and checks count (D6).
+Would ask and would check are counted against the input (D6): a `Q-` question already open at
+the input commit is not new; a check is identified by its kind (query or code read), source
+(system or repository), the query text or path, and its purpose, and one matching an entry of
+the input's `E-` catalogs on all four is not new.
 
 ## Grouping (FR12, FR13; open question 4)
 
@@ -194,17 +220,24 @@ the run's set, each exactly once.
 
 ## Adjudication and the report (FR14, FR15)
 
-The person fills each group's cell: equivalent, partial, different, or not reviewed. For a group
-whose reference was refuted, the cell is "claim repeated" or "claim not repeated", read from the
-replay finding's text. A sample is allowed and recorded (which groups, how many).
+The person adjudicates **each reference finding** within its group, not the group as a whole:
+equivalent, partial, different, or not reviewed; for a refuted reference finding, "claim
+repeated" or "claim not repeated", read from the replay findings' text. A merge of two confirmed
+findings and a refuted one therefore gets three cells. Each replay finding of a `new` group is
+adjudicated supported (its evidence holds it), unsupported, or not reviewed. A sample is allowed
+and recorded (which findings, how many).
 
 `report` computes per run and per arm:
 
 - reference counts: eligible (confirmed or resolved), unavailable, uncertain, refuted, left out
   (disputed, inconclusive), supplied;
 - replay findings and groups (N_C, N_R, N_G);
-- **agreement** = eligible reference findings in groups adjudicated equivalent ÷ eligible
-  reference findings; partial and not reviewed shown beside it, never added;
+- **agreement** = eligible reference findings adjudicated equivalent ÷ eligible reference
+  findings; partial and not reviewed shown beside it, never added; "not measured" when there
+  are no eligible findings; with a sample, the share within the sample and the lower bound over
+  all eligible findings, each labelled;
+- per arm, agreement over completed runs only; blocked, failed and stopped runs counted beside
+  it;
 - new findings (with their adjudication when reviewed), refuted claims repeated, would ask and
   would check;
 - per arm: each run's agreement, the median and the range; the candidate-minus-baseline
@@ -219,10 +252,12 @@ engagement's own figures are byte-identical with and without a replay present.
 
 ## Packaging and the kit (FR17, NFR3)
 
-`package.sh` refuses any path under `replay/` and any file whose hash is in the manifest. The
-kit's release, export and init scripts read nothing under `replay/`. Tests put a canary string
-in the fixture's snapshot and assert it appears only in the store and never in a package, the
-kit, or the engagement repository's tracked files.
+`package.sh` refuses any path under `replay/` and any path inside the store recorded in
+`retention.yml`, by path and provenance. It does not compare content hashes: the engagement's
+own deliverables are identical to their frozen copies and must still package. The kit's release,
+export and init scripts read nothing under `replay/`. Tests write a replay-specific canary into
+the snapshot at snapshot time (never into a committed source file) and assert it appears only in
+the store and never in a package, the kit, or the engagement repository's tracked files.
 
 ## Tests
 
