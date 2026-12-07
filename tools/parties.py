@@ -152,6 +152,8 @@ def validate_scope(scope):
 
 
 def is_date(v):
+    if isinstance(v, datetime.datetime):
+        return False  # a timestamp is not a date: 2027-01-25T14:30:00Z
     if isinstance(v, datetime.date):
         return True
     try:

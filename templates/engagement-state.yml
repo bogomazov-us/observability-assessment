@@ -51,8 +51,9 @@
 #           the same, is not); a new decision ref supersedes it.
 #           A question asked wrongly is replaced, not deleted: a new question with its own id,
 #           and on the old one superseded_by (the new id) and superseded_ref (the decision
-#           ref). The old one and its answer stay; it blocks nothing and is not current. The
-#           mark is set once and kept (G09, G12).
+#           ref, recorded in the register). The old one and its answer stay, frozen. Once the
+#           new question is answered and lint runs with --decisions, the old one blocks nothing
+#           and is not current. The mark is set once, with --decisions, and kept (G09, G12).
 # lead:     under scope: the engagement lead's name; without it no review by name is classified. Set it when answered_by is a
 #           person's name; otherwise that name is not seen as the lead. The role "lead" is
 #           seen without it. A value still in square brackets is unfilled and matches nobody.

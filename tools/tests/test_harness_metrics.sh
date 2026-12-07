@@ -467,6 +467,7 @@ run "$tool" "$st"
 for c in "scalar:d['scope'].update(lead='Bo New', former_leads='Pat Lead'); r1.update(by='Pat Lead')" \
          "corrected-still-lead:d['scope'].update(lead='Bo New', former_leads=['Pat Lead'], lead_corrections=[{'name': 'Pat Lead', 'decision_ref': 'D-50', 'date': '2027-01-20'}]); r1.update(by='Pat Lead')" \
          "correction-no-ref:d['scope'].update(lead='Bo New', lead_corrections=[{'name': 'Pat Lead', 'date': '2027-01-20'}]); r1.update(by='Pat Lead')" \
+         "correction-timestamp:d['scope'].update(lead='Bo New', lead_corrections=[{'name': 'Pat Lead', 'decision_ref': 'D-50', 'date': __import__('datetime').datetime(2027, 1, 25, 14, 30)}]); r1.update(by='Pat Lead')" \
          "corrections-text:d['scope'].update(lead='Bo New', lead_corrections='Pat Lead'); r1.update(by='Pat Lead')" \
          "placeholder:d['scope'].update(lead='Bo New', former_leads=['Pat Lead', '[former lead]']); r1.update(by='Pat Lead')" \
          "mapping:d['scope'].update(lead={'name': 'Pat Lead'}); r1.update(by='Pat Lead')" \
