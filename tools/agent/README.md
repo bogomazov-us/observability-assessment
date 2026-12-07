@@ -161,9 +161,10 @@ reviewed: it is discarded and the stage re-run.
 Record, per stage and engagement, from the progress logs and the review records: drafts handed
 over, drafts accepted without a change of substance, cited evidence that did not reproduce,
 agent elapsed time, and the person's hours confirming, at the end of the stage's review record
-([example](../../example/agent/reviews/stage-3-round-1.md)). The progress log's round and
-waiting lines split the agent's elapsed time from the person's waiting time; where the agent
-tool reports its own execution time, the person or the agent appends it to the round as
-`HH:MM active — <minutes> min` ([harness-metrics.md](../harness-metrics.md#agent-time)). The
+([example](../../example/agent/reviews/stage-3-round-1.md)). The progress log's round,
+waiting and `resumed` lines split the agent's elapsed time from its waits for a person and the
+interval between rounds; where the agent tool reports its own execution time, the person or the
+agent appends it once per round as `HH:MM active — <minutes> min`. The grammar and how each
+line is read: [harness-metrics.md](../harness-metrics.md#agent-time). The
 targets, how to count them and what the drafts count for until they hold:
 [agent-harness.md](../../method/agent-harness.md), "Measuring the harness".

@@ -32,24 +32,37 @@ GitHub are taken from the section of the tagged version.
   approvals-throughout line and the hand-over report.
 - **Agent time in three measures** (backlog 23; `tools/harness-metrics.py`, the progress log
   rule): the progress log opens each round of work with `HH:MM round N — started` (round 1) or
-  `HH:MM round N — resumed` (after a review, a return or an answer), and marks a wait for a
-  person inside a round with `HH:MM waiting — <for what>`, which ends at the next line. The tool
-  reports per stage the agent elapsed time (the sum of the rounds, each from its first to its
-  last line; JSON `agent_minutes`, the "Agent span" column), the agent active time where every
-  round has an optional `HH:MM active — <minutes> min` line taken from the agent tool's own count
-  (otherwise "not measured": the log alone cannot tell running from waiting on an approval), the
-  person waiting time between rounds and inside them, and the number of harness notes, in a new
-  "Agent time" table and new JSON fields. Lines before the `round 1` line belong to round 1, and
-  plan and gate lines written just before a later round's line belong to that round, so a round
-  line written after the plan line does not move the start; both are warned (HW01), as is a
-  round number out of sequence (HW02). Warnings go to standard error and leave the exit code
-  as it was. A log without round lines is read as one round, the single span as before, its
-  waiting time "not measured"; existing results do not change. The rule files are shortened to
-  keep every prompt within the 2600-word budget: the largest prompt goes from 2585 to 2572
-  words; the goldens are refreshed. Tests: rounds, waits inside and between rounds, a wait left
-  open, active time partial and complete, a misplaced round line in round 1 and a later round,
-  a round number out of sequence, the harness note count, and a log without round lines read
-  as before.
+  `HH:MM round N — resumed` (every later round), which also holds the stage-gate check's
+  result; a wait for a person inside a round is `HH:MM waiting — <for what>`, ended by
+  `HH:MM resumed`. Times are UTC (`date -u`), with a date line when the day changes; the agent
+  instructions template and the progress rule now say the same. The tool reads the log with an
+  explicit state machine (`tools/harness-metrics.md`, "Agent time") and reports per stage:
+  agent elapsed time (the sum of the rounds, each to its last line other than an active line;
+  JSON `agent_minutes`, the "Agent span" column), agent active time where each round has one
+  `HH:MM active — <minutes> min` line from the agent tool's own count, no greater than the
+  round's elapsed time (otherwise "not measured": the log alone cannot tell running from
+  waiting on an approval), agent waiting for a person inside rounds, the between-round interval
+  (calendar time, uncapped, read beside the review and rework hours), calendar time, and the
+  number of harness notes recorded, in a new "Agent time" table and new JSON fields. Round
+  lines are authoritative: no line moves across a round line or a date line; plan and gate
+  lines that open the log on the day of a following `round 1 — started` line belong to round 1,
+  so a round line written after the plan line does not move the start (HW01); a plan or gate
+  line just before a later round line stays where it is written, warned, and the stage is
+  marked `attribution_uncertain` (HW01); a round number or verb out of sequence is warned and
+  still opens a round (HW02); an unreadable date or time (HW03) or a time going back (HW04)
+  leaves the stage's agent time "not measured", never negative; other lines before the first
+  round line are an unmarked span of their own (HW05); two active lines in a round or more
+  than its elapsed time leave its active time unmeasured (HW06). Warnings go to standard error
+  and leave the exit code as it was. A log without round lines is read as one round, the
+  single span as before; existing results do not change. A log with one line or none gives no
+  time. The rule files are shortened to keep every prompt within the 2600-word budget: the
+  largest prompt goes from 2585 to 2574 words; the goldens are refreshed. Tests: rounds, waits
+  ended by `resumed` and not by a note, an open wait, active time complete, partial, repeated
+  and above elapsed, an active line written later, repeated and misnumbered round lines, a
+  round line after the plan and gate lines, a plan and gate line before a later round across a
+  date line, an unmarked prefix, an impossible date and time, a time going back, a one-line
+  and an empty log, the harness note count, a log without round lines read as before, and the
+  same engagement with logs in rounds changing no other measure.
 
 ## 0.21.2 — 2026-12-06
 

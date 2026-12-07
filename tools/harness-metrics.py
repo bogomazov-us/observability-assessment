@@ -262,97 +262,138 @@ def read_model(path):
 
 
 CLOCK = re.compile(r"^(\d{2}):(\d{2})\s+(.*)$")
+DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$")
 DASH = r"\s+[—–-]+\s+"
 ROUND = re.compile(r"^round\s+(\d+)" + DASH + r"(started|resumed)\b")
 WAITING = re.compile(r"^waiting" + DASH + r"\S")
+RESUMED = re.compile(r"^resumed\b")
 ACTIVE = re.compile(r"^active" + DASH + r"(\d+)\s*min\b")
 OPENING = re.compile(r"^(plan|gate)" + DASH)
 NOTE = re.compile(r"^harness note\b")
+NO_TIME = {"form": None, "rounds": None, "elapsed": None, "active": None, "active_rounds": None,
+           "waiting_for_person": None, "between_rounds": None, "calendar": None, "waiting_open": False,
+           "attribution_uncertain": False}
 
 
 def minutes(a, b):
     return int((b - a).total_seconds() // 60)
 
 
-def agent_time(path, where, rep):
-    """The agent's time in a progress log: rounds, waits, active minutes, harness notes.
-
-    A round opens at its `HH:MM round N — started|resumed` line and ends at its last line. Lines
-    before a `round 1` line belong to round 1; plan and gate lines written just before a later
-    round's line belong to that round (HW01). A `HH:MM waiting — <for what>` line waits until
-    the next line. A log without round lines is one round, the single span from its first to its
-    last clock line. None if there is no log."""
-    if not os.path.isfile(path):
-        return None
-    day, lines = None, []
+def read_log(path, where, rep):
+    """The clock lines of a progress log as (time, day, text, line number), and whether one could
+    not be read. A YYYY-MM-DD line sets the day of the lines after it."""
+    day, lines, bad = None, [], False
     with open(path, encoding="utf-8") as f:
-        for raw in f:
-            m = re.match(r"^(\d{4}-\d{2}-\d{2})\s*$", raw)
+        for no, raw in enumerate(f, 1):
+            raw = raw.rstrip("\n")
+            m = DATE.match(raw)
             if m:
-                day = datetime.date.fromisoformat(m.group(1))
+                try:
+                    day = datetime.date.fromisoformat(m.group(1))
+                except ValueError:
+                    rep.warn(where, "HW03", f"line {no}: {m.group(1)} is not a date; agent time not measured")
+                    bad = True
                 continue
-            m = CLOCK.match(raw.rstrip("\n"))
+            m = CLOCK.match(raw)
             if m:
                 d = day or datetime.date(2000, 1, 1)
-                lines.append((datetime.datetime(d.year, d.month, d.day, int(m.group(1)), int(m.group(2))),
-                              m.group(3).strip()))
-    rounds, cur, explicit = [], [], False
-    for ts, body in lines:
-        r = ROUND.match(body)
-        if not r:
-            cur.append((ts, body))
-            continue
-        explicit = True
-        n = int(r.group(1))
-        if n == 1 and not rounds:
-            if cur:
-                rep.warn(where, "HW01", f"round 1 line at {ts:%H:%M} follows {len(cur)} line(s); "
-                                        "round 1 starts at the log's first line")
-            cur.append((ts, body))
-            continue
-        k = len(cur)
-        while k and OPENING.match(cur[k - 1][1]):
-            k -= 1
-        if k < len(cur):
-            rep.warn(where, "HW01", f"round {n} line at {ts:%H:%M} follows its plan or gate line; "
-                                    "the round starts at the first of them")
-        if cur[:k]:
-            rounds.append(cur[:k])
-        cur = cur[k:] + [(ts, body)]
-    if cur:
-        rounds.append(cur)
-    for i, rd in enumerate(rounds, 1):
-        n = next((int(ROUND.match(b).group(1)) for _, b in rd if ROUND.match(b)), None)
-        if explicit and n != i:
-            rep.warn(where, "HW02", f"the log's round {i} is "
-                                    + (f"marked round {n}" if n else "not marked") + f" (from {rd[0][0]:%H:%M})")
-    stamps = [ts for ts, _ in lines]
-    elapsed = sum(minutes(rd[0][0], rd[-1][0]) for rd in rounds)
-    between = sum(minutes(a[-1][0], b[0][0]) for a, b in zip(rounds, rounds[1:]))
-    inside, waits, waiting_open = 0, 0, False
-    for rd in rounds:
-        for j, (ts, body) in enumerate(rd):
+                try:
+                    ts = datetime.datetime(d.year, d.month, d.day, int(m.group(1)), int(m.group(2)))
+                except ValueError:
+                    rep.warn(where, "HW03", f"line {no}: {m.group(1)}:{m.group(2)} is not a time; agent time not measured")
+                    bad = True
+                    continue
+                lines.append((ts, d, m.group(3).strip(), no))
+    return lines, bad
+
+
+def agent_time(path, where, rep):
+    """The agent's time in a progress log, read by the rules in harness-metrics.md, "Agent time".
+
+    A round line (`round N — started|resumed`) opens a round, which runs to its last line other
+    than an `active` line. Lines are never moved across a round line; only plan and gate lines
+    that open the log, on the round 1 line's day, join round 1 (HW01). Other lines before the
+    first round line are an unmarked span (HW05). A log without round lines is one round, the
+    single span from its first to its last clock line. None if there is no log."""
+    if not os.path.isfile(path):
+        return None
+    lines, bad = read_log(path, where, rep)
+    out = dict(NO_TIME, harness_notes=sum(1 for ln in lines if NOTE.match(ln[2])))
+    if len(lines) < 2:
+        return out  # one line or none: no time is established
+    for a, b in zip(lines, lines[1:]):
+        if b[0] < a[0]:
+            rep.warn(where, "HW04", f"line {b[3]} ({b[0]:%H:%M}) is earlier than line {a[3]} ({a[0]:%H:%M}): "
+                                    "a date line missing or a time wrong; agent time not measured")
+            bad = True
+            break
+    markers = [i for i, ln in enumerate(lines) if ROUND.match(ln[2])]
+    if not markers:
+        el = None if bad else minutes(lines[0][0], lines[-1][0])
+        return dict(out, form="single span", rounds=1, elapsed=el, calendar=el)
+    if bad:
+        return dict(out, form="rounds")
+    first, m1 = markers[0], ROUND.match(lines[markers[0]][2])
+    prefix, segs, unmarked = lines[:first], [], False
+    if prefix:
+        if (all(OPENING.match(ln[2]) for ln in prefix) and all(ln[1] == lines[first][1] for ln in prefix)
+                and m1.group(1) == "1" and m1.group(2) == "started"):
+            rep.warn(where, "HW01", f"line {lines[first][3]}: the round 1 line follows the log's plan or gate "
+                                    "line(s); round 1 starts at the first of them")
+        else:
+            unmarked = True
+            rep.warn(where, "HW05", f"{len(prefix)} line(s) before the first round line (line {lines[first][3]}): "
+                                    "measured as an unmarked span; its waits and active time not measured")
+            segs.append((prefix, False))
+            prefix = []
+    bounds = markers + [len(lines)]
+    for k, (a, b) in enumerate(zip(bounds, bounds[1:])):
+        segs.append(((prefix if k == 0 else []) + lines[a:b], True))
+    for k, i in enumerate(markers):
+        m = ROUND.match(lines[i][2])
+        want = k + 1 + unmarked
+        verb = "started" if want == 1 else "resumed"
+        if int(m.group(1)) != want or m.group(2) != verb:
+            rep.warn(where, "HW02", f"line {lines[i][3]}: round {m.group(1)} — {m.group(2)}, where round {want} — "
+                                    f"{verb} is expected; measured as the log's round {want}")
+        if k and OPENING.match(lines[i - 1][2]):
+            out["attribution_uncertain"] = True
+            rep.warn(where, "HW01", f"line {lines[i - 1][3]}: a plan or gate line just before the round {want} "
+                                    f"line is counted in round {want - 1}, where it is written; attribution uncertain")
+    rounds = []
+    for n, (seg, marked) in enumerate(segs, 1):
+        act = [ln for ln in seg if not ACTIVE.match(ln[2])] or seg
+        start, end = act[0][0], act[-1][0]
+        el, inside, active, wait_from = minutes(start, end), 0, None, None
+        for ts, _, body, _ in act:
+            if NOTE.match(body):
+                continue  # a note during a wait does not end it
             if WAITING.match(body):
-                waits += 1
-                if j + 1 < len(rd):
-                    inside += minutes(ts, rd[j + 1][0])
-                elif rd is rounds[-1]:
-                    waiting_open = True
-    active = [[int(ACTIVE.match(b).group(1)) for _, b in rd if ACTIVE.match(b)] for rd in rounds]
-    measured = [a for a in active if a]
-    waited = explicit or waits > 0  # a log with neither round nor waiting lines does not record waits
-    return {
-        "form": "rounds" if explicit else "single span",
-        "rounds": len(rounds),
-        "elapsed": elapsed if len(stamps) >= 2 else None,
-        "active": sum(map(sum, measured)) if rounds and len(measured) == len(rounds) else None,
-        "active_rounds": len(measured),
-        "waiting": between + inside if waited else None,
-        "waiting_between": between if waited else None,
-        "waiting_inside": inside if waited else None,
-        "waiting_open": waiting_open,
-        "harness_notes": sum(1 for _, b in lines if NOTE.match(b)),
-    }
+                wait_from = wait_from or ts
+            elif wait_from is not None:  # `resumed`, or any other line of work
+                inside += minutes(wait_from, ts)
+                wait_from = None
+        if wait_from is not None:  # still waiting at the round's last line
+            inside += minutes(wait_from, end)
+            if n == len(segs):
+                out["waiting_open"] = True
+        given = [int(ACTIVE.match(ln[2]).group(1)) for ln in seg if ACTIVE.match(ln[2])]
+        if marked and len(given) == 1 and given[0] <= el:
+            active = given[0]
+        elif len(given) > 1:
+            rep.warn(where, "HW06", f"round {n} has {len(given)} active lines, one is read; its active time not measured")
+        elif given and marked:
+            rep.warn(where, "HW06", f"round {n}: active {given[0]} min is more than its elapsed {el} min; "
+                                    "its active time not measured")
+        rounds.append({"start": start, "end": end, "elapsed": el,
+                       "inside": inside if marked else None, "active": active})
+    measured = [r["active"] for r in rounds if r["active"] is not None]
+    elapsed = sum(r["elapsed"] for r in rounds)
+    between = sum(minutes(a["end"], b["start"]) for a, b in zip(rounds, rounds[1:]))
+    return dict(out, form="unmarked span and rounds" if unmarked else "rounds", rounds=len(rounds),
+                elapsed=elapsed, between_rounds=between, calendar=elapsed + between,
+                waiting_for_person=None if unmarked else sum(r["inside"] for r in rounds),
+                active=sum(measured) if len(measured) == len(rounds) else None, active_rounds=len(measured))
 
 
 def revision(paths):
@@ -452,10 +493,11 @@ def measure(state_path, findings_dir=None):
             "agent_rounds": at.get("rounds"),
             "agent_active_minutes": at.get("active"),
             "agent_active_rounds": at.get("active_rounds"),
-            "person_waiting_minutes": at.get("waiting"),
-            "person_waiting_between_rounds_minutes": at.get("waiting_between"),
-            "person_waiting_inside_rounds_minutes": at.get("waiting_inside"),
+            "waiting_for_person_minutes": at.get("waiting_for_person"),
+            "between_rounds_minutes": at.get("between_rounds"),
+            "calendar_minutes": at.get("calendar"),
             "waiting_open": at.get("waiting_open"),
+            "attribution_uncertain": at.get("attribution_uncertain"),
             "harness_notes": at.get("harness_notes"),
             "rechecks_selected": len(rechecks),
             "rechecks_reproduced": sum(1 for _, ok in rechecks if ok),
@@ -711,23 +753,22 @@ def text(r):
               if s["rechecks_selected"] else "none recorded")
         rw = hours(s["rework_hours"]) if s["status"] == "confirmed" else "-"
         out.append(f"{s['stage']} {s['name']:<18} {str(s['status']):<12} {rv:<20} {rw:<16} {ag:<13} {rc}")
-    logged = [s for s in r["stages"] if s["agent_time_form"]]
+    logged = [s for s in r["stages"] if s["harness_notes"] is not None]
     if logged:
-        out += ["", "Agent time from the progress logs (elapsed: the rounds, each from its first to its last line, "
-                    "waits inside included; active: the tool's own count, where the log records it; "
-                    "waiting: the person's, between rounds and inside them)",
-                "Stage                Form         Rounds  Elapsed  Active          Waiting (person)           Harness notes"]
+        out += ["", "Agent time from the progress logs. Elapsed: the rounds, each from its first to its last line; "
+                    "waiting for a person and active time fall inside it. Between rounds: calendar time from one "
+                    "round's last line to the next round's first, read beside the review and rework hours above. "
+                    "Calendar = elapsed + between rounds.",
+                "Stage                Form                      Rounds  Elapsed       Active          "
+                "Waiting for person  Between rounds  Calendar      Harness notes recorded"]
         for s in logged:
             act = hm(s["agent_active_minutes"]) if s["agent_active_minutes"] is not None else (
                 f"{s['agent_active_rounds']} of {s['agent_rounds']} rounds" if s["agent_active_rounds"] else "not measured")
-            w = s["person_waiting_minutes"]
-            wt = "not measured" if w is None else (
-                f"{hm(w)} ({hm(s['person_waiting_between_rounds_minutes'])} between, "
-                f"{hm(s['person_waiting_inside_rounds_minutes'])} inside)")
-            if s["waiting_open"]:
-                wt += ", one open"
-            out.append(f"{s['stage']} {s['name']:<18} {s['agent_time_form']:<12} {s['agent_rounds']:<7} "
-                       f"{hm(s['agent_minutes']):<8} {act:<15} {wt:<26} {s['harness_notes']}")
+            wt = hm(s["waiting_for_person_minutes"]) + (", one open" if s["waiting_open"] else "")
+            form = (s["agent_time_form"] or "no time") + (", uncertain" if s["attribution_uncertain"] else "")
+            out.append(f"{s['stage']} {s['name']:<18} {form:<25} {str(s['agent_rounds'] or '-'):<7} "
+                       f"{hm(s['agent_minutes']):<13} {act:<15} {wt:<19} {hm(s['between_rounds_minutes']):<15} "
+                       f"{hm(s['calendar_minutes']):<13} {s['harness_notes']}")
     n, miss = f["denominator"], len(f["verdict_without_outcome"])
     out += ["", "Stage 4 findings (count only findings with a verdict):",
             f"  strict unchanged:  {rate(f['strict_unchanged'], n, miss)}",

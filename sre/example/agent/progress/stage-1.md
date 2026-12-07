@@ -1,7 +1,8 @@
 # SRE example: progress — stage 1, inventory (excerpt)
 
 Larkfield Grocer, fictional. Written by the agent as it worked
-([rule](../../../../tools/agent/rules/progress-log.md)); times local, CEST, read from the clock.
+([rule](../../../../tools/agent/rules/progress-log.md)); times local, CEST, read from the clock. Written before
+round lines and UTC; `tools/harness-metrics.py` reads it as a single span.
 
 ```
 2027-06-08

@@ -260,22 +260,23 @@ already decided in the register, and no candidate written as an answer.
 *Applies to every stage. N = 6.*
 
 Keep `sre/progress/stage-6.md` in the engagement repository while you work, so a person sees
-where the stage is without asking. Each round of work opens with a round line and the plan: the
-steps, numbered. Then a line when a step starts and ends, one per commit with its hash, one
-when you wait for a person, and one when you stop:
+where the stage is without asking. Each round opens with a round line holding the gate check's
+result, then the plan: the steps, numbered. Then a line when a step starts and ends,
+one per commit with its hash, one when you wait for a person and resume, and one when you stop:
 
 ```
-14:05 round 1 — started
-14:05 plan — 4 steps: 1 sources, 2 functions, 3 lint, 4 notes
-14:31 step 1/4 sources — done
-14:32 step 2/4 functions — blocked: no capture for J3 (Q-04)
+2027-01-18
+14:05 round 1 — started; gate: may start
+14:06 plan — 3 steps: 1 sources, 2 functions, 3 lint
+14:31 step 1/3 sources — done
+14:32 step 2/3 functions — blocked: no capture for J3 (Q-04)
 14:40 commit 3f2a1c9 — functions J1, J2
 14:41 waiting — approval of a query
+14:50 resumed
 ```
 
-A later round, after a review, a return or an answer, is `resumed`; a wait ends at the next
-line. Append, never rewrite. Times are local, the time zone once at the top, read from the
-clock; an estimated time is corrected by an appended note. The log is committed with the
-stage's output.
+A later round, after a review, return or answer, is `resumed`. Append, never rewrite. Times
+are UTC from the clock (`date -u`), with a date line when the day changes; an estimated
+time is corrected by an appended note. The log is committed with the stage's output.
 
 **Before handing over:** the progress log ends with the last step done and the last commit.
