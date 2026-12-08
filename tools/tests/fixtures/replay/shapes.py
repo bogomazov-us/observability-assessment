@@ -4,9 +4,13 @@
 shapes stub/runs.yml promises. Not the replay tool: story 4.2 owns grouping, and its tests
 replace this check. Rules: planning/replay/03-architecture.md, "Grouping".
 
-    python3 shapes.py REFERENCE_FINDINGS_DIR RUN_FINDINGS_DIR
+    python3 shapes.py INPUT_DIR REFERENCE_FINDINGS_DIR RUN_FINDINGS_DIR
 
-Prints one line per group: shape, reference ids, replay ids, flags.
+INPUT_DIR is the working folder at the input commit; its catalogs (`scan.md`, `stage-3-gap.md`)
+are the only evidence both sides share. Every other E- id is qualified by where it was written
+(`reference:` or `run:`), so the same number on the two sides is not the same evidence (the
+amended architecture, "Evidence identity"). Prints one line per group: shape, reference ids,
+replay ids, flags.
 """
 import itertools
 import os
@@ -22,7 +26,14 @@ def para(text, label):
     return m.group(1) if m else ""
 
 
-def read(folder):
+def shared(input_dir):
+    ids = set()
+    for name in ("scan.md", "stage-3-gap.md"):
+        ids |= set(re.findall(r"^\| (E-\d+) \|", open(os.path.join(input_dir, name), encoding="utf-8").read(), re.M))
+    return ids
+
+
+def read(folder, side, inputs):
     out = {}
     for name in sorted(os.listdir(folder)):
         if not re.fullmatch(r"F-\d+\.md", name):
@@ -33,7 +44,7 @@ def read(folder):
         model = re.search(r"\*\*Model:\*\*\s*(\w+)(.*)$", text, re.M)
         out[name[:-3]] = {
             "functions": set(FN.findall(see)),
-            "evidence": set(E.findall(see)),
+            "evidence": {f"input:{e}" if e in inputs else f"{side}:{e}" for e in E.findall(see)},
             "severity": sev.group(1) if sev else None,
             "model": model.group(1) if model else None,
             "dimension": model.group(2).strip(" ,") if model else None,
@@ -101,7 +112,8 @@ def groups(ref, run):
 
 
 def main():
-    ref, run = read(sys.argv[1]), read(sys.argv[2])
+    inputs = shared(sys.argv[1])
+    ref, run = read(sys.argv[2], "reference", inputs), read(sys.argv[3], "run", inputs)
     for shape, cs, rs, flags in groups(ref, run):
         print(f"{shape} reference={','.join(cs) or '-'} replay={','.join(rs) or '-'} flags={','.join(flags) or '-'}")
 

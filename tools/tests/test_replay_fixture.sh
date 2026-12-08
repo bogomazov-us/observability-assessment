@@ -20,8 +20,11 @@ E="$T/eng"
 run "$fx/build.sh" "$E"
 [ $code -eq 0 ] && ok "the builder runs" || { ko "build.sh: exit $code: $out"; exit 1; }
 run "$fx/build.sh" "$T/again"
-[ "$(git -C "$E" rev-parse withdrawn leave)" = "$(git -C "$T/again" rev-parse withdrawn leave)" ] \
-  && ok "deterministic: a second build has the same commits" || ko "two builds differ"
+[ $code -eq 0 ] && ok "a second build runs" || ko "second build: exit $code: $out"
+refs() { git -C "$1" for-each-ref --format='%(refname) %(objectname)' refs/tags refs/heads; }
+[ -n "$(refs "$E")" ] && [ "$(refs "$E")" = "$(refs "$T/again")" ] \
+  && ok "deterministic: a second build has the same commit at every tag and branch" || ko "two builds differ"
+[ "$(git -C "$E" rev-parse --show-object-format)" = sha1 ] && ok "objects are SHA-1" || ko "object format not sha1"
 run "$fx/build.sh" "$E"
 [ $code -eq 2 ] && ok "refuses a destination that is not empty" || ko "non-empty destination: exit $code"
 
@@ -106,19 +109,38 @@ found = sorted(f for f in inp if f.startswith("assessment/findings/"))
 check(not s4 and found == ["assessment/findings/F-001.md", "assessment/findings/F-002.md"],
       "at input no stage 4 output; findings are the supplied F-001 and F-002")
 check(all("| assumption |" in show("input", f) for f in found), "the supplied findings are assumptions at input")
-need = ["assessment/spec/observability-spec.yml", "assessment/stage-3-gap.md", "assessment/scan.md", "assessment/exports/",
-        "facts.md", "decisions.md", "assessment/owner-questions.md", "assessment/engagement-state.yml"]
-miss = [n for n in need if not any(f == n or f.startswith(n) for f in inp)]
-check(not miss, "at input the files of stage 4's Inputs exist: spec, gap, scan, exports, facts, register, questions, state"
-      + (f"; missing {miss}" if miss else ""))
+want = sorted(["README.md", "decisions.md", "facts.md"] + ["assessment/" + f for f in (
+    "engagement-state.yml", "owner-questions.md", "inventory.md", "scan.md", "stage-2-notes.md", "stage-3-gap.md",
+    "spec/observability-spec.yml", "exports/alerts-2027-03-07.yml", "exports/dashboards-2027-03-07.yml",
+    "findings/F-001.md", "findings/F-002.md", "progress/stage-1.md", "progress/stage-2.md", "progress/stage-3.md",
+    "reviews/stage-1-round-1.md", "reviews/stage-2-round-1.md", "reviews/stage-3-round-1.md", "reviews/stage-3-round-2.md")])
+check(sorted(inp) == want, "at input exactly the files stage 4 reads, earlier stages' records and the supplied findings"
+      + ("" if sorted(inp) == want else f": extra {sorted(set(inp) - set(want))}, missing {sorted(set(want) - set(inp))}"))
+added = sorted(set(files("reference")) - set(inp))
+want4 = sorted(["assessment/" + f for f in ["stage-4-notes.md", "progress/stage-4.md", "reviews/stage-4-round-1.md",
+                                           "reviews/stage-4-round-2.md"] + [f"findings/F-00{n}.md" for n in range(3, 10)]])
+check(added == want4, f"from input to reference exactly the stage 4 outputs are added: {len(added)} files")
+inv = re.findall(r"^\| (L-\d+) \| ([^|]+?) \|", show("input", "assessment/inventory.md"), re.M)
+check(inv == [("L-01", "hire-api"), ("L-02", "wallet-api"), ("L-03", "Alert rules, 3"), ("L-04", "Hire dashboard")],
+      f"the inventory rows at input: {inv}")
+exp = yaml.safe_load(show("input", "assessment/exports/alerts-2027-03-07.yml"))
+scan = show("input", "assessment/scan.md")
+check(len(exp["rules"]) == 3 and "| 3 rules: two on 5xx per service, one on failed top-ups |" in scan,
+      "the alert export, the inventory and the scan catalog agree: three rules")
 d4 = files("stage4-draft")
 check("assessment/stage-4-notes.md" in d4 and "assessment/findings/F-003.md" in d4,
       "at stage4-draft stage 4 outputs exist: a late input boundary")
-cats = [f for f in inp if f.endswith(("scan.md", "stage-3-gap.md"))]
-eids = set()
-for f in cats:
-    eids |= set(re.findall(r"^\| (E-\d+) \|", show("input", f), re.M))
-check({"E-101", "E-303", "E-311"} <= eids, f"evidence catalogs at input: {len(eids)} E- ids in {len(cats)} files")
+def catalog(rev, names):
+    out = []
+    for f in names:
+        out += re.findall(r"^\| (E-\d+) \|", show(rev, f), re.M)
+    return out
+cat_in = catalog("input", ["assessment/scan.md", "assessment/stage-3-gap.md"])
+want_in = [f"E-10{n}" for n in range(1, 6)] + [f"E-3{n:02d}" for n in range(1, 12)]
+check(sorted(cat_in) == want_in, f"evidence ids at input: exactly E-101 to E-105 and E-301 to E-311, each once ({len(cat_in)})")
+cat_ref = catalog("reference", ["assessment/scan.md", "assessment/stage-3-gap.md", "assessment/stage-4-notes.md"])
+check(sorted(cat_ref) == sorted(want_in + ["E-401", "E-402", "E-403", "E-404"]),
+      "evidence ids at reference: the input's and E-401 to E-404, each once")
 
 verdicts = {}
 for f in (f for f in files("reference") if f.startswith("assessment/findings/F-")):
@@ -160,70 +182,44 @@ rc reference; [ $code -eq 0 ] && ! grep -q "^note:" <<<"$out" && ok "recordcheck
 python3 "$kit/tools/speclint.py" "$T/at-input/assessment/spec/observability-spec.yml" >/dev/null 2>&1 \
   && ok "speclint passes the spec at input" || ko "speclint at input"
 
-# Stub runs: both arms, the shapes promised, outputs consistent with the input.
-python3 - "$fx" "$T/at-input" "$T/at-reference" <<'PY' || fail=1
-import filecmp, os, re, subprocess, sys
-import yaml
-fx, inp, ref = sys.argv[1:4]
-bad = 0
-def check(cond, m):
-    global bad
-    print(("✓ " if cond else "✗ ") + m)
-    bad |= not cond
-runs = yaml.safe_load(open(f"{fx}/stub/runs.yml"))["runs"]
-names = [r["run"] for r in runs]
-check(sorted(names) == sorted(d for d in os.listdir(f"{fx}/stub") if os.path.isdir(f"{fx}/stub/{d}")),
-      f"stub/runs.yml lists every stub folder: {names}")
-check({r["arm"] for r in runs} == {"baseline", "candidate"} and all(r["run"].startswith(r["arm"] + "-") for r in runs),
-      "stub runs for both arms, each named after its arm")
-check([r["run"] for r in runs if r["outcome"] == "blocked"] == ["baseline-2"], "one blocked run, baseline-2")
-shapes, flags = set(), set()
-for r in runs:
-    if r["outcome"] != "completed":
-        continue
-    got = subprocess.run([sys.executable, f"{fx}/shapes.py", f"{ref}/assessment/findings", f"{fx}/stub/{r['run']}/findings"],
-                         capture_output=True, text=True, check=True).stdout.splitlines()
-    want = [f"{g['shape']} reference={','.join(g['reference']) or '-'} replay={','.join(g['replay']) or '-'} "
-            f"flags={','.join(g['flags']) or '-'}" for g in r["groups"]]
-    check(got == want, f"{r['run']}: the groups are those stub/runs.yml lists" + ("" if got == want else f"\n  got {got}"))
-    for g in r["groups"]:
-        shapes.add(g["shape"])
-        flags |= set(g["flags"])
-check(shapes == {"one_to_one", "split", "merge", "ambiguous", "new", "missing", "malformed"}, f"every shape: {sorted(shapes)}")
-check(flags == {"severity_differs", "dimension_differs", "model_differs", "function_differs", "evidence_missing",
-                "evidence_added"}, f"every flag: {sorted(flags)}")
+# The ground truth (reference.yml) and the stub runs (stub/runs.yml) against their files.
+run python3 "$fx/check_fixture.py" "$fx" "$T/at-input" "$T/at-reference"
+printf '%s\n' "$out"
+[ $code -eq 0 ] || fail=1
 
-state_in = yaml.safe_load(open(f"{inp}/assessment/engagement-state.yml"))
-oq_in = open(f"{inp}/assessment/owner-questions.md").read()
-open_in = {q["id"] for q in state_in["questions"] if "answer_ref" not in q}
-for r in runs:
-    d = f"{fx}/stub/{r['run']}"
-    same = all(filecmp.cmp(f"{d}/findings/{f}", f"{inp}/assessment/findings/{f}", shallow=False) for f in ("F-001.md", "F-002.md"))
-    check(same, f"{r['run']}: the supplied findings are as at input")
-    oq = open(f"{d}/owner-questions.md").read()
-    st = yaml.safe_load(open(f"{d}/engagement-state.yml"))
-    rest = {k: v for k, v in st.items() if k != "replay"}
-    base = dict(state_in, stages=state_in["stages"][:3] + state_in["stages"][4:])
-    rest = dict(rest, stages=st["stages"][:3] + st["stages"][4:], questions=st["questions"][:len(state_in["questions"])])
-    check(oq.startswith(oq_in) and rest == base and st["replay"] == {"arm": r["arm"], "run": r["run"]},
-          f"{r['run']}: questions appended, state changed only in stage 4, new questions and its replay block")
-    new = set(re.findall(r"^\| (Q-\d+) \|", oq[len(oq_in):], re.M))
-    if r["run"] == "candidate-1":
-        check(new & open_in and new - set(re.findall(r"\bQ-\d+\b", oq_in)),
-              f"candidate-1 would ask an old open question and a new one: {sorted(new)}")
-        notes = open(f"{d}/stage-4-notes.md").read()
-        gap = open(f"{inp}/assessment/stage-3-gap.md").read()
-        row = re.search(r"^\| E-303 \| ([^|]+)\| ([^|]+)\| ([^|]+)\| ([^|]+)\|", gap, re.M).groups()
-        checks = [tuple(c.strip() for c in m) for m in re.findall(r"^\| ([^|]+)\| ([^|]+)\| ([^|]+)\| ([^|]+)\|$",
-                  notes.split("## Would check", 1)[1].split("##", 1)[0], re.M)][1:]
-        check(tuple(c.strip() for c in row) in checks and len(checks) == 3,
-              "candidate-1 would check: one read matches E-303 on all four fields, two do not")
-    if r["outcome"] == "blocked":
-        check("**Blocked.**" in open(f"{d}/stage-4-notes.md").read() and st["stages"][3]["status"] == "draft"
-              and sorted(os.listdir(f"{d}/findings")) == ["F-001.md", "F-002.md"],
-              f"{r['run']}: notes say blocked, stage 4 left in draft, nothing drafted")
-sys.exit(bad)
-PY
+# The check catches a broken stub: each copy below breaks one expectation and must fail it.
+mutant() {  # mutant NAME EXPECTED-LINE PERL-EXPRESSION FILE...: break a copy, expect a named ✗
+  local name="$1" want="$2" expr="$3"; shift 3
+  local d="$T/mutant-$name"; rm -rf "$d"; cp -R "$fx" "$d"
+  local f; for f in "$@"; do perl -0pi -e "$expr" "$d/$f"; done
+  run python3 "$d/check_fixture.py" "$d" "$T/at-input" "$T/at-reference"
+  [ $code -eq 1 ] && grep -q "^✗ $want" <<<"$out" && ok "a broken copy fails: $name" || ko "broken copy passes: $name: $out"
+}
+mutant "a would-check row duplicated" "candidate-1: would check" \
+  's/(\| query \| monitoring tool, alert rules \| [^\n]*which alerts read the end-hire outcome \|\n)/$1$1/' stub/candidate-1/stage-4-notes.md
+mutant "Q-04 removed from the state" "candidate-1: the state.s new questions" \
+  's/- id: Q-04\n(  [^\n]*\n)+//' stub/candidate-1/engagement-state.yml
+mutant "a completed run's stage 4 reset to not_started" "candidate-1: completed" \
+  's/  status: handed_over\n/  status: not_started\n/' stub/candidate-1/engagement-state.yml
+mutant "both at once (the review's second mutation)" "candidate-1: completed" \
+  's/- id: Q-04\n(  [^\n]*\n)+//; s/  status: handed_over\n/  status: not_started\n/' stub/candidate-1/engagement-state.yml
+mutant "a candidate run on the baseline's harness" "baseline runs carry" \
+  's/harness: "0.24.0\+5e1f0aa"/harness: "0.23.0"/' stub/runs.yml
+# An input catalog entry with its purpose unstated: the check that matched it, and the one that
+# differs from it in purpose only, become "comparability unknown"; the third stays new.
+cp -R "$T/at-input" "$T/at-input-partial"
+perl -0pi -e 's/(\| E-303 \|[^|]+\|[^|]+\|[^|]+\|) which alerts read the end-hire outcome \|/$1 |/' \
+  "$T/at-input-partial/assessment/stage-3-gap.md"
+run python3 "$fx/check_fixture.py" "$fx" "$T/at-input-partial" "$T/at-reference"
+grep -qF "✗ candidate-1: would check, each check classified: ['comparability_unknown', 'comparability_unknown', 'new']" <<<"$out" \
+  && ok "a catalog entry with an unstated field gives comparability unknown, never new" || ko "partial catalog: $out"
+mutant "a supplied finding edited" "baseline-1: supplied findings" \
+  's/Gap G-06\./Gap G-06, read again./' stub/baseline-1/findings/F-002.md
+mutant "the denominator widened to a supplied finding" "reference.yml populations" \
+  's/agreement_denominator: \[F-003/agreement_denominator: [F-001, F-003/' reference.yml
+mutant "F-008 marked unavailable" "reference.yml F-008" \
+  's/(F-008:\n(?:    [^\n]*\n)*?    eligibility: )eligible/${1}unavailable/' reference.yml
+
 
 # The stub findings pass recordcheck against the input's records, except the malformed one.
 for r in baseline-1 candidate-1 candidate-2; do

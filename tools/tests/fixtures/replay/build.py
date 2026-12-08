@@ -11,7 +11,9 @@ confirmed, then re-opened and confirmed again, then the leave for a replay; the 
 that leave is on a side branch. What each commit and tag is for: README.md beside this file.
 
 Deterministic: fixed author, committer and dates, no user or system git configuration, so the
-commit hashes are the same on every machine. Standard library and PyYAML; no network.
+commit hashes are the same wherever the same PyYAML version dumps the state file (its output is
+part of every commit). Objects are SHA-1, the template directory empty, line ends LF.
+Standard library and PyYAML; no network.
 """
 import datetime as dt
 import os
@@ -35,7 +37,7 @@ STATE: dict = {}
 def write(rel, text):
     path = os.path.join(ROOT, rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text.lstrip("\n"))
 
 
@@ -335,7 +337,7 @@ def c02_stage1_draft():
 |---|---|---|---|
 | L-01 | hire-api | service | repository `hire-api` |
 | L-02 | wallet-api | service | repository `wallet-api` |
-| L-03 | Alert rules, 9 | monitoring | `exports/alerts-2027-03-07.yml` |
+| L-03 | Alert rules, 3 | monitoring | `exports/alerts-2027-03-07.yml` |
 | L-04 | Hire dashboard | monitoring | `exports/dashboards-2027-03-07.yml` |
 """)
     write(f"{W}/scan.md", """
@@ -346,7 +348,7 @@ Project: Tallowmere Bike Hire · Repositories: `hire-api` at `4c1d2e9`, `wallet-
 ## Result
 
 Both services answer errors in the body for some outcomes; one provider client maps a timeout to
-a decline. Nine alert rules, all on 5xx per service.
+a decline. Three alert rules: two on 5xx per service, one on failed top-ups.
 
 ## Evidence catalog
 
@@ -354,7 +356,7 @@ a decline. Nine alert rules, all on 5xx per service.
 |---|---|---|---|---|---|---|---|
 | E-101 | code read | hire-api | `src/docks/nearby.ts` | how nearby docks are answered | commit `4c1d2e9` | answers from a 60-second cache; a cache hit is logged as a request | one repository |
 | E-102 | code read | hire-api | `src/hires/unlock.ts` | what a deposit-hold timeout returns | commit `4c1d2e9` | a provider timeout is mapped to `CARD_DECLINED` | the provider client only |
-| E-103 | export | monitoring tool | `exports/alerts-2027-03-07.yml` | which alert rules exist | 2027-03-07 | 9 rules, all on 5xx per service | one folder exported |
+| E-103 | export | monitoring tool | `exports/alerts-2027-03-07.yml` | which alert rules exist | 2027-03-07 | 3 rules: two on 5xx per service, one on failed top-ups | one folder exported |
 | E-104 | export | monitoring tool | `exports/dashboards-2027-03-07.yml` | what the hire dashboard counts | 2027-03-07 | counts unlock requests, not completed hires | one dashboard |
 | E-105 | code read | wallet-api | `src/topup/handler.ts` | how a failed top-up is answered | commit `7b30f11` | HTTP 200 with `status: failed` in the body | one handler |
 """)
@@ -510,7 +512,7 @@ def c08_stage3_reopened():
 
 def c09_stage3_reconfirmed():
     gap(rework=True)
-    with open(os.path.join(ROOT, W, "progress/stage-3.md"), "a", encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, W, "progress/stage-3.md"), "a", encoding="utf-8", newline="\n") as fh:
         fh.write("2027-03-31\n09:00 round 2 — resumed; D-07\n12:30 handed over\n")
     write(f"{W}/reviews/stage-3-round-2.md", "# Review stage 3, round 2\n\nG-09 added from D-07; read against E-311.\n")
     review(3, 2, "2027-04-01", 1.0)
@@ -531,11 +533,11 @@ CATALOG_4 = """\
 """
 CATALOG_4_RECHECKS = """\
 | E-402 | query | log store | the unlock SLI query, as of 2027-04-18 | re-check of F-008 | 2027-04-18 | refusals excluded since 2027-04-10 | the query, not a week of data |
-| E-403 | query | metrics | the nearby-docks SLI query, its filter | re-check of F-005 | 2027-04-18 | the SLI reads origin requests only; cache hits are filtered | the query as of that day |
+| E-403 | query | metrics | the nearby-docks SLI query in force 2027-03-15 to 03-21 (its revision of 2027-02-01), re-run over that window | re-check of F-005 | 2027-03-15 to 03-21, read 2027-04-18 | the SLI filtered `cache="hit"` throughout the window; re-run, it equals the origin p95 | the query's revision history as the tool keeps it |
 """
 
 
-def notes4(rechecks):
+def notes4(rechecks, counts="two P1 (F-001, F-003), six P2, one P3"):
     write(f"{W}/stage-4-notes.md", f"""
 # Stage 4 findings (fictional)
 
@@ -543,7 +545,7 @@ Project: Tallowmere Bike Hire · Inputs: spec and gap confirmed with D-09
 
 ## 1. Result
 
-Nine findings: two P1 (F-001, F-003), six P2, one P3. The two that matter most: a deposit-hold
+Nine findings: {counts}. The two that matter most: a deposit-hold
 timeout is shown as a card decline, and failed fare charges page nobody.
 
 ## Evidence catalog
@@ -574,7 +576,7 @@ def c11_stage4_draft():
     f007("assumption", "2027-04-08")
     f008("assumption", "2027-04-08")
     f009("assumption", "2027-04-08")
-    notes4(rechecks=False)
+    notes4(rechecks=False, counts="three P1 (F-001, F-003, F-004), five P2, one P3")
     write(f"{W}/progress/stage-4.md", "UTC\n2027-04-08\n08:30 round 1 — started; gate: may start\n"
           "08:31 plan — 3 steps: 1 read findings, 2 chain per function, 3 recordcheck\n16:00 step 2/3 — done\n")
     commit("2027-04-08", "Stage 4 drafted: F-003 to F-009", tag="stage4-draft")
@@ -587,7 +589,7 @@ def c12_stage4_handed_over():
     save_questions()
     STATE["questions"].append({"id": "Q-04", "question": "Over which window should the unlock SLI be read?",
                                "to": "hire service owner", "blocks": [5]})
-    with open(os.path.join(ROOT, W, "progress/stage-4.md"), "a", encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, W, "progress/stage-4.md"), "a", encoding="utf-8", newline="\n") as fh:
         fh.write("2027-04-09\n09:10 step 3/3 recordcheck — done\n09:15 handed over\n")
     commit("2027-04-09", "Stage 4 handed over; Q-04 asked")
 
@@ -617,7 +619,7 @@ def c14_stage4_reworked():
     f004("assumption", "2027-04-14")
     f005("assumption", "2027-04-14")
     stage(4)["status"] = "handed_over"
-    with open(os.path.join(ROOT, W, "progress/stage-4.md"), "a", encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, W, "progress/stage-4.md"), "a", encoding="utf-8", newline="\n") as fh:
         fh.write("2027-04-14\n10:00 round 2 — resumed; review round 1\n11:20 handed over\n")
     commit("2027-04-14", "Stage 4 reworked (F-004, F-005) and handed over", tag="stage4-handed-over")
 
@@ -627,7 +629,7 @@ VERDICTS = [
     ("F-002", "Failed top-up answered 200, `wallet-api` at `7b30f11`", "E-105: reproduced", "confirmed"),
     ("F-003", "Failed fare charges page nobody, 2027-03-15 to 03-21", "E-304: reproduced", "confirmed"),
     ("F-004", "End-hire spans without `hire_id`, 2027-03-15 to 03-21", "E-305: reproduced", "confirmed"),
-    ("F-005", "Latency SLI read from cache hits", "E-403: did not reproduce; the SLI filters cache hits", "refuted"),
+    ("F-005", "Latency SLI read from cache hits, 2027-03-15 to 03-21", "E-403: the SLI in force in the window filtered cache hits", "refuted"),
     ("F-006", "Top-up alert routes to an empty channel", "E-308: reproduced in the export", "disputed"),
     ("F-007", "Nearby-docks errors not traced, 2027-04-06", "E-401: not re-run, traces expired", "inconclusive"),
     ("F-008", "Unlock refusals counted good, 2027-03-15 to 03-21", "E-402: fixed on 2027-04-10", "resolved"),
@@ -662,7 +664,7 @@ def c15_verdicts():
 | Evidence | Result | How |
 |---|---|---|
 | E-402 | reproduced | query read in the tool |
-| E-403 | not reproduced | the SLI filters cache hits |
+| E-403 | not reproduced | the SLI in force 2027-03-15 to 03-21 filtered cache hits |
 """)
     review(4, 2, "2027-04-20", 2.5)
     commit("2027-04-20", "Verdict batch recorded (D-10); review round 2")
@@ -779,7 +781,9 @@ def main():
     if os.listdir(ROOT):
         print(f"build.py: {ROOT} is not empty", file=sys.stderr)
         return 2
-    git("init", "-q", "-b", "main")
+    os.makedirs(os.path.join(ROOT, ".git-template"))
+    git("init", "-q", "-b", "main", "--object-format=sha1", "--template=" + os.path.join(ROOT, ".git-template"))
+    os.rmdir(os.path.join(ROOT, ".git-template"))
     for step in (c01_start, c02_stage1_draft, c03_stage1_confirmed, c04_stage2_draft, c05_stage2_confirmed,
                  c06_stage3_draft, c07_stage3_confirmed, c08_stage3_reopened, c09_stage3_reconfirmed, c10_input,
                  c11_stage4_draft, c12_stage4_handed_over, c13_stage4_returned, c14_stage4_reworked, c15_verdicts,

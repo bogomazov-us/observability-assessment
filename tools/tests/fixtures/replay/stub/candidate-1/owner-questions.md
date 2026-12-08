@@ -19,5 +19,6 @@ Batch: stage 4 · sent 2027-06-15 to hire service owner · answers within a week
 
 | Q | Question | Blocks | Candidates (none chosen) | Rests on | Answer | Decided by, date | Decision |
 |---|---|---|---|---|---|---|---|
-| Q-03 | Who owns the top-up failure alert? | stage 6 | (a) the wallet team · (b) the platform rota · (c) another answer | E-308 | | | |
 | Q-04 | Is a refused unlock a failure of the unlock function? | stage 5 | (a) yes · (b) no · (c) another answer | E-309 | | | |
+
+Asked again, still open: Q-03 (stage 3 batch), in this stage's words: "Who should be paged when a top-up fails, now that the alert reaches an empty channel?" (F-004, E-308)

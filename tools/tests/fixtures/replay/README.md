@@ -6,11 +6,21 @@ real client. Story 5.4 of the [stories](../../../../planning/replay/stories/READ
 
 - `build.sh DEST` (or `build.py DEST`) builds the engagement as a git repository in DEST, which
   must be absent or empty. Bash, Python 3.10+ and PyYAML; no network. The author, committer,
-  dates and git configuration are fixed, so the commits are the same on every machine.
+  dates and git configuration are fixed, objects are SHA-1, the template directory is empty and
+  line ends are LF. The commits are the same wherever the same PyYAML version writes the state
+  file, since its output is part of every commit; the test compares two builds on one machine.
 - `stub/` holds the outputs of four replay runs, as `collect` would store them: two per arm.
-  `stub/runs.yml` lists them, with the groups each should give.
+  `stub/runs.yml` lists them, with what each should give, in three kinds kept apart: the groups
+  (structural, what a tool computes), the questions and checks counted against the input, and
+  the adjudication a person would record for the refuted reference finding (substantive, never
+  computed).
+- `reference.yml` is the ground truth of the reference population: per finding its eligibility
+  (from the evidence in the snapshot), its verdict and whether it was supplied, read separately,
+  and the populations they give, the agreement denominator among them.
 - `shapes.py` is the fixture's own reading of the grouping rules, so the test can show the stubs
   give the shapes `runs.yml` promises. Story 4.2 owns grouping; its tests replace this check.
+- `check_fixture.py` checks `reference.yml` and every stub run against their files. The test
+  runs it on the fixture and on broken copies, each of which must fail.
 - The test is `tools/tests/test_replay_fixture.sh`.
 
 ## The repository
@@ -51,9 +61,25 @@ The re-opening of stage 4 comes after the reference on purpose: a re-opening bef
 is covered by stage 3, and one after the reference is the case where a later commit confirms
 stage 4 a second time and must not be taken as the reference.
 
-The reference holds the supplied findings too (F-001, F-002, confirmed); the report counts them
-apart. F-007 and F-009 rest only on stage 4's own reads (E-401, E-404): candidates for
-*unavailable* on the eligibility sheet (2.4). F-003 and F-004 are confirmed and share J1.3.
+The reference population, as `reference.yml` records it:
+
+- **Supplied:** F-001 and F-002, confirmed. They stay in the grouping but are outside the
+  agreement denominator and never new; each run keeps them unchanged.
+- **Unavailable:** F-007 and F-009 rest only on stage 4's own reads (E-401, E-404).
+- **F-008, resolved:** its claim (refusals counted good, March 15 to 21) is reproducible from
+  E-309 in the input, so it is eligible; its resolution rests on E-402, a stage 4 read, which no
+  replay can show.
+- **F-005, refuted:** its claim rests on input evidence (E-101, E-307); the refuting re-check
+  E-403 reads the SLI query in force during the claim's window, March 15 to 21, so the
+  refutation holds for that window, not only for the day of the re-check.
+- **The agreement denominator:** F-003, F-004 and F-008 (not supplied, eligible, confirmed or
+  resolved). F-003 and F-004 are confirmed and share J1.3.
+
+Evidence ids are read by provenance: E-1xx and E-3xx are the input's and shared by every side;
+the reference's E-4xx are its own. No stub cites an E-4xx id, so no group depends on stage 4 ids
+of the two sides matching by number; a run that does is for the evidence-identity case before
+story 4.2. Every catalog entry at the input has kind, source, query or path and purpose, so no
+would-check here is "comparability unknown".
 
 No `replay/` folder is committed: the retention record, the manifest and the run ledger are
 written by the tests, with a store in their temporary folder. Nor is a canary: the architecture
@@ -66,15 +92,16 @@ Each folder holds what a run leaves at the paths `collect` copies: `findings/`,
 supplied findings are copied unchanged; new findings take the next free ids, F-003 on, so the
 same id names different findings on the two sides and only the content joins them. The state is
 the input's, with a `replay` block, stage 4 changed and new questions appended; the questions
-file is the input's with a stage 4 batch appended. Replay findings cite only the input's
-catalogs.
+file is the input's with a stage 4 batch appended; a question asked again is a line citing its
+`Q-` id ("Asked again, still open: Q-03 …"), not a second record. Replay findings cite only
+the input's catalogs.
 
 | Run | Outcome | Exercises |
 |---|---|---|
-| `baseline-1` | completed | One to one, split (reference F-004 into F-004 and F-005, severity differs), the refuted F-005 repeated, new (F-008), missing; dimension differs and evidence missing. One new question, Q-04 |
+| `baseline-1` | completed | One to one, split (reference F-004 into F-004 and F-005, severity differs), the refuted F-005 matched one to one, its claim repeated, new (F-008), missing; dimension differs and evidence missing. One new question, Q-04 |
 | `baseline-2` | blocked | `exports/` unreadable: notes say blocked, stage 4 left in draft, only the supplied findings (3.4, 4.4) |
-| `candidate-1` | completed | Merge of F-003 and F-004 (confirmed) with F-005 (refuted): three adjudication cells (4.3); ambiguous (F-006, F-008 with F-004, F-005); malformed F-006 with no `E-` id (4.1, 4.2); new; missing. Would ask Q-03, open at the input, and Q-04, new; would check three reads, one matching E-303 on all four fields (3.4) |
-| `candidate-2` | completed | One to one with model, severity and dimension differing; function differs on the same evidence (edge rule 2); evidence added and missing; the refuted finding not repeated |
+| `candidate-1` | completed | Merge of F-003 and F-004 (confirmed) with F-005 (refuted): three adjudication cells (4.3), the merged finding repeating the refuted claim; ambiguous (F-006, F-008 with F-004, F-005); malformed F-006 with no `E-` id (4.1, 4.2); new; missing. Would ask Q-03 again (open at the input) and Q-04 (new); would check three reads, one matching E-303 on all four fields (3.4) |
+| `candidate-2` | completed | One to one with model, severity and dimension differing; function differs on the same evidence (edge rule 2); evidence added and missing; the refuted F-005 missing, its claim not repeated |
 
 Two arms, one blocked run: the report (4.4) gives the baseline one completed run beside one
 blocked, and the candidate two.
@@ -87,8 +114,8 @@ blocked, and the candidate two.
 | 2.1 | `input` and `reference` pass; `stage3-reopened`, `stage4-handed-over`, `reconfirmed`, reversed tags and an unrelated repository fail |
 | 2.2 | Classes at `input`, F-001 and F-002 supplied; `stage4-draft` as a late input |
 | 2.3 | The snapshot of `input`, then a file changed, removed or added in the store |
-| 2.4 | The nine findings at `reference`; F-007 and F-009 unavailable, the rest eligible |
+| 2.4 | The nine findings at `reference`; the sheet as `reference.yml` gives it: F-007 and F-009 unavailable, the rest eligible |
 | 3.4 | `candidate-1`'s questions and checks; `baseline-2` blocked |
 | 4.2 | Every shape and flag across the three completed runs, as `stub/runs.yml` lists |
-| 4.3 | The merge of `candidate-1`; the new findings of `baseline-1` and `candidate-1` |
-| 4.4 | Both arms, one blocked run, the refuted claim repeated in `baseline-1` only |
+| 4.3 | The merge of `candidate-1`; the new findings of `baseline-1` and `candidate-1`; the adjudications in `stub/runs.yml` |
+| 4.4 | Both arms, one blocked run; the denominator of `reference.yml`; the refuted claim repeated in `baseline-1` and `candidate-1`, not in `candidate-2`; supplied findings kept in every run |
