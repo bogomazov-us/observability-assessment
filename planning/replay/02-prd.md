@@ -43,11 +43,11 @@ The first version replays stage 4 alone.
 | D3 | Chain or isolated | Isolated: the replay reads the confirmed outputs of stages 1 to 3 | confirmed 2026-12-07 |
 | D4 | Input and reference boundaries | Two commits named by the person for the first version, each with a reason: the **input commit** (the last commit before the original stage 4 began drafting) and the **reference commit** (the confirmation that closed that same run of the stage). Recorded in the manifest. Automatic discovery is a later version; new engagements record the input commit when a stage starts | confirmed 2026-12-07 |
 | D5 | Runs | Three runs per arm as an exploratory budget, more allowed when a difference could change a release decision. Reported as each value, the median and the range; no rule infers significance from overlap | confirmed 2026-12-07 |
-| D6 | Questions and checks the replay would make | Recorded, never sent: "would ask" (owner question) and "would check" (a code or estate read). Counted against the input: a question already open at the input commit, or a check matching an entry of the input's evidence catalogs (same kind, source, query or path, and purpose), is not new | confirmed 2026-12-07 |
+| D6 | Questions and checks the replay would make | Recorded, never sent: "would ask" (owner question) and "would check" (a code or estate read). Counted against the input: a question already open at the input commit, or a check matching an entry of the input's evidence catalogs (same kind, source, query or path, and purpose), is not new; when the catalog does not state a field needed to compare, the check is "comparability unknown" (amended 2026-12-07) | confirmed 2026-12-07 |
 | D7 | Granularity | Per finding group and per finding, by severity and dimension; never pooled across engagements | confirmed 2026-12-07 |
 | D8 | Client leave | Written leave recorded as a decision before a snapshot is kept, naming: purpose, store, processing environment and model provider, who may run a replay, the data categories, the period, and deletion. The kit gives a SOW clause; an edition words it for its own contracts | confirmed 2026-12-07 |
 | D9 | Control | Each replay runs two arms on the same snapshot, model configuration, workspace and comparison: the **baseline** (the harness version the engagement used) and the **candidate**. A version effect is read only between the arms. If the baseline cannot be run, the result is labelled "historical agreement under restricted evidence" and attributes nothing to the version | confirmed 2026-12-07 |
-| D10 | Reference population | A person sorts the confirmed stage 4 findings before any run: **eligible** (supported by evidence in the snapshot), **unavailable** (rests on reads made during stage 4), **uncertain**. Agreement is computed on eligible findings with verdict confirmed or resolved. Refuted findings feed a separate measure, "refuted claim repeated". Disputed and inconclusive findings, and the uncertain ones, are reported and left out of both | confirmed 2026-12-07 |
+| D10 | Reference population | A person sorts the confirmed stage 4 findings before any run: **eligible** (supported by evidence in the snapshot), **unavailable** (rests on reads made during stage 4), **uncertain**. Agreement is computed on eligible findings with verdict confirmed or resolved, findings supplied to the run excluded (amended 2026-12-07). Refuted findings feed a separate measure, "refuted claim repeated". Disputed and inconclusive findings, and the uncertain ones, are reported and left out of both | confirmed 2026-12-07 |
 | D11 | What the tool decides | The tool groups findings that may correspond and flags structural differences (severity, dimension, model, evidence). Whether two findings say the same thing is adjudicated by a person: equivalent, partial or different. No language model judges agreement in the first version | confirmed 2026-12-07 |
 | D12 | Execution boundary | The replay agent runs where client credentials, client tool servers, git remotes and every network endpoint other than the approved model endpoint are absent; the frozen inputs and the kit are read-only; the confirmed reference is not present. A preflight check verifies this before each run. The technology (container, virtual machine, separate account) is the person's choice | confirmed 2026-12-07 |
 
@@ -74,8 +74,8 @@ The first version replays stage 4 alone.
 
 **Snapshot**
 
-- FR4. A tool checks the two boundaries before writing anything: the input commit is an ancestor
-  of the reference commit; at the input commit stages 1 to 3 are confirmed and stage 4 is not;
+- FR4. A tool checks the two boundaries before writing anything: the input commit is on the
+  first-parent history of the reference commit; at the input commit stages 1 to 3 are confirmed and stage 4 is not;
   at the reference commit stage 4 is confirmed, and it is the first confirmation of stage 4 after
   the input commit (so both belong to one run of the stage). The person's reasons are recorded
   beside these checks, not instead of them. It then writes the snapshot of stage 4 from the
@@ -107,7 +107,10 @@ The first version replays stage 4 alone.
 - FR10. A blocked or partly completed run is a valid outcome and is reported as such; nothing
   instructs the agent to get around a block. Agreement per arm is computed over completed runs;
   blocked, failed and stopped runs are counted and shown beside it.
-- FR11. Would ask and would check items are written in the run (D6), never sent or executed.
+- FR11. Would ask and would check items are written in the run (D6), never sent or executed. A
+  check is classified not new, comparability unknown or new by the precedence in the
+  architecture; a field the input catalog does not state is unknown, never inferred, and
+  historical catalogs are not enriched.
 
 **Comparison**
 
@@ -116,17 +119,20 @@ The first version replays stage 4 alone.
   split, merge, ambiguous, new (replay side only) or missing (reference side only). Ties are
   kept as ambiguous, never broken by id order.
 - FR13. Each group carries difference flags: severity, dimension, model, evidence. Flags never
-  decide agreement.
+  decide agreement. Evidence ids written during stage 4 (by the reference or by a run) are not
+  shared by number; only ids from the frozen input are (architecture, "Evidence identity").
 - FR14. A person adjudicates **each reference finding** within its group: equivalent, partial,
   different or not reviewed; for a refuted one, claim repeated or not. Each replay finding of a
   new group is adjudicated supported, unsupported or not reviewed. If only a sample is reviewed,
   the sample and its size are recorded.
 - FR15. The report gives, per arm and per run: the reference counts (eligible, unavailable,
-  uncertain, refuted, left out), replay findings, groups; agreement as adjudicated-equivalent
-  eligible reference findings over eligible reference findings ("not measured" when there are
+  uncertain, refuted, left out, supplied), replay findings, groups; agreement as adjudicated-equivalent
+  eligible reference findings over eligible reference findings, supplied findings excluded and
+  reported apart ("not measured" when there are
   none; with a sample, the share within the sample and the lower bound over all eligible
   findings, both labelled); new findings; refuted claims
-  repeated (person-checked); would ask and would check; and the baseline-to-candidate
+  repeated (person-checked); would ask; would check in its three classes (not new,
+  comparability unknown, new); and the baseline-to-candidate
   difference with each arm's values, median and range.
 
 **Measures, packaging, method**

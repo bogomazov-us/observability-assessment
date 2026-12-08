@@ -86,9 +86,11 @@ engagement's retention, not this one; the replay adds no copy to git.
 
 `replay.py snapshot --input-commit A --reference-commit B --reason-input "…" --reason-reference "…"`
 reads the engagement repository at the two commits the person names (D4). It first checks that
-they belong to one run of the stage: the input commit is an ancestor of the reference commit; at
-the input commit stages 1 to 3 are confirmed and stage 4 is not; at the reference commit stage 4
-is confirmed, and no commit between them confirms it earlier. A failed check stops the snapshot;
+they belong to one run of the stage: the input commit is on the first-parent history of the reference commit
+(ancestry alone is not enough); at the input commit stages 1 to 3 are confirmed and stage 4 is
+not; at the reference commit stage 4 is confirmed, and no commit on the first-parent path between
+them confirms it earlier. A merge on that path whose side branch changes stage 4's state is
+refused as ambiguous. A failed check stops the snapshot;
 the reasons are recorded beside the checks, not instead of them. Then:
 
 | Artifact class | From | Where it goes | Agent sees it |
@@ -123,7 +125,8 @@ live in the workspace's instructions file.
 
 ```
 workspace/
-  (snapshot files at the paths the stage prompt names, read-only)
+  (snapshot files at the engagement's own paths: assessment/, registers at the root;
+   read-only)
   owner-questions.md      working copy, writable: the stage appends to it
   engagement-state.yml    working copy, writable: the state at the input commit,
                           replay: {arm, run}, stage 4 in draft
@@ -173,7 +176,8 @@ replay, so an unchanged prompt can run or stop honestly:
 
 A blocked run is a result (FR10): its state is `blocked`, with the reason.
 
-`collect` copies only known output paths (`findings/`, `stage-4-notes.md`,
+`collect` copies only known output paths, at the engagement's own paths as the manifest names
+them (`findings/`, `stage-4-notes.md`,
 `owner-questions.md`, the progress log, the state file, the transcript) from the workspace to
 `runs/RUN-ID/` in the store, refuses symlinks and paths outside the workspace, sets the collection status to `collected`
 (the outcome stays as the run ended) and deletes the workspace. A workspace left by a failed or interrupted run is listed
@@ -184,6 +188,29 @@ the input commit is not new; a check is identified by its kind (query or code re
 (system or repository), the query text or path, and its purpose, and one matching an entry of
 the input's `E-` catalogs on all four is not new.
 
+The kit's evidence catalog (stage report, Appendix A) records a source, a method and the query
+or command, but no kind and no purpose as fields, and older engagements may record less. The
+comparison reads a field only where the catalog states it: source from *Source*, query or path
+from the entry's command block or a path named in *Method*, kind only where *Method* says it is
+a query or a code read, purpose only where the entry states one. Nothing is inferred from the
+entry's name or filled from later knowledge: historical inputs are not enriched, and a field the
+entry does not state is unknown. Each would-check is classified against the input's entries, in
+this order:
+
+| Comparison with the input's catalog entries | Class |
+|---|---|
+| At least one entry matches on all four fields | not new |
+| Otherwise, at least one entry has an unknown field and no known field that differs | comparability unknown |
+| Otherwise (every entry differs on a known field, or the catalogs are present and empty) | new |
+| The catalogs cannot be read | comparability unknown |
+
+The run writes its own "Would check" items as a table with the four columns (kind, source, query or path,
+purpose), which the instructions file defines.
+
+A question the run asks again that was already open at the input is recorded as an event that
+cites the existing `Q-` id (asked again, with the run's wording), not as a second question
+record; a new question gets a new id. Nothing is sent in either case.
+
 ## Grouping (FR12, FR13; open question 4)
 
 The tool decides correspondence only; a person decides agreement (D11).
@@ -191,6 +218,18 @@ The tool decides correspondence only; a person decides agreement (D11).
 **Per finding:** the function ids it cites (`J1.1` …, from the spec), the `E-` ids under *What
 we see*, severity, dimension, model. A finding that cites no `E-` id is malformed and becomes a
 group of its own, sent to review.
+
+**Evidence identity.** An `E-` id names the same evidence on both sides only when it comes from
+the frozen input (the catalogs of stages 1 to 3 in the snapshot). Ids written during stage 4 are
+local to where they were written: the reference's stage 4 catalog and each run's own catalog
+number from the same range, so `E-401` in a run and `E-401` in the reference are, by default,
+different evidence. The reader qualifies every id by provenance (`input:`, `reference:`,
+`run:`) before the edge rules see it, and the rules compare qualified ids. In this version
+stage-4-local evidence is never equated across sides, even when two entries describe the same
+check: the same query over a different window or at a different time can return a different
+result, so a matching check is not the same evidence. A run and the reference joined only by
+their own new reads therefore form a new and a missing group, for the person to see. Flags use
+the qualified ids as well.
 
 **Edges.** A replay finding R and a reference finding C are joined when either holds:
 
@@ -238,9 +277,16 @@ and recorded (which findings, how many).
 
 - reference counts: eligible (confirmed or resolved), unavailable, uncertain, refuted, left out
   (disputed, inconclusive), supplied;
+- **supplied findings** (written by a person before stage 4 and given to the run) stay in the
+  grouping, so the accounting invariant holds, but they are never in the agreement denominator,
+  never "new", and never a discovery. Supplied status comes from the manifest and the finding's
+  original id, not from its group: a changed supplied finding left alone in its group is still
+  supplied. The report lists them apart, per run: kept as supplied,
+  changed by the run (with what changed), or dropped;
 - replay findings and groups (N_C, N_R, N_G);
 - **agreement** = eligible reference findings adjudicated equivalent ÷ eligible reference
-  findings; partial and not reviewed shown beside it, never added; "not measured" when there
+  findings, where eligible means: not supplied, eligibility "eligible" on the frozen sheet, and
+  verdict confirmed or resolved, the three read separately; partial and not reviewed shown beside it, never added; "not measured" when there
   are no eligible findings; with a sample, the share within the sample and the lower bound over
   all eligible findings, each labelled;
 - per arm, agreement over completed runs only; blocked, failed and stopped runs counted beside
