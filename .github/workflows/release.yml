@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ${{ vars.RUNNER_LINUX != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.RUNNER_LINUX) || 'ubuntu-24.04' }}  # RUNNER_LINUX: repo variable, unset = GitHub-hosted; PRs from forks always GitHub-hosted
+    runs-on: ubuntu-24.04  # always GitHub-hosted: release holds secrets and must not share a runner with CI that runs PR code
     environment: release # add required reviewers on this environment for a manual approval gate
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
