@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04  # always GitHub-hosted: release holds secrets and must not share a runner with CI that runs PR code
     environment: release # add required reviewers on this environment for a manual approval gate
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
