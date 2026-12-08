@@ -77,6 +77,8 @@ for f in "${TRACKED[@]}"; do
   [[ "$f" == tools/tests/fixtures/* ]] && continue
   # GitHub's own templates are for contributors on GitHub, not kit pages.
   [[ "$f" == .github/* ]] && continue
+  # Planning documents for work in progress are not kit pages.
+  [[ "$f" == planning/* ]] && continue
   printf '%s\n' "${KIT_FILES[@]}" | grep -qx -- "$f" || { echo "  not in scripts/files.sh: $f"; miss=1; }
 done
 for f in "${KIT_FILES[@]}"; do [[ "$f" == "PART: "* ]] || [ -f "$f" ] || { echo "  listed but missing: $f"; miss=1; }; done
