@@ -107,7 +107,9 @@ The first version replays stage 4 alone.
 - FR10. A blocked or partly completed run is a valid outcome and is reported as such; nothing
   instructs the agent to get around a block. Agreement per arm is computed over completed runs;
   blocked, failed and stopped runs are counted and shown beside it.
-- FR11. Would ask and would check items are written in the run (D6), never sent or executed.
+- FR11. Would ask and would check items are written in the run (D6), never sent or executed. A
+  check whose input catalog entry lacks a field needed to compare it is counted as
+  "comparability unknown", never as new; historical catalogs are not enriched.
 
 **Comparison**
 
@@ -116,14 +118,16 @@ The first version replays stage 4 alone.
   split, merge, ambiguous, new (replay side only) or missing (reference side only). Ties are
   kept as ambiguous, never broken by id order.
 - FR13. Each group carries difference flags: severity, dimension, model, evidence. Flags never
-  decide agreement.
+  decide agreement. Evidence ids written during stage 4 (by the reference or by a run) are not
+  shared by number; only ids from the frozen input are (architecture, "Evidence identity").
 - FR14. A person adjudicates **each reference finding** within its group: equivalent, partial,
   different or not reviewed; for a refuted one, claim repeated or not. Each replay finding of a
   new group is adjudicated supported, unsupported or not reviewed. If only a sample is reviewed,
   the sample and its size are recorded.
 - FR15. The report gives, per arm and per run: the reference counts (eligible, unavailable,
-  uncertain, refuted, left out), replay findings, groups; agreement as adjudicated-equivalent
-  eligible reference findings over eligible reference findings ("not measured" when there are
+  uncertain, refuted, left out, supplied), replay findings, groups; agreement as adjudicated-equivalent
+  eligible reference findings over eligible reference findings, supplied findings excluded and
+  reported apart ("not measured" when there are
   none; with a sample, the share within the sample and the lower bound over all eligible
   findings, both labelled); new findings; refuted claims
   repeated (person-checked); would ask and would check; and the baseline-to-candidate

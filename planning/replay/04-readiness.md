@@ -41,6 +41,7 @@ Every requirement has a section and a story; no section is without a requirement
 |---|---|
 | The owner confirms D1 to D12, or changes them (architecture, "If a decision changes") | confirmed 2026-12-07 |
 | Release to carry it: after 0.23.0 (released 2026-12-07) | 0.24.0 |
+| Plan amended after the fixture story's review: evidence identity by provenance, supplied findings outside the agreement denominator, catalog fields and "comparability unknown", re-asked questions, blocked outcome in the run ledger, commit walk for the boundary | amended 2026-12-07, before stories 2.1 to 4.4 |
 
 ## Before the first real run (phase 6)
 

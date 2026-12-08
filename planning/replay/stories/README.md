@@ -26,13 +26,18 @@ remains.
 
 **2.1 Boundary checks (S).** `snapshot --input-commit --reference-commit` with reasons: ancestry;
 stages 1 to 3 confirmed and 4 not at the input; 4 confirmed at the reference and not earlier in
-between.
+between. "Not earlier in between" walks the first-parent history from the input to the
+reference commit; comparing the two ends cannot see a confirmation that was re-opened in
+between. A history where stage 4's state changes on a side branch of a merge in that range is
+refused as ambiguous.
 *Done when:* unrelated commits, reversed commits, a reference before confirmation, and a
 reference after a second confirmation each refuse.
 
 **2.2 Snapshot, reference, manifest (M).** Copy by artifact class into the store; supplied
 findings marked; stage 4 outputs at the input commit stop it; the reference written apart;
-`replay/manifest.yml` with paths, classes, SHA-256, commits and reasons, no content.
+`replay/manifest.yml` with paths, classes, SHA-256, commits and reasons, no content. The
+workspace keeps the engagement's own layout (`assessment/`, registers at the root); paths in the
+manifest are the engagement's paths, with no mapping.
 *Done when:* the manifest lists every file once; the reference is outside the snapshot tree; a
 late boundary names the offending file.
 
@@ -70,7 +75,9 @@ test); the template states every row of the adapter table.
 **3.4 Collect (S).** Known output paths only; symlinks and paths outside the workspace refused;
 collection status `collected`, outcome kept; workspace deleted; would ask and would check
 counted against the input (questions by `Q-` id, checks by kind, source, query or path, and
-purpose).
+purpose; a missing catalog field gives "comparability unknown"); a re-asked open question is an
+event citing its `Q-` id. The execution outcome (blocked included) is recorded in `runs.yml`;
+the notes explain it but are not its record.
 *Done when:* a symlink, a traversal path and an unknown file are refused; a blocked run collects
 with outcome `blocked`; an old question is not counted as new.
 
@@ -81,17 +88,19 @@ and model from finding files, reusing `recordcheck.py`'s parsing.
 *Done when:* the fixture's findings read as expected; a finding without `E-` ids is reported
 malformed.
 
-**4.2 Grouping (M).** Edges by the two rules; connected components; the shape table; flags;
-the accounting invariant; no scores, no tie-breaking.
+**4.2 Grouping (M).** Evidence ids qualified by provenance; edges by the two rules; connected
+components; the shape table; flags; the accounting invariant; no scores, no tie-breaking. Before
+this story, the fixture gains a run whose own `E-4xx` ids collide with the reference's.
 *Done when:* every shape and flag appears in the tests; random orderings of the inputs give the
-same groups; the invariant holds on every fixture.
+same groups; the invariant holds on every fixture; colliding stage 4 ids do not join findings.
 
 **4.3 Adjudication sheet (S).** One cell per reference finding within its group, the refuted
 variant, and one cell per new replay finding; sample recording.
 *Done when:* a merge of two confirmed and one refuted finding produces three cells of the right
 kinds.
 
-**4.4 Report (M).** Counts, agreement with "not measured", sample share and lower bound, per arm
+**4.4 Report (M).** Counts, agreement with "not measured" (supplied findings outside the
+denominator and listed apart), sample share and lower bound, per arm
 over completed runs, blocked and failed runs beside, median and range, the historical label
 without a baseline arm.
 *Done when:* each case has a fixture and an expected report; the report never states
