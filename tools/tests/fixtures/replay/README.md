@@ -87,8 +87,10 @@ writes it at snapshot time.
 
 ## The stub runs
 
-Each folder holds what a run leaves at the paths `collect` copies: `findings/`,
-`stage-4-notes.md`, `owner-questions.md`, `progress/stage-4.md` and `engagement-state.yml`. The
+Each folder holds what a run leaves at the paths `collect` copies, in the engagement's own
+layout: `assessment/findings/`, `assessment/stage-4-notes.md`, `assessment/owner-questions.md`,
+`assessment/progress/stage-4.md` and `assessment/engagement-state.yml`. A stage 4 run writes no
+register at the root, so none is in a run folder. The
 supplied findings are copied unchanged; new findings take the next free ids, F-003 on, so the
 same id names different findings on the two sides and only the content joins them. The state is
 the input's, with a `replay` block, stage 4 changed and new questions appended; the questions

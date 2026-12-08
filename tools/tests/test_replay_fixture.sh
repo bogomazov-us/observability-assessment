@@ -196,15 +196,39 @@ mutant() {  # mutant NAME EXPECTED-LINE PERL-EXPRESSION FILE...: break a copy, e
   [ $code -eq 1 ] && grep -q "^✗ $want" <<<"$out" && ok "a broken copy fails: $name" || ko "broken copy passes: $name: $out"
 }
 mutant "a would-check row duplicated" "candidate-1: would check" \
-  's/(\| query \| monitoring tool, alert rules \| [^\n]*which alerts read the end-hire outcome \|\n)/$1$1/' stub/candidate-1/stage-4-notes.md
+  's/(\| query \| monitoring tool, alert rules \| [^\n]*which alerts read the end-hire outcome \|\n)/$1$1/' stub/candidate-1/assessment/stage-4-notes.md
 mutant "Q-04 removed from the state" "candidate-1: the state.s new questions" \
-  's/- id: Q-04\n(  [^\n]*\n)+//' stub/candidate-1/engagement-state.yml
+  's/- id: Q-04\n(  [^\n]*\n)+//' stub/candidate-1/assessment/engagement-state.yml
 mutant "a completed run's stage 4 reset to not_started" "candidate-1: completed" \
-  's/  status: handed_over\n/  status: not_started\n/' stub/candidate-1/engagement-state.yml
+  's/  status: handed_over\n/  status: not_started\n/' stub/candidate-1/assessment/engagement-state.yml
 mutant "both at once (the review's second mutation)" "candidate-1: completed" \
-  's/- id: Q-04\n(  [^\n]*\n)+//; s/  status: handed_over\n/  status: not_started\n/' stub/candidate-1/engagement-state.yml
+  's/- id: Q-04\n(  [^\n]*\n)+//; s/  status: handed_over\n/  status: not_started\n/' stub/candidate-1/assessment/engagement-state.yml
 mutant "a candidate run on the baseline's harness" "baseline runs carry" \
   's/harness: "0.24.0\+5e1f0aa"/harness: "0.23.0"/' stub/runs.yml
+mutant "Q-04 listed twice in the state" "candidate-1: every question id once" \
+  's/(- id: Q-04\n(?:  [^\n]*\n)+)/$1$1/' stub/candidate-1/assessment/engagement-state.yml
+mutant "Q-04 listed twice in the batch" "candidate-1: every question id once" \
+  's/(\| Q-04 \| [^\n]*\n)/$1$1/' stub/candidate-1/assessment/owner-questions.md
+mutant "an answer invented for Q-04 in the state" "candidate-1: a question the run asks stays unanswered" \
+  's/(- id: Q-04\n(?:  [^\n]*\n)+)/${1}  answer_ref: D-16\n  answered_by:\n    name: hire service owner\n    role: owner\n/' \
+  stub/candidate-1/assessment/engagement-state.yml
+mutant "an answer invented for Q-04 in the batch" "candidate-1: a question the run asks stays unanswered" \
+  's/(\| Q-04 \| [^\n]*\| E-309 \|) \| \| \|/$1 yes | hire service owner, 2027-06-20 | D-16 |/' \
+  stub/candidate-1/assessment/owner-questions.md
+
+# Catalogs (the amended plan): a readable but empty catalog matches nothing, so a check is new;
+# an unreadable one leaves every check "comparability unknown".
+catalog_case() {  # catalog_case NAME PERL FILE EXPECTED-CLASSES
+  local d="$T/at-input-$1"; rm -rf "$d"; cp -R "$T/at-input" "$d"
+  perl -0pi -e "$2" "$d/assessment/$3"
+  run python3 "$fx/check_fixture.py" "$fx" "$d" "$T/at-reference"
+  grep -qF "✗ candidate-1: would check, each check classified: $4" <<<"$out" \
+    && ok "catalogs $1: candidate-1's checks read $4" || ko "catalogs $1: $out"
+}
+catalog_case empty 's/^\| E-\d+ \|[^\n]*\n//mg' stage-3-gap.md "['new', 'new', 'new']"
+catalog_case unreadable 's/## Evidence catalog/## Catalog of checks/' scan.md \
+  "['comparability_unknown', 'comparability_unknown', 'comparability_unknown']"
+
 # An input catalog entry with its purpose unstated: the check that matched it, and the one that
 # differs from it in purpose only, become "comparability unknown"; the third stays new.
 cp -R "$T/at-input" "$T/at-input-partial"
@@ -214,7 +238,7 @@ run python3 "$fx/check_fixture.py" "$fx" "$T/at-input-partial" "$T/at-reference"
 grep -qF "✗ candidate-1: would check, each check classified: ['comparability_unknown', 'comparability_unknown', 'new']" <<<"$out" \
   && ok "a catalog entry with an unstated field gives comparability unknown, never new" || ko "partial catalog: $out"
 mutant "a supplied finding edited" "baseline-1: supplied findings" \
-  's/Gap G-06\./Gap G-06, read again./' stub/baseline-1/findings/F-002.md
+  's/Gap G-06\./Gap G-06, read again./' stub/baseline-1/assessment/findings/F-002.md
 mutant "the denominator widened to a supplied finding" "reference.yml populations" \
   's/agreement_denominator: \[F-003/agreement_denominator: [F-001, F-003/' reference.yml
 mutant "F-008 marked unavailable" "reference.yml F-008" \
@@ -223,7 +247,7 @@ mutant "F-008 marked unavailable" "reference.yml F-008" \
 
 # The stub findings pass recordcheck against the input's records, except the malformed one.
 for r in baseline-1 candidate-1 candidate-2; do
-  run python3 "$kit/tools/recordcheck.py" findings "$fx/stub/$r"/findings/F-*.md \
+  run python3 "$kit/tools/recordcheck.py" findings "$fx/stub/$r"/assessment/findings/F-*.md \
     --catalog "$T/at-input/assessment/scan.md" --catalog "$T/at-input/assessment/stage-3-gap.md" \
     --gaps "$T/at-input/assessment/stage-3-gap.md" --decisions "$T/at-input/decisions.md"
   if [ "$r" = candidate-1 ]; then

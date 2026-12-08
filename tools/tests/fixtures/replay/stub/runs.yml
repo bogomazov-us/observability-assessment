@@ -1,4 +1,5 @@
-# Stub agent outputs of a replay of stage 4, one folder per run, as collect would store them.
+# Stub agent outputs of a replay of stage 4, one folder per run, as collect would store them,
+# in the engagement's own layout (assessment/; a stage 4 run writes no register at the root).
 # Built for the reference at tag `reference` of build.py's repository. README.md says what each
 # run exercises. `groups` is what shapes.py reads with the edge rules of the architecture
 # ("Grouping"); story 4.2 owns the rules and may refine the flags, not the shapes.
