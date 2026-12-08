@@ -604,19 +604,31 @@ class Register(dict):
 
 
 def load_decisions(path):
-    """Map each decision id to its Decided by cell, and the ids whose actors disagree.
-
-    Only a table whose header has both ID and Decided by is a decision table. A later table
-    with another header is not read as more rows of it. An id with two different actors is a
-    conflict and is left out of the map: the check does not pick one. The same actor twice is
-    one row. An empty cell is stored as "".
-    """
+    """Map each decision id to its Decided by cell, and the ids whose actors disagree
+    (parse_decisions). A file that cannot be read, or has no decision table, is exit 2."""
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except OSError as e:
         print(f"stagegate.py: cannot read decisions {path}: {e}", file=sys.stderr)
         sys.exit(2)
+    out = parse_decisions(text)
+    if out is None:
+        print(f"stagegate.py: {path} has no Decided by column", file=sys.stderr)
+        sys.exit(2)
+    return out, out.conflicts
+
+
+def parse_decisions(text):
+    """The register (Register) read from the text of a decisions file, or None when no table has
+    both ID and Decided by. Shared with tools/replay.py, which resolves a retention decision by
+    the same rules.
+
+    Only a table whose header has both ID and Decided by is a decision table. A later table
+    with another header is not read as more rows of it. An id with two different actors is a
+    conflict and is left out of the map: the check does not pick one. The same actor twice is
+    one row. An empty cell is stored as "".
+    """
     out, conflicts, found, seen, duplicates = Register(), set(), False, set(), set()
     for table in markdown_tables(text):
         header = split_row(table[0])
@@ -644,11 +656,10 @@ def load_decisions(path):
                 continue
             out[ident] = who
     if not found:
-        print(f"stagegate.py: {path} has no Decided by column", file=sys.stderr)
-        sys.exit(2)
+        return None
     out.conflicts = conflicts
     out.duplicates = duplicates
-    return out, conflicts
+    return out
 
 
 def lint_prepared(r, where, measuring, rep):
@@ -834,16 +845,28 @@ def canon(v):
     return v.strip() if isinstance(v, str) else v
 
 
-def register_ref(ref, decisions, conflicts=()):
-    """None when ref is exactly one decision of the register (--decisions), else why not: absent,
-    or listed more than once, whatever the Decided by values. Read for a supersession
-    (superseded_ref) and a lead correction (decision_ref). The id resolves; whether the decision
-    says what the record claims is the reviewer's check."""
+def register_lookup(ref, decisions, conflicts=()):
+    """How ref stands in the register: "one" decision, "duplicate" (listed more than once,
+    whatever the Decided by values) or "absent". The rule register_ref reports; tools/replay.py
+    reads it for a retention record's decision_ref."""
     ref = canon(ref)
     if ref in set(conflicts or ()) | set(getattr(decisions, "conflicts", ())) | set(getattr(decisions, "duplicates", ())):
-        return f"{ref} is in the decision register more than once: a reference names one decision"
+        return "duplicate"
     if not isinstance(decisions, dict) or ref not in decisions:
-        return f"{ref} is not in the decision register"
+        return "absent"
+    return "one"
+
+
+def register_ref(ref, decisions, conflicts=()):
+    """None when ref is exactly one decision of the register (--decisions), else why not: absent,
+    or listed more than once, whatever the Decided by values (register_lookup). Read for a
+    supersession (superseded_ref) and a lead correction (decision_ref). The id resolves; whether
+    the decision says what the record claims is the reviewer's check."""
+    state = register_lookup(ref, decisions, conflicts)
+    if state == "duplicate":
+        return f"{canon(ref)} is in the decision register more than once: a reference names one decision"
+    if state == "absent":
+        return f"{canon(ref)} is not in the decision register"
     return None
 
 

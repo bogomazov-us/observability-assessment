@@ -11,6 +11,17 @@ GitHub are taken from the section of the tagged version.
   outputs of two runs per arm give every grouping shape; `reference.yml` records each reference
   finding's eligibility, verdict and supplied status, and the agreement denominator.
   `tools/tests/test_replay_fixture.sh` checks it. No tool changes.
+- **Replay retention record and check** (backlog 33, story 1.1; new `tools/replay.py`,
+  `tools/replay.md`, `schemas/replay-retention.schema.yml`): `replay.py retention` checks
+  `replay/retention.yml` and refuses, each reason with its id (RT01 to RT12), a missing record,
+  a field missing, empty or malformed, an unknown field, a `decision_ref` absent from the
+  register or listed twice, a day after `delete_by` (inclusive, UTC), a filled `withdrawn_ref`,
+  and a store that is relative, inside the engagement repository or not the recorded one.
+  `require_retention()` is the check every later replay command runs first; no override flag.
+  `REPLAY_TODAY` replaces today's date for tests. `tools/stagegate.py` is unchanged in
+  behaviour: its register reading (`parse_decisions`) and lookup (`register_lookup`) are split
+  out so the replay resolves `decision_ref` by the gate's own rules.
+  Tests: `tools/tests/test_replay_retention.sh`, on the fixture engagement.
 
 ## 0.23.0 — 2026-12-07
 
