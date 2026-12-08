@@ -307,7 +307,7 @@ want="observability-assessment-$c/SHA256SUMS
 observability-assessment-$c/observability-assessment-evidence-$c.pdf
 observability-assessment-$c/observability-assessment-report-$c.pdf
 observability-assessment-$c/roadmap.md"
-[ $code -eq 0 ] && [ "$(sort <<<"$list")" = "$want" ] && (cd "$P" && shasum -a 256 -c SHA256SUMS >/dev/null) \
+[ $code -eq 0 ] && [ "$(LC_ALL=C sort <<<"$list")" = "$want" ] && (cd "$P" && shasum -a 256 -c SHA256SUMS >/dev/null) \
   && [ -z "$(find "$T/out" -maxdepth 1 -name '.package*')" ] \
   && ok "ready_for_delivery packages the PDFs, the deliver files and SHA256SUMS, nothing else" \
   || ko "package: exit $code: $out; zip: $list"
