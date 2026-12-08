@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Run by hand (Actions > ci > Run workflow) to include the macOS leg.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -76,15 +78,16 @@ jobs:
 
   # The tool tests on the oldest Python the kit supports and on macOS, without the PDF tools:
   # the PDF tests say "skipped" here and run in full in guardrails-and-build.
+  # macOS only on a manual run: a hosted macOS minute bills as 10 Linux minutes, and the
+  # macOS leg alone used up the org's free monthly Actions allowance in December 2026,
+  # which left every job in the org queued.
   tools-matrix:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            python: '3.10'
-          - os: macos-15
-            python: '3.13'
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '[{"os":"ubuntu-24.04","python":"3.10"},{"os":"macos-15","python":"3.13"}]'
+          || '[{"os":"ubuntu-24.04","python":"3.10"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
