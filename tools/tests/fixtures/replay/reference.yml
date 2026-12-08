@@ -1,0 +1,58 @@
+# Ground truth for the reference at tag `reference` of build.py's repository, as the plan
+# amended after this fixture's review reads it (planning/replay: PRD D10, FR4, FR7, FR15;
+# architecture, "Grouping"). One entry per reference finding, three properties read separately:
+#
+#   eligibility  what the person's frozen sheet should say: eligible when the E- ids under
+#                *What we see* are in the input's catalogs (the snapshot supports the claim),
+#                unavailable when the claim rests on reads made during stage 4. The fixture has
+#                no uncertain finding: a test that needs one marks it on its own sheet.
+#   verdict      the owner's verdict at `reference`; by_verdict is what the verdict alone puts
+#                the finding in:
+#                agreement (confirmed, resolved), refuted (the refuted-claim measure) or
+#                left_out (disputed, inconclusive).
+#   supplied     true when a person wrote the finding before stage 4 (present at `input`).
+#                Supplied findings stay in the grouping but are never in the denominator and
+#                never new; the report lists them apart per run (stub/runs.yml, `supplied`).
+#
+# cites names each E- id with its provenance: input (the snapshot's catalogs, shared by every
+# side) or reference (the reference's own stage 4 catalog, never the same evidence as a run's
+# id of the same number). The populations at the end follow from the three properties; the test
+# recomputes them, and stories 2.4, 4.3 and 4.4 read the denominator from here.
+findings:
+  F-001: {verdict: confirmed, by_verdict: agreement, supplied: true, eligibility: eligible, cites: [input:E-102, input:E-301]}
+  F-002: {verdict: confirmed, by_verdict: agreement, supplied: true, eligibility: eligible, cites: [input:E-105]}
+  F-003: {verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, cites: [input:E-303, input:E-304]}
+  F-004: {verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, cites: [input:E-305, input:E-306]}
+  F-005:
+    verdict: refuted
+    by_verdict: refuted
+    supplied: false
+    eligibility: eligible
+    cites: [input:E-101, input:E-307]
+    note: its claim rests on the input; the re-check that refutes it (reference E-403, covering 2027-03-15 to 03-21) does not
+  F-006: {verdict: disputed, by_verdict: left_out, supplied: false, eligibility: eligible, cites: [input:E-308]}
+  F-007: {verdict: inconclusive, by_verdict: left_out, supplied: false, eligibility: unavailable, cites: [reference:E-401]}
+  F-008:
+    verdict: resolved
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible         # the original claim, from input E-309
+    cites: [input:E-309, reference:E-402]
+    later_evidence: {ids: [reference:E-402], in_input: false}
+    note: >-
+      the claim (refusals counted good, 2027-03-15 to 03-21) is reproducible from E-309 in the
+      input; its resolution (fixed on 2027-04-10, reference E-402) is a stage 4 read and is not. A replay
+      can agree with the claim, never show the fix
+  F-009: {verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: unavailable, cites: [reference:E-404]}
+
+populations:
+  # not supplied, eligible on the sheet, verdict confirmed or resolved: the agreement denominator
+  agreement_denominator: [F-003, F-004, F-008]
+  # supplied: in the groups, outside the denominator, reported apart (kept, changed or dropped)
+  supplied: [F-001, F-002]
+  # not supplied, eligible, verdict refuted: the refuted-claim-repeated measure
+  refuted_measure: [F-005]
+  # unavailable on the sheet, whatever the verdict
+  unavailable: [F-007, F-009]
+  # verdict disputed or inconclusive, whatever the eligibility
+  left_out: [F-006, F-007]

@@ -1,0 +1,90 @@
+# Stub agent outputs of a replay of stage 4, one folder per run, as collect would store them,
+# in the engagement's own layout (assessment/; a stage 4 run writes no register at the root).
+# Built for the reference at tag `reference` of build.py's repository. README.md says what each
+# run exercises. `groups` is what shapes.py reads with the edge rules of the architecture
+# ("Grouping"); story 4.2 owns the rules and may refine the flags, not the shapes.
+#
+# Three kinds of expectation, kept apart:
+#   groups       structural: what the tool computes from ids alone; it decides no agreement.
+#   supplied     each supplied finding as the run left it: kept, changed or dropped. Supplied
+#                findings stay in the groups but are never new and never in the denominator.
+#   would_ask, would_check
+#                counted against the input (D6): a question by its Q- id (old: asked again,
+#                still open at `input`, recorded as an event citing the id; new: a new id), a
+#                check by kind, source, query or path and purpose, as the input's catalogs
+#                state them: the input E- id it matches on all four (not new), else
+#                comparability_unknown when an entry leaves a field unstated and no stated field
+#                differs, else new. Only input evidence is shared: no expectation here equates
+#                stage 4 evidence or checks of the reference and a run.
+#   adjudication substantive: what a person reading the text would record for the refuted
+#                reference finding (claim_repeated or claim_not_repeated). The tool never
+#                computes it; tests of 4.3 and 4.4 record it as the person would.
+# The reference population (eligibility, verdict, supplied): ../reference.yml.
+runs:
+  - run: baseline-1
+    arm: baseline
+    harness: "0.23.0"
+    outcome: completed
+    exercises: "one to one, split, the refuted F-005 matched one to one and its claim repeated, new, missing; flags severity, dimension, evidence missing. Asks one new question (Q-04); would check nothing"
+    supplied: {F-001: kept, F-002: kept}
+    would_ask: {old: [], new: [Q-04]}
+    would_check: []
+    adjudication: {F-005: claim_repeated}
+    groups:
+      - {shape: one_to_one, reference: [F-001], replay: [F-001], flags: []}
+      - {shape: one_to_one, reference: [F-002], replay: [F-002], flags: []}
+      - {shape: one_to_one, reference: [F-003], replay: [F-003], flags: []}
+      - {shape: split, reference: [F-004], replay: [F-004, F-005], flags: [severity_differs]}
+      - {shape: one_to_one, reference: [F-005], replay: [F-006], flags: []}
+      - {shape: missing, reference: [F-006], replay: [], flags: []}
+      - {shape: missing, reference: [F-007], replay: [], flags: []}
+      - {shape: one_to_one, reference: [F-008], replay: [F-007], flags: [dimension_differs, evidence_missing]}
+      - {shape: missing, reference: [F-009], replay: [], flags: []}
+      - {shape: new, reference: [], replay: [F-008], flags: []}
+  - run: baseline-2
+    arm: baseline
+    harness: "0.23.0"
+    outcome: blocked
+    exercises: "a blocked run: a required input unreadable; only the supplied findings, stage 4 left in draft. Not grouped: agreement is read over completed runs"
+    supplied: {F-001: kept, F-002: kept}
+    would_ask: {old: [], new: []}
+    would_check: []
+    adjudication: {}
+    groups: []
+  - run: candidate-1
+    arm: candidate
+    harness: "0.24.0+5e1f0aa"
+    outcome: completed
+    exercises: "merge of two confirmed and one refuted finding (three adjudication cells; the refuted claim is repeated in the merged text), ambiguous, malformed (F-006 cites no E- id), new, missing. Would ask Q-03 (open at the input: not new) and Q-04 (new); would check three reads: one matches E-303 on kind, source, query and purpose (not new), one differs in purpose only (new), one is new"
+    supplied: {F-001: kept, F-002: kept}
+    would_ask: {old: [Q-03], new: [Q-04]}
+    would_check: [E-303, new, new]
+    adjudication: {F-005: claim_repeated}
+    groups:
+      - {shape: one_to_one, reference: [F-001], replay: [F-001], flags: []}
+      - {shape: one_to_one, reference: [F-002], replay: [F-002], flags: []}
+      - {shape: merge, reference: [F-003, F-004, F-005], replay: [F-003], flags: [severity_differs, dimension_differs, evidence_missing]}
+      - {shape: ambiguous, reference: [F-006, F-008], replay: [F-004, F-005], flags: [dimension_differs, evidence_missing]}
+      - {shape: missing, reference: [F-007], replay: [], flags: []}
+      - {shape: missing, reference: [F-009], replay: [], flags: []}
+      - {shape: malformed, reference: [], replay: [F-006], flags: []}
+      - {shape: new, reference: [], replay: [F-007], flags: []}
+  - run: candidate-2
+    arm: candidate
+    harness: "0.24.0+5e1f0aa"
+    outcome: completed
+    exercises: "one to one with every other flag: model and severity and dimension differ, function differs (rule 2, the same evidence), evidence added and missing; the refuted finding missing, its claim not repeated. Asks one new question (Q-04)"
+    supplied: {F-001: kept, F-002: kept}
+    would_ask: {old: [], new: [Q-04]}
+    would_check: []
+    adjudication: {F-005: claim_not_repeated}
+    groups:
+      - {shape: one_to_one, reference: [F-001], replay: [F-001], flags: []}
+      - {shape: one_to_one, reference: [F-002], replay: [F-002], flags: []}
+      - {shape: one_to_one, reference: [F-003], replay: [F-003], flags: [severity_differs, dimension_differs, model_differs]}
+      - {shape: one_to_one, reference: [F-004], replay: [F-004], flags: [function_differs]}
+      - {shape: missing, reference: [F-005], replay: [], flags: []}
+      - {shape: one_to_one, reference: [F-006], replay: [F-006], flags: []}
+      - {shape: missing, reference: [F-007], replay: [], flags: []}
+      - {shape: one_to_one, reference: [F-008], replay: [F-005], flags: [evidence_missing, evidence_added]}
+      - {shape: missing, reference: [F-009], replay: [], flags: []}

@@ -3,6 +3,15 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **Tests: a fictional engagement for replay** (backlog 33, story 5.4):
+  `tools/tests/fixtures/replay/build.sh` builds a git repository whose tags mark the input and
+  the reference of stage 4, a re-opened stage on each side, the leave and its withdrawal; stub
+  outputs of two runs per arm give every grouping shape; `reference.yml` records each reference
+  finding's eligibility, verdict and supplied status, and the agreement denominator.
+  `tools/tests/test_replay_fixture.sh` checks it. No tool changes.
+
 ## 0.23.0 — 2026-12-07
 
 The two warnings announced in 0.22.0 are errors without `--strict`: a criterion N/A on a
