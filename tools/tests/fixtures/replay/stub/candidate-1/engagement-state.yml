@@ -1,0 +1,97 @@
+# Tallowmere Bike Hire (fictional): engagement state. Skeleton and rules:
+# templates/engagement-state.yml in the kit. Built by tools/tests/fixtures/replay/build.py.
+
+scope:
+  decision_ref: D-01
+  access_granted_on: 2027-03-03
+stages:
+- number: 1
+  status: confirmed
+  confirmed_by: engagement lead
+  confirmed_on: 2027-03-10
+  decision_ref: D-03
+  rework_hours: 0
+  harness: 0.23.0
+  agent: Example Agent, model 2027-03
+  reviews:
+  - date: 2027-03-10
+    by: engagement lead
+    file: reviews/stage-1-round-1.md
+    review_hours: 1.5
+    prepared: person
+- number: 2
+  status: confirmed
+  confirmed_by: engagement lead
+  confirmed_on: 2027-03-18
+  decision_ref: D-05
+  rework_hours: 0.5
+  harness: 0.23.0
+  agent: Example Agent, model 2027-03
+  reviews:
+  - date: 2027-03-18
+    by: engagement lead
+    file: reviews/stage-2-round-1.md
+    review_hours: 2.0
+    prepared: person
+- number: 3
+  status: confirmed
+  confirmed_by: engagement lead
+  confirmed_on: 2027-04-01
+  decision_ref: D-09
+  rework_hours: 0.5
+  harness: 0.23.0
+  agent: Example Agent, model 2027-03
+  reviews:
+  - date: 2027-03-25
+    by: engagement lead
+    file: reviews/stage-3-round-1.md
+    review_hours: 3.0
+    prepared: person
+  - date: 2027-04-01
+    by: engagement lead
+    file: reviews/stage-3-round-2.md
+    review_hours: 1.0
+    prepared: person
+- number: 4
+  status: handed_over
+  harness: 0.24.0+5e1f0aa
+  agent: Example Agent, model 2027-03
+  reviews: []
+- number: 5
+  status: not_started
+  reviews: []
+- number: 6
+  status: not_started
+  reviews: []
+questions:
+- id: Q-01
+  question: What do riders call the step that ends a hire?
+  to: product owner
+  blocks:
+  - 3
+  answer_ref: D-04
+  answered_by:
+    name: product owner
+    role: owner
+- id: Q-02
+  question: Does a hire the dock ends on its own, with no fare charged, count as a failed end hire?
+  to: hire service owner
+  blocks:
+  - 4
+  answer_ref: D-07
+  answered_by:
+    name: hire service owner
+    role: owner
+- id: Q-03
+  question: Who owns the top-up failure alert?
+  to: wallet product owner
+  blocks:
+  - 6
+- id: Q-04
+  question: Is a refused unlock a failure of the unlock function?
+  to: hire service owner
+  blocks:
+  - 5
+replay:
+  arm: candidate
+  run: candidate-1
