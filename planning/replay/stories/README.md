@@ -24,14 +24,14 @@ remains.
 
 ## Epic 2. Snapshot
 
-**2.1 Boundary checks (S).** `snapshot --input-commit --reference-commit` with reasons: ancestry;
+**2.1 Boundary checks (S).** `snapshot --input-commit --reference-commit` with reasons: first-parent ancestry;
 stages 1 to 3 confirmed and 4 not at the input; 4 confirmed at the reference and not earlier in
-between. "Not earlier in between" walks the first-parent history from the input to the
-reference commit; comparing the two ends cannot see a confirmation that was re-opened in
-between. A history where stage 4's state changes on a side branch of a merge in that range is
-refused as ambiguous.
-*Done when:* unrelated commits, reversed commits, a reference before confirmation, and a
-reference after a second confirmation each refuse.
+between. The input must be on the reference's first-parent history; "not earlier in between"
+walks that path; comparing the two ends cannot see a confirmation that was re-opened in between.
+A merge on the path whose side branch changes stage 4's state is refused as ambiguous.
+*Done when:* unrelated commits, reversed commits, a reference before confirmation, a reference
+after a second confirmation, an input on a side branch, and a stage 4 confirmation on a merged
+side branch each refuse.
 
 **2.2 Snapshot, reference, manifest (M).** Copy by artifact class into the store; supplied
 findings marked; stage 4 outputs at the input commit stop it; the reference written apart;
@@ -79,7 +79,9 @@ purpose; a missing catalog field gives "comparability unknown"); a re-asked open
 event citing its `Q-` id. The execution outcome (blocked included) is recorded in `runs.yml`;
 the notes explain it but are not its record.
 *Done when:* a symlink, a traversal path and an unknown file are refused; a blocked run collects
-with outcome `blocked`; an old question is not counted as new.
+with outcome `blocked`; an old question is not counted as new, and asking it again adds an event,
+not a second question record; a check gets each of the three classes from an exact match, an
+incomplete compatible entry, and entries that differ on a known field.
 
 ## Epic 4. Comparison
 
@@ -92,7 +94,8 @@ malformed.
 components; the shape table; flags; the accounting invariant; no scores, no tie-breaking. Before
 this story, the fixture gains a run whose own `E-4xx` ids collide with the reference's.
 *Done when:* every shape and flag appears in the tests; random orderings of the inputs give the
-same groups; the invariant holds on every fixture; colliding stage 4 ids do not join findings.
+same groups; the invariant holds on every fixture; colliding stage 4 ids do not join findings,
+and neither do stage 4 entries that describe the same check.
 
 **4.3 Adjudication sheet (S).** One cell per reference finding within its group, the refuted
 variant, and one cell per new replay finding; sample recording.
@@ -103,8 +106,10 @@ kinds.
 denominator and listed apart), sample share and lower bound, per arm
 over completed runs, blocked and failed runs beside, median and range, the historical label
 without a baseline arm.
-*Done when:* each case has a fixture and an expected report; the report never states
-significance.
+*Done when:* each case has a fixture and an expected report; supplied findings kept, changed
+and dropped are each tested, including a changed supplied finding left alone in its group, which
+is not counted as new; stopped runs are counted beside blocked and failed ones; the report never
+states significance.
 
 ## Epic 5. Integration
 
