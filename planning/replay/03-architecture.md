@@ -202,8 +202,9 @@ this order:
 | At least one entry matches on all four fields | not new |
 | Otherwise, at least one entry has an unknown field and no known field that differs | comparability unknown |
 | Otherwise (every entry differs on a known field, or the catalogs are present and empty) | new |
-| The catalogs cannot be read | comparability unknown | The run writes
-its own "Would check" items as a table with the four columns (kind, source, query or path,
+| The catalogs cannot be read | comparability unknown |
+
+The run writes its own "Would check" items as a table with the four columns (kind, source, query or path,
 purpose), which the instructions file defines.
 
 A question the run asks again that was already open at the input is recorded as an event that

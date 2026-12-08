@@ -81,7 +81,9 @@ the notes explain it but are not its record.
 *Done when:* a symlink, a traversal path and an unknown file are refused; a blocked run collects
 with outcome `blocked`; an old question is not counted as new, and asking it again adds an event,
 not a second question record; a check gets each of the three classes from an exact match, an
-incomplete compatible entry, and entries that differ on a known field.
+incomplete compatible entry, and entries that differ on a known field; precedence holds when an
+exact match sits beside an incomplete entry (not new), when the only incomplete entry has a known
+field that differs (new), and when the catalog cannot be read (comparability unknown).
 
 ## Epic 4. Comparison
 
@@ -94,8 +96,9 @@ malformed.
 components; the shape table; flags; the accounting invariant; no scores, no tie-breaking. Before
 this story, the fixture gains a run whose own `E-4xx` ids collide with the reference's.
 *Done when:* every shape and flag appears in the tests; random orderings of the inputs give the
-same groups; the invariant holds on every fixture; colliding stage 4 ids do not join findings,
-and neither do stage 4 entries that describe the same check.
+same groups; the invariant holds on every fixture; matching stage 4 ids, or stage 4 entries that
+describe the same check, never create an edge by themselves; findings that also share evidence
+from the frozen input still join through it.
 
 **4.3 Adjudication sheet (S).** One cell per reference finding within its group, the refuted
 variant, and one cell per new replay finding; sample recording.
