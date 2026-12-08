@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   guardrails-and-build:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER_LINUX != '' && fromJSON(vars.RUNNER_LINUX) || 'ubuntu-24.04' }}  # RUNNER_LINUX: repo variable, unset = GitHub-hosted
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,7 +88,7 @@ jobs:
         include: ${{ fromJSON(github.event_name == 'workflow_dispatch'
           && '[{"os":"ubuntu-24.04","python":"3.10"},{"os":"macos-15","python":"3.13"}]'
           || '[{"os":"ubuntu-24.04","python":"3.10"}]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && vars.RUNNER_LINUX != '' && fromJSON(vars.RUNNER_LINUX) || matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
