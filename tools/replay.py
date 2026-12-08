@@ -3,14 +3,15 @@
 """Replay a confirmed stage 4 under a retention record (planning/replay).
 
     tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
-        check replay/retention.yml in the engagement repository DIR (default: the current
-        folder): every field filled, decision_ref exactly one decision of the register
-        (DIR/decisions.md unless --decisions), delete_by not past, withdrawn_ref null, the
-        store an absolute path outside DIR and, with --store, the path a command uses
+        check replay/retention.yml in the engagement repository that holds DIR (default: the
+        current folder; its root is git's top level): every field filled, each once,
+        decision_ref exactly one decision of the register (ROOT/decisions.md unless
+        --decisions), delete_by not past, withdrawn_ref null, the store an absolute path that
+        does not overlap the repository and, with --store, the path a command uses
 
 Every subcommand that processes client data calls require_retention() first; a refusal stops it
-and there is no override. "Today" is the UTC date; REPLAY_TODAY=YYYY-MM-DD replaces it, for
-tests, and the run says so on standard error.
+and there is no override. "Today" is always the UTC date of the clock: only a caller in Python
+(the tests) can pass another one, never the command line or the environment.
 
 Exit: 0 the record holds, 1 refused (one line per reason, `file: RULE message`, on standard
 error), 2 usage. Rules: tools/replay.md.
@@ -18,6 +19,8 @@ error), 2 usage. Rules: tools/replay.md.
 import argparse
 import datetime
 import os
+import re
+import subprocess
 import sys
 
 try:
@@ -35,7 +38,7 @@ REGISTER = "decisions.md"
 # until a later decision withdraws the leave.
 TEXT_FIELDS = ("decision_ref", "store", "environment", "model_provider", "responsible")
 FIELDS = TEXT_FIELDS + ("data_categories", "delete_by", "withdrawn_ref")
-TODAY_ENV = "REPLAY_TODAY"
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 # The reasons a retention check refuses (tools/replay.md, "Rules"). RT09 and RT10 are the ones
 # that end processing while stopping and deletion stay possible (FR3).
 RULES = {
@@ -49,21 +52,46 @@ RULES = {
     "RT08": "decision_ref is in the register more than once",
     "RT09": "past delete_by",
     "RT10": "the leave is withdrawn",
-    "RT11": "the store is not an absolute path outside the engagement repository",
+    "RT11": "the store is not an absolute path apart from the engagement repository",
     "RT12": "the store differs from the one recorded",
+    "RT13": "a key is given twice, or merged in",
+    "RT14": "the engagement repository's root cannot be found",
 }
 PROCESSING_ONLY = ("RT09", "RT10")
 
 
+class DuplicateKey(yaml.YAMLError):
+    pass
+
+
 class Loader(yaml.SafeLoader):
-    """SafeLoader, except that a scalar shaped like a timestamp but not a real one (2027-13-01)
-    stays text, so it is reported as a malformed field rather than as an unreadable file."""
+    """SafeLoader that refuses a key given twice in one mapping, and a merge key (<<), which
+    could supply a field from elsewhere: a later value would otherwise replace an earlier one
+    without a word (withdrawn_ref: D-15, then withdrawn_ref: null). A scalar tagged or shaped
+    as a timestamp that is not a real one stays text, so it is a malformed field (RT04)."""
+
+    def construct_mapping(self, node, deep=False):
+        if isinstance(node, yaml.MappingNode):
+            seen = set()
+            for key_node, _ in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    raise DuplicateKey(f"a merge key (<<) at line {key_node.start_mark.line + 1}: write each "
+                                       "field once, in the record itself")
+                key = self.construct_object(key_node, deep=True)
+                try:
+                    if key in seen:
+                        raise DuplicateKey(f"{key} is given twice (line {key_node.start_mark.line + 1}): each "
+                                           "field once")
+                    seen.add(key)
+                except TypeError:  # an unhashable key: the constructor refuses it
+                    pass
+        return super().construct_mapping(node, deep=deep)
 
 
 def _timestamp(loader, node):
     try:
         return yaml.SafeLoader.construct_yaml_timestamp(loader, node)
-    except ValueError:
+    except (ValueError, TypeError, AttributeError, OverflowError):
         return loader.construct_scalar(node)
 
 
@@ -78,42 +106,53 @@ class Refusal:
         return f"{self.where}: {self.rule} {self.message}"
 
 
+class Retention:
+    """A record that holds: the fields as written, the engagement repository's root and the
+    store as one canonical path (symbolic links and .. resolved once). Every later use of the
+    store takes this path, never the text of the record."""
+
+    def __init__(self, record, root, store):
+        self.record, self.root, self.store = record, root, store
+
+
 def today_utc():
-    """The UTC date, or REPLAY_TODAY when set (YYYY-MM-DD; anything else is a usage error)."""
-    v = os.environ.get(TODAY_ENV)
-    if v is None or v == "":
-        return datetime.datetime.now(datetime.timezone.utc).date()
-    try:
-        d = datetime.date.fromisoformat(v)
-    except ValueError:
-        print(f"replay.py: {TODAY_ENV}={v!r} is not a date, YYYY-MM-DD", file=sys.stderr)
-        sys.exit(2)
-    print(f"replay.py: note: today is {d} from {TODAY_ENV}, not the clock", file=sys.stderr)
-    return d
+    return datetime.datetime.now(datetime.timezone.utc).date()
 
 
 def as_day(v):
-    """delete_by as a date: a YAML date, or text that is exactly YYYY-MM-DD. A time is not a date."""
+    """delete_by as a date: a YAML date, or text that is exactly YYYY-MM-DD and a real date. A
+    time is not a date; nor is any other ISO form (2027-W35-1, 20270831)."""
     if isinstance(v, datetime.datetime):
         return None
     if isinstance(v, datetime.date):
         return v
-    if isinstance(v, str) and len(v) == 10:
+    if isinstance(v, str) and DAY.fullmatch(v):
         try:
-            return datetime.date.fromisoformat(v)
+            return datetime.date(int(v[:4]), int(v[5:7]), int(v[8:]))
         except ValueError:
             return None
     return None
 
 
-def inside(path, root):
-    path, root = os.path.realpath(path), os.path.realpath(root)
-    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+def overlap(a, b):
+    """True when one canonical path is the other or lies inside it."""
+    def under(x, y):
+        return x == y or x.startswith(y.rstrip(os.sep) + os.sep)
+    return under(a, b) or under(b, a)
 
 
-def load_record(repo):
+def repo_root(path):
+    """The canonical top level of the git repository that holds path, or None."""
+    try:
+        r = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    except OSError:
+        return None
+    top = r.stdout.strip()
+    return os.path.realpath(top) if r.returncode == 0 and top else None
+
+
+def load_record(where):
     """(the record as a mapping or None, refusals). The record is read, not checked."""
-    where = os.path.join(repo, RECORD)
     try:
         with open(where, encoding="utf-8") as f:
             text = f.read()
@@ -124,8 +163,10 @@ def load_record(repo):
         return None, [Refusal(where, "RT01", f"the retention record cannot be read: {e}")]
     try:
         doc = yaml.load(text, Loader=Loader)
-    except yaml.YAMLError as e:
-        return None, [Refusal(where, "RT02", f"not YAML: {str(e).splitlines()[0]}")]
+    except DuplicateKey as e:
+        return None, [Refusal(where, "RT13", str(e))]
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError) as e:
+        return None, [Refusal(where, "RT02", f"not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}")]
     if not isinstance(doc, dict):
         return None, [Refusal(where, "RT02", "the record is a mapping of the fields " + ", ".join(FIELDS))]
     return doc, []
@@ -159,7 +200,8 @@ def field_refusals(doc, where):
         if v is None or v == "":
             out.append(Refusal(where, "RT03", "delete_by is empty", "delete_by"))
         elif as_day(v) is None:
-            out.append(Refusal(where, "RT04", f"delete_by is a date, YYYY-MM-DD (inclusive, UTC), not {v!r}", "delete_by"))
+            out.append(Refusal(where, "RT04", f"delete_by is a date, YYYY-MM-DD (inclusive, UTC), not {v!r}",
+                               "delete_by"))
     if "withdrawn_ref" in doc:
         v = doc["withdrawn_ref"]
         if v is not None and not (is_text(v) and not is_placeholder(v)):
@@ -172,23 +214,30 @@ def field_refusals(doc, where):
 
 
 def check_retention(repo, decisions=None, store=None, today=None, processing=True):
-    """The retention check (architecture, "Retention and storage"): (record, refusals).
+    """The retention check (architecture, "Retention and storage"): (Retention or None, refusals).
 
-    repo is the engagement repository; decisions the register (repo/decisions.md when None);
-    store the path the calling command will use, compared with the recorded one when given;
-    today the UTC date (today_utc() when None). processing=False leaves out RT09 and RT10, for
-    the commands that must stay possible after expiry or withdrawal (stop, purge-check). An
-    empty list of refusals means the record holds."""
-    doc, out = load_record(repo)
+    repo is a folder of the engagement repository; its git top level is the root the record
+    (ROOT/replay/retention.yml) and the register (ROOT/decisions.md unless decisions) are read
+    from. store is the path the calling command will use, compared with the recorded one after
+    both are resolved. today is the UTC date of the clock unless a Python caller (a test) gives
+    one; the command line cannot. processing=False leaves out RT09 and RT10, for the commands
+    that must stay possible after expiry or withdrawal (stop, purge-check). The Retention is
+    returned only when there is no refusal."""
+    root = repo_root(repo)
+    if root is None:
+        return None, [Refusal(repo, "RT14", "not inside a git repository: the engagement repository's root "
+                                            "(git rev-parse --show-toplevel) is where the record is read and "
+                                            "what the store must stay apart from")]
+    where = os.path.join(root, RECORD)
+    doc, out = load_record(where)
     if doc is None:
         return None, out
-    where = os.path.join(repo, RECORD)
     out = field_refusals(doc, where)
     bad = {r.field for r in out}
 
     ref = doc.get("decision_ref")
     if "decision_ref" not in bad and is_text(ref):
-        reg_path = decisions or os.path.join(repo, REGISTER)
+        reg_path = decisions or os.path.join(root, REGISTER)
         try:
             with open(reg_path, encoding="utf-8") as f:
                 register = parse_decisions(f.read())
@@ -221,49 +270,57 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
             out.append(Refusal(where, "RT10", f"the leave is withdrawn by {w.strip()}: processing refuses; stop and "
                                               "deletion stay possible"))
 
+    canonical = None
     s = doc.get("store")
     if "store" not in bad and is_text(s):
         if not os.path.isabs(s.strip()):
             out.append(Refusal(where, "RT11", f"store is an absolute path, as the leave names it: {s}"))
-        elif inside(s.strip(), repo):
-            out.append(Refusal(where, "RT11", f"store {s} is inside the engagement repository: client data stays "
-                                              "out of its git history"))
-        if store is not None and os.path.normpath(os.path.abspath(store)) != os.path.normpath(s.strip()):
-            out.append(Refusal(where, "RT12", f"the store used ({store}) is not the one recorded ({s})"))
-    return doc, out
+        else:
+            canonical = os.path.realpath(s.strip())
+            if overlap(canonical, root):
+                out.append(Refusal(where, "RT11", f"store {s} (resolved: {canonical}) and the engagement repository "
+                                                  f"{root} overlap: client data stays out of its git history"))
+            if store is not None and os.path.realpath(os.path.abspath(store)) != canonical:
+                out.append(Refusal(where, "RT12", f"the store used ({store}, resolved: "
+                                                  f"{os.path.realpath(os.path.abspath(store))}) is not the one "
+                                                  f"recorded ({s}, resolved: {canonical})"))
+    if out:
+        return None, out
+    return Retention(doc, root, canonical), []
 
 
-def require_retention(repo, decisions=None, store=None):
-    """Run first by every subcommand that processes client data: the record when it holds;
-    otherwise each refusal on standard error and exit 1. There is no override."""
-    doc, refusals = check_retention(repo, decisions, store)
+def require_retention(repo, decisions=None, store=None, today=None):
+    """Run first by every subcommand that processes client data: the Retention (record, root,
+    canonical store) when the record holds; otherwise each refusal on standard error and exit 1.
+    There is no override; today is for a Python caller (a test) only."""
+    held, refusals = check_retention(repo, decisions, store, today)
     if refusals:
         for r in refusals:
             print(r, file=sys.stderr)
         sys.exit(1)
-    return doc
+    return held
 
 
-def cmd_retention(a):
-    doc = require_retention(a.repo, a.decisions, a.store)
-    day = as_day(doc["delete_by"])
-    print(f"retention ok: {doc['decision_ref'].strip()}, store {doc['store'].strip()}, delete by {day} "
-          f"(inclusive, UTC)")
+def cmd_retention(a, today=None):
+    held = require_retention(a.repo, a.decisions, a.store, today)
+    print(f"retention ok: {held.record['decision_ref'].strip()}, store {held.store}, delete by "
+          f"{as_day(held.record['delete_by'])} (inclusive, UTC)")
     return 0
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Replay a confirmed stage 4 under a retention record.")
+def main(argv=None, today=None):
+    """The command line. today is not an option: only a Python caller (the tests) passes it."""
+    ap = argparse.ArgumentParser(prog="replay.py", description="Replay a confirmed stage 4 under a retention record.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("retention", help="does replay/retention.yml hold?")
-    r.add_argument("--repo", default=".", metavar="DIR", help="the engagement repository (default: .)")
-    r.add_argument("--decisions", metavar="FILE", help="the decision register (default: DIR/decisions.md)")
+    r.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
+    r.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
     r.add_argument("--store", metavar="PATH", help="the store a command will use: must be the recorded one")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if not os.path.isdir(a.repo):
         print(f"replay.py: {a.repo} is not a folder", file=sys.stderr)
         return 2
-    return cmd_retention(a)
+    return cmd_retention(a, today)
 
 
 if __name__ == "__main__":

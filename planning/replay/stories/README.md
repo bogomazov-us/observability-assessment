@@ -18,6 +18,10 @@ subcommand calls first.
 `stop` ends running runs (outcome `stopped`) and lists their workspaces; the runner's watchdog
 ends a run at the end of `delete_by`; `purge-check` lists the store, registered workspaces and
 the attested items, checks what it can see after deletion, records the attestation and the date.
+`withdraw` is the mandatory transition for a withdrawal: it validates the `D-` ref against the
+register, writes the record atomically, and a stale copy of the record must never authorise
+processing again. `stop` and `purge-check` work when the retention record is missing or
+malformed as well (story 1.1's check refuses such a record even with `processing=False`).
 *Done when:* both commands work after expiry and after withdrawal, when processing refuses; a
 run past `delete_by` is stopped without another command; purge-check fails while a listed file
 remains.

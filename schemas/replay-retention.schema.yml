@@ -49,5 +49,9 @@ properties:
       - $ref: '#/definitions/text'
 definitions:
   text:
+    description: >-
+      Text with something in it, and not a template placeholder (the whole value in square
+      brackets). The tool also reads full-width brackets as a placeholder; this pattern reads
+      ASCII brackets only.
     type: string
-    pattern: '\S'
+    pattern: '^(?!\s*\[[\s\S]*\]\s*$)[\s\S]*\S'

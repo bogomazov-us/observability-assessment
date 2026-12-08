@@ -72,7 +72,8 @@ run (outputs, the agent's transcript and caches, the run's state), the groups, t
 the report. The engagement repository holds `retention.yml`, `manifest.yml` (paths, artifact
 classes, SHA-256, source commits; no file content) and `runs.yml` (the run ledger). Nothing from
 the store is committed, unless the leave names git history and its purge, which the record then
-says.
+says. That exception is deferred: the first version supports an external store only, and the
+retention check refuses a store that overlaps the engagement repository either way.
 
 **Deletion.** `purge-check` lists everything under this record: the store, every workspace
 `runs.yml` registers, and what the tool cannot see itself (backups of the store, copies the model
