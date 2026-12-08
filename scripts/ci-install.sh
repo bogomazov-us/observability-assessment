@@ -20,6 +20,9 @@ curl -fsSL -o /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/$
 echo "${PANDOC_SHA256}  /tmp/pandoc.deb" | sha256sum -c --quiet -
 sudo dpkg -i /tmp/pandoc.deb >/dev/null
 
+# pipx puts commands in ~/.local/bin: on PATH on GitHub-hosted runners, not on a self-hosted one.
+export PATH="$HOME/.local/bin:$PATH"
+if [ -n "${GITHUB_PATH:-}" ]; then echo "$HOME/.local/bin" >> "$GITHUB_PATH"; fi
 pipx install "weasyprint==${WEASYPRINT}" >/dev/null
 pipx install "ruff==${RUFF}" >/dev/null
 
