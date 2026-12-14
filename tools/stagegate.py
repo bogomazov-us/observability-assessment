@@ -1560,6 +1560,12 @@ def lint_acceptance(doc, stages, rep, decisions=None):
                           f"other_type_provisional_checked {provisional_on} is after acceptance.on ({on})")
 
 
+def confirmation_gaps(s):
+    """The confirmation fields a stage marked confirmed leaves empty: none when its confirmation
+    is whole. The gate's test of a confirmed stage; replay.py reads stages at commits with it."""
+    return [k for k in CONFIRMATION if not is_text(s.get(k)) and as_date(s.get(k)) is None]
+
+
 def gate(doc, n, rep, decisions=None, conflicts=None):
     """Reasons stage n may not start; empty when it may."""
     stages = lint(doc, rep, decisions, conflicts)
@@ -1574,7 +1580,7 @@ def gate(doc, n, rep, decisions=None, conflicts=None):
         prev = stages.get(n - 1, {})
         if prev.get("status") != "confirmed":
             blocked.append(f"stage {n - 1} ({STAGES[n - 1]}) is {prev.get('status', 'missing')}, not confirmed")
-        elif any(not is_text(prev.get(k)) and as_date(prev.get(k)) is None for k in CONFIRMATION):
+        elif confirmation_gaps(prev):
             blocked.append(f"stage {n - 1} ({STAGES[n - 1]}) is marked confirmed, but its confirmation "
                            f"lacks one of {', '.join(CONFIRMATION)}")
     gone = supersession(doc, decisions, conflicts)[0]
@@ -1971,10 +1977,16 @@ def recorded_reviews(old, d, rev, rep):
                           f"round's file (git diff {rev} -- {cand})")
 
 
+def read_state(text):
+    """The state file (text or an open file) as every command reads it: empty is an empty mapping. Raises
+    yaml.YAMLError. replay.py reads the file at a commit (git show) with it."""
+    return yaml.safe_load(text) or {}
+
+
 def load(path):
     try:
         with open(path) as f:
-            return yaml.safe_load(f) or {}
+            return read_state(f)
     except (OSError, yaml.YAMLError) as e:
         print(f"stagegate.py: cannot read {path}: {e}", file=sys.stderr)
         sys.exit(2)

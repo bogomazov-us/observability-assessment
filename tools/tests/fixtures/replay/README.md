@@ -113,7 +113,7 @@ blocked, and the candidate two.
 | Story | What it uses |
 |---|---|
 | 1.1, 1.2 | D-14 at `leave` for `decision_ref`; D-15 at `withdrawn` for `withdraw` |
-| 2.1 | `input` and `reference` pass; `stage3-reopened`, `stage4-handed-over`, `reconfirmed`, reversed tags and an unrelated repository fail |
+| 2.1 | `input` and `reference` pass; `stage3-reopened`, `stage4-handed-over`, `reconfirmed`, reversed tags and an unrelated history fail; the side branches and merges are built by the test on these commits' trees |
 | 2.2 | Classes at `input`, F-001 and F-002 supplied; `stage4-draft` as a late input |
 | 2.3 | The snapshot of `input`, then a file changed, removed or added in the store |
 | 2.4 | The nine findings at `reference`; the sheet as `reference.yml` gives it: F-007 and F-009 unavailable, the rest eligible |

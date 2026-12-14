@@ -3,10 +3,12 @@
 `tools/replay.py` will replay a confirmed stage 4 under a new harness version and compare the
 result with the confirmed findings ([backlog](../backlog.md) 33, in progress). A replay
 processes client data, so every subcommand that does starts with the retention check below.
-This version has that check only.
+This version has that check and the boundary checks of `snapshot`; it writes no snapshot yet.
 
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
+tools/replay.py snapshot --input-commit A --reference-commit B --reason-input TEXT
+                         --reason-reference TEXT [--repo DIR] [--decisions FILE] [--state PATH]
 ```
 
 `retention` finds the engagement repository that holds `DIR` (default: the current folder): its
@@ -83,3 +85,81 @@ only a caller in Python can pass another day, which is how the tests fix one.
 
 Every reason found is reported, not only the first; RT01, RT02, RT13 and RT14 stop the check
 before the fields are read.
+
+## Boundaries
+
+`snapshot` names the two commits a replay of stage 4 is read from ([planning/replay](../planning/replay/03-architecture.md),
+"Snapshot and reference"): the **input commit**, the last before the original stage 4 began
+drafting, and the **reference commit**, the confirmation that closed that same run of the stage.
+The person gives a reason for each. This version runs the retention check (`require_retention()`,
+with `--repo` and `--decisions` as for `retention`), then checks the boundaries, and writes
+nothing: writing the snapshot, the reference and the manifest is the next story.
+
+The state file (`assessment/engagement-state.yml` from the root, or `--state`) is read at each
+commit with `git show`, never from the working tree, and with the readers of
+[stagegate.py](stagegate.md) (the same code). A value YAML cannot construct (a date such as
+`2027-13-01`) is a state that cannot be read. Where a stage must be confirmed, the status must be
+`confirmed` and each confirmation field (`confirmed_by`, `confirmed_on`, `decision_ref`) filled:
+the test `stagegate.py check` applies to the previous stage. That is a check of the fields'
+presence, not the gate's lint of the whole state file, which this check does not run. Where a
+confirmation refuses (stage 4 at the input, or between the commits), status `confirmed` alone
+counts. The checks:
+
+1. The input is on the reference's **first-parent history**: following each commit's first
+   parent from the reference reaches the input. Ancestry alone is not enough: an input on a side
+   branch merged into the main line is an ancestor of the reference, but not a state the main
+   line was in.
+2. At the input, stages 1 to 3 are confirmed and stage 4 is not.
+3. At the reference, stage 4 is confirmed.
+4. On the first-parent path between them, no commit has stage 4 confirmed. Comparing the two ends
+   cannot see a confirmation that was re-opened in between; the walk can. The reference is the
+   first confirmation after the input, so both belong to one run of the stage.
+5. No merge on that path, the reference included, brings a side branch on which stage 4's record
+   changes at any commit, compared with each of its parents. The whole record counts, not only
+   the status: a side branch that keeps stage 4 confirmed but brings another run's
+   `decision_ref` or `confirmed_on` refuses too. Which run such a reference closes is ambiguous,
+   so it refuses; a merge whose side branches leave stage 4's record alone passes, octopus,
+   nested and criss-cross merges included. A field written as null where it was absent is a
+   change.
+6. No merge on that path brings a side commit, or a side parent, where stage 4 is already
+   confirmed. A side branch on which nothing changes can still carry an earlier run's
+   confirmation into the reference; the reference must confirm stage 4 itself, on the
+   first-parent line, where the commit before it has stage 4 unconfirmed.
+
+The walk needs the whole history. A change it cannot establish is not taken for no change: a
+shallow clone or `info/grafts`, a missing commit, or any git read that fails refuses (RB12); a
+side commit whose parent has no readable state refuses (RB06); and a merged side branch whose root
+commit already holds a state file, an unrelated history, refuses (RB13). Replace refs are
+ignored: the commits are read as stored.
+
+When they hold, it prints `boundaries hold:`, both commits in full with their reasons, and each
+check that held, and exits 0. The reasons are recorded beside the checks, never instead of them;
+a reason does not excuse a refusal. `check_boundaries()` returns the same as a structure (the
+root, both commits, the reasons, the path, the merges read, the checks) for the snapshot to be
+written from.
+
+These checks read the status only. An input where stage 4 is `draft` passes, with or without
+stage 4 outputs: stage 4 is not confirmed there. Whether drafting had begun at the input (D4: the
+input is the last commit before it did) is decided by the snapshot's check file by file (story
+2.2), which refuses an input where a stage 4 output exists and names the file.
+
+| ID | Refuses when |
+|---|---|
+| RB01 | `--reason-input` or `--reason-reference` is missing, blank or a template placeholder |
+| RB02 | A commit cannot be resolved in the engagement repository (a revision starting with `-` is never passed to git) |
+| RB03 | The commits are unrelated: neither is an ancestor of the other |
+| RB04 | The reference is not after the input: the commits are reversed, or the same |
+| RB05 | The input is an ancestor of the reference, but not on its first-parent history |
+| RB06 | The state file cannot be read at the input, the reference, a commit between them, a commit of a merged side branch or a parent of one: absent, not YAML (a value YAML cannot construct included) or its stages malformed |
+| RB07 | At the input, a stage 1 to 3 is not confirmed, or is marked confirmed with a confirmation field empty |
+| RB08 | At the input, stage 4 is confirmed |
+| RB09 | At the reference, stage 4 is not confirmed, or is marked confirmed with a confirmation field empty |
+| RB10 | Stage 4 is confirmed at a commit on the first-parent path between the input and the reference |
+| RB11 | A merge on that path brings a side branch on which stage 4's record changes (any field, not only the status) |
+| RB12 | The history cannot be read whole: a shallow clone, `info/grafts`, a missing commit or a failed git read |
+| RB13 | A merge on that path brings an unrelated history: a side branch whose root commit holds a state file |
+| RB14 | A merge on that path brings a side commit or side parent where stage 4 is already confirmed: a confirmation inherited, not made on the first-parent line |
+
+Exit 0 when the boundaries hold, 1 refused (one line per reason, `where: RULE message`, on
+standard error, where is `snapshot` or `STATE@commit`), 2 on a usage error. Every reason found
+is reported; the path is walked only when the input is on the reference's first-parent history.

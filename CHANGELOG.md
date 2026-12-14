@@ -25,6 +25,22 @@ GitHub are taken from the section of the tagged version.
   behaviour: its register reading (`parse_decisions`) and lookup (`register_lookup`) are split
   out so the replay resolves `decision_ref` by the gate's own rules.
   Tests: `tools/tests/test_replay_retention.sh`, on the fixture engagement.
+- **Replay boundary checks** (backlog 33, story 2.1): `replay.py snapshot --input-commit A
+  --reference-commit B --reason-input … --reason-reference …` runs the retention check, then
+  checks the two boundaries of a replay of stage 4 and refuses, each reason with its id (RB01 to
+  RB14), a missing reason, a commit that does not resolve, unrelated or reversed commits, an input
+  off the reference's first-parent history, a state file that cannot be read (at a commit the
+  walk needs or a side commit's parent), an input where stages 1 to 3 are not confirmed or stage 4
+  is, a reference where stage 4 is not confirmed, a confirmation of stage 4 earlier on the path, a
+  merge on the path whose side branch changes any field of stage 4's record, a history that
+  cannot be read whole (shallow, grafted, a missing commit, a failed git read), a merged
+  unrelated history that holds a state file, and a merge that brings a side commit where stage 4
+  is already confirmed (a confirmation inherited, not made on the first-parent line). The reasons are printed beside the checks. It writes nothing yet: the
+  snapshot is story 2.2. `tools/stagegate.py` is unchanged in behaviour: its state file reading
+  (`read_state`) and the gate's test of a whole confirmation (`confirmation_gaps`) are split out
+  so the replay reads stages at a commit by the gate's own rules.
+  Tests: `tools/tests/test_replay_boundary.sh`, on the fixture engagement, with side branches
+  and merges built on its trees.
 
 ## 0.23.0 — 2026-12-07
 
