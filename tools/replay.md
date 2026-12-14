@@ -55,6 +55,14 @@ Schema: [replay-retention.schema.yml](../schemas/replay-retention.schema.yml). T
 the form; the tool is the authority. The schema cannot see a key given twice (a YAML reader keeps
 the last one), and it reads only ASCII square brackets as a placeholder; the tool refuses both.
 
+**A value its YAML tag cannot hold** (`!!bool maybe`, `!!timestamp D-14`, `!!null D-15`, or an
+untagged `2027-13-01`, which YAML reads as a timestamp) is never repaired into text, a boolean or
+null: the field that holds it, anywhere in a list, refuses (RT04), and a key written that way is
+not a field (RT05). Repairing a value YAML cannot construct must never turn malformed leave into a
+valid permission: `assessments: [!!bool sre]` covers no type, and `withdrawn_ref: !!null D-15`
+does not clear a withdrawal. A tag that fits its value (`!!null null`, `!!bool true`) reads as
+usual.
+
 `decision_ref` is resolved with the register rules of [stagegate.py](stagegate.md) (the same
 code): an id listed twice names no decision, whatever its Decided by cells. The tool does not
 read the decision's wording: whether the fields reflect the client's real permission is the
@@ -98,8 +106,8 @@ only a caller in Python can pass another day, which is how the tests fix one.
 | RT01 | There is no `replay/retention.yml`, or it cannot be read |
 | RT02 | The record is not YAML, or not a mapping |
 | RT03 | A field is missing or empty (`withdrawn_ref` is present, with null) |
-| RT04 | A field is malformed: text fields not text or a template placeholder, `data_categories` not a list of text, `delete_by` not exactly `YYYY-MM-DD` and a real date (a time, a week date or any other form is not), `withdrawn_ref` neither null nor text, `assessments` present but empty, null, not a list, or with an unknown or repeated type, `cross_type_context` present but not `true` or `false` |
-| RT05 | The record has a field other than the eight above, `assessments` and `cross_type_context` |
+| RT04 | A field is malformed: text fields not text or a template placeholder, `data_categories` not a list of text, `delete_by` not exactly `YYYY-MM-DD` and a real date (a time, a week date or any other form is not), `withdrawn_ref` neither null nor text, `assessments` present but empty, null, not a list, or with an unknown or repeated type, `cross_type_context` present but not `true` or `false`; any field holding a value its YAML tag cannot hold |
+| RT05 | The record has a field other than the eight above, `assessments` and `cross_type_context`; a key written with a tag it cannot hold (`!!bool assessments`) is such a field |
 | RT06 | The register cannot be read, or has no table with ID and Decided by |
 | RT07 | `decision_ref` is not in the register |
 | RT08 | `decision_ref` is in the register more than once |

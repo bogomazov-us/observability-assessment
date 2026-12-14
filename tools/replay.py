@@ -104,9 +104,10 @@ class Loader(yaml.SafeLoader):
     """SafeLoader that refuses a key given twice in one mapping, and a merge key (<<), which
     could supply a field from elsewhere: a later value would otherwise replace an earlier one
     without a word (withdrawn_ref: D-15, then withdrawn_ref: null). A scalar tagged or shaped
-    as a timestamp that is not a real one stays text, so it is a malformed field (RT04); so does
-    one tagged !!bool that is not a boolean word. Booleans are YAML 1.1's: yes, no, on and off
-    read as true and false, as PyYAML reads them."""
+    as a timestamp that is not a real one, tagged !!bool and not a boolean word, or tagged !!null
+    and not a null, becomes a Malformed value: never text, a boolean or null, so it never
+    passes a check. A field holding one refuses (RT04), a key that is one is not a field (RT05).
+    Booleans are YAML 1.1's: yes, no, on and off read as true and false, as PyYAML reads them."""
 
     def construct_mapping(self, node, deep=False):
         if isinstance(node, yaml.MappingNode):
@@ -126,24 +127,53 @@ class Loader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
+class Malformed:
+    """A scalar its tag cannot hold (!!bool maybe, !!timestamp D-14, !!null D-15, 2027-13-01).
+    It is no str, bool, None or date, and equals only itself, so no check reads it as a valid
+    value: repairing a YAML construction failure never turns it into a permission. Hashable, so
+    it may stand as a key, which is then no field of the record (RT05)."""
+
+    def __init__(self, tag, text):
+        self.tag, self.text = tag, text
+
+    def __repr__(self):
+        return f"!!{self.tag} {self.text!r} (not a {self.tag})"
+
+
 def _timestamp(loader, node):
     try:
         return yaml.SafeLoader.construct_yaml_timestamp(loader, node)
     except (ValueError, TypeError, AttributeError, OverflowError):
-        return loader.construct_scalar(node)
+        return Malformed("timestamp", loader.construct_scalar(node))
 
 
 def _bool(loader, node):
-    """A scalar tagged !!bool that is not one of YAML 1.1's boolean words (!!bool maybe, !!bool 1)
-    stays text, as a timestamp that is not one does: a malformed field (RT04), not a crash."""
     try:
         return yaml.SafeLoader.construct_yaml_bool(loader, node)
     except (KeyError, ValueError, TypeError, AttributeError):
-        return loader.construct_scalar(node)
+        return Malformed("bool", loader.construct_scalar(node))
+
+
+def _null(loader, node):
+    """PyYAML reads any scalar tagged !!null as null (!!null D-15 would clear withdrawn_ref)."""
+    text = loader.construct_scalar(node)
+    return None if text in ("", "~", "null", "Null", "NULL") else Malformed("null", text)
+
+
+def holds_malformed(v):
+    """True when v is, or a list or mapping in it holds, a Malformed value."""
+    if isinstance(v, Malformed):
+        return True
+    if isinstance(v, list):
+        return any(holds_malformed(x) for x in v)
+    if isinstance(v, dict):
+        return any(holds_malformed(k) or holds_malformed(x) for k, x in v.items())
+    return False
 
 
 Loader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp)
 Loader.add_constructor("tag:yaml.org,2002:bool", _bool)
+Loader.add_constructor("tag:yaml.org,2002:null", _null)
 
 
 class Refusal:
@@ -246,11 +276,17 @@ def load_record(where):
 
 
 def field_refusals(doc, where):
-    """RT03 to RT05: every field present and filled, each of its kind, no other field."""
+    """RT03 to RT05: every field present and filled, each of its kind, no other field. A field
+    that holds a Malformed value refuses with RT04 and no other check reads it."""
     out = []
     for k in FIELDS:
         if k not in doc:
             out.append(Refusal(where, "RT03", f"{k} is missing", k))
+    malformed = {k for k in FIELDS + TYPE_FIELDS if k in doc and holds_malformed(doc[k])}
+    for k in FIELDS + TYPE_FIELDS:
+        if k in malformed:
+            out.append(Refusal(where, "RT04", f"{k} holds a value its YAML tag cannot hold: {doc[k]!r}", k))
+    doc = {k: v for k, v in doc.items() if k not in malformed}
     for k in TEXT_FIELDS:
         if k not in doc:
             continue

@@ -105,10 +105,10 @@ base; edit 's/^model_provider:[^\n]*/model_provider: true/m'; refuses "model_pro
 base; edit 's/^responsible:[^\n]*/responsible: "[Name]"/m'; refuses "responsible a placeholder" RT04 "responsible is still a template placeholder"
 base; edit 's/^data_categories:[^\n]*/data_categories: findings/m'; refuses "data_categories text, not a list" RT04 "data_categories is a list"
 base; edit 's/^data_categories:[^\n]*/data_categories: [findings, 3]/m'; refuses "data_categories with a number" RT04 "data_categories is a list"
-base; edit 's/^delete_by:[^\n]*/delete_by: 2027-13-01/m'; refuses "delete_by not a real date" RT04 "delete_by is a date"
+base; edit 's/^delete_by:[^\n]*/delete_by: 2027-13-01/m'; refuses "delete_by not a real date" RT04 "delete_by holds a value its YAML tag cannot hold: !!timestamp '2027-13-01'"
 base; edit 's/^delete_by:[^\n]*/delete_by: 31 August 2027/m'; refuses "delete_by in words" RT04 "delete_by is a date"
 base; edit 's/^delete_by:[^\n]*/delete_by: 2027-08-31T23:59:59/m'; refuses "delete_by with a time" RT04 "delete_by is a date"
-base; edit 's/^delete_by:[^\n]*/delete_by: !!timestamp garbage/m'; refuses "delete_by tagged a timestamp, not one" RT04 "delete_by is a date"
+base; edit 's/^delete_by:[^\n]*/delete_by: !!timestamp garbage/m'; refuses "delete_by tagged a timestamp, not one" RT04 "delete_by holds a value its YAML tag cannot hold: !!timestamp 'garbage'"
 base; edit 's/^delete_by:[^\n]*/delete_by: 2027-W35-1/m'; refuses "delete_by an ISO week date" RT04 "delete_by is a date"
 base; edit 's/^delete_by:[^\n]*/delete_by: "20270831"/m'; refuses "delete_by in basic ISO form" RT04 "delete_by is a date"
 base; edit 's/^delete_by:[^\n]*/delete_by: "\x{0662}\x{0660}\x{0662}\x{0667}-\x{0660}\x{0668}-\x{0663}\x{0661}"/m'; refuses "delete_by in non-ASCII digits" RT04 "delete_by is a date"
@@ -233,8 +233,38 @@ base; printf 'assessments: [sre, observability, sre]\n' >>"$R"; refuses "assessm
 base; printf 'cross_type_context: "true"\n' >>"$R"; refuses "cross_type_context the text \"true\"" RT04 "cross_type_context is true or false"
 base; printf 'cross_type_context: 1\n' >>"$R"; refuses "cross_type_context a number" RT04 "cross_type_context is true or false"
 base; printf 'cross_type_context:\n' >>"$R"; refuses "cross_type_context null" RT04 "cross_type_context is true or false"
-base; printf 'cross_type_context: !!bool maybe\n' >>"$R"; refuses "cross_type_context !!bool maybe" RT04 "(absent: false); not 'maybe'"
-base; printf 'cross_type_context: !!bool 1\n' >>"$R"; refuses "cross_type_context !!bool 1" RT04 "(absent: false); not '1'"
+base; printf 'cross_type_context: !!bool maybe\n' >>"$R"; refuses "cross_type_context !!bool maybe" RT04 "cross_type_context holds a value its YAML tag cannot hold: !!bool 'maybe'"
+base; printf 'cross_type_context: !!bool 1\n' >>"$R"; refuses "cross_type_context !!bool 1" RT04 "cross_type_context holds a value its YAML tag cannot hold: !!bool '1'"
+# a value its YAML tag cannot hold never becomes a valid one: each refuses, none authorizes
+tagged() {  # tagged NAME RULE TEXT LINE...: the record with LINEs added, on the retention and snapshot checks
+  local name="$1" rule="$2" text="$3"; shift 3
+  base; printf '%s\n' "$@" >>"$R"; refuses "$name" "$rule" "$text"
+}
+tagged "assessments: [!!bool sre]" RT04 "assessments holds a value its YAML tag cannot hold: [!!bool 'sre' (not a bool)]" \
+  'assessments: [!!bool sre]'
+tagged "assessments: [!!bool observability, !!bool sre] with no shared context of its own" RT04 \
+  "assessments holds a value its YAML tag cannot hold" 'assessments: [!!bool observability, !!bool sre]'
+base; perl -0pi -e 's/\z/!!bool assessments: [sre]\n/' "$R"
+refuses "!!bool assessments: [sre], a malformed key" RT05 "!!bool 'assessments' (not a bool): not a field"
+TODAY=2027-06-15 run python3 - "$kit/tools" "$E" <<'PY2'
+import datetime, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+held, refusals = replay.check_retention(sys.argv[2], today=datetime.date(2027, 6, 15), assessment="sre")
+sys.exit(0 if held is None and refusals else 1)
+PY2
+[ $code -eq 0 ] && ok "  ... and the check for sre refuses under it" || ko "  a malformed key authorized sre: $out"
+base; edit 's/^decision_ref:[^\n]*/decision_ref: !!timestamp D-14/m'
+refuses "decision_ref: !!timestamp D-14 is not the text D-14" RT04 "decision_ref holds a value its YAML tag cannot hold: !!timestamp 'D-14'"
+base; edit 's/^store:[^\n]*/store: !!timestamp \/srv\/replay-store\/tallowmere/m'
+refuses "store: !!timestamp PATH is not the path" RT04 "store holds a value its YAML tag cannot hold"
+base; edit 's/^delete_by:[^\n]*/delete_by: !!timestamp 2027-02-30/m'
+refuses "delete_by: !!timestamp 2027-02-30, a date field" RT04 "delete_by holds a value its YAML tag cannot hold: !!timestamp '2027-02-30'"
+base; edit 's/^withdrawn_ref:[^\n]*/withdrawn_ref: !!null D-15/m'
+refuses "withdrawn_ref: !!null D-15 does not clear the withdrawal" RT04 "withdrawn_ref holds a value its YAML tag cannot hold: !!null 'D-15'"
+base; edit 's/^withdrawn_ref:[^\n]*/withdrawn_ref: !!null null/m'; replay
+[ $code -eq 0 ] && ok "withdrawn_ref: !!null null is null" || ko "!!null null: exit $code: $out"
+
 # YAML 1.1's boolean words read as booleans (PyYAML); the docs recommend true and false
 for w in yes on no off; do
   case $w in yes|on) want=", shared context" ;; *) want="" ;; esac
