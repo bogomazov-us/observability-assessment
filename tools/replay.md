@@ -97,10 +97,13 @@ nothing: writing the snapshot, the reference and the manifest is the next story.
 
 The state file (`assessment/engagement-state.yml` from the root, or `--state`) is read at each
 commit with `git show`, never from the working tree, and with the readers of
-[stagegate.py](stagegate.md) (the same code). A stage counts as confirmed as the gate counts it:
-status `confirmed` and every confirmation field filled. A stage whose status is `confirmed` with
-a field empty is still taken as confirmed where that refuses (stage 4 at the input, or between
-the commits). The checks:
+[stagegate.py](stagegate.md) (the same code). A value YAML cannot construct (a date such as
+`2027-13-01`) is a state that cannot be read. Where a stage must be confirmed, the status must be
+`confirmed` and each confirmation field (`confirmed_by`, `confirmed_on`, `decision_ref`) filled:
+the test `stagegate.py check` applies to the previous stage. That is a check of the fields'
+presence, not the gate's lint of the whole state file, which this check does not run. Where a
+confirmation refuses (stage 4 at the input, or between the commits), status `confirmed` alone
+counts. The checks:
 
 1. The input is on the reference's **first-parent history**: following each commit's first
    parent from the reference reaches the input. Ancestry alone is not enough: an input on a side
@@ -111,9 +114,18 @@ the commits). The checks:
 4. On the first-parent path between them, no commit has stage 4 confirmed. Comparing the two ends
    cannot see a confirmation that was re-opened in between; the walk can. The reference is the
    first confirmation after the input, so both belong to one run of the stage.
-5. No merge on that path, the reference included, brings a side branch on which stage 4's status
-   changes at any commit (compared with each parent). Which run such a reference closes is
-   ambiguous, so it refuses; a merge whose side branch leaves stage 4's status alone passes.
+5. No merge on that path, the reference included, brings a side branch on which stage 4's record
+   changes at any commit, compared with each of its parents. The whole record counts, not only
+   the status: a side branch that keeps stage 4 confirmed but brings another run's
+   `decision_ref` or `confirmed_on` refuses too. Which run such a reference closes is ambiguous,
+   so it refuses; a merge whose side branches leave stage 4's record alone passes, octopus,
+   nested and criss-cross merges included.
+
+The walk needs the whole history. A change it cannot establish is not taken for no change: a
+shallow clone or `info/grafts`, a missing commit, or any git read that fails refuses (RB12); a
+side commit whose parent has no readable state refuses (RB06); and a merged side branch whose root
+commit already holds a state file, an unrelated history, refuses (RB13). Replace refs are
+ignored: the commits are read as stored.
 
 When they hold, it prints `boundaries hold:`, both commits in full with their reasons, and each
 check that held, and exits 0. The reasons are recorded beside the checks, never instead of them;
@@ -121,9 +133,10 @@ a reason does not excuse a refusal. `check_boundaries()` returns the same as a s
 root, both commits, the reasons, the path, the merges read, the checks) for the snapshot to be
 written from.
 
-An input where stage 4 is a draft passes these checks: stage 4 is not confirmed there. Whether
-stage 4 outputs exist at the input (the boundary named too late) is checked file by file when the
-snapshot is written.
+These checks read the status only. An input where stage 4 is `draft` passes, with or without
+stage 4 outputs: stage 4 is not confirmed there. Whether drafting had begun at the input (D4: the
+input is the last commit before it did) is decided by the snapshot's check file by file (story
+2.2), which refuses an input where a stage 4 output exists and names the file.
 
 | ID | Refuses when |
 |---|---|
@@ -132,12 +145,14 @@ snapshot is written.
 | RB03 | The commits are unrelated: neither is an ancestor of the other |
 | RB04 | The reference is not after the input: the commits are reversed, or the same |
 | RB05 | The input is an ancestor of the reference, but not on its first-parent history |
-| RB06 | The state file cannot be read at the input, the reference, a commit between them or a commit of a merged side branch: absent, not YAML or its stages malformed |
+| RB06 | The state file cannot be read at the input, the reference, a commit between them, a commit of a merged side branch or a parent of one: absent, not YAML (a value YAML cannot construct included) or its stages malformed |
 | RB07 | At the input, a stage 1 to 3 is not confirmed, or is marked confirmed with a confirmation field empty |
 | RB08 | At the input, stage 4 is confirmed |
 | RB09 | At the reference, stage 4 is not confirmed, or is marked confirmed with a confirmation field empty |
 | RB10 | Stage 4 is confirmed at a commit on the first-parent path between the input and the reference |
-| RB11 | A merge on that path brings a side branch on which stage 4's status changes |
+| RB11 | A merge on that path brings a side branch on which stage 4's record changes (any field, not only the status) |
+| RB12 | The history cannot be read whole: a shallow clone, `info/grafts`, a missing commit or a failed git read |
+| RB13 | A merge on that path brings an unrelated history: a side branch whose root commit holds a state file |
 
 Exit 0 when the boundaries hold, 1 refused (one line per reason, `where: RULE message`, on
 standard error, where is `snapshot` or `STATE@commit`), 2 on a usage error. Every reason found

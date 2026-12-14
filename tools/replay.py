@@ -14,7 +14,7 @@
         after the retention check, check the two boundaries of a replay of stage 4 (FR4): A on
         B's first-parent history; at A stages 1 to 3 confirmed and 4 not; at B stage 4
         confirmed, and at no commit of the first-parent path between them; no merge on that path
-        whose side branch changes stage 4's status. This version checks only: it writes nothing
+        whose side branch changes stage 4's record. This version checks only: it writes nothing
 
 Every subcommand that processes client data calls require_retention() first; a refusal stops it
 and there is no override. "Today" is always the UTC date of the clock: only a caller in Python
@@ -83,7 +83,9 @@ BOUNDARY_RULES = {
     "RB08": "at the input, stage 4 is confirmed",
     "RB09": "at the reference, stage 4 is not confirmed",
     "RB10": "stage 4 is confirmed earlier on the path between the commits",
-    "RB11": "a merge on the path brings a side branch that changes stage 4's status",
+    "RB11": "a merge on the path brings a side branch that changes stage 4's record",
+    "RB12": "the history cannot be read whole",
+    "RB13": "a merge on the path brings an unrelated history that holds a state file",
 }
 
 
@@ -362,36 +364,67 @@ class Boundaries:
         self.path, self.merges, self.checks = path, merges, checks
 
 
+class HistoryError(Exception):
+    """git could not read the history the checks need: never taken for an empty history."""
+
+
+# Reading a historical state file can fail in construction as well as in parsing (a date such as
+# 2027-13-01 raises ValueError in PyYAML): each is a state that cannot be read (RB06).
+STATE_ERRORS = (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError, RecursionError)
+
+
 class Git:
-    """Read-only git in the engagement repository, with the state file at each commit read once."""
+    """Read-only git in the engagement repository, with the state file at each commit read once.
+    Replace refs are ignored (GIT_NO_REPLACE_OBJECTS): the commits are read as they are stored.
+    A git command that fails raises HistoryError."""
 
     def __init__(self, root, state):
         self.root, self.state, self._stages, self._subjects = root, state, {}, {}
 
     def run(self, *args):
-        r = subprocess.run(["git", "-C", self.root, *args], capture_output=True)
-        return r.returncode, r.stdout.decode("utf-8", "replace")
+        env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
+        r = subprocess.run(["git", "-C", self.root, *args], capture_output=True, env=env)
+        return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+    def read(self, *args):
+        code, out, err = self.run(*args)
+        if code != 0:
+            first = (err.strip().splitlines() or [f"exit {code}"])[0]
+            raise HistoryError(f"git {args[0]} failed: {first}")
+        return out
+
+    def incomplete(self):
+        """Why the history cannot be read whole (a shallow clone, grafts), or None."""
+        if self.read("rev-parse", "--is-shallow-repository").strip() == "true":
+            return "the repository is a shallow clone: commits before its boundary, and their states, are not there"
+        grafts = self.read("rev-parse", "--git-path", "info/grafts").strip()
+        if os.path.exists(grafts if os.path.isabs(grafts) else os.path.join(self.root, grafts)):
+            return "the repository has info/grafts, which replace commits' parents"
+        return None
 
     def resolve(self, rev):
         """The full id of the commit rev names, or None. A rev starting with - is never passed
         to git, which would read it as an option."""
         if not is_text(rev) or rev.startswith("-"):
             return None
-        code, out = self.run("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+        code, out, _ = self.run("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
         return out.strip() if code == 0 and out.strip() else None
 
     def first_parents(self, sha):
-        return self.run("rev-list", "--first-parent", sha)[1].split()
+        return self.read("rev-list", "--first-parent", sha).split()
 
     def is_ancestor(self, a, b):
-        return self.run("merge-base", "--is-ancestor", a, b)[0] == 0
+        code, _, err = self.run("merge-base", "--is-ancestor", a, b)
+        if code not in (0, 1):
+            raise HistoryError(f"git merge-base failed: {(err.strip().splitlines() or [f'exit {code}'])[0]}")
+        return code == 0
 
     def parents(self, sha):
-        return self.run("rev-list", "--parents", "-n", "1", sha)[1].split()[1:]
+        return self.read("rev-list", "--parents", "-n", "1", sha).split()[1:]
 
     def side_commits(self, first, side):
         """The commits a merge brings from its parent side that its first parent does not have."""
-        return self.run("rev-list", side, f"^{first}")[1].split()
+        return self.read("rev-list", side, f"^{first}").split()
 
     def name(self, sha):
         """A commit as a person finds it: the short id and the subject."""
@@ -401,25 +434,29 @@ class Git:
 
     def stages(self, sha):
         """(the stages of the state file at sha by number, or None; why not). The file is read
-        with stagegate.py's reader (read_state, stages_by_number), never parsed apart."""
+        with stagegate.py's reader (read_state, stages_by_number), never parsed apart. A commit
+        whose object is missing raises HistoryError."""
         if sha not in self._stages:
-            code, text = self.run("show", f"{sha}:{self.state}")
+            code, text, _ = self.run("show", f"{sha}:{self.state}")
             if code != 0:
+                if self.run("cat-file", "-e", f"{sha}^{{commit}}")[0] != 0:
+                    raise HistoryError(f"the commit {sha[:12]} is missing from the repository")
                 self._stages[sha] = None, f"{self.state} is not in the commit"
             else:
                 try:
                     doc = read_state(text)
-                except yaml.YAMLError as e:
-                    self._stages[sha] = None, f"{self.state} is not YAML: {(str(e).splitlines() or ['?'])[0]}"
+                except STATE_ERRORS as e:
+                    self._stages[sha] = None, f"{self.state} is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}"
                 else:
                     rep = Report(self.state)
-                    by_n = stages_by_number(doc, rep) if isinstance(doc, dict) else {}
                     if not isinstance(doc, dict):
                         self._stages[sha] = None, f"{self.state} is not a mapping"
-                    elif rep.errors:
-                        self._stages[sha] = None, rep.errors[0].split(": ", 1)[1]
                     else:
-                        self._stages[sha] = by_n, None
+                        by_n = stages_by_number(doc, rep)
+                        if rep.errors:
+                            self._stages[sha] = None, rep.errors[0].split(": ", 1)[1]
+                        else:
+                            self._stages[sha] = by_n, None
         return self._stages[sha]
 
 
@@ -427,16 +464,19 @@ def status(stage):
     return stage.get("status") if isinstance(stage, dict) else None
 
 
-def confirmed_whole(stage):
-    """Confirmed as the gate requires: status confirmed and every confirmation field filled."""
-    return status(stage) == "confirmed" and not confirmation_gaps(stage)
+def record_changes(before, after):
+    """The fields of a stage's record that differ between two states: the whole mapping, not
+    only the status, so a confirmation of another run (another decision_ref, confirmed_on) is
+    seen while the status stays confirmed."""
+    return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 
 
 def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_reference, state=STATE):
     """The boundary checks of FR4: (Boundaries or None, refusals). repo is a folder of the
     engagement repository; the state file is read at each commit with git show, never from the
     working tree. Every reason found is reported; the path is walked only when the input is on
-    the reference's first-parent history. It writes nothing."""
+    the reference's first-parent history. A history git cannot read whole refuses (RB12): a
+    failed read is never taken for an empty one. It writes nothing."""
     root = repo_root(repo)
     if root is None:
         return None, [Refusal(repo, "RT14", "not inside a git repository: the commits are read from the "
@@ -449,6 +489,13 @@ def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_refere
         elif is_placeholder(reason):
             out.append(Refusal("snapshot", "RB01", f"{flag} is still a template placeholder: {reason}"))
     g = Git(root, state)
+    try:
+        why = g.incomplete()
+    except HistoryError as e:
+        why = str(e)
+    if why:
+        out.append(Refusal("snapshot", "RB12", f"{why}: the path between the commits cannot be read whole"))
+        return None, out
     a, b = g.resolve(input_rev), g.resolve(reference_rev)
     for flag, rev, sha in (("--input-commit", input_rev, a), ("--reference-commit", reference_rev, b)):
         if sha is None:
@@ -456,6 +503,19 @@ def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_refere
                                                     f"{root}"))
     if a is None or b is None:
         return None, out
+    try:
+        checks, path, merges = walk(g, a, b, out)
+    except HistoryError as e:
+        out.append(Refusal("snapshot", "RB12", f"the history cannot be read: {e}"))
+    if out:
+        return None, out
+    return Boundaries(root, state, a, b, reason_input.strip(), reason_reference.strip(), path, merges, checks), []
+
+
+def walk(g, a, b, out):
+    """The checks between input a and reference b, refusals appended to out: (checks that held,
+    the first-parent path, the merges on it). Raises HistoryError."""
+    state = g.state
     checks = []
     at = lambda sha: f"{state}@{g.name(sha)}"
 
@@ -467,7 +527,7 @@ def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_refere
                                                 "the reference closes the run of stage 4 the input opens"))
     elif on_path:
         checks.append(("RB05", f"the input {g.name(a)} is on the first-parent history of the "
-                                         f"reference {g.name(b)}"))
+                               f"reference {g.name(b)}"))
     elif g.is_ancestor(a, b):
         out.append(Refusal("snapshot", "RB05", f"the input {g.name(a)} is an ancestor of the reference "
                                                 f"{g.name(b)}, but not on its first-parent history: it is on a "
@@ -479,7 +539,8 @@ def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_refere
         out.append(Refusal("snapshot", "RB03", f"the commits are unrelated: neither {g.name(a)} nor {g.name(b)} "
                                                 "is an ancestor of the other"))
 
-    # At the input: stages 1 to 3 confirmed, stage 4 not.
+    # At the input: stages 1 to 3 confirmed, stage 4 not. Status only: whether stage 4's
+    # drafting had begun is the snapshot's file-by-file check (story 2.2).
     stages, why = g.stages(a)
     if stages is None:
         out.append(Refusal(at(a), "RB06", f"the input's state cannot be read: {why}"))
@@ -520,50 +581,69 @@ def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_refere
 
     # The path between them: no earlier confirmation, no merge that brings a change of stage 4.
     path, merges = [], []
-    if on_path:
-        path = list(reversed(chain[:chain.index(a)]))
-        earlier = ambiguous = unread = False
-        for c in path:
-            if c != b:
-                stages, why = g.stages(c)
-                if stages is None:
-                    out.append(Refusal(at(c), "RB06", f"on the path between the commits, the state cannot be read: "
-                                                       f"{why}; an earlier confirmation could not be seen"))
+    if not on_path:
+        return checks, path, merges
+    path = list(reversed(chain[:chain.index(a)]))
+    earlier = ambiguous = unread = False
+    for c in path:
+        if c != b:
+            stages, why = g.stages(c)
+            if stages is None:
+                out.append(Refusal(at(c), "RB06", f"on the path between the commits, the state cannot be read: "
+                                                   f"{why}; an earlier confirmation could not be seen"))
+                unread = True
+            elif status(stages[REPLAYED]) == "confirmed":
+                out.append(Refusal(at(c), "RB10", f"stage {REPLAYED} is confirmed at {g.name(c)}, before the "
+                                                   f"reference {g.name(b)}: the reference is the first "
+                                                   f"confirmation after the input, so both belong to one run"))
+                earlier = True
+        parents = g.parents(c)
+        if len(parents) < 2:
+            continue
+        merges.append(c)
+        for side in parents[1:]:
+            for sc in g.side_commits(parents[0], side):
+                now, why = g.stages(sc)
+                if now is None:
+                    out.append(Refusal(at(sc), "RB06", f"on a side branch merged at {g.name(c)}, the state "
+                                                        f"cannot be read: {why}"))
                     unread = True
-                elif status(stages[REPLAYED]) == "confirmed":
-                    out.append(Refusal(at(c), "RB10", f"stage {REPLAYED} is confirmed at {g.name(c)}, before the "
-                                                       f"reference {g.name(b)}: the reference is the first "
-                                                       f"confirmation after the input, so both belong to one run"))
-                    earlier = True
-            parents = g.parents(c)
-            if len(parents) > 1:
-                merges.append(c)
-                for side in parents[1:]:
-                    for sc in g.side_commits(parents[0], side):
-                        now, why = g.stages(sc)
-                        if now is None:
-                            out.append(Refusal(at(sc), "RB06", f"on a side branch merged at {g.name(c)}, the state "
-                                                                f"cannot be read: {why}"))
-                            unread = True
-                            continue
-                        for p in g.parents(sc):
-                            before, _ = g.stages(p)
-                            was = status(before[REPLAYED]) if before is not None else None
-                            if before is not None and was != status(now[REPLAYED]):
-                                out.append(Refusal("snapshot", "RB11", f"the merge {g.name(c)} brings a side branch "
-                                                                        f"on which stage {REPLAYED} goes from {was} to "
-                                                                        f"{status(now[REPLAYED])} at {g.name(sc)}: "
-                                                                        "which run the reference closes is ambiguous"))
-                                ambiguous = True
-        if not earlier and not unread:
-            checks.append(("RB10", f"stage {REPLAYED} is not confirmed at any of the {len(path) - 1} commits between "
-                                   "them on the first-parent path"))
-        if not ambiguous and not unread:
-            checks.append(("RB11", f"no merge on the path changes stage {REPLAYED}'s status on its side branch "
-                                   f"({len(merges)} merge{'' if len(merges) == 1 else 's'} read)"))
-    if out:
-        return None, out
-    return Boundaries(root, state, a, b, reason_input.strip(), reason_reference.strip(), path, merges, checks), []
+                    continue
+                ps = g.parents(sc)
+                if not ps:
+                    out.append(Refusal(at(sc), "RB13", f"the merge {g.name(c)} brings an unrelated history: its root "
+                                                        f"commit {g.name(sc)} already holds a state file, so where "
+                                                        f"stage {REPLAYED}'s record on it came from cannot be "
+                                                        "established"))
+                    ambiguous = True
+                for p in ps:
+                    before, why = g.stages(p)
+                    if before is None:
+                        out.append(Refusal(at(p), "RB06", f"the state at {g.name(p)}, a parent of {g.name(sc)} on a "
+                                                           f"side branch merged at {g.name(c)}, cannot be read: "
+                                                           f"{why}; whether stage {REPLAYED} changes there cannot "
+                                                           "be established"))
+                        unread = True
+                        continue
+                    old, new = before[REPLAYED], now[REPLAYED]
+                    diff = record_changes(old, new)
+                    if not diff:
+                        continue
+                    if status(old) != status(new):
+                        what = f"stage {REPLAYED} goes from {status(old)} to {status(new)} at {g.name(sc)}"
+                    else:
+                        what = (f"stage {REPLAYED}'s record changes at {g.name(sc)} ({', '.join(diff)}), its status "
+                                f"staying {status(new)}")
+                    out.append(Refusal("snapshot", "RB11", f"the merge {g.name(c)} brings a side branch on which "
+                                                            f"{what}: which run the reference closes is ambiguous"))
+                    ambiguous = True
+    if not earlier and not unread:
+        checks.append(("RB10", f"stage {REPLAYED} is not confirmed at any of the {len(path) - 1} commits between "
+                               "them on the first-parent path"))
+    if not ambiguous and not unread:
+        checks.append(("RB11", f"no merge on the path brings a side branch that changes stage {REPLAYED}'s record "
+                               f"({len(merges)} merge{'' if len(merges) == 1 else 's'} read)"))
+    return checks, path, merges
 
 
 def cmd_snapshot(a, today=None):

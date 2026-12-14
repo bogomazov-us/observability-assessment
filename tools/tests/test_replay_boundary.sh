@@ -33,9 +33,10 @@ run "$here/fixtures/replay/build.sh" "$E"
 [ $code -eq 0 ] || { ko "the fixture does not build: $out"; exit 1; }
 mkdir -p "$E/replay"
 R="$E/replay/retention.yml"
-cat >"$R" <<'EOF'
+STORE="$T/store"; mkdir -p "$STORE"
+cat >"$R" <<EOF
 decision_ref: D-14
-store: /srv/replay-store/tallowmere
+store: $STORE
 environment: an isolated runner with no client credentials
 model_provider: the provider approved in D-02
 responsible: the engagement lead
@@ -47,6 +48,29 @@ G() { git -C "$E" "$@"; }
 # ct TREE-OF MESSAGE PARENT...: a commit with the tree of the commit TREE-OF and the parents given
 ct() { local tree="$1" msg="$2"; shift 2; local p=(); for x in "$@"; do p+=(-p "$x"); done; G commit-tree "$tree^{tree}" ${p[@]+"${p[@]}"} -m "$msg"; }
 short() { G rev-parse --short "$1"; }
+# state_tree REV FILTER...: the tree of REV with its state file replaced by what FILTER prints, given
+# the old one on standard input; an empty output leaves the state file out
+state_tree() {
+  local rev="$1" text blob sub; shift
+  text="$(G show "$rev:assessment/engagement-state.yml" | "$@")"
+  sub="$(G ls-tree "$rev:assessment" | grep -v $'\tengagement-state.yml$')"
+  if [ -n "$text" ]; then
+    blob="$(printf '%s\n' "$text" | G hash-object -w --stdin)"
+    sub="$sub"$'\n'"100644 blob $blob"$'\t'"engagement-state.yml"
+  fi
+  sub="$(printf '%s\n' "$sub" | G mktree)"
+  G ls-tree "$rev^{tree}" | sed "s/[0-9a-f]\{40\}\($(printf '\t')assessment\)$/$sub\1/" | G mktree
+}
+drop() { cat >/dev/null; }
+not_yaml() { cat >/dev/null; printf 'stages: [\n'; }
+# edit4 'KEY: VALUE': stage 4 of the state on standard input with KEY set to the YAML VALUE
+edit4() {
+  python3 -c 'import sys, yaml
+doc = yaml.safe_load(sys.stdin)
+s = next(x for x in doc["stages"] if x["number"] == 4)
+s.update(yaml.safe_load(sys.argv[1]))
+sys.stdout.write(yaml.safe_dump(doc, sort_keys=False))' "$1"
+}
 
 # snapshot INPUT REFERENCE [ARGS...]: the boundary check with both reasons, on day TODAY
 snapshot() {
@@ -81,9 +105,10 @@ else ko "input to reference: exit $code: $out"; fi
 run2 python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$E" --input-commit input --reference-commit reference \
   --reason-input "a" --reason-reference "b"
 [ $code -eq 0 ] && grep -q "^boundaries hold:" <<<"$so" && [ -z "$se" ] \
-  && [ -z "$(G status --porcelain --untracked-files=no)" ] && [ "$(find "$E/replay" -mindepth 1)" = "$R" ] \
-  && ok "the check writes nothing: no file beside the record, the working tree unchanged; the result on standard output" \
-  || ko "the check wrote something or spoke on standard error: $se; $(find "$E/replay")"
+  && [ "$(G status --porcelain --ignored --untracked-files=all)" = "?? replay/retention.yml" ] \
+  && [ -z "$(find "$STORE" -mindepth 1)" ] \
+  && ok "the check writes nothing: the repository holds only the record, ignored files included, and the store is empty" \
+  || ko "the check wrote something or spoke on standard error: $se; $(G status --porcelain --ignored --untracked-files=all); $(find "$STORE" -mindepth 1)"
 
 # ---- the retention check comes first ----
 TODAY=2027-09-01 snapshot input reference
@@ -93,6 +118,11 @@ mv "$R" "$T/retention.yml"
 TODAY=2027-06-15 snapshot input reference
 [ $code -eq 1 ] && grep -q " RT01 " <<<"$out" && ok "no retention record: RT01" || ko "no record: exit $code: $out"
 mv "$T/retention.yml" "$R"
+TODAY=2027-09-01 run python3 "$T/drive.py" "$kit/tools" 2027-09-01 snapshot --repo "$E" --input-commit reference \
+  --reference-commit input --reason-input ""
+[ $code -eq 1 ] && grep -q " RT09 " <<<"$out" && ! grep -q " RB[0-9][0-9] " <<<"$out" \
+  && ok "an expired record and reversed commits with no reasons: only RT09, the boundary checks do not run" \
+  || ko "retention with bad boundaries: exit $code: $out"
 
 # ---- the reasons: both required, text ----
 run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$E" --input-commit input --reference-commit reference \
@@ -129,8 +159,14 @@ refuses "the input where stage 3 is re-opened" RB07 "stage 3 (Gap) is returned, 
 only RB07
 refuses "the input after stage 4 is confirmed" RB08 "stage 4 is already confirmed" reference reconfirmed
 snapshot stage4-draft reference
-[ $code -eq 0 ] && ok "an input where stage 4 is a draft, not confirmed, passes 2.1: the late boundary is story 2.2's check" \
+[ $code -eq 0 ] && ok "an input where stage 4 is a draft with outputs passes 2.1: the late boundary is story 2.2's check" \
   || ko "stage4-draft: exit $code: $out"
+D="$(ct "$(state_tree input edit4 'status: draft')" "Stage 4 marked draft, no outputs yet" input)"
+BD="$(ct reference "Stage 4 confirmed after a bare draft" "$D")"
+snapshot "$D" "$BD"
+[ $code -eq 0 ] && grep -qF "at the input, stage 4 is draft, not confirmed" <<<"$out" \
+  && ok "an input where stage 4 is marked draft with no outputs passes: 2.1 reads the status only" \
+  || ko "draft without outputs: exit $code: $out"
 
 # ---- the reference: stage 4 confirmed, and the first confirmation after the input ----
 refuses "a reference before confirmation" RB09 "stage 4 is handed_over, not confirmed" input stage4-handed-over
@@ -170,17 +206,101 @@ grep -qF "goes from confirmed to returned" <<<"$out" && ok "  and the re-opening
   || ko "the re-opening on the side branch is not named: $out"
 only RB11
 
+# The whole record of stage 4, not only its status: a side branch that keeps stage 4 confirmed but
+# brings another run's confirmation (another decision_ref, another confirmed_on) refuses.
+for f in "decision_ref: D-99" "confirmed_on: 2027-04-30"; do
+  k="${f%%:*}"
+  X1="$(ct reference "Stage 4 confirmed on a side branch from the input" input)"
+  X2="$(ct "$(state_tree reference edit4 "$f")" "Another run's confirmation: $k" "$X1")"
+  MX="$(ct stage4-handed-over "Merge the other run" "$M1" "$X2")"
+  BX="$(ct reference "Stage 4 confirmed on the main line, after the merge" "$MX")"
+  refuses "a side branch that changes only $k while stage 4 stays confirmed" RB11 \
+    "($k), its status staying confirmed" input "$BX"
+  grep -qF "record changes at $(short "$X2") (" <<<"$out" && ok "  and names the side commit" || ko "side commit not named: $out"
+done
+
+# Octopus, nested and criss-cross merges, each harmless and harmful.
+Sa="$(ct input "Side a" input)"; Sb="$(ct input "Side b" input)"
+BO="$(ct reference "Confirmed after an octopus" "$(ct stage4-handed-over "Octopus, harmless" "$M1" "$Sa" "$Sb")")"
+snapshot input "$BO"
+[ $code -eq 0 ] && ok "an octopus merge whose sides leave stage 4 alone passes" || ko "octopus harmless: $out"
+BO2="$(ct reference "Confirmed after an octopus" "$(ct stage4-handed-over "Octopus, harmful" "$M1" "$Sa" "$C")")"
+refuses "an octopus merge whose third parent confirms stage 4" RB11 "goes from handed_over to confirmed at $(short "$C")" \
+  input "$BO2"
+only RB11
+Y="$(ct input "Inner side" input)"; X="$(ct input "Outer side" input)"
+BN="$(ct reference "Confirmed after a nested merge" "$(ct stage4-handed-over "Merge the outer side" "$M1" \
+  "$(ct input "Merge the inner side into the outer" "$X" "$Y")")")"
+snapshot input "$BN"
+[ $code -eq 0 ] && ok "a nested merge whose branches leave stage 4 alone passes" || ko "nested harmless: $out"
+Y2="$(ct reference "Inner side confirms" stage4-handed-over)"; X2="$(ct stage4-handed-over "Outer side" stage4-handed-over)"
+BN2="$(ct reference "Confirmed after a nested merge" "$(ct stage4-handed-over "Merge the outer side" "$M1" \
+  "$(ct stage4-handed-over "Merge the inner side into the outer, dropping its state" "$X2" "$Y2")")")"
+refuses "a nested merge whose inner branch confirms stage 4" RB11 "to confirmed at $(short "$Y2")" input "$BN2"
+only RB11
+for harm in harmless harmful; do
+  if [ $harm = harmless ]; then K1="$(ct stage4-handed-over "Cross side, $harm" stage4-handed-over)"
+  else K1="$(ct reference "Cross side confirms, $harm" stage4-handed-over)"; fi
+  H1="$(ct stage4-handed-over "Cross main, $harm" stage4-handed-over)"
+  X1="$(ct stage4-handed-over "Cross merge on main, $harm" "$H1" "$K1")"
+  K2="$(ct stage4-handed-over "Cross merge on side, $harm" "$K1" "$H1")"
+  BC="$(ct reference "Criss-cross confirmed, $harm" "$X1" "$K2")"
+  snapshot input "$BC"
+  if [ $harm = harmless ]; then
+    [ $code -eq 0 ] && grep -qF "(2 merges read)" <<<"$out" && ok "a criss-cross merge that leaves stage 4 alone passes" \
+      || ko "criss-cross harmless: $out"
+  else
+    [ $code -eq 1 ] && grep -qF "to confirmed at $(short "$K1")" <<<"$out" && ok "a criss-cross merge whose side confirms stage 4: RB11" \
+      || ko "criss-cross harmful: $out"
+    only RB11
+  fi
+done
+
+# ---- history the walk cannot establish ----
+# A side commit whose parent has no state file: an unknown transition is not an unchanged one.
+P0="$(ct "$(state_tree "$(G rev-list --max-parents=0 main)" drop)" "Before any state file" "$(G rev-list --max-parents=0 main)")"
+SP="$(ct reference "Stage 4 confirmed on top of no state" "$P0")"
+BP="$(ct reference "Confirmed after the merge" "$(ct stage4-handed-over "Merge it" "$M1" "$SP")")"
+refuses "a side commit whose parent has no state file" RB06 "a parent of $(short "$SP") (Stage 4 confirmed on top of no state) on a side branch" input "$BP"
+# An unrelated history merged in, its root already holding a confirmed stage 4.
+O="$(ct reference "An unrelated root, stage 4 confirmed")"
+BU="$(ct reference "Confirmed after the merge" "$(ct stage4-handed-over "Merge an unrelated history" "$M1" "$O")")"
+refuses "an orphan side branch holding a confirmed stage 4" RB13 "brings an unrelated history" input "$BU"
+# A shallow clone, grafts, a missing object: the history is not there to read.
+run git clone -q --no-local --depth 3 --no-single-branch "file://$E" "$T/shallow"
+mkdir -p "$T/shallow/replay"; cp "$R" "$T/shallow/replay/"
+run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$T/shallow" --input-commit HEAD~2 --reference-commit HEAD \
+  --reason-input a --reason-reference b
+[ $code -eq 1 ] && grep -qF ": RB12 the repository is a shallow clone" <<<"$out" && ok "a shallow clone: RB12" \
+  || ko "shallow: exit $code: $out"
+cp -R "$E" "$T/grafted"
+mkdir -p "$T/grafted/.git/info"; G rev-parse stage4-returned >"$T/grafted/.git/info/grafts"
+run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$T/grafted" --input-commit input --reference-commit reference \
+  --reason-input a --reason-reference b
+[ $code -eq 1 ] && grep -qF ": RB12 the repository has info/grafts" <<<"$out" && ok "grafts that cut the history: RB12" \
+  || ko "grafts: exit $code: $out"
+cp -R "$E" "$T/missing"
+gone="$(G rev-parse stage4-returned)"
+rm -f "$T/missing/.git/objects/${gone:0:2}/${gone:2}"
+run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$T/missing" --input-commit input --reference-commit reference \
+  --reason-input a --reason-reference b
+[ $code -eq 1 ] && grep -qF ": RB12 the history cannot be read: git rev-list failed" <<<"$out" \
+  && ok "a commit object missing on the path: a failed read refuses (RB12), never an empty history" \
+  || ko "missing object: exit $code: $out"
+G replace --graft stage4-handed-over input
+snapshot input reference
+[ $code -eq 0 ] && ok "a replace ref is ignored: the commits are read as stored" || ko "replace ref: exit $code: $out"
+G replace -d "$(G rev-parse stage4-handed-over)" >/dev/null
+
 # ---- the state file ----
 refuses "a state file the commits do not have" RB06 "assessment/nowhere.yml is not in the commit" \
   input reference --state assessment/nowhere.yml
-NS="$(G rev-parse "reference^{tree}")"
-noyaml="$(printf 'stages: [\n' | G hash-object -w --stdin)"
-tree="$(G ls-tree "$NS" assessment | awk '{print $3}')"
-newsub="$(G ls-tree "$tree" | sed "s/[0-9a-f]\{40\}\(	engagement-state.yml\)$/$noyaml\1/" | G mktree)"
-newroot="$(G ls-tree "$NS" | sed "s/[0-9a-f]\{40\}\(	assessment\)$/$newsub\1/" | G mktree)"
-bad="$(G commit-tree "$newroot" -p stage4-handed-over -m "A broken state file")"
+bad="$(ct "$(state_tree reference not_yaml)" "A broken state file" stage4-handed-over)"
 B4="$(ct reference "Stage 4 confirmed after the broken one" "$bad")"
 refuses "a state file broken on the path" RB06 "on the path between the commits, the state cannot be read" input "$B4"
+bad="$(ct "$(state_tree reference sed 's/confirmed_on: 2027-03-10/confirmed_on: 2027-13-01/')" "An impossible date" stage4-handed-over)"
+B5="$(ct reference "Stage 4 confirmed after the impossible date" "$bad")"
+refuses "a date PyYAML cannot construct, on the path" RB06 "is not YAML: month must be in 1..12" input "$B5"
 
 # ---- the command line and the structured result ----
 run2 python3 "$kit/tools/replay.py" snapshot --repo "$E" --reference-commit reference --reason-input a --reason-reference b
@@ -207,7 +327,7 @@ check(held.path[-1] == b and a not in held.path and len(held.path) == 6 and held
       "the path is the first-parent history after the input, ending with the reference")
 check([r for r, _ in held.checks] == ["RB05", "RB07", "RB08", "RB09", "RB10", "RB11"],
       f"the checks that held, in order: {[r for r, _ in held.checks]}")
-check(set(replay.BOUNDARY_RULES) == {f"RB{n:02d}" for n in range(1, 12)}, "BOUNDARY_RULES lists RB01 to RB11")
+check(set(replay.BOUNDARY_RULES) == {f"RB{n:02d}" for n in range(1, 14)}, "BOUNDARY_RULES lists RB01 to RB13")
 held, refusals = replay.check_boundaries(E, "reference", "input", "", None)
 rules = sorted(r.rule for r in refusals)
 check(held is None and rules == ["RB01", "RB01", "RB04", "RB08", "RB09"], f"every reason is reported: {rules}")
