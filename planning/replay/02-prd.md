@@ -65,7 +65,8 @@ be repeated. The first version replays stage 4 of either type (D13).
 - FR1. A retention record, kept with the snapshot, names the decision ref, the approved store,
   the approved processing environment and model provider, the responsible person, the data
   categories, the assessment types the leave covers (D13; processing of a type not listed is
-  refused), and `delete_by` (a date, inclusive, read in UTC). The decision ref must resolve
+  refused), whether it covers the other type's shared context in a combined engagement (findings
+  copied as context, state metadata read for attribution), and `delete_by` (a date, inclusive, read in UTC). The decision ref must resolve
   to exactly one decision of the register, with the uniqueness rules the gate checks already
   use.
 - FR2. Snapshots, run outputs, comparisons, reviews, agent transcripts and temporary workspaces

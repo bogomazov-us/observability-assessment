@@ -20,10 +20,11 @@ a non-empty list of `observability` and/or `sre`, each once (RT04, the schema). 
 the field (story 1.1's form) reads as observability only. The shared check takes the command's
 type, and every type-specific processing command refuses a type not covered (RT15), so a leave
 for observability alone never authorizes SRE processing. `stop` and `purge-check` stay available
-for both types whatever the list says. *Done when:* a field present and empty, null, with an
+for both types whatever the list says. `cross_type_context`: true or false, absent false (RT04).
+*Done when:* a field present and empty, null, with an
 unknown or repeated type, or not a list, refuses; a record without the field passes
 `observability` and refuses `sre` with RT15, as does `[observability]`; `stop` and `purge-check`
-work for both types under any list.
+work for both types under any list; `cross_type_context` that is not a boolean refuses.
 
 **1.2 Stop, withdraw, purge-check (M).** `withdraw D-NN` writes `withdrawn_ref` and calls `stop`;
 `stop` ends running runs (outcome `stopped`) and lists their workspaces; the runner's watchdog
@@ -72,7 +73,8 @@ until the sheet covers every reference finding once and no other id; freeze its 
 *Done when:* a missing row, a duplicate, an unknown id and an edit after the first run each
 refuse; in a combined engagement the reference attribution record is frozen with the sheet, a change to
 it after the first `prepare` makes `group` refuse, and a record that contradicts the other
-type's frozen one refuses `prepare`.
+type's frozen one refuses `prepare`; the reference record refuses on the same row checks as the
+input record of 2.5 (duplicate, unknown id, invalid type, missing field, creation commit).
 
 **2.5 Both assessment types in the snapshot (M).** Runs right after 2.2 and the 1.1 follow-up,
 on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
@@ -93,6 +95,11 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
   commit and refuses (RS16) until `attribution-input.yml` beside the type's store folder has a
   row for it (id, creation commit, type, reason, actor, date); the rows and hash go into the
   manifest.
+- Shared context: in a combined engagement `snapshot` refuses (RS17) before reading the other
+  type's state file or copying a finding, unless `assessments` lists both types or
+  `cross_type_context` is true.
+- The reference keeps every candidate: this type's reference findings, supplied findings'
+  reference versions and every unattributed finding, stored and hashed at snapshot time.
 - Manifest version 2: `assessment`, the new classes, each finding's original id, creation commit,
   provenance and attribution, the input attribution record's hash; every consuming command refuses version 1, and a type that differs from
   `--assessment`, from the manifest's folder or from the ledger's.
@@ -110,8 +117,14 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
 - an SRE stage 4 finding naming observability dimension 8 is an SRE reference finding;
 - a finding added while both stage 4s were drafting, and one a person added outside both, are
   unattributed, whatever their Model line; at the input such a finding without a row refuses the
-  snapshot (RS16), and a row whose creation commit differs from the history refuses too; one
-  attributed `unresolved` is in neither population and listed apart;
+  snapshot (RS16); an input attribution record with a duplicate row, an unknown id, a type other
+  than `observability`, `sre` or `unresolved`, a missing field, or a creation commit that differs
+  from the history each refuses; one attributed `unresolved` is in neither population and listed
+  apart;
+- an unattributed reference finding is stored and hashed at snapshot time, and attributing it to
+  the type later changes no stored file and needs no source repository;
+- on the combined fixture, an SRE snapshot with `assessments: [sre]` and no `cross_type_context`
+  refuses (RS17), and passes with it set;
 - a side branch forked before the SRE type was set up, merged between its input and reference,
   refuses (RB06);
 - a version 1 manifest, and a manifest read with the other type, each refuse in `verify`.
@@ -164,7 +177,8 @@ field that differs (new), and when the catalog cannot be read (comparability unk
 an exact match, an incomplete compatible entry and an unreadable catalog in `sre/stage-3-gap.md`
 give not new, comparability unknown and comparability unknown; a check only the other type's
 catalog holds is new; in the combined fixture a new question takes the next id after both types'
-questions, and a context finding edited to name the SRE model stays context.
+questions, a re-asked question the other type opened is one event citing its `Q-` id and is not
+new, also when the run lists it in its own state file, and a context finding edited to name the SRE model stays context.
 
 ## Epic 4. Comparison
 
@@ -257,7 +271,8 @@ own checker.
   one finding added then (both drafting: unattributed; the reference attribution record
   attributes it to SRE), and one more added then and left `unresolved`; a
   finding with no Model line added by SRE stage 4 (SRE provenance); a review file named by both
-  state files on a tag of its own, for RS15. SRE stage 4 ids continue the engagement's `E-4xx`
+  state files on a tag of its own, for RS15. An SRE stub run re-asks Q-03, which the observability
+  type opened and left open. SRE stage 4 ids continue the engagement's `E-4xx`
   block, and one SRE finding cites an observability `E-1xx` id. The side branch forked before the
   SRE set-up is built by the test on these commits' trees, as 2.1's tests build theirs, so the
   main line stays valid.

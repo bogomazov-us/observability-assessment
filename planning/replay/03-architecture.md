@@ -80,6 +80,19 @@ check comes with the retention check, before any file is read. `stop`, `withdraw
 person checks that the leave's data categories cover that type's data (for SRE: the incident,
 paging, deploy and backup exports). Story 1.1 is merged, so this is a small follow-up there.
 
+**The leave covers shared context.** A snapshot of one type in a combined engagement processes
+some of the other type's data even when only one type is replayed: it copies the other type's
+findings as context, and it reads the other type's state file at past commits for provenance and
+review ownership. Covering one type in `assessments` does not establish leave for that. The
+record therefore gains `cross_type_context` (true or false; absent means false): the person sets
+it true only when the leave's data categories cover the other type's findings shared in
+`findings/` and the other type's state-file metadata, read for context and attribution only. It
+does not authorize a replay of the other type. Shared context is covered when `assessments` lists
+both types or `cross_type_context` is true. In a combined engagement, `snapshot` refuses (RS17)
+before it reads the other type's state file or copies any finding, unless shared context is
+covered; so does every later command that reads those files. A value other than true or false
+refuses (RT04). An engagement of one type needs neither.
+
 **Folders.** The kit keeps the SRE type's files in `sre/` under the working folder, and the
 findings and owner questions in the working folder itself, shared by the types
 ([path table](../../tools/agent/setup.md#artifact-paths)). For a replay the **type folder** is
@@ -191,6 +204,16 @@ The class then follows. At the input: this type's, `supplied_finding`; the other
 its part of the population requires (below). The manifest records each finding's original id,
 its creation commit and the provenance found.
 
+**The reference keeps every candidate's bytes.** Reference attribution comes after the snapshot,
+and the stored files never change after it. So `snapshot` writes to `stage-4/reference/`, and
+hashes in the manifest, every finding at the reference commit that is or may become part of this
+type's population: this type's reference findings, the reference versions of supplied findings,
+and every finding still unattributed at the reference, whether present at the input or new since.
+Only findings the history gives to the other type and context findings are left out, listed by
+path. A later attribution then selects the logical population from files already stored and
+hashed: it changes no frozen file and needs no source repository, and `verify` checks the
+candidates like every other stored file.
+
 **Attribution records.** Where the history cannot settle provenance, a person attributes the
 finding. Each row holds the finding id, the creation commit (which the tool checks against the
 one it found), the assessment type (`observability`, `sre` or `unresolved`), the reason, the
@@ -240,6 +263,8 @@ Story 2.2 writes `manifest: 1`, for observability alone. Story 2.5 writes `manif
 - `assessment` (required), and the folder constants of the table above: `replay/manifest.yml`
   with `stage-4/` for observability, `replay/sre/manifest.yml` with `sre/stage-4/` for SRE;
 - the classes `context_finding`, `unattributed_finding` and `other_type`;
+- every reference candidate (this type's, supplied, unattributed) with its hash, under
+  `reference_findings`;
 - on each finding entry its original id, creation commit and provenance (`observability`, `sre`,
   `unattributed`, or `single` in an engagement of one type), and for an attributed one its
   attribution;
@@ -269,6 +294,7 @@ data_categories: [evidence exports, scan report, findings, transcripts]
 delete_by: 2027-06-30         # inclusive, UTC
 withdrawn_ref: null           # a later decision that withdraws the leave
 assessments: [observability, sre]   # the types the leave covers (D13; follow-up to story 1.1)
+cross_type_context: false     # the leave covers the other type's shared findings and state metadata
 ```
 
 The retention check, run first by every subcommand that processes client data (`snapshot`,
@@ -450,6 +476,13 @@ purpose), which the instructions file defines.
 A question the run asks again that was already open at the input is recorded as an event that
 cites the existing `Q-` id (asked again, with the run's wording), not as a second question
 record; a new question gets a new id. Nothing is sent in either case.
+
+A question the other type opened is in the shared `owner-questions.md` but not in the replayed
+type's state file. Whether it is open at the input is read from the shared file alone; the other
+type's state entry is never imported. Re-asking it is the same event, citing its `Q-` id, and is
+counted not new. The run adds no entry for it to its own state file. If the run's state file lists
+that id anyway, `collect` reads the entry as part of the re-ask event, not as a second question,
+and records the change to the state file with the run.
 
 **Allocating ids in a run.** The kit keeps one `Q-` and one `E-` sequence per engagement across
 types ([records.md](../../method/records.md#id-prefixes)).
