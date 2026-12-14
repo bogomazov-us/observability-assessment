@@ -1,6 +1,7 @@
 # Replay: architecture (phase 3)
 
-**Status:** revision 2, on the decisions confirmed in [02-prd.md](02-prd.md) (D1 to D12).
+**Status:** revision 2, on the decisions confirmed in [02-prd.md](02-prd.md) (D1 to D12), amended
+for D13 (both assessment types), confirmed 2026-12-14.
 It proposes answers to open questions 4, 6 and 8; they are proposals until the decisions are
 confirmed. The last section says what moves if a decision changes.
 
@@ -18,7 +19,8 @@ confirmed. The last section says what moves if a decision changes.
 
 Three places, three rules: the engagement repository keeps control metadata only; the approved
 store keeps everything that carries client text; the runner sees the snapshot and the kit and
-nothing else.
+nothing else. The picture is one assessment type's replay; an SRE replay keeps the same parts
+under `replay/sre/` and `sre/stage-4/` ([Assessment types](#assessment-types-d13)).
 
 ## Components
 
@@ -34,6 +36,126 @@ templates/sow.md                   optional retention clause (FR18)
 
 One tool with subcommands, like `stagegate.py`. Standard library and PyYAML; no network
 (NFR1). Every subcommand that reads or writes the store first runs the retention check below.
+
+## Assessment types (D13)
+
+A replay covers stage 4 of one assessment type: observability, or SRE
+([sre/README.md](../../sre/README.md)). A combined engagement is replayed once per type, each on
+its own boundaries, with its own snapshot, reference, eligibility sheet, runs and report. The
+two are never pooled, and no finding of one type is grouped with a finding of the other.
+
+**Choosing the type.** Every subcommand that reads or writes a snapshot, a run or a report takes
+`--assessment observability|sre`, the option `init-engagement.sh` and `prompt.sh` already use;
+without it, observability, as there. The type sets the default state file
+(`assessment/engagement-state.yml` or `assessment/sre/engagement-state.yml`); `--state` may still
+name another. The option chooses and the state file verifies: its `assessment` field (absent
+means observability, as `stagegate.py` reads it) must name the chosen type at the input and at the
+reference commit, or `snapshot` refuses. The type is recorded as `assessment:` in the manifest
+and on every entry of the run ledger; a command whose type differs from the manifest's refuses.
+
+**Folders.** The kit keeps the SRE type's files in `sre/` under the working folder, and the
+findings and owner questions in the working folder itself, shared by the types
+([path table](../../tools/agent/setup.md#artifact-paths)). For a replay the **type folder** is
+the state file's folder, and the **working folder** is the one that holds `findings/` and
+`owner-questions.md`. For observability they are one folder. For SRE the working folder is the
+type folder's parent, and the type folder must be named `sre`; `snapshot` refuses another
+layout, which the kit does not define.
+
+**One retention record; a manifest, a ledger and a store folder per type.**
+
+| | Observability | SRE |
+|---|---|---|
+| Retention record | `replay/retention.yml`, one per engagement | the same file |
+| Manifest | `replay/manifest.yml` | `replay/sre/manifest.yml` |
+| Run ledger | `replay/runs.yml` | `replay/sre/runs.yml` |
+| In the store | `stage-4/`: snapshot, reference, eligibility, runs, groups, review, report | `sre/stage-4/`, the same parts |
+
+The layout mirrors the kit's (observability at the top, SRE under `sre/`), so story 2.2's paths
+stand. Against FR1 to FR6:
+
+- FR1 to FR3: the leave is the engagement's, so there is one record: one decision ref, one store,
+  one `delete_by`, one withdrawal. Expiry or withdrawal stops both types at once; `stop` and
+  `purge-check` read both ledgers. Whether the leave covers the data of both types (for SRE: the
+  incident, paging, deploy and backup exports) is the person's to check, as for every field; the
+  tool does not read the decision's wording.
+- FR4: each type has its own pair of commits, so its own manifest. In a combined engagement run
+  in sequence ([sre/README.md](../../sre/README.md#in-sequence)), the second type's stage 4 may be
+  confirmed long after the first's.
+- FR5: each reference sits beside its own snapshot. Preflight checks that no reference of either
+  type can be read from the runner, whichever type runs.
+- FR6: a snapshot is written once (story 2.2). A manifest per type lets the second type's
+  snapshot be written later without rewriting the first's, and `verify` reads one manifest
+  whole.
+
+Run ids are per ledger (`baseline-1` in each); a workspace, a run folder and a report name the
+type beside the id.
+
+**Boundaries.** The checks of "Snapshot and reference" hold unchanged, read from the type's own
+state file: the SRE stages, statuses, confirmation fields and reviews have the same form, read by
+the same `stagegate.py` code. Only two things are SRE's own: the `assessment` field and the
+folder rule above. In a combined engagement the other type's state file is not read; its stage 4
+may stand anywhere at either commit.
+
+One case stays refused. In a combined engagement run in sequence, a side branch forked before the
+second type was set up and merged between that type's input and reference has no state file of
+that type at its commits, so the walk cannot read stage 4's record there and refuses (RB06). The
+first version keeps that refusal.
+
+**Artifact classes per type.** The class names are story 2.2's. The SRE files come from the
+Inputs and Output sections of the SRE stage prompts and from the path table. Paths are from the
+working folder.
+
+| Class | Observability (story 2.2) | SRE |
+|---|---|---|
+| `confirmed_output` | `inventory.md`, `scan.md`, `exports/` (1); `spec/observability-spec.yml`, `stage-2-notes.md` (2); `stage-3-gap.md` (3) | `sre/inventory.md`, `sre/service-catalogue.md`, `sre/baseline.md`, `sre/exports/` (1); `sre/targets/`, `sre/target-model.md` and the catalogue's tiers (2); `sre/stage-3-gap.md` (3) |
+| `register` | `facts.md` and the decision register at the root; `owner-questions.md` | the same files, shared by the types |
+| `state` | `engagement-state.yml` | `sre/engagement-state.yml` |
+| `supplied_finding` | `findings/F-NNN.md` of this type at the input | the same |
+| `context_finding` (new) | `findings/F-NNN.md` of the other type at the input; combined only | the same |
+| `stage_4_work` | `stage-4-notes.md`, `progress/stage-4.md`, `reviews/stage-4-*`, and the files the state's stage 4 reviews name | `sre/stage-4-notes.md`, `sre/progress/stage-4.md`, `sre/reviews/stage-4-*`, and the files the SRE state's stage 4 reviews name |
+| `process_record` | the other files under `progress/` and `reviews/` | the other files under `sre/progress/` and `sre/reviews/` |
+| `other_type` (new) | everything under `sre/`; combined only | the observability type's files: its outputs, its state file, its stage 4 work, its progress logs and reviews |
+| `not_an_input` | anything else | anything else (`sre/maturity.yml`, the kick-off note, a recovery proof record) |
+| `reference_finding` | `findings/F-NNN.md` of this type at the reference | the same |
+
+The SRE stage 4 prompt lists the catalogue, targets, baseline, inventory, exports and gap as its
+inputs; `sre/target-model.md` is the stage 2 report the targets come from, which stage 4's report
+cites, and is kept as story 2.2 keeps `stage-2-notes.md`. The blind spots of SRE stage 1 go to
+the risk register, which is not a stage 4 input, as in 2.2.
+
+A file a state file names in its reviews belongs to that state's type before any pattern is
+applied: the kit finds review files beside the state file or one folder up
+(`harness-metrics.py`), so an SRE review may sit in the shared working folder. The patterns then
+apply within the type folder. Only this type's `stage_4_work` at the input refuses (RS04); the
+other type's stage 4 work is `other_type`, left out and listed by path.
+
+**Splitting `findings/` in a combined engagement.** The engagement is combined when the type's
+state file declares `scope.combined: true` at the commit read; otherwise every finding is the
+type's, as story 2.2 has it. A finding's type is the model its `**Model:**` line names
+([finding.md](../../templates/finding.md), "What follows"), read as `harness-metrics.py` reads it,
+which is how the kit already counts a finding in a combined report. A finding with no Model line,
+or one naming neither model, counts for both types, as it does there, and is listed as "type not
+stated".
+
+- At the input, a finding of this type is `supplied_finding`; one of the other type is
+  `context_finding`. A context finding is in the snapshot and the agent sees it: both stage 4
+  prompts read every file in `findings/` (step 0, and SRE step 8 in the combined format) and
+  take the next free id, so leaving it out would change what the stage reads and let a run reuse
+  an id. It is never supplied, never grouped and never in the reference. `collect` checks that a
+  run left it unchanged, and the report lists any the run changed or dropped, as it does supplied
+  findings.
+- At the reference, a finding of this type is `reference_finding`; one of the other type is
+  `other_type`, listed by path.
+- On the run side, the same reading: a run finding whose Model line names the other type is not
+  grouped; the report lists it apart.
+
+The Model line names the model of the dimension a finding moves, not the stage that drafted it.
+On an overlap topic ([SRE stage 4 reference](../../sre/agent/reference/stage-4-reference.md#overlap-topics-in-the-combined-format))
+an SRE finding on alerts names observability dimension 8, so its Model line reads observability.
+The kit records no field that says which type's stage drafted a finding. The first version reads
+the Model line alike on both sides, so a reference finding and a run finding on the same overlap
+topic both leave that type's grouping and are listed apart. When a reference finding was drafted
+by the other type's stage, the person may sort it uncertain, with that reason (D10).
 
 ## Retention and storage (FR1 to FR3; open question 6)
 
@@ -85,7 +207,7 @@ engagement's retention, not this one; the replay adds no copy to git.
 
 ## Snapshot and reference (FR4 to FR7)
 
-`replay.py snapshot --input-commit A --reference-commit B --reason-input "…" --reason-reference "…"`
+`replay.py snapshot [--assessment sre] --input-commit A --reference-commit B --reason-input "…" --reason-reference "…"`
 reads the engagement repository at the two commits the person names (D4). It first checks that
 they belong to one run of the stage: the input commit is on the first-parent history of the reference commit
 (ancestry alone is not enough); at the input commit stages 1 to 3 are confirmed and stage 4 is
@@ -119,7 +241,11 @@ discovery.
 ## The runner and the workspace (FR8 to FR11, D12; open question 8)
 
 **Prompts unchanged.** Each arm uses the stage 4 prompt and rule files of its own kit commit, as
-`prompt.sh 4` assembles them. Nothing replay-specific goes into a prompt; the replay's own rules
+`prompt.sh 4` assembles them, or `prompt.sh --assessment sre 4` for SRE. The SRE prompt names
+two files it does not append and that bind as if they were in it: its stage 4 reference
+(`sre/agent/reference/stage-4-reference.md`) and the evidence sources
+(`tools/agent/reference/evidence-sources.md`). The agent reads them from the kit at the arm's
+commit, unchanged, like the rule files. Nothing replay-specific goes into a prompt; the replay's own rules
 live in the workspace's instructions file.
 
 `prepare --arm baseline|candidate --kit-commit C` creates a workspace in the runner:
@@ -136,6 +262,10 @@ workspace/
   CLAUDE.md               from templates/replay-instructions.md
   .git/                   a local repository with no remote, for the workflow's own commits
 ```
+
+For SRE the same files sit at the SRE paths: the state file is `assessment/sre/engagement-state.yml`;
+`owner-questions.md` and `findings/` stay in `assessment/`, shared by the types, and `findings/`
+holds the context findings of the other type as well in a combined engagement.
 
 The canonical snapshot in the store is never written. The files the workflow must change are
 copied in as working copies, each verified against the manifest when it is created; everything
@@ -167,10 +297,10 @@ replay, so an unchanged prompt can run or stop honestly:
 
 | Ordinary control | In a replay |
 |---|---|
-| Stage gate (`stagegate.py check 4`) | Run against the frozen state; a closed gate blocks the run |
+| Stage gate (`stagegate.py check 4`; for SRE on `sre/engagement-state.yml`, as `prompt.sh` writes it) | Run against the frozen state; a closed gate blocks the run |
 | A required input missing | The run is blocked and reported incomplete |
 | An owner question | Written to `owner-questions.md` as the rule says; nobody answers; the stage goes on as the rules say for an open question |
-| A read of the code or the estate | Written under "Would check" in `stage-4-notes.md`; nothing is drafted from it |
+| A read of the code or the estate (for SRE also the delivery pipeline, incident tracker, paging tool, backup console and infrastructure as code) | Written under "Would check" in the type's stage 4 notes (`stage-4-notes.md`, `sre/stage-4-notes.md`); nothing is drafted from it |
 | Commits | To the workspace's local repository only |
 | Handing over | Ends the run; it is never a client hand-over |
 | Agent mode | Approvals throughout, whatever the stage says |
@@ -179,13 +309,14 @@ A blocked run is a result (FR10): its state is `blocked`, with the reason.
 
 `collect` copies only known output paths, at the engagement's own paths as the manifest names
 them (`findings/`, `stage-4-notes.md`,
-`owner-questions.md`, the progress log, the state file, the transcript) from the workspace to
-`runs/RUN-ID/` in the store, refuses symlinks and paths outside the workspace, sets the collection status to `collected`
+`owner-questions.md`, the progress log, the state file, the transcript; for SRE the type's own
+under `sre/`) from the workspace to `runs/RUN-ID/` under the type's store folder, refuses symlinks and paths outside the workspace, sets the collection status to `collected`
 (the outcome stays as the run ended) and deletes the workspace. A workspace left by a failed or interrupted run is listed
 by `purge-check` until it is deleted.
 
 Would ask and would check are counted against the input (D6): a `Q-` question already open at
-the input commit is not new; a check is identified by its kind (query or code read), source
+the input commit is not new (in a combined engagement the questions file and its `Q-` sequence
+are shared, so a question either type left open counts); a check is identified by its kind (query or code read), source
 (system or repository), the query text or path, and its purpose, and one matching an entry of
 the input's `E-` catalogs on all four is not new.
 
@@ -216,12 +347,31 @@ record; a new question gets a new id. Nothing is sent in either case.
 
 The tool decides correspondence only; a person decides agreement (D11).
 
-**Per finding:** the function ids it cites (`J1.1` …, from the spec), the `E-` ids under *What
-we see*, severity, dimension, model. A finding that cites no `E-` id is malformed and becomes a
-group of its own, sent to review.
+**Per finding:** its **unit** ids, the `E-` ids under *What we see*, severity, dimension, model.
+The unit is what the type's stage 4 walks its chain over:
+
+| Type | Unit | Read from the finding |
+|---|---|---|
+| Observability | function | the function ids it cites (`J1.1` …, from the spec) |
+| SRE | tier-1 service | the `S-` ids it cites that are rows of the frozen `sre/service-catalogue.md` |
+
+The kit gives an SRE finding no service field: neither `templates/finding.md` nor
+`recordcheck.py` has one. The SRE stage 4 prompt walks its chain per tier-1 service and lets a
+statement cite an `S-`, `T-` or `B-` row, and stage 3's gap rows are per service or
+dimension-wide. So the `S-` ids a finding names are the only service the kit gives it. A
+dimension-wide finding may name none, as an observability finding may name no function; then
+only edge rule 2 can join it. An `S-` id that is not a row of the frozen catalogue is listed in
+the group and used for no edge. `T-` targets are not read as units (a target applies to a tier,
+a service or a dimension, so mapping it to services would infer), nor are the services of cited
+`G-` gap rows.
+
+A finding that cites no `E-` id is malformed and becomes a group of its own, sent to review. That
+holds for both types: the finding form requires `E-` ids under *What we see* (`recordcheck.py`,
+RC04), whatever else a statement cites.
 
 **Evidence identity.** An `E-` id names the same evidence on both sides only when it comes from
-the frozen input (the catalogs of stages 1 to 3 in the snapshot). Ids written during stage 4 are
+the frozen input (the catalogs of stages 1 to 3 in the snapshot; for SRE, those in
+`sre/inventory.md` and `sre/stage-3-gap.md`). Ids written during stage 4 are
 local to where they were written: the reference's stage 4 catalog and each run's own catalog
 number from the same range, so `E-401` in a run and `E-401` in the reference are, by default,
 different evidence. The reader qualifies every id by provenance (`input:`, `reference:`,
@@ -232,14 +382,27 @@ result, so a matching check is not the same evidence. A run and the reference jo
 their own new reads therefore form a new and a missing group, for the person to see. Flags use
 the qualified ids as well.
 
+In a combined engagement the kit numbers `E-` in one sequence across types
+([records.md](../../method/records.md#id-prefixes)), so an id names one entry in the engagement.
+The snapshot of one type still holds only that type's catalogs. An id a finding cites from the
+other type's catalogs is not found in the frozen input, so it is qualified as the side's own and
+never equated, like any id the reader cannot place in the input.
+
+`B-` baseline numbers, `L-` inventory rows and `T-` targets are written only in SRE stages 1
+and 2, so they are input by construction and mean the same on both sides. The first version
+leaves them out of the evidence set: every finding has its `E-` set (RC04), and the 0.5 rule stays
+one rule over one kind of id. A `T-` row is the target a finding is measured against, closer to
+the unit than to evidence of what is.
+
 **Edges.** A replay finding R and a reference finding C are joined when either holds:
 
-1. they share a function id and at least one `E-` id; or
+1. they share a unit id (a function, or for SRE a service) and at least one `E-` id; or
 2. the Jaccard index of their `E-` sets is 0.5 or more (two empty sets do not occur, see above).
 
-So the same function with no shared evidence is not joined, and different functions with the
-same evidence are (and flagged). The 0.5 is an initial heuristic, recorded in every report, to
-be calibrated on the fixtures and the pilot.
+So the same unit with no shared evidence is not joined, and different units with the same
+evidence are (and flagged). The 0.5 is an initial heuristic, recorded in every report, to be
+calibrated on the fixtures and the pilot. Both rules and the 0.5 hold for both types; each type's
+report records the threshold it used, and a calibration of one type changes only that type's.
 
 **Groups** are the connected components of the graph, built in full before anything is
 labelled. Each finding belongs to exactly one:
@@ -256,8 +419,8 @@ labelled. Each finding belongs to exactly one:
 No score and no tie-breaking: when it is not clear, the group is ambiguous and goes to the
 person.
 
-**Flags,** zero or more per group: severity differs, dimension differs, model differs, function
-differs, evidence missing (a reference `E-` id no replay finding of the group cites), evidence
+**Flags,** zero or more per group: severity differs, dimension differs, model differs, unit
+differs (function, or for SRE service), evidence missing (a reference `E-` id no replay finding of the group cites), evidence
 added. Flags describe; they never set agreement.
 
 The output per run is `groups/RUN-ID.md`: each group with its findings, flags, the reference
@@ -274,7 +437,8 @@ findings and a refuted one therefore gets three cells. Each replay finding of a 
 adjudicated supported (its evidence holds it), unsupported, or not reviewed. A sample is allowed
 and recorded (which findings, how many).
 
-`report` computes per run and per arm:
+`report` computes, for one assessment type, per run and per arm (a combined engagement has two
+reports, never one figure over both):
 
 - reference counts: eligible (confirmed or resolved), unavailable, uncertain, refuted, left out
   (disputed, inconclusive), supplied;
@@ -294,14 +458,18 @@ and recorded (which findings, how many).
   it;
 - new findings (with their adjudication when reviewed), refuted claims repeated, would ask and
   would check;
+- in a combined engagement, apart from all the above: the context findings a run changed or
+  dropped, run findings whose Model line names the other type, and reference findings of the
+  type not stated;
 - per arm: each run's agreement, the median and the range; the candidate-minus-baseline
   difference of medians, described, not tested. With no baseline arm, the report is titled
   "historical agreement under restricted evidence" and states no version effect (D9).
 
 ## Measures (FR16)
 
-`harness-metrics.py` reads `replay/runs.yml` and the report when present and prints them under
-their own heading and JSON key `replay`, never as a review class. A test checks that the
+`harness-metrics.py` reads `replay/runs.yml` and `replay/sre/runs.yml`, and each type's report,
+when present, and prints them under their own heading and JSON key `replay`, one entry per type
+(`replay.observability`, `replay.sre`), never as a review class and never summed across types. A test checks that the
 engagement's own figures are byte-identical with and without a replay present.
 
 ## Packaging and the kit (FR17, NFR3)
@@ -315,9 +483,10 @@ the store and never in a package, the kit, or the engagement repository's tracke
 
 ## Tests
 
-A fictional engagement built by the test script as a git repository, with stages 1 to 4
-confirmed, a register with a retention decision, supplied findings and reference findings of
-every verdict. Agent runs are stubs that write outputs into the workspace. Cases:
+Fictional engagements built by the test script as git repositories: an observability one, an
+SRE one and a combined one, each with stages 1 to 4 confirmed, a register with a retention
+decision, supplied findings and reference findings of every verdict. Agent runs are stubs that
+write outputs into the workspace. Cases:
 
 - every group shape, every flag, a malformed finding; the accounting invariant on random
   orderings of the same inputs (same groups, same report);
@@ -325,7 +494,10 @@ every verdict. Agent runs are stubs that write outputs into the workspace. Cases
   withdrawn, a changed or extra file, a stage 4 output at the input commit, a reachable
   reference, a symlink in collect, a reused run id;
 - eligibility missing stops `group`; supplied findings reported apart;
-- `harness-metrics.py` unchanged output for the engagement; the canary never leaks.
+- `harness-metrics.py` unchanged output for the engagement; the canary never leaks;
+- per type: the type chosen and checked against the state file; the SRE class table; in the
+  combined engagement, each type's snapshot, reference and report, the split of `findings/`
+  (supplied, context, other type, type not stated), and an SRE grouping by `S-` ids.
 
 ## If a decision changes
 
@@ -338,3 +510,4 @@ every verdict. Agent runs are stubs that write outputs into the workspace. Cases
 | D10 (eligibility by a person) | Unchanged by design: the agent never decides what it is measured on |
 | D11 (person adjudicates) | A model judge would be a second instrument to validate first |
 | D12 (enforced boundary) | Preflight checks follow the chosen runner |
+| D13 (both types) | Back to observability alone: `--assessment`, the SRE class table, the split of `findings/` and the SRE unit go; the observability paths do not move |

@@ -1,7 +1,7 @@
 # Replay: requirements (phase 2)
 
 **Status:** draft, revision 2 after the first architecture review. Decisions D1 to D12 were
-confirmed by the owner on 2026-12-07. **Inputs:** [01-brief.md](01-brief.md),
+confirmed by the owner on 2026-12-07, D13 on 2026-12-14. **Inputs:** [01-brief.md](01-brief.md),
 [open-questions.md](open-questions.md).
 
 ## What changed in revision 2
@@ -34,6 +34,12 @@ comparison second**:
 Stage 4 is where the harness target is measured ([agent-harness.md](../../method/agent-harness.md#measuring-the-harness)).
 The first version replays stage 4 alone.
 
+The table reads the observability stages. The SRE assessment ([sre/README.md](../../sre/README.md))
+has six stages of its own, with its own prompts under `sre/agent/` and its files under `sre/`;
+its stage 4 is in the same position: it drafts from the confirmed outputs of SRE stages 1 to 3
+(the service catalogue, targets, baseline numbers, gap and exports), and its own new reads cannot
+be repeated. The first version replays stage 4 of either type (D13).
+
 ## Decisions
 
 | # | Question | Decision | State |
@@ -50,6 +56,7 @@ The first version replays stage 4 alone.
 | D10 | Reference population | A person sorts the confirmed stage 4 findings before any run: **eligible** (supported by evidence in the snapshot), **unavailable** (rests on reads made during stage 4), **uncertain**. Agreement is computed on eligible findings with verdict confirmed or resolved, findings supplied to the run excluded (amended 2026-12-07). Refuted findings feed a separate measure, "refuted claim repeated". Disputed and inconclusive findings, and the uncertain ones, are reported and left out of both | confirmed 2026-12-07 |
 | D11 | What the tool decides | The tool groups findings that may correspond and flags structural differences (severity, dimension, model, evidence). Whether two findings say the same thing is adjudicated by a person: equivalent, partial or different. No language model judges agreement in the first version | confirmed 2026-12-07 |
 | D12 | Execution boundary | The replay agent runs where client credentials, client tool servers, git remotes and every network endpoint other than the approved model endpoint are absent; the frozen inputs and the kit are read-only; the confirmed reference is not present. A preflight check verifies this before each run. The technology (container, virtual machine, separate account) is the person's choice | confirmed 2026-12-07 |
+| D13 | Assessment types | The first version covers stage 4 of either assessment type, observability or SRE. A combined engagement is replayed once per type: each type has its own state file, boundaries, snapshot, reference, eligibility sheet, runs and report, under the one retention record of the engagement. A replay reads one type's stage 4 only; results are never pooled across types, as they are never pooled across engagements (D7) | confirmed 2026-12-14 |
 
 ## Functional requirements
 
@@ -76,7 +83,8 @@ The first version replays stage 4 alone.
 
 **Snapshot**
 
-- FR4. A tool checks the two boundaries before writing anything: the input commit is on the
+- FR4. A replay names its assessment type (D13); the type's state file is the one read. A tool
+  checks the two boundaries before writing anything: the input commit is on the
   first-parent history of the reference commit; at the input commit stages 1 to 3 are confirmed and stage 4 is not;
   at the reference commit stage 4 is confirmed, and it is the first confirmation of stage 4 after
   the input commit (so both belong to one run of the stage). The person's reasons are recorded
@@ -84,7 +92,9 @@ The first version replays stage 4 alone.
   input commit: each file with its artifact
   class (confirmed earlier-stage output, owner answer before the boundary, pre-existing finding
   written by a person, register, questions), its SHA-256, and the source commit. Pre-existing
-  findings are marked as supplied: reproducing one is not a discovery.
+  findings are marked as supplied: reproducing one is not a discovery. In a combined engagement the
+  shared `findings/` folder is split by type: a finding of the other type is context, never
+  supplied and never in the reference (architecture, "Assessment types").
 - FR5. The reference is written from the reference commit, kept apart from the snapshot and
   never placed where the replay agent can read it.
 - FR6. Before every run the manifest is verified against the stored files: a missing, changed
@@ -101,7 +111,7 @@ The first version replays stage 4 alone.
   workspace laid out as an engagement repository, with an adapter for the workflow controls
   (architecture, "The workflow adapter"). Each run starts in a fresh context with no earlier
   run's output and no persistent agent memory.
-- FR9. A run records: arm, kit version and commit with a content hash, agent tool and version,
+- FR9. A run records: its assessment type, arm, kit version and commit with a content hash, agent tool and version,
   model identifier and settings, the execution environment, start and end time, and its state
   two separate fields: the execution outcome (completed, blocked, failed, stopped) and the
   collection status (prepared, running, collected, discarded). A run id is never reused; a
@@ -116,18 +126,20 @@ The first version replays stage 4 alone.
 
 **Comparison**
 
-- FR12. A tool builds the candidate graph between each run's findings and the reference, groups
+- FR12. A tool builds the candidate graph between each run's findings and the reference of the
+  same type, groups
   connected findings, and assigns every finding on both sides to exactly one group: one to one,
   split, merge, ambiguous, new (replay side only) or missing (reference side only). Ties are
   kept as ambiguous, never broken by id order.
-- FR13. Each group carries difference flags: severity, dimension, model, evidence. Flags never
+- FR13. Each group carries difference flags: severity, dimension, model, unit (the function for
+  observability, the service for SRE), evidence. Flags never
   decide agreement. Evidence ids written during stage 4 (by the reference or by a run) are not
   shared by number; only ids from the frozen input are (architecture, "Evidence identity").
 - FR14. A person adjudicates **each reference finding** within its group: equivalent, partial,
   different or not reviewed; for a refuted one, claim repeated or not. Each replay finding of a
   new group is adjudicated supported, unsupported or not reviewed. If only a sample is reviewed,
   the sample and its size are recorded.
-- FR15. The report gives, per arm and per run: the reference counts (eligible, unavailable,
+- FR15. The report is per assessment type and gives, per arm and per run: the reference counts (eligible, unavailable,
   uncertain, refuted, left out, supplied), replay findings, groups; agreement as adjudicated-equivalent
   eligible reference findings over eligible reference findings, supplied findings excluded and
   reported apart ("not measured" when there are
@@ -141,7 +153,8 @@ The first version replays stage 4 alone.
 
 - FR16. `tools/harness-metrics.py` prints replay results in their own section and JSON key, not
   as a review class, never pooled with the engagement's measures and never read against the 70 %
-  target. Adding a replay never changes the engagement's own figures.
+  target; in a combined engagement it reports each type apart, never a figure over both. Adding a
+  replay never changes the engagement's own figures.
 - FR17. Client packaging (`package.sh`) refuses any path under `replay/` or in the store, by path
   and provenance (never by content hash: the engagement's own files are identical to their frozen
   copies), and no kit release, export or init script copies one.
@@ -163,15 +176,16 @@ The first version replays stage 4 alone.
 
 ## Out of scope for the first version
 
-Stages 1 to 3, 5 and 6; chained runs; automatic discovery of the boundaries; automatic split and
+Stages 1 to 3, 5 and 6 of either type; the SRE recovery proof; a figure pooled over both types,
+and grouping across types (an observability finding against an SRE one); chained runs; automatic discovery of the boundaries; automatic split and
 merge resolution; a language model as judge; comparisons across models; statistical release
 thresholds.
 
 ## Acceptance
 
-- A fictional engagement is snapshotted, both arms run (stub agent outputs in tests), grouped
-  and adjudicated; every grouping outcome appears in the tests, and both sides account for every
-  finding exactly once.
+- Three fictional engagements, one of each type and a combined one, are snapshotted (the combined
+  one once per type), both arms run (stub agent outputs in tests), grouped and adjudicated; every
+  grouping outcome appears in the tests, and both sides account for every finding exactly once.
 - A run without the retention record, past `delete_by`, after a withdrawal, with a changed file,
   or with a reachable reference is refused.
 - `harness-metrics.py` prints the replay section and leaves the engagement's own figures and the
