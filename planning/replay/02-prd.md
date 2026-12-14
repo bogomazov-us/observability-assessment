@@ -64,7 +64,9 @@ The first version replays stage 4 alone.
   are client data under that record. They are kept in the approved store, outside ordinary git
   history unless the leave names git history and how it is purged. The engagement repository
   may keep control metadata only: the manifest of paths and hashes, the retention record, the
-  run ledger.
+  run ledger. The first version supports only an external store, an absolute path that does not
+  overlap the engagement repository; the git-history exception is deferred to a later version,
+  and the retention check refuses it until then (story 1.1).
 - FR3. Every operation that processes client data (snapshot, verify, eligibility, prepare,
   collect, group, report, the measures) refuses after `delete_by` or once the leave is withdrawn
   (a later decision). Stopping a run and deleting are exempt and stay available. On expiry or

@@ -105,6 +105,7 @@ KIT_FILES=(
   tools/stagegate.md
   tools/harness-metrics.md
   tools/recordcheck.md
+  tools/replay.md
 
   "PART: Templates | The documents of an engagement both assessment types use, in the order an engagement needs them."
   templates/intake-questionnaire.md
