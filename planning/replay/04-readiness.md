@@ -15,7 +15,7 @@ fixes, with three P3 items, since closed.
 | FR4 boundaries and artifact classes | Snapshot and reference; Assessment types | 2.1, 2.2, 2.5 |
 | FR5 reference kept apart | Snapshot and reference; preflight "Reference unreachable" | 2.2, 3.2 |
 | FR6 verify from the store | Snapshot and reference | 2.3 |
-| FR7 eligibility complete and frozen | Snapshot and reference; Assessment types, "The attribution record" | 2.4 |
+| FR7 eligibility complete and frozen | Snapshot and reference; Assessment types, "Attribution records" | 2.4, 2.5 |
 | FR8 unchanged prompts, adapter, fresh context | The runner and the workspace | 3.1, 3.3 |
 | FR9 run identity, outcome and collection status | The runner and the workspace; Assessment types | 3.1, 3.4 |
 | FR10 blocked runs are results | Workflow adapter; Adjudication and the report | 3.3, 4.4 |

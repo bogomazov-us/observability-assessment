@@ -95,9 +95,11 @@ be repeated. The first version replays stage 4 of either type (D13).
   written by a person, register, questions), its SHA-256, and the source commit. Pre-existing
   findings are marked as supplied: reproducing one is not a discovery. In a combined engagement the
   shared `findings/` folder is split by provenance, the stage that produced each finding, read
-  from the history or, where it cannot settle it, from a person's attribution record frozen before
-  the first run. A finding the other type's stage produced is context, never supplied and never in
-  the reference; one of unknown provenance is in neither type's population and outside agreement.
+  from the history or, where it cannot settle it, from a person's attribution record: for the
+  input before the manifest is written (the snapshot refuses until then), for the reference with
+  the eligibility sheet before either arm's first run. A finding the other type's stage produced
+  is context, never supplied and never in the reference; one attributed unresolved is in neither
+  type's population, outside agreement and the discovery measures, and listed apart.
   Supplied and context identities are frozen by original id (architecture, "Assessment types").
 - FR5. The reference is written from the reference commit, kept apart from the snapshot and
   never placed where the replay agent can read it.
@@ -106,7 +108,7 @@ be repeated. The first version replays stage 4 of either type (D13).
   still holding the files.
 - FR7. A person records the eligibility of each reference finding (D10) before the first run:
   every reference finding exactly once, no other id. `prepare` refuses until it is complete; its
-  hash, and in a combined engagement the attribution record's, is then frozen in the manifest, both arms run under the same hash, and grouping refuses if
+  hash, and in a combined engagement the reference attribution record's, is then frozen in the manifest, both arms run under the same hash, and grouping refuses if
   it changed.
 
 **Run**

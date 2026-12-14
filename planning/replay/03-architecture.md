@@ -69,15 +69,16 @@ manifest and on every entry of the run ledger, and every consuming command check
 ([The manifest, version 2](#the-manifest-version-2)).
 
 **The leave names its types.** `replay/retention.yml` gains `assessments`, the list of types the
-leave covers (`[observability]`, `[sre]` or both), which the person writes from the leave as for
-every other field. `snapshot` and every later subcommand that processes one type's data refuse
-when that type is not listed (RT15): a leave for observability alone never authorizes SRE
-processing. The check comes with the retention check, before any file is read; `stop`,
-`withdraw` and `purge-check` do not need it. Before adding a type to the list, the person checks
-that the leave's data categories cover that type's data (for SRE: the incident, paging, deploy
-and backup exports). Story 1.1 is merged, so this is a small follow-up there: the field is
-required (RT03) and well formed (RT04: a list of known types, each once, not empty), and RT15 is
-new.
+leave covers, which the person writes from the leave as for every other field: a non-empty list
+of `observability` and/or `sre`, each once. A record written before the field existed (story
+1.1's form) has no `assessments`, and reads as observability only. A field that is present and
+empty, null or malformed (an unknown type, a type twice, not a list) refuses (RT04). Every
+subcommand that processes one type's data (`snapshot` and every later one) refuses when that
+type is not covered (RT15): a leave for observability alone never authorizes SRE processing. The
+check comes with the retention check, before any file is read. `stop`, `withdraw` and
+`purge-check` stay available for both types whatever the list says. Before adding a type, the
+person checks that the leave's data categories cover that type's data (for SRE: the incident,
+paging, deploy and backup exports). Story 1.1 is merged, so this is a small follow-up there.
 
 **Folders.** The kit keeps the SRE type's files in `sre/` under the working folder, and the
 findings and owner questions in the working folder itself, shared by the types
@@ -167,41 +168,64 @@ left out and listed by path.
 is supplied, every finding new at the reference is this type's. In a combined engagement each
 finding file is read once, from the history:
 
-1. Its adding commit: the one commit, in the history of the commit read, that adds its path
-   (replace refs ignored, every parent walked). No single adding commit (the file was deleted and
-   added again, or added on two branches) gives unknown. A history that cannot be read refuses
-   (RS11).
+1. Its **creation commit**: the first commit on the first-parent history of the commit read where
+   its path is present (replace refs ignored). A file added on a side branch first appears at the
+   merge that brings it. A history that cannot be read refuses (RS11).
 2. At that commit, each type's stage 4 status in its state file, read as metadata. A type's stage
-   4 is drafting when its status is `draft`, `handed_over` or `returned`.
-3. Exactly one type drafting: that type's stage 4 produced it. Both drafting (the combined calendar
-   runs the two stage 4s in the same week), or neither (a person wrote it outside both stage 4s):
-   unknown.
+   4 is drafting when its status is `draft`, `handed_over` or `returned`; a type with no state file
+   there is not drafting.
+3. Exactly one type drafting: the finding is attributed to that type's stage 4. Both drafting (the
+   combined calendar runs the two stage 4s in the same week), or neither (a person wrote it outside
+   both stage 4s): unattributed.
+
+A unique drafting window establishes **stage attribution, not agent authorship**: people also
+write findings while a stage is drafting, and the stage's output is what the replay measures. The
+replay never infers who wrote a finding from timing.
+
+Attribution follows the finding's original id and creation commit only. Later edits, verdicts and
+Model-line changes never move it.
 
 The class then follows. At the input: this type's, `supplied_finding`; the other type's,
-`context_finding`; unknown, `unattributed_finding`. New at the reference: this type's,
-`reference_finding`; the other type's, `other_type`, listed by path; unknown,
-`unattributed_finding`, stored with the reference but in no population yet. The manifest records
-each finding's original id, its adding commit and the provenance found.
+`context_finding`. New at the reference: this type's, `reference_finding`; the other type's,
+`other_type`, listed by path. An unattributed finding needs a person's attribution, at the time
+its part of the population requires (below). The manifest records each finding's original id,
+its creation commit and the provenance found.
 
-**The attribution record.** Where the history cannot settle provenance, a person attributes it.
-`eligibility` writes `attribution.yml` in the type's store folder beside the eligibility sheet,
-with a row for each `unattributed_finding`; the person sets observability, sre or unknown, with a
-reason. It is frozen with the eligibility sheet at the first `prepare` (its hash in the manifest),
-both arms run under it, and `group` refuses if it changed. An attributed finding joins the
-population its time and type give, by the table above. A row left unknown is never assigned to
-either type: at the input it is handled as context (given to the run, never grouped, never a
-discovery); at the reference it is in no reference population and outside agreement. The report
-counts it as "provenance unknown", beside the uncertain findings. When both types'
-records attribute the same finding, they must agree: `prepare` refuses a record that contradicts
-the other type's frozen one.
+**Attribution records.** Where the history cannot settle provenance, a person attributes the
+finding. Each row holds the finding id, the creation commit (which the tool checks against the
+one it found), the assessment type (`observability`, `sre` or `unresolved`), the reason, the
+actor and the date. There are two records per type, because input classification and the
+reference population are settled at different times:
+
+- **Input attribution, before the manifest.** Input classification decides what the snapshot
+  holds as supplied and as context, and the manifest is written once. So `snapshot` lists every
+  unattributed finding at the input with its creation commit and refuses (RS16) while any of them
+  has no row in `attribution-input.yml`. That file sits beside the type's store folder, not in it
+  (`STORE/attribution-input.yml`, `STORE/sre/attribution-input.yml`), so the write-once rule of
+  `stage-4/` holds. On the run that succeeds, its rows and hash go into the manifest, and
+  `verify` checks it from then on.
+- **Reference attribution, with the eligibility sheet.** `eligibility` writes `attribution.yml`
+  in the type's store folder beside the sheet, with a row for each unattributed finding new at the
+  reference. It is frozen with the sheet at the first `prepare` (its hash in the manifest), before
+  either arm's first run; both arms run under it, and `group` refuses if it changed.
+
+An attributed finding joins the population its time and type give, by the classes above. A
+finding attributed `unresolved` is assigned to neither population, never to both: at the input it
+is handled as context (given to the run, never grouped, never a discovery); at the reference it is
+in no reference population. It is excluded from agreement and from the discovery measures (new
+findings, refuted claims repeated), and listed apart as "provenance unresolved" beside the
+uncertain findings, so every finding is still accounted for once. When both types' records
+attribute the same finding, they must agree: `snapshot` or `prepare` refuses a record that
+contradicts the other type's frozen one.
 
 **Identity is frozen by original id.** The manifest fixes supplied and context identities by the
 finding's original id, as the amendment of 2026-12-07 fixed supplied ones. Nothing a run writes
 reclassifies them, and the Model line never does: a supplied finding whose Model line the run
 changes stays supplied; a context finding the run edits to name the replayed type's model stays
 context and is never a new discovery. A finding present at the input keeps the identity the input
-gives it, whatever its verdict or text at the reference. Every new id a run writes is that run's
-finding, whatever its Model line.
+gives it, whatever its verdict or text at the reference. A finding a replay run creates (an id
+not in the snapshot) belongs to the executing assessment type, whatever its Model line: the run
+is that type's stage 4.
 
 A context finding is in the snapshot and the agent sees it: both stage 4 prompts read every file
 in `findings/` (step 0, and SRE step 8 in the combined format) and take the next free id, so
@@ -216,9 +240,12 @@ Story 2.2 writes `manifest: 1`, for observability alone. Story 2.5 writes `manif
 - `assessment` (required), and the folder constants of the table above: `replay/manifest.yml`
   with `stage-4/` for observability, `replay/sre/manifest.yml` with `sre/stage-4/` for SRE;
 - the classes `context_finding`, `unattributed_finding` and `other_type`;
-- on each finding entry its original id, adding commit and provenance (`observability`, `sre`,
-  `unknown`, or `single` in an engagement of one type);
-- after the first `prepare`, the hashes of the eligibility sheet and the attribution record.
+- on each finding entry its original id, creation commit and provenance (`observability`, `sre`,
+  `unattributed`, or `single` in an engagement of one type), and for an attributed one its
+  attribution;
+- the rows and hash of the input attribution record, written with the manifest;
+- after the first `prepare`, the hashes of the eligibility sheet and the reference attribution
+  record.
 
 Every consuming command (`verify`, `eligibility`, `prepare`, `preflight`, `collect`, `group`,
 `report`, and `harness-metrics.py`) refuses a manifest that is not version 2, one whose
@@ -434,7 +461,7 @@ types ([records.md](../../method/records.md#id-prefixes)).
   other type's catalogs are absent, so a run may number an entry with an id the other type
   already used. That is harmless: the run's ids are qualified `run:` and never equated with any
   other side. An id the run defines in its own catalog that the frozen input also defines is
-  ambiguous on that side and qualified `unknown:`: it joins nothing, and the group is flagged. The
+  ambiguous on that side and qualified `unresolved:`: it joins nothing, and the group is flagged. The
   replay does not correct a run's numbering, and nothing in the comparison depends on it
   following the engagement's sequence.
 
@@ -488,9 +515,10 @@ In a combined engagement the kit numbers `E-` in one sequence across types
 ([records.md](../../method/records.md#id-prefixes)), so an id names one entry in the engagement.
 The snapshot of one type still holds only that type's catalogs. An id a finding cites that resolves
 neither to the frozen input nor to its own side's stage 4 catalog (one from the other type's
-catalogs, or one defined nowhere) has unknown provenance. It is qualified `unknown:` with its side
+catalogs, or one defined nowhere) has **unresolved evidence provenance**. It is not taken for
+evidence the reference or the run produced locally. It is qualified `unresolved:` with its side
 and never creates a cross-side edge: it is equal to no other id, on either side. The group is
-flagged "evidence of unknown provenance".
+flagged "unresolved evidence provenance".
 
 `B-` baseline numbers, `L-` inventory rows and `T-` targets are written only in SRE stages 1
 and 2, so they are input by construction and mean the same on both sides. The first version
@@ -563,7 +591,7 @@ reports, never one figure over both):
 - new findings (with their adjudication when reviewed), refuted claims repeated, would ask and
   would check;
 - in a combined engagement, apart from all the above: the context findings a run changed or
-  dropped; the findings of unknown provenance left unattributed, counted beside the uncertain
+  dropped; the findings attributed `unresolved` ("provenance unresolved"), counted beside the uncertain
   ones; and, as description only, the findings on each side counted by the model their Model
   line names;
 - per arm: each run's agreement, the median and the range; the candidate-minus-baseline
@@ -602,8 +630,8 @@ write outputs into the workspace. Cases:
 - `harness-metrics.py` unchanged output for the engagement; the canary never leaks;
 - per type: the type chosen and checked against the state file; the SRE class table; in the
   combined engagement, each type's snapshot, reference and report, provenance from the history
-  (each type's stage, both drafting, neither), the attribution record and its contradiction
-  refusal, frozen identities under a run's changed Model line, a leave that does not list the
+  (each type's stage, both drafting, neither), the input attribution refusal before the manifest,
+  the reference attribution record and its contradiction refusal, an `unresolved` finding, frozen identities under a run's changed Model line, a leave that does not list the
   type, a review file both state files name, and an SRE grouping by `S-` ids of any tier.
 
 ## If a decision changes

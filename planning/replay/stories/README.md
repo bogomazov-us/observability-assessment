@@ -16,11 +16,14 @@ subcommand calls first.
 `delete_by`, and a withdrawal each refuse with a named reason; the last day passes.
 
 *Follow-up for D13 (1.1 is merged; a small pull request before 2.5).* `assessments` in the record:
-the types the leave covers, a list of known types, each once, not empty (RT03, RT04, the
-schema). The shared check takes the command's type and refuses one not listed (RT15), so a leave
-for observability alone never authorizes SRE processing. *Done when:* a record without the field,
-with an unknown or repeated type, or empty, refuses; an observability-only record refuses `sre`
-with RT15 and passes `observability`; `stop` and `purge-check` are not affected.
+a non-empty list of `observability` and/or `sre`, each once (RT04, the schema). A record without
+the field (story 1.1's form) reads as observability only. The shared check takes the command's
+type, and every type-specific processing command refuses a type not covered (RT15), so a leave
+for observability alone never authorizes SRE processing. `stop` and `purge-check` stay available
+for both types whatever the list says. *Done when:* a field present and empty, null, with an
+unknown or repeated type, or not a list, refuses; a record without the field passes
+`observability` and refuses `sre` with RT15, as does `[observability]`; `stop` and `purge-check`
+work for both types under any list.
 
 **1.2 Stop, withdraw, purge-check (M).** `withdraw D-NN` writes `withdrawn_ref` and calls `stop`;
 `stop` ends running runs (outcome `stopped`) and lists their workspaces; the runner's watchdog
@@ -61,11 +64,13 @@ manifest at a time, the type's (`--assessment`).
 absent; on the combined fixture, a file changed in one type's store folder refuses that type only.
 
 **2.4 Eligibility sheet (S).** Generate the sheet from the type's reference, and in a combined
-engagement the attribution record with a row for each unattributed finding; refuse `prepare`
+engagement the reference attribution record (`attribution.yml`) with a row for each
+unattributed finding new at the reference (input attribution is settled by 2.5's `snapshot`);
+refuse `prepare`
 until the sheet covers every reference finding once and no other id; freeze its hash at the first `prepare`;
 `group` refuses if it changed.
 *Done when:* a missing row, a duplicate, an unknown id and an edit after the first run each
-refuse; in a combined engagement the attribution record is frozen with the sheet, a change to
+refuse; in a combined engagement the reference attribution record is frozen with the sheet, a change to
 it after the first `prepare` makes `group` refuse, and a record that contradicts the other
 type's frozen one refuses `prepare`.
 
@@ -79,12 +84,17 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
 - The boundary checks of 2.1 read the type's state file only, unchanged.
 - The SRE class table, from the SRE stage prompts and the path table, with 2.2's sync test
   extended to it.
-- In a combined engagement: provenance of each finding from its adding commit and both state
-  files read as metadata; the classes `supplied_finding`, `context_finding`,
-  `unattributed_finding`, `reference_finding` and `other_type` from it, never from the Model
-  line; review files owned by the state file that names them, a conflict refused (RS15).
-- Manifest version 2: `assessment`, the new classes, each finding's original id, adding commit
-  and provenance; every consuming command refuses version 1, and a type that differs from
+- In a combined engagement: provenance of each finding from its creation commit (the first on
+  the first-parent history where it is present) and both state files read as metadata; the
+  classes `supplied_finding`, `context_finding`, `unattributed_finding`, `reference_finding` and
+  `other_type` from it, never from the Model line; review files owned by the state file that
+  names them, a conflict refused (RS15).
+- Input attribution: `snapshot` lists each unattributed finding at the input with its creation
+  commit and refuses (RS16) until `attribution-input.yml` beside the type's store folder has a
+  row for it (id, creation commit, type, reason, actor, date); the rows and hash go into the
+  manifest.
+- Manifest version 2: `assessment`, the new classes, each finding's original id, creation commit,
+  provenance and attribution, the input attribution record's hash; every consuming command refuses version 1, and a type that differs from
   `--assessment`, from the manifest's folder or from the ledger's.
 
 *Done when:*
@@ -99,7 +109,9 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
   in `supplied`;
 - an SRE stage 4 finding naming observability dimension 8 is an SRE reference finding;
 - a finding added while both stage 4s were drafting, and one a person added outside both, are
-  unattributed, in neither population, whatever their Model line;
+  unattributed, whatever their Model line; at the input such a finding without a row refuses the
+  snapshot (RS16), and a row whose creation commit differs from the history refuses too; one
+  attributed `unresolved` is in neither population and listed apart;
 - a side branch forked before the SRE type was set up, merged between its input and reference,
   refuses (RB06);
 - a version 1 manifest, and a manifest read with the other type, each refuse in `verify`.
@@ -177,7 +189,7 @@ one input `E-` id join by rule 1, and different services on the same evidence jo
 with "unit differs"; in the combined fixture every group holds only findings of the replayed
 type's population, an SRE finding naming observability dimension 8 is grouped in the SRE replay
 with "model differs" where it applies, and an `E-` id from the other type's catalogs, or one a run
-defines that the input also defines, is `unknown:` and joins nothing.
+defines that the input also defines, is `unresolved:` and joins nothing.
 
 **4.3 Adjudication sheet (S).** One cell per reference finding within its group, the refuted
 variant, and one cell per new replay finding; sample recording.
@@ -193,7 +205,8 @@ and dropped are each tested, including a changed supplied finding left alone in 
 is not counted as new; stopped runs are counted beside blocked and failed ones; the report never
 states significance; the report names its type, and the combined fixture gives two reports with
 no figure over both, each listing its context findings changed or dropped and its unattributed
-findings as "provenance unknown", and counting findings by Model line as description only.
+findings as "provenance unresolved", outside agreement and the discovery measures, and counting
+findings by Model line as description only.
 
 ## Epic 5. Integration
 
@@ -224,8 +237,8 @@ Built first: every other story's tests use it.
 only; the flow over them is 5.6. The same builder, with its fixed author, dates and git
 configuration, builds two more engagements; the observability build stays byte-identical, which
 its test checks. Each new engagement has its own ground truth, as 5.4 has: `reference.yml` (per
-finding its provenance, class, eligibility, verdict and supplied status), the attribution record
-a person would write, and stub runs for both arms, checked against their files by the fixture's
+finding its provenance, class, eligibility, verdict and supplied status), the input and reference
+attribution records a person would write, and stub runs for both arms, checked against their files by the fixture's
 own checker.
 - **SRE alone,** the same fictional company: SRE stages 1 to 4 confirmed in
   `assessment/sre/`, a re-opened stage, `S-`, `T-` and `B-` rows (one `B-` *not measured*, one
@@ -237,11 +250,12 @@ own checker.
   its stage 4 is confirmed (`scope.combined: true` in both state files), SRE stages 1 to 4, and a
   leave decision naming both types (the tests also write a record listing observability alone,
   for RT15). At the SRE input: observability findings produced by its stage 4 (context), the supplied
-  F-001 and F-002, which a person wrote outside both stage 4s (unattributed; the ground truth
-  attributes them to observability), and the observability stage 4 notes. Between the SRE input
+  F-001 and F-002, which a person wrote outside both stage 4s (unattributed; the input
+  attribution record attributes them to observability, so they are context), and the observability stage 4 notes. Between the SRE input
   and reference: an SRE stage 4 finding on alerts naming observability dimension 8 (SRE
   provenance, in the SRE reference); observability stage 4 re-opened while SRE stage 4 drafts, and
-  one finding added then (both drafting: unattributed, attributed to SRE in the ground truth); a
+  one finding added then (both drafting: unattributed; the reference attribution record
+  attributes it to SRE), and one more added then and left `unresolved`; a
   finding with no Model line added by SRE stage 4 (SRE provenance); a review file named by both
   state files on a tag of its own, for RS15. SRE stage 4 ids continue the engagement's `E-4xx`
   block, and one SRE finding cites an observability `E-1xx` id. The side branch forked before the
