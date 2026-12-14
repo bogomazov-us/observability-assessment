@@ -99,8 +99,8 @@ snapshot input reference
 if [ $code -eq 0 ] && grep -q "^boundaries hold: input $(short input) .*, reference $(short reference) " <<<"$out" \
   && grep -qF "reason: the last commit before stage 4 began drafting" <<<"$out" \
   && grep -qF "reason: the confirmation that closed that run" <<<"$out" \
-  && [ "$(grep -c '^  ok RB' <<<"$out")" = 6 ]; then
-  ok "input to reference: the boundaries hold, both reasons beside the six checks"
+  && [ "$(grep -c '^  ok RB' <<<"$out")" = 7 ]; then
+  ok "input to reference: the boundaries hold, both reasons beside the seven checks"
 else ko "input to reference: exit $code: $out"; fi
 run2 python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$E" --input-commit input --reference-commit reference \
   --reason-input "a" --reason-reference "b"
@@ -195,7 +195,7 @@ M1="$(ct stage4-handed-over "Work on the main line" stage4-handed-over)"
 B2="$(ct reference "Merge the confirmation" "$M1" "$C")"
 refuses "a stage 4 confirmation on a merged side branch" RB11 \
   "on which stage 4 goes from handed_over to confirmed at $(short "$C")" input "$B2"
-only RB11
+only RB11 RB14
 
 # Confirmed and re-opened on the side branch: its two ends agree, so only the walk sees it.
 C2="$(ct stage4-returned "Stage 4 re-opened on the side branch" "$C")"
@@ -204,7 +204,7 @@ B3="$(ct reference "Stage 4 confirmed on the main line" "$M2")"
 refuses "a side branch that confirms and re-opens stage 4" RB11 "goes from handed_over to confirmed" input "$B3"
 grep -qF "goes from confirmed to returned" <<<"$out" && ok "  and the re-opening on it is named too" \
   || ko "the re-opening on the side branch is not named: $out"
-only RB11
+only RB11 RB14
 
 # The whole record of stage 4, not only its status: a side branch that keeps stage 4 confirmed but
 # brings another run's confirmation (another decision_ref, another confirmed_on) refuses.
@@ -219,6 +219,12 @@ for f in "decision_ref: D-99" "confirmed_on: 2027-04-30"; do
   grep -qF "record changes at $(short "$X2") (" <<<"$out" && ok "  and names the side commit" || ko "side commit not named: $out"
 done
 
+# A field written as null where it was absent is a change of the record too.
+XN="$(ct "$(state_tree stage4-handed-over edit4 'mixed_harness: null')" "mixed_harness: null on a side branch" stage4-handed-over)"
+BXN="$(ct reference "Confirmed after the merge" "$(ct stage4-handed-over "Merge the null" "$M1" "$XN")")"
+refuses "a side branch that adds a field as null" RB11 "(mixed_harness), its status staying handed_over" input "$BXN"
+only RB11
+
 # Octopus, nested and criss-cross merges, each harmless and harmful.
 Sa="$(ct input "Side a" input)"; Sb="$(ct input "Side b" input)"
 BO="$(ct reference "Confirmed after an octopus" "$(ct stage4-handed-over "Octopus, harmless" "$M1" "$Sa" "$Sb")")"
@@ -227,7 +233,7 @@ snapshot input "$BO"
 BO2="$(ct reference "Confirmed after an octopus" "$(ct stage4-handed-over "Octopus, harmful" "$M1" "$Sa" "$C")")"
 refuses "an octopus merge whose third parent confirms stage 4" RB11 "goes from handed_over to confirmed at $(short "$C")" \
   input "$BO2"
-only RB11
+only RB11 RB14
 Y="$(ct input "Inner side" input)"; X="$(ct input "Outer side" input)"
 BN="$(ct reference "Confirmed after a nested merge" "$(ct stage4-handed-over "Merge the outer side" "$M1" \
   "$(ct input "Merge the inner side into the outer" "$X" "$Y")")")"
@@ -237,7 +243,7 @@ Y2="$(ct reference "Inner side confirms" stage4-handed-over)"; X2="$(ct stage4-h
 BN2="$(ct reference "Confirmed after a nested merge" "$(ct stage4-handed-over "Merge the outer side" "$M1" \
   "$(ct stage4-handed-over "Merge the inner side into the outer, dropping its state" "$X2" "$Y2")")")"
 refuses "a nested merge whose inner branch confirms stage 4" RB11 "to confirmed at $(short "$Y2")" input "$BN2"
-only RB11
+only RB11 RB14
 for harm in harmless harmful; do
   if [ $harm = harmless ]; then K1="$(ct stage4-handed-over "Cross side, $harm" stage4-handed-over)"
   else K1="$(ct reference "Cross side confirms, $harm" stage4-handed-over)"; fi
@@ -252,9 +258,38 @@ for harm in harmless harmful; do
   else
     [ $code -eq 1 ] && grep -qF "to confirmed at $(short "$K1")" <<<"$out" && ok "a criss-cross merge whose side confirms stage 4: RB11" \
       || ko "criss-cross harmful: $out"
-    only RB11
+    only RB11 RB14
   fi
 done
+
+# A confirmation inherited, not made: a side branch on which nothing changes carries an earlier
+# run's confirmation into the reference merge. Stage 4 confirmed at reference (D-11), re-opened at
+# stage4-reopened, the input; the merge takes the earlier confirmation from the side.
+Q="$(ct reference "A side branch from the earlier confirmation, no change" reference)"
+BI="$(ct reference "Merge the earlier run's confirmation as the reference" stage4-reopened "$Q")"
+refuses "a reference merge inheriting an earlier confirmation through an unchanged side branch" RB14 \
+  "brings $(short "$Q") (A side branch from the earlier confirmation, no change), where stage 4 is already confirmed (D-11)" \
+  stage4-reopened "$BI"
+only RB14
+python3 - "$kit/tools" "$E" "$BI" <<'PY' || fail=1
+import sys
+sys.path.insert(0, sys.argv[1])
+import replay
+held, refusals = replay.check_boundaries(sys.argv[2], "stage4-reopened", sys.argv[3], "a", "b")
+ok = held is None and [r.rule for r in refusals] == ["RB14"]
+print(("✓ " if ok else "✗ ") + f"  check_boundaries() refuses it too: {[str(r) for r in refusals]}")
+sys.exit(not ok)
+PY
+BI2="$(ct reference "Merge the earlier confirmation itself as the reference" stage4-reopened reference)"
+refuses "a reference merge whose side parent is the earlier confirmation itself" RB14 \
+  "brings $(short reference) (Stage 4 confirmed (D-11)), where stage 4 is already confirmed" stage4-reopened "$BI2"
+only RB14
+L="$(ct stage4-reopened "Main line, stage 4 re-opened" stage4-reopened)"
+Q2="$(ct stage4-reopened "Side line, stage 4 re-opened" stage4-reopened)"
+BH="$(ct reconfirmed "Stage 4 confirmed again on the main line" "$(ct stage4-reopened "Merge, stage 4 unconfirmed on both sides" "$L" "$Q2")")"
+snapshot stage4-reopened "$BH"
+[ $code -eq 0 ] && grep -qF "ok RB14: no merge on the path brings a side commit where stage 4 is confirmed" <<<"$out" \
+  && ok "a side branch merged while stage 4 is unconfirmed on both sides passes" || ko "unconfirmed both sides: $out"
 
 # ---- history the walk cannot establish ----
 # A side commit whose parent has no state file: an unknown transition is not an unchanged one.
@@ -287,10 +322,13 @@ run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$T/missing" -
 [ $code -eq 1 ] && grep -qF ": RB12 the history cannot be read: git rev-list failed" <<<"$out" \
   && ok "a commit object missing on the path: a failed read refuses (RB12), never an empty history" \
   || ko "missing object: exit $code: $out"
-G replace --graft stage4-handed-over input
-snapshot input reference
-[ $code -eq 0 ] && ok "a replace ref is ignored: the commits are read as stored" || ko "replace ref: exit $code: $out"
-G replace -d "$(G rev-parse stage4-handed-over)" >/dev/null
+# A replacement that would change the verdict: reconfirmed grafted straight onto the input would
+# hide the earlier confirmation at reference. Read as stored, it still refuses with RB10.
+G replace --graft reconfirmed input
+[ "$(G rev-parse reconfirmed^)" = "$(G rev-parse input)" ] || ko "the replace ref is not in force for git itself"
+refuses "a replace ref that hides an earlier confirmation is ignored" RB10 "stage 4 is confirmed at $(short reference)" \
+  input reconfirmed
+G replace -d "$(G rev-parse reconfirmed)" >/dev/null
 
 # ---- the state file ----
 refuses "a state file the commits do not have" RB06 "assessment/nowhere.yml is not in the commit" \
@@ -325,9 +363,9 @@ check(held.reason_input == "why the input" and held.reason_reference == "why the
       "the reasons are kept, trimmed, beside the checks")
 check(held.path[-1] == b and a not in held.path and len(held.path) == 6 and held.merges == [],
       "the path is the first-parent history after the input, ending with the reference")
-check([r for r, _ in held.checks] == ["RB05", "RB07", "RB08", "RB09", "RB10", "RB11"],
+check([r for r, _ in held.checks] == ["RB05", "RB07", "RB08", "RB09", "RB10", "RB11", "RB14"],
       f"the checks that held, in order: {[r for r, _ in held.checks]}")
-check(set(replay.BOUNDARY_RULES) == {f"RB{n:02d}" for n in range(1, 14)}, "BOUNDARY_RULES lists RB01 to RB13")
+check(set(replay.BOUNDARY_RULES) == {f"RB{n:02d}" for n in range(1, 15)}, "BOUNDARY_RULES lists RB01 to RB14")
 held, refusals = replay.check_boundaries(E, "reference", "input", "", None)
 rules = sorted(r.rule for r in refusals)
 check(held is None and rules == ["RB01", "RB01", "RB04", "RB08", "RB09"], f"every reason is reported: {rules}")

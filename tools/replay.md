@@ -119,7 +119,12 @@ counts. The checks:
    the status: a side branch that keeps stage 4 confirmed but brings another run's
    `decision_ref` or `confirmed_on` refuses too. Which run such a reference closes is ambiguous,
    so it refuses; a merge whose side branches leave stage 4's record alone passes, octopus,
-   nested and criss-cross merges included.
+   nested and criss-cross merges included. A field written as null where it was absent is a
+   change.
+6. No merge on that path brings a side commit, or a side parent, where stage 4 is already
+   confirmed. A side branch on which nothing changes can still carry an earlier run's
+   confirmation into the reference; the reference must confirm stage 4 itself, on the
+   first-parent line, where the commit before it has stage 4 unconfirmed.
 
 The walk needs the whole history. A change it cannot establish is not taken for no change: a
 shallow clone or `info/grafts`, a missing commit, or any git read that fails refuses (RB12); a
@@ -153,6 +158,7 @@ input is the last commit before it did) is decided by the snapshot's check file 
 | RB11 | A merge on that path brings a side branch on which stage 4's record changes (any field, not only the status) |
 | RB12 | The history cannot be read whole: a shallow clone, `info/grafts`, a missing commit or a failed git read |
 | RB13 | A merge on that path brings an unrelated history: a side branch whose root commit holds a state file |
+| RB14 | A merge on that path brings a side commit or side parent where stage 4 is already confirmed: a confirmation inherited, not made on the first-parent line |
 
 Exit 0 when the boundaries hold, 1 refused (one line per reason, `where: RULE message`, on
 standard error, where is `snapshot` or `STATE@commit`), 2 on a usage error. Every reason found

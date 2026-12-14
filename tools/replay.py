@@ -86,6 +86,7 @@ BOUNDARY_RULES = {
     "RB11": "a merge on the path brings a side branch that changes stage 4's record",
     "RB12": "the history cannot be read whole",
     "RB13": "a merge on the path brings an unrelated history that holds a state file",
+    "RB14": "a merge on the path brings a side commit where stage 4 is already confirmed",
 }
 
 
@@ -468,7 +469,8 @@ def record_changes(before, after):
     """The fields of a stage's record that differ between two states: the whole mapping, not
     only the status, so a confirmation of another run (another decision_ref, confirmed_on) is
     seen while the status stays confirmed."""
-    return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    return sorted(k for k in set(before) | set(after)
+                  if k not in before or k not in after or before[k] != after[k])
 
 
 def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_reference, state=STATE):
@@ -584,7 +586,8 @@ def walk(g, a, b, out):
     if not on_path:
         return checks, path, merges
     path = list(reversed(chain[:chain.index(a)]))
-    earlier = ambiguous = unread = False
+    earlier = ambiguous = unread = inherited = False
+    held = set()  # side commits already read for an inherited confirmation
     for c in path:
         if c != b:
             stages, why = g.stages(c)
@@ -602,7 +605,28 @@ def walk(g, a, b, out):
             continue
         merges.append(c)
         for side in parents[1:]:
-            for sc in g.side_commits(parents[0], side):
+            sides = g.side_commits(parents[0], side)
+            # No side commit, and no side parent even when the first parent has it, holds stage 4
+            # confirmed: the reference's confirmation is its own, made on the first-parent line,
+            # not one carried in from another run by a branch on which nothing changes.
+            for sc in [side] + [x for x in sides if x != side]:
+                if sc in held:
+                    continue
+                held.add(sc)
+                now, why = g.stages(sc)
+                if now is None:
+                    if sc not in sides:  # a side commit is reported below
+                        out.append(Refusal(at(sc), "RB06", f"the side parent {g.name(sc)} of the merge {g.name(c)} "
+                                                            f"cannot be read: {why}"))
+                        unread = True
+                elif status(now[REPLAYED]) == "confirmed":
+                    out.append(Refusal(at(sc), "RB14", f"the merge {g.name(c)} brings {g.name(sc)}, where stage "
+                                                        f"{REPLAYED} is already confirmed "
+                                                        f"({now[REPLAYED].get('decision_ref')}): the reference "
+                                                        "confirms stage 4 itself, on the first-parent line, never "
+                                                        "through a confirmation inherited from a side branch"))
+                    inherited = True
+            for sc in sides:
                 now, why = g.stages(sc)
                 if now is None:
                     out.append(Refusal(at(sc), "RB06", f"on a side branch merged at {g.name(c)}, the state "
@@ -643,6 +667,8 @@ def walk(g, a, b, out):
     if not ambiguous and not unread:
         checks.append(("RB11", f"no merge on the path brings a side branch that changes stage {REPLAYED}'s record "
                                f"({len(merges)} merge{'' if len(merges) == 1 else 's'} read)"))
+    if not inherited and not unread:
+        checks.append(("RB14", f"no merge on the path brings a side commit where stage {REPLAYED} is confirmed"))
     return checks, path, merges
 
 
