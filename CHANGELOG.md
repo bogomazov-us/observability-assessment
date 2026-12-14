@@ -41,6 +41,24 @@ GitHub are taken from the section of the tagged version.
   so the replay reads stages at a commit by the gate's own rules.
   Tests: `tools/tests/test_replay_boundary.sh`, on the fixture engagement, with side branches
   and merges built on its trees.
+- **Replay snapshot, reference and manifest** (backlog 33, story 2.2; new
+  `schemas/replay-manifest.schema.yml`): when the retention check and the boundaries hold,
+  `replay.py snapshot` now writes. It reads both commits with `git ls-tree` and `cat-file`,
+  never a checkout, sorts each file at the input into an artifact class (outputs of stages 1 to
+  3, the registers, the state file, findings written before stage 4, marked supplied), and
+  writes them to `STORE/stage-4/snapshot/` at the engagement's own paths; the findings at the
+  reference go to `STORE/stage-4/reference/`, beside the snapshot, never in it; and
+  `replay/manifest.yml` records each file's path, class, SHA-256 and source commit, both commits
+  and reasons and the checks that held, with no file content. The class lists are read from the
+  stage prompts, the progress-log rule, the state template and `init-engagement.sh`, in one
+  place in `replay.py`, and a test keeps them equal. It refuses, each reason with its id (RS01
+  to RS12), a stage 4 output at the input, named (the late boundary), a state file showing stage
+  4 had begun, an unsafe path, a symbolic link or a submodule in either tree, paths that differ
+  only in case, a register outside the repository, a store that does not exist, a second
+  snapshot (the store's `stage-4/` or the manifest already there), a tree that cannot be read,
+  and a failed write, which leaves nothing. Writes are atomic. Stage 4 drafts, notes, reviews
+  and progress logs go nowhere. Tests: `tools/tests/test_replay_snapshot.sh`;
+  `test_replay_boundary.sh` now starts each run from an empty store.
 
 ## 0.23.0 — 2026-12-07
 

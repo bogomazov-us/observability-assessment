@@ -7,8 +7,10 @@
 # re-opened and a missing reason each refuse with their named reason. The side branches and
 # merges are built here, on the fixture's own trees with git commit-tree, so build.py stays as it
 # is and the working tree (main, with the retention record) is never checked out elsewhere. The
-# retention check runs first, on a fixed day, through replay.main() from Python (drive.py). No
-# network.
+# retention check runs first, on a fixed day, through replay.main() from Python (drive.py). When
+# the boundaries hold, snapshot goes on to write (story 2.2, test_replay_snapshot.sh): each run
+# here starts from an empty store and no manifest, and an input where stage 4 had begun passes
+# these checks and is then refused by the snapshot's own (RS04, RS05). No network.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 kit="$here/../.."
@@ -72,9 +74,11 @@ s.update(yaml.safe_load(sys.argv[1]))
 sys.stdout.write(yaml.safe_dump(doc, sort_keys=False))' "$1"
 }
 
-# snapshot INPUT REFERENCE [ARGS...]: the boundary check with both reasons, on day TODAY
+# snapshot INPUT REFERENCE [ARGS...]: the boundary check with both reasons, on day TODAY, from an
+# empty store and no manifest
 snapshot() {
   local a="$1" b="$2"; shift 2
+  chmod -R u+w "$STORE"; rm -rf "${STORE:?}/stage-4" "$E/replay/manifest.yml"
   run python3 "$T/drive.py" "$kit/tools" "${TODAY:-2027-06-15}" snapshot --repo "$E" --input-commit "$a" \
     --reference-commit "$b" --reason-input "the last commit before stage 4 began drafting" \
     --reason-reference "the confirmation that closed that run" "$@"
@@ -86,10 +90,12 @@ refuses() {
   if [ $code -eq 1 ] && grep -F ": $rule " <<<"$out" | grep -qF -- "$text"; then ok "$name: $rule"
   else ko "$name: expected exit 1 and $rule ($text), got exit $code: $out"; fi
 }
+# held: the boundaries hold, and no boundary check refused
+held() { grep -q "^boundaries hold:" <<<"$out" && ! grep -qE ': RB[0-9]{2} ' <<<"$out"; }
 # only RULE...: the refusals in $out name exactly these rules
 only() {
   local got want
-  got="$(grep -oE ': RB[0-9]{2} ' <<<"$out" | tr -d ': ' | sort -u | tr '\n' ' ')"
+  got="$(grep -oE ': R[BS][0-9]{2} ' <<<"$out" | tr -d ': ' | sort -u | tr '\n' ' ')"
   want="$(printf '%s\n' "$@" | sort -u | tr '\n' ' ')"
   [ "$got" = "$want" ] && ok "  and no other reason" || ko "  reasons $got, expected $want: $out"
 }
@@ -102,13 +108,14 @@ if [ $code -eq 0 ] && grep -q "^boundaries hold: input $(short input) .*, refere
   && [ "$(grep -c '^  ok RB' <<<"$out")" = 7 ]; then
   ok "input to reference: the boundaries hold, both reasons beside the seven checks"
 else ko "input to reference: exit $code: $out"; fi
-run2 python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$E" --input-commit input --reference-commit reference \
+rm -rf "${STORE:?}/stage-4" "$E/replay/manifest.yml"
+run2 python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$E" --input-commit reference --reference-commit input \
   --reason-input "a" --reason-reference "b"
-[ $code -eq 0 ] && grep -q "^boundaries hold:" <<<"$so" && [ -z "$se" ] \
+[ $code -eq 1 ] && ! grep -q "^boundaries hold:" <<<"$so" && grep -q ": RB04 " <<<"$se" \
   && [ "$(G status --porcelain --ignored --untracked-files=all)" = "?? replay/retention.yml" ] \
   && [ -z "$(find "$STORE" -mindepth 1)" ] \
-  && ok "the check writes nothing: the repository holds only the record, ignored files included, and the store is empty" \
-  || ko "the check wrote something or spoke on standard error: $se; $(G status --porcelain --ignored --untracked-files=all); $(find "$STORE" -mindepth 1)"
+  && ok "a refused boundary writes nothing: the repository holds only the record, ignored files included, and the store is empty" \
+  || ko "a refusal wrote something: $se; $(G status --porcelain --ignored --untracked-files=all); $(find "$STORE" -mindepth 1)"
 
 # ---- the retention check comes first ----
 TODAY=2027-09-01 snapshot input reference
@@ -159,14 +166,16 @@ refuses "the input where stage 3 is re-opened" RB07 "stage 3 (Gap) is returned, 
 only RB07
 refuses "the input after stage 4 is confirmed" RB08 "stage 4 is already confirmed" reference reconfirmed
 snapshot stage4-draft reference
-[ $code -eq 0 ] && ok "an input where stage 4 is a draft with outputs passes 2.1: the late boundary is story 2.2's check" \
+[ $code -eq 1 ] && held && ok "an input where stage 4 is a draft with outputs passes 2.1: the late boundary is story 2.2's check" \
   || ko "stage4-draft: exit $code: $out"
+only RS04 RS05
 D="$(ct "$(state_tree input edit4 'status: draft')" "Stage 4 marked draft, no outputs yet" input)"
 BD="$(ct reference "Stage 4 confirmed after a bare draft" "$D")"
 snapshot "$D" "$BD"
-[ $code -eq 0 ] && grep -qF "at the input, stage 4 is draft, not confirmed" <<<"$out" \
+[ $code -eq 1 ] && held && grep -qF "at the input, stage 4 is draft, not confirmed" <<<"$out" \
   && ok "an input where stage 4 is marked draft with no outputs passes: 2.1 reads the status only" \
   || ko "draft without outputs: exit $code: $out"
+only RS05
 
 # ---- the reference: stage 4 confirmed, and the first confirmation after the input ----
 refuses "a reference before confirmation" RB09 "stage 4 is handed_over, not confirmed" input stage4-handed-over
@@ -288,7 +297,7 @@ L="$(ct stage4-reopened "Main line, stage 4 re-opened" stage4-reopened)"
 Q2="$(ct stage4-reopened "Side line, stage 4 re-opened" stage4-reopened)"
 BH="$(ct reconfirmed "Stage 4 confirmed again on the main line" "$(ct stage4-reopened "Merge, stage 4 unconfirmed on both sides" "$L" "$Q2")")"
 snapshot stage4-reopened "$BH"
-[ $code -eq 0 ] && grep -qF "ok RB14: no merge on the path brings a side commit where stage 4 is confirmed" <<<"$out" \
+held && grep -qF "ok RB14: no merge on the path brings a side commit where stage 4 is confirmed" <<<"$out" \
   && ok "a side branch merged while stage 4 is unconfirmed on both sides passes" || ko "unconfirmed both sides: $out"
 
 # ---- history the walk cannot establish ----

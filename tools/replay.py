@@ -14,21 +14,31 @@
         after the retention check, check the two boundaries of a replay of stage 4 (FR4): A on
         B's first-parent history; at A stages 1 to 3 confirmed and 4 not; at B stage 4
         confirmed, and at no commit of the first-parent path between them; no merge on that path
-        whose side branch changes stage 4's record. This version checks only: it writes nothing
+        whose side branch changes stage 4's record. Then read both trees with git (nothing is
+        checked out), refuse a stage 4 output at A (the late boundary), an unsafe path, a
+        symbolic link or a submodule, and write once: the snapshot of A by artifact class to
+        STORE/stage-4/snapshot, the findings at B to STORE/stage-4/reference, and
+        ROOT/replay/manifest.yml (paths, classes, SHA-256, commits, reasons, the checks that
+        held; no file content). A store that already holds a snapshot refuses
 
 Every subcommand that processes client data calls require_retention() first; a refusal stops it
 and there is no override. "Today" is always the UTC date of the clock: only a caller in Python
 (the tests) can pass another one, never the command line or the environment.
 
-Exit: 0 the record or the boundaries hold, 1 refused (one line per reason, `file: RULE message`, on standard
+Exit: 0 the record holds or the snapshot is written, 1 refused (one line per reason, `file: RULE message`, on standard
 error), 2 usage. Rules: tools/replay.md.
 """
 import argparse
 import datetime
+import hashlib
 import os
+import posixpath
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import unicodedata
 
 try:
     import yaml
@@ -382,10 +392,37 @@ class Git:
     def __init__(self, root, state):
         self.root, self.state, self._stages, self._subjects = root, state, {}, {}
 
-    def run(self, *args):
+    def run_bytes(self, *args):
         env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
         r = subprocess.run(["git", "-C", self.root, *args], capture_output=True, env=env)
-        return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+        return r.returncode, r.stdout, r.stderr.decode("utf-8", "replace")
+
+    def run(self, *args):
+        code, out, err = self.run_bytes(*args)
+        return code, out.decode("utf-8", "replace"), err
+
+    def tree(self, sha):
+        """Every entry of the commit's tree, recursively, as git stores it: [(mode, type, object
+        id, path as bytes)]. Folders are not entries; a symbolic link is a blob of mode 120000
+        and a submodule a commit (gitlink). Nothing is checked out. Raises HistoryError."""
+        code, out, err = self.run_bytes("ls-tree", "-r", "-z", "--full-tree", sha)
+        if code != 0:
+            raise HistoryError(f"git ls-tree failed: {(err.strip().splitlines() or [f'exit {code}'])[0]}")
+        entries = []
+        for rec in out.split(b"\0"):
+            if not rec:
+                continue
+            meta, _, path = rec.partition(b"\t")
+            mode, kind, oid = meta.decode("ascii").split()
+            entries.append((mode, kind, oid, path))
+        return entries
+
+    def blob(self, oid):
+        """A blob's bytes, as stored. Raises HistoryError."""
+        code, out, err = self.run_bytes("cat-file", "blob", oid)
+        if code != 0:
+            raise HistoryError(f"git cat-file failed: {(err.strip().splitlines() or [f'exit {code}'])[0]}")
+        return out
 
     def read(self, *args):
         code, out, err = self.run(*args)
@@ -672,8 +709,362 @@ def walk(g, a, b, out):
     return checks, path, merges
 
 
+# ---- the snapshot (story 2.2) ----
+
+MANIFEST = "replay/manifest.yml"  # from the repository root; a git path, so with /
+MANIFEST_VERSION = 1
+STORE_STAGE = "stage-4"           # the replay's folder in the store
+SNAPSHOT_DIR, REFERENCE_DIR = "snapshot", "reference"
+
+# The artifact classes of a replay of stage 4 (planning/replay/03-architecture.md, "Snapshot and
+# reference"). The kit keeps no machine-readable list of stage outputs, so this is the one place
+# the replay names them, each read from the kit's own files. Paths are from the work folder, the
+# state file's folder (assessment/ by default); a trailing / is a folder, a trailing - a prefix of
+# file names. test_replay_snapshot.sh checks each against the file it comes from.
+#   CONFIRMED_OUTPUTS  the numbered items under "Output" of tools/agent/stage-1-inventory.md,
+#                      stage-2-target-model.md and stage-3-gap.md
+#   STAGE_4_WORK       stage 4's report (stage-4-findings.md, "Output"), its progress log
+#                      (rules/progress-log.md: progress/stage-N.md) and its review files
+#                      (templates/engagement-state.yml: reviews/stage-N-round-M.md), and any file
+#                      stage 4's reviews name in the state file
+#   FINDINGS           findings/F-NNN.md (stage-4-findings.md, "Inputs" and "Output")
+#   PROCESS_RECORDS    the progress logs and reviews of the other stages: not stage 4's inputs
+#   FACTS, OWNER_QUESTIONS  the facts ledger at the root and the owner questions in the work
+#                      folder, as tools/agent/init-engagement.sh lays them out by default; the
+#                      decision register is decisions.md at the root, or --decisions
+CONFIRMED_OUTPUTS = {
+    1: ("inventory.md", "scan.md", "exports/"),
+    2: ("spec/observability-spec.yml", "stage-2-notes.md"),
+    3: ("spec/observability-spec.yml", "stage-3-gap.md"),
+}
+STAGE_4_WORK = ("stage-4-notes.md", "progress/stage-4.md", "reviews/stage-4-")
+PROCESS_RECORDS = ("progress/", "reviews/")
+FINDINGS = "findings/"
+FINDING = re.compile(r"(F-[0-9]+)\.md")
+FACTS = "facts.md"
+OWNER_QUESTIONS = "owner-questions.md"
+# Where each class goes: the snapshot (the agent sees it), the reference (never), or nowhere.
+SNAPSHOT_CLASSES = ("confirmed_output", "register", "state", "supplied_finding")
+LEFT_OUT_CLASSES = ("process_record", "not_an_input")
+REFERENCE_CLASS = "reference_finding"
+# The reasons the snapshot refuses (tools/replay.md, "Snapshot").
+SNAPSHOT_RULES = {
+    "RS01": "a path in a tree is unsafe",
+    "RS02": "a symbolic link in a tree",
+    "RS03": "a submodule in a tree",
+    "RS04": "a stage 4 output at the input: the boundary is late",
+    "RS05": "at the input, stage 4's record shows its drafting had begun",
+    "RS06": "two paths to be written differ only in case or Unicode form",
+    "RS07": "the decision register is not a file of the engagement repository",
+    "RS08": "the store is not an existing folder",
+    "RS09": "the store already holds a snapshot",
+    "RS10": "the engagement repository already has replay/manifest.yml",
+    "RS11": "a tree or a file cannot be read at a commit",
+    "RS12": "the snapshot cannot be written",
+}
+
+
+def matches(rel, pattern):
+    """A path from the work folder against one of the patterns above."""
+    if pattern.endswith("/") or pattern.endswith("-"):
+        return rel.startswith(pattern)
+    return rel == pattern
+
+
+def under(path, top):
+    """True when the git path is top or lies inside it (top a file or a folder)."""
+    return path == top or path.startswith(top + "/")
+
+
+def unsafe(raw):
+    """(the path as text, why it is unsafe or None). A path is used as git stores it, component
+    by component: never absolute, no empty, . or .. component, no .git in any case, no control
+    character and no backslash, which some systems read as a separator; UTF-8 only."""
+    try:
+        p = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "it is not UTF-8"
+    if p.startswith("/"):
+        return p, "it is absolute"
+    for part in p.split("/"):
+        if part in ("", ".", ".."):
+            return p, f"it has a component {part!r}"
+        if part.casefold() == ".git":
+            return p, "it has a .git component"
+        if any(ord(c) < 32 or ord(c) == 127 for c in part):
+            return p, "it holds a control character"
+        if "\\" in part:
+            return p, "it holds a backslash"
+    return p, None
+
+
+def shown(raw):
+    """A path from a tree as a person can read it, whatever bytes it holds."""
+    return repr(raw.decode("utf-8", "backslashreplace"))[1:-1]
+
+
+class Snapshot:
+    """What a snapshot writes, read and checked, before anything is written: files (snapshot)
+    and reference as [(path, class, bytes, extra)], left_out as [(path, class)], supplied (the
+    ids of the findings at the input), and the checks that held."""
+
+    def __init__(self, files, reference, left_out, supplied, checks):
+        self.files, self.reference, self.left_out = files, reference, left_out
+        self.supplied, self.checks = supplied, checks
+
+
+def decisions_path(root, decisions):
+    """The decision register as a git path from the root: decisions.md, or --decisions when it
+    names a file or folder inside the repository; None when it does not."""
+    if decisions is None:
+        return REGISTER
+    real = os.path.realpath(decisions)
+    if not real.startswith(root.rstrip(os.sep) + os.sep):
+        return None
+    return posixpath.join(*os.path.relpath(real, root).split(os.sep))
+
+
+def read_tree(g, sha, label, out):
+    """The regular files of the commit's tree as {path: object id}, every unsafe path, symbolic
+    link and submodule appended to out. None when the tree cannot be read (RS11)."""
+    try:
+        entries = g.tree(sha)
+    except HistoryError as e:
+        out.append(Refusal("snapshot", "RS11", f"the tree of the {label} {g.name(sha)} cannot be read: {e}"))
+        return None
+    files = {}
+    for mode, kind, oid, raw in entries:
+        path, why = unsafe(raw)
+        at = f"{shown(raw)}@{g.name(sha)}"
+        if why:
+            out.append(Refusal(at, "RS01", f"an unsafe path in the {label}'s tree: {why}; the tool never writes "
+                                           "such a path into the store"))
+        elif mode == "120000":
+            out.append(Refusal(at, "RS02", f"a symbolic link in the {label}'s tree: the tool never follows one; "
+                                           "commit the file itself, or remove the link"))
+        elif kind == "commit" or mode == "160000":
+            out.append(Refusal(at, "RS03", f"a submodule in the {label}'s tree: its files are not in this "
+                                           "repository's history, so they cannot be read at the commit"))
+        elif kind != "blob" or not mode.startswith("100"):
+            out.append(Refusal(at, "RS11", f"an entry of mode {mode} ({kind}) in the {label}'s tree, not a file"))
+        else:
+            files[path] = oid
+    return files
+
+
+def collisions(paths, label, out):
+    """Two paths, or their folders, that one case-insensitive or normalising filesystem would
+    write to the same place (RS06)."""
+    seen, found = {}, False
+    for p in sorted(paths):
+        parts = p.split("/")
+        for i in range(1, len(parts) + 1):
+            orig = "/".join(parts[:i])
+            key = unicodedata.normalize("NFC", orig).casefold()
+            other = seen.setdefault(key, orig)
+            if other != orig:
+                out.append(Refusal("snapshot", "RS06", f"in the {label}, {other!r} and {orig!r} differ only in case "
+                                                        "or Unicode form: one would overwrite the other in the store"))
+                found = True
+                break
+    return found
+
+
+def plan_snapshot(g, held, register):
+    """Read both trees and classify every file (architecture, "Snapshot and reference"):
+    (Snapshot or None, refusals). Nothing is checked out and nothing is written."""
+    out, checks = [], []
+    work = posixpath.dirname(held.state)
+    a, b = held.input, held.reference
+
+    def rel(p):
+        if not work:
+            return p
+        return p[len(work) + 1:] if p.startswith(work + "/") else None
+
+    stages, _ = g.stages(a)  # read by the boundary checks, so it can be read
+    four = stages[REPLAYED] if isinstance(stages[REPLAYED], dict) else {}
+    named = {r.get("file") for r in four.get("reviews") or [] if isinstance(r, dict) and is_text(r.get("file"))}
+    begun = []
+    if status(four) != "not_started":
+        begun.append(f"its status is {status(four)}")
+    begun += [f"{k} is set" for k in ("harness", "agent") if k in four]
+    if four.get("reviews"):
+        begun.append("it records a review")
+    if begun:
+        out.append(Refusal(f"{held.state}@{g.name(a)}", "RS05",
+                           f"at the input, stage {REPLAYED}'s record shows its drafting had begun ({'; '.join(begun)}): "
+                           f"name the last commit where stage {REPLAYED} is not_started"))
+    else:
+        checks.append(("RS05", f"at the input, stage {REPLAYED} is not_started, with no harness, agent or review"))
+
+    def classify(p):
+        if p == held.state:
+            return "state"
+        if p == FACTS or under(p, register):
+            return "register"
+        r = rel(p)
+        if r is None:
+            return "not_an_input"
+        if r == OWNER_QUESTIONS:
+            return "register"
+        if r in named or any(matches(r, x) for x in STAGE_4_WORK):
+            return "stage_4_work"
+        if any(matches(r, x) for n in sorted(CONFIRMED_OUTPUTS) for x in CONFIRMED_OUTPUTS[n]):
+            return "confirmed_output"
+        if r.startswith(FINDINGS) and FINDING.fullmatch(r[len(FINDINGS):]):
+            return "supplied_finding"
+        if any(matches(r, x) for x in PROCESS_RECORDS):
+            return "process_record"
+        return "not_an_input"
+
+    n_out = len(out)
+    at_a = read_tree(g, a, "input", out)
+    at_b = read_tree(g, b, "reference", out)
+    unsafe_found = {x.rule for x in out[n_out:]}
+    files, reference, left_out, supplied = [], [], [], []
+    late = False
+    if at_a is not None:
+        for p in sorted(at_a):
+            c = classify(p)
+            if c == "stage_4_work":
+                out.append(Refusal(f"{p}@{g.name(a)}", "RS04", f"a stage {REPLAYED} output is at the input: the "
+                                                                "boundary is named too late; name the last commit "
+                                                                f"before stage {REPLAYED} began drafting"))
+                late = True
+            elif c in LEFT_OUT_CLASSES:
+                left_out.append((p, c))
+            else:
+                extra = {}
+                if c == "supplied_finding":
+                    extra["id"] = FINDING.fullmatch(rel(p)[len(FINDINGS):]).group(1)
+                    supplied.append(extra["id"])
+                files.append([p, c, at_a[p], extra])
+        if not late:
+            checks.append(("RS04", f"no stage {REPLAYED} output at the input ({len(at_a)} files classified)"))
+    if at_b is not None:
+        for p in sorted(at_b):
+            r = rel(p)
+            if r is not None and r.startswith(FINDINGS) and FINDING.fullmatch(r[len(FINDINGS):]):
+                fid = FINDING.fullmatch(r[len(FINDINGS):]).group(1)
+                reference.append([p, REFERENCE_CLASS, at_b[p], {"id": fid, "supplied": fid in supplied}])
+    if at_a is not None and at_b is not None:
+        for rule, what in (("RS01", "no unsafe path"), ("RS02", "no symbolic link"), ("RS03", "no submodule")):
+            if rule not in unsafe_found:
+                checks.append((rule, f"{what} in either tree ({len(at_a)} and {len(at_b)} files read)"))
+        clash = collisions([f[0] for f in files], "snapshot", out)
+        clash = collisions([f[0] for f in reference], "reference", out) or clash
+        if not clash:
+            checks.append(("RS06", "no two paths to be written differ only in case or Unicode form"))
+    if out:
+        return None, out
+    try:
+        for f in files + reference:
+            f[2] = g.blob(f[2])
+    except HistoryError as e:
+        return None, [Refusal("snapshot", "RS11", f"a file cannot be read at its commit: {e}")]
+    return Snapshot(files, reference, left_out, supplied, sorted(checks)), []
+
+
+def store_refusals(store, root):
+    """RS08 to RS10: the store exists, holds no snapshot, and no manifest is written yet. A
+    second snapshot refuses: what was written once is what verify, eligibility and every run
+    read; the person deletes it, under the leave, before writing another."""
+    out = []
+    if not os.path.isdir(store):
+        out.append(Refusal("snapshot", "RS08", f"the store {store} is not an existing folder: the approved store is "
+                                                "made as the leave names it, never by the tool"))
+    elif os.path.lexists(os.path.join(store, STORE_STAGE)):
+        out.append(Refusal("snapshot", "RS09", f"the store already holds {os.path.join(store, STORE_STAGE)}: a "
+                                                "snapshot is written once; delete it, and the manifest, to write "
+                                                "another"))
+    if os.path.lexists(os.path.join(root, *MANIFEST.split("/"))):
+        out.append(Refusal("snapshot", "RS10", f"{MANIFEST} already exists in the engagement repository: a snapshot "
+                                                "is written once; delete it, and the store's stage-4 folder, to write "
+                                                "another"))
+    return out
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def manifest(held, retention, snap, today):
+    """The manifest as a mapping: paths, classes, SHA-256 and source commits, both commits and
+    reasons, the checks that held. Never a file's content."""
+    def entry(f, commit):
+        path, cls, data, extra = f
+        e = {"path": path, "class": cls}
+        e.update(extra)
+        e.update({"sha256": sha256(data), "commit": commit})
+        return e
+    return {
+        "manifest": MANIFEST_VERSION,
+        "stage": REPLAYED,
+        "written_on": (today or today_utc()).isoformat(),
+        "decision_ref": retention.record["decision_ref"].strip(),
+        "state": held.state,
+        "input": {"commit": held.input, "reason": held.reason_input},
+        "reference": {"commit": held.reference, "reason": held.reason_reference},
+        "checks": [{"rule": r, "held": w} for r, w in held.checks + snap.checks],
+        "supplied": list(snap.supplied),
+        "snapshot": {"folder": f"{STORE_STAGE}/{SNAPSHOT_DIR}",
+                     "files": [entry(f, held.input) for f in snap.files]},
+        "reference_findings": {"folder": f"{STORE_STAGE}/{REFERENCE_DIR}",
+                               "files": [entry(f, held.reference) for f in snap.reference]},
+        "left_out": [{"path": p, "class": c} for p, c in snap.left_out],
+    }
+
+
+MANIFEST_HEAD = ("# Replay manifest, written once by tools/replay.py snapshot (tools/replay.md, \"Snapshot\").\n"
+                 "# Paths, classes, SHA-256 and source commits of the files in the store; no file content.\n")
+
+
+def write_file(path, data, mode):
+    """A new file, never an existing one and never through a symbolic link, flushed to disk."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def write_snapshot(store, root, snap, text):
+    """Write the store's stage-4 folder and then the manifest, each atomically: the folder is
+    built under a temporary name in the store and renamed; the manifest is written beside its
+    place and linked there, which never replaces a file. If either fails, nothing is left."""
+    final = os.path.join(store, STORE_STAGE)
+    tmp = tempfile.mkdtemp(prefix=f".{STORE_STAGE}.", suffix=".partial", dir=store)
+    try:
+        for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
+            os.mkdir(os.path.join(tmp, base), 0o700)
+            for path, _, data, _ in items:
+                dest = os.path.join(tmp, base, *path.split("/"))
+                os.makedirs(os.path.dirname(dest), 0o700, exist_ok=True)
+                write_file(dest, data, 0o444)  # the canonical copy is never written again
+        if os.path.lexists(final):
+            raise FileExistsError(f"{final} appeared while the snapshot was written")
+        os.rename(tmp, final)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    target = os.path.join(root, *MANIFEST.split("/"))
+    part = None
+    try:
+        part = os.path.join(os.path.dirname(target), f".manifest.{os.getpid()}.partial")
+        write_file(part, text.encode("utf-8"), 0o644)
+        os.link(part, target)
+    except BaseException:
+        shutil.rmtree(final, ignore_errors=True)
+        raise
+    finally:
+        if part is not None and os.path.lexists(part):
+            os.unlink(part)
+    return final, target
+
+
 def cmd_snapshot(a, today=None):
-    require_retention(a.repo, a.decisions, None, today)
+    retention = require_retention(a.repo, a.decisions, None, today)
     held, refusals = check_boundaries(a.repo, a.input_commit, a.reference_commit, a.reason_input,
                                       a.reason_reference, a.state)
     if refusals:
@@ -689,7 +1080,39 @@ def cmd_snapshot(a, today=None):
     print(f"  state file: {held.state}")
     for rule, what in held.checks:
         print(f"  ok {rule}: {what}")
-    print("  nothing written: the snapshot itself is not in this version")
+    register = decisions_path(held.root, a.decisions)
+    refusals = []
+    if register is None:
+        refusals.append(Refusal("snapshot", "RS07", f"--decisions {a.decisions} is not inside the engagement "
+                                                     f"repository {held.root}: the register is read at the input "
+                                                     "commit, so it must be one of its files"))
+        snap = None
+    else:
+        snap, refusals = plan_snapshot(g, held, register)
+    refusals += store_refusals(retention.store, held.root)
+    if refusals:
+        for r in refusals:
+            print(r, file=sys.stderr)
+        return 1
+    text = MANIFEST_HEAD + yaml.safe_dump(manifest(held, retention, snap, today), sort_keys=False,
+                                          allow_unicode=True, width=10000)
+    try:
+        final, target = write_snapshot(retention.store, held.root, snap, text)
+    except OSError as e:
+        print(Refusal("snapshot", "RS12", f"the snapshot cannot be written, and nothing is left of it: {e}"),
+              file=sys.stderr)
+        return 1
+    for rule, what in snap.checks:
+        print(f"  ok {rule}: {what}")
+    counts = {}
+    for _, c, _, _ in snap.files:
+        counts[c] = counts.get(c, 0) + 1
+    by = ", ".join(f"{c} {counts[c]}" for c in SNAPSHOT_CLASSES if c in counts)
+    print(f"snapshot written: {len(snap.files)} files in {os.path.join(final, SNAPSHOT_DIR)} ({by})")
+    print(f"  reference: {len(snap.reference)} findings in {os.path.join(final, REFERENCE_DIR)}")
+    print(f"  supplied: {', '.join(snap.supplied) or 'none'}")
+    print(f"  left out: {len(snap.left_out)} files that are not stage {REPLAYED}'s inputs")
+    print(f"  manifest: {target}")
     return 0
 
 
@@ -701,7 +1124,7 @@ def main(argv=None, today=None):
     r.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
     r.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
     r.add_argument("--store", metavar="PATH", help="the store a command will use: must be the recorded one")
-    sn = sub.add_parser("snapshot", help="do the input and reference boundaries hold?")
+    sn = sub.add_parser("snapshot", help="check the boundaries and write the snapshot, the reference and the manifest")
     sn.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
     sn.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
     sn.add_argument("--input-commit", required=True, metavar="A",

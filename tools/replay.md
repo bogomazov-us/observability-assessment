@@ -3,7 +3,8 @@
 `tools/replay.py` will replay a confirmed stage 4 under a new harness version and compare the
 result with the confirmed findings ([backlog](../backlog.md) 33, in progress). A replay
 processes client data, so every subcommand that does starts with the retention check below.
-This version has that check and the boundary checks of `snapshot`; it writes no snapshot yet.
+This version has that check and `snapshot`: the boundary checks, then the snapshot, the reference
+and the manifest.
 
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
@@ -91,9 +92,9 @@ before the fields are read.
 `snapshot` names the two commits a replay of stage 4 is read from ([planning/replay](../planning/replay/03-architecture.md),
 "Snapshot and reference"): the **input commit**, the last before the original stage 4 began
 drafting, and the **reference commit**, the confirmation that closed that same run of the stage.
-The person gives a reason for each. This version runs the retention check (`require_retention()`,
-with `--repo` and `--decisions` as for `retention`), then checks the boundaries, and writes
-nothing: writing the snapshot, the reference and the manifest is the next story.
+The person gives a reason for each. It runs the retention check (`require_retention()`, with
+`--repo` and `--decisions` as for `retention`), then checks the boundaries, and only then reads
+the files and writes ([Snapshot](#snapshot)).
 
 The state file (`assessment/engagement-state.yml` from the root, or `--state`) is read at each
 commit with `git show`, never from the working tree, and with the readers of
@@ -133,7 +134,7 @@ commit already holds a state file, an unrelated history, refuses (RB13). Replace
 ignored: the commits are read as stored.
 
 When they hold, it prints `boundaries hold:`, both commits in full with their reasons, and each
-check that held, and exits 0. The reasons are recorded beside the checks, never instead of them;
+check that held, and goes on to the snapshot. The reasons are recorded beside the checks, never instead of them;
 a reason does not excuse a refusal. `check_boundaries()` returns the same as a structure (the
 root, both commits, the reasons, the path, the merges read, the checks) for the snapshot to be
 written from.
@@ -160,6 +161,140 @@ input is the last commit before it did) is decided by the snapshot's check file 
 | RB13 | A merge on that path brings an unrelated history: a side branch whose root commit holds a state file |
 | RB14 | A merge on that path brings a side commit or side parent where stage 4 is already confirmed: a confirmation inherited, not made on the first-parent line |
 
-Exit 0 when the boundaries hold, 1 refused (one line per reason, `where: RULE message`, on
-standard error, where is `snapshot` or `STATE@commit`), 2 on a usage error. Every reason found
-is reported; the path is walked only when the input is on the reference's first-parent history.
+A boundary refusal stops `snapshot` before any file is read: exit 1, one line per reason
+(`where: RULE message`, on standard error, where is `snapshot` or `STATE@commit`); 2 on a usage
+error. Every reason found is reported; the path is walked only when the input is on the
+reference's first-parent history.
+
+## Snapshot
+
+When the retention check and the boundaries hold, `snapshot` reads both commits with git
+(`ls-tree` and `cat-file`, replace refs ignored, every exit status checked). Nothing is checked
+out and no file of the working tree is read. It sorts each file of the input commit into an
+artifact class ([planning/replay](../planning/replay/03-architecture.md), "Snapshot and
+reference"), checks both trees, and only then writes.
+
+### Artifact classes
+
+The kit keeps no machine-readable list of what each stage writes. `replay.py` names it in one
+place (`CONFIRMED_OUTPUTS`, `STAGE_4_WORK`, `FINDINGS`, `PROCESS_RECORDS`, `FACTS`,
+`OWNER_QUESTIONS`), read from the kit's own files, and `test_replay_snapshot.sh` checks each
+entry against the file it comes from. Paths are the engagement's own, from the repository root;
+"work folder" is the state file's folder (`assessment/` by default, or that of `--state`).
+
+| Class | Which files, at the input commit | Read from | Where it goes |
+|---|---|---|---|
+| `confirmed_output` | `inventory.md`, `scan.md`, `exports/` (stage 1); `spec/observability-spec.yml`, `stage-2-notes.md` (stage 2); `stage-3-gap.md` (stage 3), in the work folder | the numbered items under "Output" in `tools/agent/stage-1-inventory.md`, `stage-2-target-model.md`, `stage-3-gap.md` | snapshot |
+| `register` | `facts.md` and the decision register (`decisions.md`, or `--decisions`: a file or folder inside the repository) at the root; `owner-questions.md` in the work folder | `tools/agent/init-engagement.sh`, its defaults | snapshot |
+| `state` | the state file | `--state` | snapshot |
+| `supplied_finding` | `findings/F-NNN.md` in the work folder: written by a person before stage 4 | `stage-4-findings.md`, "Inputs" and "Output" | snapshot, marked supplied |
+| `stage_4_work` | `stage-4-notes.md`, `progress/stage-4.md`, `reviews/stage-4-*` in the work folder, and any file stage 4's reviews name in the state file | `stage-4-findings.md` "Output", `rules/progress-log.md`, `templates/engagement-state.yml` | nowhere: at the input it refuses (RS04) |
+| `process_record` | the other files under `progress/` and `reviews/`: the logs and reviews of stages 1 to 3 | the same | nowhere, listed in the manifest |
+| `not_an_input` | anything else: a README, the kickoff note, captures, a later stage's files, `replay/` | | nowhere, listed in the manifest |
+| `reference_finding` | `findings/F-NNN.md` in the work folder **at the reference commit**, with the verdicts the person set | `stage-4-findings.md`, "Output" | reference |
+
+A finding present at the input is supplied by definition: the input is the last commit before
+stage 4 began drafting (D4), so anything there was written by a person. Its id is recorded in
+the manifest (`supplied`) and on its reference entry (`supplied: true`), which is where later
+steps read supplied status from: the manifest and the finding's original id, never its group.
+
+The progress logs and reviews of stages 1 to 3 are not stage 4's inputs (its prompt does not
+list them) and carry reviewers' text, so they are left out, as is the risk register, which the
+architecture does not list among stage 4's inputs. Only the observability stages are covered:
+an SRE state file (`sre/engagement-state.yml`) is not supported in this version, and a facts
+ledger at another path than `facts.md` is not found.
+
+### Checks before writing
+
+- **The late boundary.** Each file at the input is classified; a `stage_4_work` file there means
+  the input was named after stage 4 began drafting, and refuses, naming the file (RS04). Stage
+  4's record in the state file at the input must also show no drafting: status `not_started`,
+  no `harness` or `agent`, no review (RS05). The boundary checks read the status only; this is
+  where an input such as the fixture's `stage4-draft` stops.
+- **The trees.** Every entry of both trees, wherever it is: a path that is absolute, has an
+  empty, `.` or `..` component, a `.git` component in any case, a control character or a
+  backslash, or is not valid Unicode refuses (RS01); a symbolic link refuses (RS02), and is never
+  followed; a submodule refuses (RS03), since its files are not in this history. The tool does
+  not decide which link is harmless: a link outside every class refuses too.
+- **Clashes.** Two paths to be written, or their folders, that differ only in case or Unicode
+  form refuse (RS06): one would overwrite the other in a store on such a filesystem.
+- **The store.** It must be an existing folder (RS08): the approved store is made as the leave
+  names it, never by the tool.
+
+### What is written
+
+```
+STORE/stage-4/snapshot/    the snapshot classes, at the engagement's own paths (assessment/,
+                           the registers at the root), each file read-only
+STORE/stage-4/reference/   the reference findings, at their own paths; never inside snapshot/
+ROOT/replay/manifest.yml   the manifest; nothing else is written in the engagement repository
+```
+
+The reference sits beside the snapshot, not in it: a workspace is built from `snapshot/` alone,
+so nothing under it can reach the reference (FR5). Nothing from the store is written in the
+engagement repository, and the store is never inside it (RT11).
+
+**Atomic, and once.** The stage-4 folder is built under a temporary name in the store and
+renamed into place; the manifest is written beside its place and hard-linked there, which never
+replaces a file. If either step fails, both are removed and the refusal says so (RS12). A store
+that already has `stage-4/` refuses (RS09), and so does an existing `replay/manifest.yml` (RS10),
+each on its own: what was written once is what verify, eligibility and every run read, and a
+second snapshot must not change it under them. To write another, the person deletes both, under
+the leave.
+
+### The manifest
+
+Schema: [replay-manifest.schema.yml](../schemas/replay-manifest.schema.yml). It holds paths,
+classes, `sha256` hashes and commits, never a file's content:
+
+```yaml
+manifest: 1                       # the version of this form
+stage: 4
+written_on: '2027-06-15'          # UTC
+decision_ref: D-14                # the leave, from replay/retention.yml
+state: assessment/engagement-state.yml
+input: {commit: 18b4fce…, reason: the last commit before stage 4 began drafting}
+reference: {commit: 8d57713…, reason: the confirmation that closed that run}
+checks:                           # the checks that held: RB, then RS
+  - {rule: RB05, held: "the input … is on the first-parent history of the reference …"}
+supplied: [F-001, F-002]
+snapshot:
+  folder: stage-4/snapshot        # from the store
+  files:
+    - {path: assessment/findings/F-001.md, class: supplied_finding, id: F-001, sha256: …, commit: 18b4fce…}
+reference_findings:
+  folder: stage-4/reference
+  files:
+    - {path: assessment/findings/F-003.md, class: reference_finding, id: F-003, supplied: false, sha256: …, commit: 8d57713…}
+left_out:                         # the other files at the input, by path only
+  - {path: assessment/reviews/stage-1-round-1.md, class: process_record}
+```
+
+Every file at the input is listed exactly once, in `snapshot` or `left_out`, and every finding
+at the reference once, in `reference_findings`. The commit of each file is the one it was read
+from. The reference files are listed with their hashes: the reference is a stored file like the
+snapshot, and verify (story 2.3, FR6) must find a missing, changed or extra file under
+`reference/` as well, without the source repository, since eligibility and grouping read it. A
+path and a hash give an agent nothing to read (FR5), and the manifest is never placed in a
+workspace.
+
+| ID | Refuses when |
+|---|---|
+| RS01 | A path in either tree is unsafe: absolute, an empty, `.` or `..` component, `.git` in any case, a control character, a backslash, or not valid Unicode |
+| RS02 | Either tree holds a symbolic link, anywhere |
+| RS03 | Either tree holds a submodule |
+| RS04 | A stage 4 output (report, progress log, review) is at the input: the boundary is late; each file is named |
+| RS05 | At the input, stage 4's record in the state file shows its drafting had begun: a status other than `not_started`, `harness` or `agent` set, or a review |
+| RS06 | Two paths to be written differ only in case or Unicode form |
+| RS07 | `--decisions` names a register outside the engagement repository, which cannot be read at the input commit |
+| RS08 | The store is not an existing folder |
+| RS09 | The store already holds `stage-4/`: a snapshot is written once |
+| RS10 | `replay/manifest.yml` already exists |
+| RS11 | A tree or a file cannot be read at its commit, or a tree entry is not a file |
+| RS12 | Writing failed; nothing of the snapshot, the reference or the manifest is left |
+
+Every reason found is reported. The retention check runs first and the boundary checks second;
+either refusing stops `snapshot` before a file is read or the store is looked at, so a past
+`delete_by` refuses with RT09 alone even when a snapshot exists. Exit 0 when the snapshot is
+written (it prints the checks that held, the counts by class, the supplied ids and the
+manifest's path), 1 refused, 2 on a usage error.
