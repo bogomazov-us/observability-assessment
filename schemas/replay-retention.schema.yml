@@ -12,8 +12,9 @@ title: Replay retention record
 description: >-
   The fields of the client's written leave for a replay, recorded as a decision of the register
   first. Every field is required but assessments and cross_type_context, which a record written
-  before D13 does not have: without assessments the leave covers observability only, without
-  cross_type_context it does not cover the other type's shared context. withdrawn_ref is null
+  before D13 does not have: without assessments the leave covers observability only; without
+  cross_type_context it reads as false. Shared context is covered when assessments lists both
+  types or cross_type_context is true. withdrawn_ref is null
   until a later decision withdraws the leave. Whether the fields reflect the client's real permission is the person's responsibility.
 type: object
 additionalProperties: false
@@ -61,7 +62,9 @@ properties:
     description: >-
       In a combined engagement, whether the leave covers the other type's findings shared in
       findings/ and its state-file metadata, read for context and attribution only; it does not
-      authorize a replay of the other type. Absent: false.
+      authorize a replay of the other type. Absent: false. Shared context is also covered when
+      assessments lists both types, whatever this field says. Write true or false: a YAML 1.1
+      reader takes yes, no, on and off as booleans too.
     type: boolean
 definitions:
   text:

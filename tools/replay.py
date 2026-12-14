@@ -104,7 +104,9 @@ class Loader(yaml.SafeLoader):
     """SafeLoader that refuses a key given twice in one mapping, and a merge key (<<), which
     could supply a field from elsewhere: a later value would otherwise replace an earlier one
     without a word (withdrawn_ref: D-15, then withdrawn_ref: null). A scalar tagged or shaped
-    as a timestamp that is not a real one stays text, so it is a malformed field (RT04)."""
+    as a timestamp that is not a real one stays text, so it is a malformed field (RT04); so does
+    one tagged !!bool that is not a boolean word. Booleans are YAML 1.1's: yes, no, on and off
+    read as true and false, as PyYAML reads them."""
 
     def construct_mapping(self, node, deep=False):
         if isinstance(node, yaml.MappingNode):
@@ -131,7 +133,17 @@ def _timestamp(loader, node):
         return loader.construct_scalar(node)
 
 
+def _bool(loader, node):
+    """A scalar tagged !!bool that is not one of YAML 1.1's boolean words (!!bool maybe, !!bool 1)
+    stays text, as a timestamp that is not one does: a malformed field (RT04), not a crash."""
+    try:
+        return yaml.SafeLoader.construct_yaml_bool(loader, node)
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return loader.construct_scalar(node)
+
+
 Loader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp)
+Loader.add_constructor("tag:yaml.org,2002:bool", _bool)
 
 
 class Refusal:
@@ -302,8 +314,10 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
     one; the command line cannot. processing=False leaves out RT09 and RT10, for the commands
     that must stay possible after expiry or withdrawal (stop, purge-check). assessment is the
     type a type-specific processing command works on (observability or sre): a leave that does
-    not cover it refuses (RT15); None checks no type (the retention command), and processing=False
-    never does, so stop and purge-check stay available for both types. The Retention is
+    not cover it refuses (RT15); None, the default here, checks no type (the retention command),
+    and processing=False never does, so stop and purge-check stay available for both types. A
+    processing command calls require_retention(), which checks observability unless told
+    otherwise; one that calls this function instead must pass its type explicitly. The Retention is
     returned only when there is no refusal."""
     if assessment is not None and assessment not in TYPES:
         raise ValueError(f"assessment is one of {', '.join(TYPES)}, not {assessment!r}")
@@ -393,8 +407,10 @@ def require_retention(repo, decisions=None, store=None, today=None, assessment=D
     """Run first by every subcommand that processes client data: the Retention (record, root,
     canonical store) when the record holds; otherwise each refusal on standard error and exit 1.
     assessment is the command's type, observability unless the command names another (its
-    --assessment, story 2.5), and the leave must cover it (RT15); None checks no type. There is
-    no override; today is for a Python caller (a test) only."""
+    --assessment, story 2.5), and the leave must cover it (RT15); None checks no type. Every
+    processing command, present or future, uses this function, passing its type when it takes
+    --assessment, or calls check_retention() with its type explicitly: that one checks no type
+    by default. There is no override; today is for a Python caller (a test) only."""
     held, refusals = check_retention(repo, decisions, store, today, assessment=assessment)
     if refusals:
         for r in refusals:

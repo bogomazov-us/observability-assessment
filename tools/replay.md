@@ -47,8 +47,9 @@ incident, paging, deploy and backup exports).
 type copies the other type's findings as context and reads its state file for provenance; the
 person sets it true only when the leave's data categories cover those findings and that state
 metadata. It never authorizes a replay of the other type. Shared context is covered when
-`assessments` lists both types or `cross_type_context` is true. Any other value, null or the text
-`"true"` included, refuses (RT04).
+`assessments` lists both types or `cross_type_context` is true. Any other value, null, the text
+`"true"` or a malformed `!!bool maybe` included, refuses (RT04). Write `true` or `false`: the
+record is read as YAML 1.1, so `yes`, `on`, `no` and `off` are read as booleans too and pass.
 
 Schema: [replay-retention.schema.yml](../schemas/replay-retention.schema.yml). The schema checks
 the form; the tool is the authority. The schema cannot see a key given twice (a YAML reader keeps

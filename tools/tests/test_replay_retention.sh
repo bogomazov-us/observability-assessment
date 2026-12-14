@@ -233,6 +233,15 @@ base; printf 'assessments: [sre, observability, sre]\n' >>"$R"; refuses "assessm
 base; printf 'cross_type_context: "true"\n' >>"$R"; refuses "cross_type_context the text \"true\"" RT04 "cross_type_context is true or false"
 base; printf 'cross_type_context: 1\n' >>"$R"; refuses "cross_type_context a number" RT04 "cross_type_context is true or false"
 base; printf 'cross_type_context:\n' >>"$R"; refuses "cross_type_context null" RT04 "cross_type_context is true or false"
+base; printf 'cross_type_context: !!bool maybe\n' >>"$R"; refuses "cross_type_context !!bool maybe" RT04 "(absent: false); not 'maybe'"
+base; printf 'cross_type_context: !!bool 1\n' >>"$R"; refuses "cross_type_context !!bool 1" RT04 "(absent: false); not '1'"
+# YAML 1.1's boolean words read as booleans (PyYAML); the docs recommend true and false
+for w in yes on no off; do
+  case $w in yes|on) want=", shared context" ;; *) want="" ;; esac
+  base; printf 'cross_type_context: %s\n' "$w" >>"$R"; replay
+  [ $code -eq 0 ] && grep -q "^retention ok: D-14, .*, covers observability$want$" <<<"$out" \
+    && ok "cross_type_context: $w reads as a YAML 1.1 boolean" || ko "cross_type_context: $w: exit $code: $out"
+done
 # the retention command checks no type: a well-formed list passes, and the check names it
 base; printf 'assessments: [sre]\ncross_type_context: true\n' >>"$R"; replay
 [ $code -eq 0 ] && grep -q "^retention ok: D-14, .*, covers sre, shared context$" <<<"$out" \
@@ -283,6 +292,23 @@ for extra, name in (("", "a record without assessments"), ("assessments: [observ
           f"{name} passes observability: {text}")
     held, got, text = rules(assessment="sre")
     check(held is None and got == ["RT15"], f"{name} refuses sre with RT15: {text}")
+
+# the defaults: check_retention checks no type, require_retention checks observability
+with_("assessments: [sre]\n")
+held, got, text = rules()
+check(held is not None and got == [], f"check_retention without assessment checks no type ([sre] passes): {text}")
+import contextlib, io
+err = io.StringIO()
+try:
+    with contextlib.redirect_stderr(err):
+        replay.require_retention(E, today=day)
+    check(False, "require_retention without assessment passed a leave for sre alone")
+except SystemExit as e:
+    check(e.code == 1 and ": RT15 the leave does not cover observability" in err.getvalue(),
+          f"require_retention without assessment checks observability: RT15 under [sre]: {err.getvalue().strip()}")
+with_("")
+check(replay.require_retention(E, today=day).assessments == ["observability"],
+      "require_retention without assessment passes a record without assessments")
 
 # the reviewer's pair: SRE with observability context does not authorize an observability replay
 with_("assessments: [sre]\ncross_type_context: true\n")
