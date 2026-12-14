@@ -32,7 +32,23 @@ responsible: the engagement lead
 data_categories: [evidence exports, scan report, findings, transcripts]
 delete_by: 2027-08-31         # the last day, inclusive, read in UTC
 withdrawn_ref: null           # a later decision that withdraws the leave
+assessments: [observability, sre]   # the types the leave covers; absent: observability only
+cross_type_context: false     # the leave covers the other type's shared context; absent: false
 ```
+
+**The types the leave covers** (D13). `assessments` is a non-empty list of `observability` and/or
+`sre`, each once, written from the leave like every other field. A record without it, written
+before the field existed, covers observability only. A field present but empty, null, not a list,
+or with an unknown or repeated type refuses (RT04); the types are written in lower case. Before
+adding a type, check that the leave's data categories cover that type's data (for SRE: the
+incident, paging, deploy and backup exports).
+
+`cross_type_context` is `true` or `false`; absent, false. A combined engagement's snapshot of one
+type copies the other type's findings as context and reads its state file for provenance; the
+person sets it true only when the leave's data categories cover those findings and that state
+metadata. It never authorizes a replay of the other type. Shared context is covered when
+`assessments` lists both types or `cross_type_context` is true. Any other value, null or the text
+`"true"` included, refuses (RT04).
 
 Schema: [replay-retention.schema.yml](../schemas/replay-retention.schema.yml). The schema checks
 the form; the tool is the authority. The schema cannot see a key given twice (a YAML reader keeps
@@ -54,8 +70,18 @@ history as the store is not supported in this version.
 
 Every subcommand that processes client data calls `require_retention()` first, and a refusal
 stops it; there is no override. It returns the record, the repository root and the canonical
-store. `check_retention(..., processing=False)` leaves out RT09 and RT10 for the commands that
-must stay possible after expiry or withdrawal (stopping a run, checking a purge).
+store, with the types the leave covers (`assessments`) and whether it covers shared context
+(`shared_context`). `check_retention(..., processing=False)` leaves out RT09 and RT10 for the
+commands that must stay possible after expiry or withdrawal (stopping a run, checking a purge).
+
+The check takes the command's assessment type: `require_retention(..., assessment=TYPE)` and
+`check_retention(..., assessment=TYPE)` refuse with RT15 when the leave does not cover it, so a
+leave for observability alone never authorizes SRE processing. `require_retention()` checks
+observability unless told otherwise, the type of a command without `--assessment`: `snapshot`
+covers observability only in this version, and so needs a leave that covers it. A command that
+takes `--assessment` (story 2.5) passes the type it was given. `retention` itself checks no type
+(`assessment=None`) and names the types covered. The type is never checked with
+`processing=False`: stopping and deleting stay available for both types whatever the list says.
 
 It does not leave out the other rules: a missing or damaged record still refuses. Stopping and
 deleting must not depend on the record being sound, so story 1.2 makes `stop` and `purge-check`
@@ -71,8 +97,8 @@ only a caller in Python can pass another day, which is how the tests fix one.
 | RT01 | There is no `replay/retention.yml`, or it cannot be read |
 | RT02 | The record is not YAML, or not a mapping |
 | RT03 | A field is missing or empty (`withdrawn_ref` is present, with null) |
-| RT04 | A field is malformed: text fields not text or a template placeholder, `data_categories` not a list of text, `delete_by` not exactly `YYYY-MM-DD` and a real date (a time, a week date or any other form is not), `withdrawn_ref` neither null nor text |
-| RT05 | The record has a field other than the eight above |
+| RT04 | A field is malformed: text fields not text or a template placeholder, `data_categories` not a list of text, `delete_by` not exactly `YYYY-MM-DD` and a real date (a time, a week date or any other form is not), `withdrawn_ref` neither null nor text, `assessments` present but empty, null, not a list, or with an unknown or repeated type, `cross_type_context` present but not `true` or `false` |
+| RT05 | The record has a field other than the eight above, `assessments` and `cross_type_context` |
 | RT06 | The register cannot be read, or has no table with ID and Decided by |
 | RT07 | `decision_ref` is not in the register |
 | RT08 | `decision_ref` is in the register more than once |
@@ -82,6 +108,7 @@ only a caller in Python can pass another day, which is how the tests fix one.
 | RT12 | `--store` (the store a command uses), resolved, is not the recorded store, resolved |
 | RT13 | A key is given twice in one mapping, or a merge key (`<<`) is used: a later value would replace an earlier one unseen |
 | RT14 | `DIR` is not inside a git repository, so the root cannot be found |
+| RT15 | A command that processes one assessment type's data runs for a type the leave does not cover: not in `assessments`, or not observability for a record without it |
 
 Every reason found is reported, not only the first; RT01, RT02, RT13 and RT14 stop the check
 before the fields are read.

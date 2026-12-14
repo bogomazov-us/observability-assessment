@@ -46,6 +46,11 @@ REGISTER = "decisions.md"
 # until a later decision withdraws the leave.
 TEXT_FIELDS = ("decision_ref", "store", "environment", "model_provider", "responsible")
 FIELDS = TEXT_FIELDS + ("data_categories", "delete_by", "withdrawn_ref")
+# The fields a record written before D13 (story 1.1's form) does not have; each is optional.
+# assessments, absent, reads as observability only; cross_type_context, absent, as false.
+TYPE_FIELDS = ("assessments", "cross_type_context")
+TYPES = ("observability", "sre")
+DEFAULT_TYPE = "observability"  # the type of a record without assessments, and of a command without --assessment
 DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # The reasons a retention check refuses (tools/replay.md, "Rules"). RT09 and RT10 are the ones
 # that end processing while stopping and deletion stay possible (FR3).
@@ -64,6 +69,7 @@ RULES = {
     "RT12": "the store differs from the one recorded",
     "RT13": "a key is given twice, or merged in",
     "RT14": "the engagement repository's root cannot be found",
+    "RT15": "the leave does not cover the command's assessment type",
 }
 PROCESSING_ONLY = ("RT09", "RT10")
 
@@ -139,10 +145,35 @@ class Refusal:
 class Retention:
     """A record that holds: the fields as written, the engagement repository's root and the
     store as one canonical path (symbolic links and .. resolved once). Every later use of the
-    store takes this path, never the text of the record."""
+    store takes this path, never the text of the record. assessments is the list of types the
+    leave covers ([observability] for a record without the field); shared_context is True when
+    the leave covers the other type's shared findings and state metadata in a combined
+    engagement: both types listed, or cross_type_context true (the snapshot's RS17 reads it)."""
 
     def __init__(self, record, root, store):
         self.record, self.root, self.store = record, root, store
+        self.assessments = covered_types(record)
+        self.shared_context = set(TYPES) <= set(self.assessments) or record.get("cross_type_context") is True
+
+
+def covered_types(doc):
+    """The assessment types a well-formed record covers: its assessments, or observability alone
+    when the field is absent (a record written before D13)."""
+    return list(doc["assessments"]) if "assessments" in doc else [DEFAULT_TYPE]
+
+
+def type_refusal(doc, assessment, where):
+    """RT15 for a type-specific processing command: the Refusal when the leave does not cover
+    assessment (observability or sre), else None. doc is a record whose assessments is
+    well-formed. check_retention() calls it with the command's type; stop and purge-check never
+    do, so they stay available for both types whatever the list says."""
+    covered = covered_types(doc)
+    if assessment in covered:
+        return None
+    how = ("the record has no assessments, which reads as observability only" if "assessments" not in doc
+           else f"assessments lists {', '.join(covered)}")
+    return Refusal(where, "RT15", f"the leave does not cover {assessment}: {how}; {assessment} processing "
+                                  "refuses until the leave covers it and the record lists it", "assessments")
 
 
 def today_utc():
@@ -237,13 +268,31 @@ def field_refusals(doc, where):
         if v is not None and not (is_text(v) and not is_placeholder(v)):
             out.append(Refusal(where, "RT04", f"withdrawn_ref is null, or the id of the decision that withdraws "
                                               f"the leave; not {v!r}", "withdrawn_ref"))
+    if "assessments" in doc:
+        v = doc["assessments"]
+        if not isinstance(v, list) or not v:
+            out.append(Refusal(where, "RT04", f"assessments is a non-empty list of the types the leave covers "
+                                              f"({' and/or '.join(TYPES)}), each once; not {v!r}", "assessments"))
+        else:
+            unknown = [t for t in v if not (isinstance(t, str) and t in TYPES)]
+            twice = sorted({t for t in v if isinstance(t, str) and t in TYPES and v.count(t) > 1})
+            if unknown:
+                out.append(Refusal(where, "RT04", f"assessments names an unknown type {unknown[0]!r}: the types "
+                                                  f"are {', '.join(TYPES)}", "assessments"))
+            if twice:
+                out.append(Refusal(where, "RT04", f"assessments lists {', '.join(twice)} twice: each type once",
+                                   "assessments"))
+    if "cross_type_context" in doc and not isinstance(doc["cross_type_context"], bool):
+        out.append(Refusal(where, "RT04", f"cross_type_context is true or false (absent: false); not "
+                                          f"{doc['cross_type_context']!r}", "cross_type_context"))
     for k in doc:
-        if k not in FIELDS:
-            out.append(Refusal(where, "RT05", f"{k}: not a field of the retention record ({', '.join(FIELDS)})"))
+        if k not in FIELDS + TYPE_FIELDS:
+            out.append(Refusal(where, "RT05", f"{k}: not a field of the retention record "
+                                              f"({', '.join(FIELDS + TYPE_FIELDS)})"))
     return out
 
 
-def check_retention(repo, decisions=None, store=None, today=None, processing=True):
+def check_retention(repo, decisions=None, store=None, today=None, processing=True, assessment=None):
     """The retention check (architecture, "Retention and storage"): (Retention or None, refusals).
 
     repo is a folder of the engagement repository; its git top level is the root the record
@@ -251,8 +300,13 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
     from. store is the path the calling command will use, compared with the recorded one after
     both are resolved. today is the UTC date of the clock unless a Python caller (a test) gives
     one; the command line cannot. processing=False leaves out RT09 and RT10, for the commands
-    that must stay possible after expiry or withdrawal (stop, purge-check). The Retention is
+    that must stay possible after expiry or withdrawal (stop, purge-check). assessment is the
+    type a type-specific processing command works on (observability or sre): a leave that does
+    not cover it refuses (RT15); None checks no type (the retention command), and processing=False
+    never does, so stop and purge-check stay available for both types. The Retention is
     returned only when there is no refusal."""
+    if assessment is not None and assessment not in TYPES:
+        raise ValueError(f"assessment is one of {', '.join(TYPES)}, not {assessment!r}")
     root = repo_root(repo)
     if root is None:
         return None, [Refusal(repo, "RT14", "not inside a git repository: the engagement repository's root "
@@ -299,6 +353,10 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
         if "withdrawn_ref" not in bad and w is not None:
             out.append(Refusal(where, "RT10", f"the leave is withdrawn by {w.strip()}: processing refuses; stop and "
                                               "deletion stay possible"))
+        if assessment is not None and "assessments" not in bad:
+            r = type_refusal(doc, assessment, where)
+            if r is not None:
+                out.append(r)
 
     canonical = None
     s = doc.get("store")
@@ -331,11 +389,13 @@ def path_ok(p):
     return "\0" not in p
 
 
-def require_retention(repo, decisions=None, store=None, today=None):
+def require_retention(repo, decisions=None, store=None, today=None, assessment=DEFAULT_TYPE):
     """Run first by every subcommand that processes client data: the Retention (record, root,
     canonical store) when the record holds; otherwise each refusal on standard error and exit 1.
-    There is no override; today is for a Python caller (a test) only."""
-    held, refusals = check_retention(repo, decisions, store, today)
+    assessment is the command's type, observability unless the command names another (its
+    --assessment, story 2.5), and the leave must cover it (RT15); None checks no type. There is
+    no override; today is for a Python caller (a test) only."""
+    held, refusals = check_retention(repo, decisions, store, today, assessment=assessment)
     if refusals:
         for r in refusals:
             print(r, file=sys.stderr)
@@ -344,9 +404,10 @@ def require_retention(repo, decisions=None, store=None, today=None):
 
 
 def cmd_retention(a, today=None):
-    held = require_retention(a.repo, a.decisions, a.store, today)
+    held = require_retention(a.repo, a.decisions, a.store, today, assessment=None)
     print(f"retention ok: {held.record['decision_ref'].strip()}, store {held.store}, delete by "
-          f"{as_day(held.record['delete_by'])} (inclusive, UTC)")
+          f"{as_day(held.record['delete_by'])} (inclusive, UTC), covers {', '.join(held.assessments)}"
+          f"{', shared context' if held.shared_context else ''}")
     return 0
 
 
