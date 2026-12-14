@@ -3,10 +3,12 @@
 `tools/replay.py` will replay a confirmed stage 4 under a new harness version and compare the
 result with the confirmed findings ([backlog](../backlog.md) 33, in progress). A replay
 processes client data, so every subcommand that does starts with the retention check below.
-This version has that check only.
+This version has that check and the boundary checks of `snapshot`; it writes no snapshot yet.
 
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
+tools/replay.py snapshot --input-commit A --reference-commit B --reason-input TEXT
+                         --reason-reference TEXT [--repo DIR] [--decisions FILE] [--state PATH]
 ```
 
 `retention` finds the engagement repository that holds `DIR` (default: the current folder): its
@@ -83,3 +85,60 @@ only a caller in Python can pass another day, which is how the tests fix one.
 
 Every reason found is reported, not only the first; RT01, RT02, RT13 and RT14 stop the check
 before the fields are read.
+
+## Boundaries
+
+`snapshot` names the two commits a replay of stage 4 is read from ([planning/replay](../planning/replay/03-architecture.md),
+"Snapshot and reference"): the **input commit**, the last before the original stage 4 began
+drafting, and the **reference commit**, the confirmation that closed that same run of the stage.
+The person gives a reason for each. This version runs the retention check (`require_retention()`,
+with `--repo` and `--decisions` as for `retention`), then checks the boundaries, and writes
+nothing: writing the snapshot, the reference and the manifest is the next story.
+
+The state file (`assessment/engagement-state.yml` from the root, or `--state`) is read at each
+commit with `git show`, never from the working tree, and with the readers of
+[stagegate.py](stagegate.md) (the same code). A stage counts as confirmed as the gate counts it:
+status `confirmed` and every confirmation field filled. A stage whose status is `confirmed` with
+a field empty is still taken as confirmed where that refuses (stage 4 at the input, or between
+the commits). The checks:
+
+1. The input is on the reference's **first-parent history**: following each commit's first
+   parent from the reference reaches the input. Ancestry alone is not enough: an input on a side
+   branch merged into the main line is an ancestor of the reference, but not a state the main
+   line was in.
+2. At the input, stages 1 to 3 are confirmed and stage 4 is not.
+3. At the reference, stage 4 is confirmed.
+4. On the first-parent path between them, no commit has stage 4 confirmed. Comparing the two ends
+   cannot see a confirmation that was re-opened in between; the walk can. The reference is the
+   first confirmation after the input, so both belong to one run of the stage.
+5. No merge on that path, the reference included, brings a side branch on which stage 4's status
+   changes at any commit (compared with each parent). Which run such a reference closes is
+   ambiguous, so it refuses; a merge whose side branch leaves stage 4's status alone passes.
+
+When they hold, it prints `boundaries hold:`, both commits in full with their reasons, and each
+check that held, and exits 0. The reasons are recorded beside the checks, never instead of them;
+a reason does not excuse a refusal. `check_boundaries()` returns the same as a structure (the
+root, both commits, the reasons, the path, the merges read, the checks) for the snapshot to be
+written from.
+
+An input where stage 4 is a draft passes these checks: stage 4 is not confirmed there. Whether
+stage 4 outputs exist at the input (the boundary named too late) is checked file by file when the
+snapshot is written.
+
+| ID | Refuses when |
+|---|---|
+| RB01 | `--reason-input` or `--reason-reference` is missing, blank or a template placeholder |
+| RB02 | A commit cannot be resolved in the engagement repository (a revision starting with `-` is never passed to git) |
+| RB03 | The commits are unrelated: neither is an ancestor of the other |
+| RB04 | The reference is not after the input: the commits are reversed, or the same |
+| RB05 | The input is an ancestor of the reference, but not on its first-parent history |
+| RB06 | The state file cannot be read at the input, the reference, a commit between them or a commit of a merged side branch: absent, not YAML or its stages malformed |
+| RB07 | At the input, a stage 1 to 3 is not confirmed, or is marked confirmed with a confirmation field empty |
+| RB08 | At the input, stage 4 is confirmed |
+| RB09 | At the reference, stage 4 is not confirmed, or is marked confirmed with a confirmation field empty |
+| RB10 | Stage 4 is confirmed at a commit on the first-parent path between the input and the reference |
+| RB11 | A merge on that path brings a side branch on which stage 4's status changes |
+
+Exit 0 when the boundaries hold, 1 refused (one line per reason, `where: RULE message`, on
+standard error, where is `snapshot` or `STATE@commit`), 2 on a usage error. Every reason found
+is reported; the path is walked only when the input is on the reference's first-parent history.

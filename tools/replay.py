@@ -9,11 +9,18 @@
         --decisions), delete_by not past, withdrawn_ref null, the store an absolute path that
         does not overlap the repository and, with --store, the path a command uses
 
+    tools/replay.py snapshot --input-commit A --reference-commit B --reason-input TEXT
+                             --reason-reference TEXT [--repo DIR] [--decisions FILE] [--state PATH]
+        after the retention check, check the two boundaries of a replay of stage 4 (FR4): A on
+        B's first-parent history; at A stages 1 to 3 confirmed and 4 not; at B stage 4
+        confirmed, and at no commit of the first-parent path between them; no merge on that path
+        whose side branch changes stage 4's status. This version checks only: it writes nothing
+
 Every subcommand that processes client data calls require_retention() first; a refusal stops it
 and there is no override. "Today" is always the UTC date of the clock: only a caller in Python
 (the tests) can pass another one, never the command line or the environment.
 
-Exit: 0 the record holds, 1 refused (one line per reason, `file: RULE message`, on standard
+Exit: 0 the record or the boundaries hold, 1 refused (one line per reason, `file: RULE message`, on standard
 error), 2 usage. Rules: tools/replay.md.
 """
 import argparse
@@ -30,7 +37,8 @@ except ImportError:
     sys.exit(2)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from stagegate import is_placeholder, is_text, parse_decisions, register_lookup  # noqa: E402
+from stagegate import STAGES, Report, confirmation_gaps, is_placeholder, is_text, parse_decisions  # noqa: E402
+from stagegate import read_state, register_lookup, stages_by_number  # noqa: E402
 
 RECORD = os.path.join("replay", "retention.yml")
 REGISTER = "decisions.md"
@@ -58,6 +66,25 @@ RULES = {
     "RT14": "the engagement repository's root cannot be found",
 }
 PROCESSING_ONLY = ("RT09", "RT10")
+
+# The state file of the engagement, from the repository root, as tools/agent/init-engagement.sh
+# lays it out by default; --state names another. Git paths, so always with /.
+STATE = "assessment/engagement-state.yml"
+REPLAYED = 4  # the stage a replay drafts again (D1)
+# The reasons the boundary check refuses (tools/replay.md, "Boundaries").
+BOUNDARY_RULES = {
+    "RB01": "a reason is missing or empty",
+    "RB02": "a commit cannot be resolved",
+    "RB03": "the commits are unrelated",
+    "RB04": "the reference is not after the input",
+    "RB05": "the input is not on the reference's first-parent history",
+    "RB06": "the state file cannot be read at a commit",
+    "RB07": "at the input, a stage 1 to 3 is not confirmed",
+    "RB08": "at the input, stage 4 is confirmed",
+    "RB09": "at the reference, stage 4 is not confirmed",
+    "RB10": "stage 4 is confirmed earlier on the path between the commits",
+    "RB11": "a merge on the path brings a side branch that changes stage 4's status",
+}
 
 
 class DuplicateKey(yaml.YAMLError):
@@ -320,6 +347,246 @@ def cmd_retention(a, today=None):
     return 0
 
 
+class Boundaries:
+    """Boundaries that hold (FR4): what the snapshot (story 2.2) is written from. root is the
+    engagement repository's root, state the state file's path from it; input and reference are
+    full commit ids; path is the reference's first-parent history after the input, oldest
+    first, ending with the reference; merges are the merge commits on it whose side branches
+    were read; checks lists (rule, what held) in the order checked; reasons are the person's,
+    recorded beside the checks, never instead of them."""
+
+    def __init__(self, root, state, input, reference, reason_input, reason_reference, path, merges, checks):
+        self.root, self.state = root, state
+        self.input, self.reference = input, reference
+        self.reason_input, self.reason_reference = reason_input, reason_reference
+        self.path, self.merges, self.checks = path, merges, checks
+
+
+class Git:
+    """Read-only git in the engagement repository, with the state file at each commit read once."""
+
+    def __init__(self, root, state):
+        self.root, self.state, self._stages, self._subjects = root, state, {}, {}
+
+    def run(self, *args):
+        r = subprocess.run(["git", "-C", self.root, *args], capture_output=True)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+
+    def resolve(self, rev):
+        """The full id of the commit rev names, or None. A rev starting with - is never passed
+        to git, which would read it as an option."""
+        if not is_text(rev) or rev.startswith("-"):
+            return None
+        code, out = self.run("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+        return out.strip() if code == 0 and out.strip() else None
+
+    def first_parents(self, sha):
+        return self.run("rev-list", "--first-parent", sha)[1].split()
+
+    def is_ancestor(self, a, b):
+        return self.run("merge-base", "--is-ancestor", a, b)[0] == 0
+
+    def parents(self, sha):
+        return self.run("rev-list", "--parents", "-n", "1", sha)[1].split()[1:]
+
+    def side_commits(self, first, side):
+        """The commits a merge brings from its parent side that its first parent does not have."""
+        return self.run("rev-list", side, f"^{first}")[1].split()
+
+    def name(self, sha):
+        """A commit as a person finds it: the short id and the subject."""
+        if sha not in self._subjects:
+            self._subjects[sha] = self.run("show", "-s", "--format=%h (%s)", sha)[1].strip() or sha[:12]
+        return self._subjects[sha]
+
+    def stages(self, sha):
+        """(the stages of the state file at sha by number, or None; why not). The file is read
+        with stagegate.py's reader (read_state, stages_by_number), never parsed apart."""
+        if sha not in self._stages:
+            code, text = self.run("show", f"{sha}:{self.state}")
+            if code != 0:
+                self._stages[sha] = None, f"{self.state} is not in the commit"
+            else:
+                try:
+                    doc = read_state(text)
+                except yaml.YAMLError as e:
+                    self._stages[sha] = None, f"{self.state} is not YAML: {(str(e).splitlines() or ['?'])[0]}"
+                else:
+                    rep = Report(self.state)
+                    by_n = stages_by_number(doc, rep) if isinstance(doc, dict) else {}
+                    if not isinstance(doc, dict):
+                        self._stages[sha] = None, f"{self.state} is not a mapping"
+                    elif rep.errors:
+                        self._stages[sha] = None, rep.errors[0].split(": ", 1)[1]
+                    else:
+                        self._stages[sha] = by_n, None
+        return self._stages[sha]
+
+
+def status(stage):
+    return stage.get("status") if isinstance(stage, dict) else None
+
+
+def confirmed_whole(stage):
+    """Confirmed as the gate requires: status confirmed and every confirmation field filled."""
+    return status(stage) == "confirmed" and not confirmation_gaps(stage)
+
+
+def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_reference, state=STATE):
+    """The boundary checks of FR4: (Boundaries or None, refusals). repo is a folder of the
+    engagement repository; the state file is read at each commit with git show, never from the
+    working tree. Every reason found is reported; the path is walked only when the input is on
+    the reference's first-parent history. It writes nothing."""
+    root = repo_root(repo)
+    if root is None:
+        return None, [Refusal(repo, "RT14", "not inside a git repository: the commits are read from the "
+                                            "engagement repository")]
+    out = []
+    for flag, reason in (("--reason-input", reason_input), ("--reason-reference", reason_reference)):
+        if not is_text(reason):
+            out.append(Refusal("snapshot", "RB01", f"{flag} is missing or empty: say why this commit is the "
+                                                    "boundary; the reason is recorded beside the checks"))
+        elif is_placeholder(reason):
+            out.append(Refusal("snapshot", "RB01", f"{flag} is still a template placeholder: {reason}"))
+    g = Git(root, state)
+    a, b = g.resolve(input_rev), g.resolve(reference_rev)
+    for flag, rev, sha in (("--input-commit", input_rev, a), ("--reference-commit", reference_rev, b)):
+        if sha is None:
+            out.append(Refusal("snapshot", "RB02", f"{flag} {rev!r} is not a commit of the engagement repository "
+                                                    f"{root}"))
+    if a is None or b is None:
+        return None, out
+    checks = []
+    at = lambda sha: f"{state}@{g.name(sha)}"
+
+    # The input on the reference's first-parent history: ancestry alone is not enough.
+    chain = g.first_parents(b)
+    on_path = a != b and a in chain
+    if a == b:
+        out.append(Refusal("snapshot", "RB04", f"the input and the reference are the same commit, {g.name(a)}: "
+                                                "the reference closes the run of stage 4 the input opens"))
+    elif on_path:
+        checks.append(("RB05", f"the input {g.name(a)} is on the first-parent history of the "
+                                         f"reference {g.name(b)}"))
+    elif g.is_ancestor(a, b):
+        out.append(Refusal("snapshot", "RB05", f"the input {g.name(a)} is an ancestor of the reference "
+                                                f"{g.name(b)}, but not on its first-parent history: it is on a "
+                                                "side branch merged in; name a commit of the main line"))
+    elif g.is_ancestor(b, a):
+        out.append(Refusal("snapshot", "RB04", f"the commits are reversed: the reference {g.name(b)} comes "
+                                                f"before the input {g.name(a)}"))
+    else:
+        out.append(Refusal("snapshot", "RB03", f"the commits are unrelated: neither {g.name(a)} nor {g.name(b)} "
+                                                "is an ancestor of the other"))
+
+    # At the input: stages 1 to 3 confirmed, stage 4 not.
+    stages, why = g.stages(a)
+    if stages is None:
+        out.append(Refusal(at(a), "RB06", f"the input's state cannot be read: {why}"))
+    else:
+        bad = False
+        for n in range(1, REPLAYED):
+            s = stages[n]
+            if status(s) != "confirmed":
+                out.append(Refusal(at(a), "RB07", f"at the input, stage {n} ({STAGES[n]}) is {status(s)}, not "
+                                                   "confirmed: the input comes after stages 1 to 3 are confirmed"))
+                bad = True
+            elif confirmation_gaps(s):
+                out.append(Refusal(at(a), "RB07", f"at the input, stage {n} ({STAGES[n]}) is marked confirmed, but "
+                                                   f"its confirmation lacks {', '.join(confirmation_gaps(s))}"))
+                bad = True
+        if not bad:
+            checks.append(("RB07", "at the input, stages 1 to 3 are confirmed"))
+        if status(stages[REPLAYED]) == "confirmed":
+            out.append(Refusal(at(a), "RB08", f"at the input, stage {REPLAYED} is already confirmed: the input "
+                                               f"comes before stage {REPLAYED} began"))
+        else:
+            checks.append(("RB08", f"at the input, stage {REPLAYED} is {status(stages[REPLAYED])}, not confirmed"))
+
+    # At the reference: stage 4 confirmed.
+    stages, why = g.stages(b)
+    if stages is None:
+        out.append(Refusal(at(b), "RB06", f"the reference's state cannot be read: {why}"))
+    else:
+        s = stages[REPLAYED]
+        if status(s) != "confirmed":
+            out.append(Refusal(at(b), "RB09", f"at the reference, stage {REPLAYED} is {status(s)}, not confirmed: "
+                                               "the reference is the commit that confirms it"))
+        elif confirmation_gaps(s):
+            out.append(Refusal(at(b), "RB09", f"at the reference, stage {REPLAYED} is marked confirmed, but its "
+                                               f"confirmation lacks {', '.join(confirmation_gaps(s))}"))
+        else:
+            checks.append(("RB09", f"at the reference, stage {REPLAYED} is confirmed ({s.get('decision_ref')})"))
+
+    # The path between them: no earlier confirmation, no merge that brings a change of stage 4.
+    path, merges = [], []
+    if on_path:
+        path = list(reversed(chain[:chain.index(a)]))
+        earlier = ambiguous = unread = False
+        for c in path:
+            if c != b:
+                stages, why = g.stages(c)
+                if stages is None:
+                    out.append(Refusal(at(c), "RB06", f"on the path between the commits, the state cannot be read: "
+                                                       f"{why}; an earlier confirmation could not be seen"))
+                    unread = True
+                elif status(stages[REPLAYED]) == "confirmed":
+                    out.append(Refusal(at(c), "RB10", f"stage {REPLAYED} is confirmed at {g.name(c)}, before the "
+                                                       f"reference {g.name(b)}: the reference is the first "
+                                                       f"confirmation after the input, so both belong to one run"))
+                    earlier = True
+            parents = g.parents(c)
+            if len(parents) > 1:
+                merges.append(c)
+                for side in parents[1:]:
+                    for sc in g.side_commits(parents[0], side):
+                        now, why = g.stages(sc)
+                        if now is None:
+                            out.append(Refusal(at(sc), "RB06", f"on a side branch merged at {g.name(c)}, the state "
+                                                                f"cannot be read: {why}"))
+                            unread = True
+                            continue
+                        for p in g.parents(sc):
+                            before, _ = g.stages(p)
+                            was = status(before[REPLAYED]) if before is not None else None
+                            if before is not None and was != status(now[REPLAYED]):
+                                out.append(Refusal("snapshot", "RB11", f"the merge {g.name(c)} brings a side branch "
+                                                                        f"on which stage {REPLAYED} goes from {was} to "
+                                                                        f"{status(now[REPLAYED])} at {g.name(sc)}: "
+                                                                        "which run the reference closes is ambiguous"))
+                                ambiguous = True
+        if not earlier and not unread:
+            checks.append(("RB10", f"stage {REPLAYED} is not confirmed at any of the {len(path) - 1} commits between "
+                                   "them on the first-parent path"))
+        if not ambiguous and not unread:
+            checks.append(("RB11", f"no merge on the path changes stage {REPLAYED}'s status on its side branch "
+                                   f"({len(merges)} merge{'' if len(merges) == 1 else 's'} read)"))
+    if out:
+        return None, out
+    return Boundaries(root, state, a, b, reason_input.strip(), reason_reference.strip(), path, merges, checks), []
+
+
+def cmd_snapshot(a, today=None):
+    require_retention(a.repo, a.decisions, None, today)
+    held, refusals = check_boundaries(a.repo, a.input_commit, a.reference_commit, a.reason_input,
+                                      a.reason_reference, a.state)
+    if refusals:
+        for r in refusals:
+            print(r, file=sys.stderr)
+        return 1
+    g = Git(held.root, held.state)
+    print(f"boundaries hold: input {g.name(held.input)}, reference {g.name(held.reference)}")
+    print(f"  input {held.input}")
+    print(f"    reason: {held.reason_input}")
+    print(f"  reference {held.reference}")
+    print(f"    reason: {held.reason_reference}")
+    print(f"  state file: {held.state}")
+    for rule, what in held.checks:
+        print(f"  ok {rule}: {what}")
+    print("  nothing written: the snapshot itself is not in this version")
+    return 0
+
+
 def main(argv=None, today=None):
     """The command line. today is not an option: only a Python caller (the tests) passes it."""
     ap = argparse.ArgumentParser(prog="replay.py", description="Replay a confirmed stage 4 under a retention record.")
@@ -328,10 +595,23 @@ def main(argv=None, today=None):
     r.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
     r.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
     r.add_argument("--store", metavar="PATH", help="the store a command will use: must be the recorded one")
+    sn = sub.add_parser("snapshot", help="do the input and reference boundaries hold?")
+    sn.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
+    sn.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
+    sn.add_argument("--input-commit", required=True, metavar="A",
+                    help="the last commit before stage 4 began drafting")
+    sn.add_argument("--reference-commit", required=True, metavar="B",
+                    help="the commit that first confirms stage 4 after A")
+    sn.add_argument("--reason-input", metavar="TEXT", help="why A is the input boundary (required)")
+    sn.add_argument("--reason-reference", metavar="TEXT", help="why B is the reference boundary (required)")
+    sn.add_argument("--state", default=STATE, metavar="PATH",
+                    help=f"the state file, from the repository root (default: {STATE})")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.repo):
         print(f"replay.py: {a.repo} is not a folder", file=sys.stderr)
         return 2
+    if a.cmd == "snapshot":
+        return cmd_snapshot(a, today)
     return cmd_retention(a, today)
 
 
