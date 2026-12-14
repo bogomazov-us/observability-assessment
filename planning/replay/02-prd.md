@@ -56,7 +56,7 @@ be repeated. The first version replays stage 4 of either type (D13).
 | D10 | Reference population | A person sorts the confirmed stage 4 findings before any run: **eligible** (supported by evidence in the snapshot), **unavailable** (rests on reads made during stage 4), **uncertain**. Agreement is computed on eligible findings with verdict confirmed or resolved, findings supplied to the run excluded (amended 2026-12-07). Refuted findings feed a separate measure, "refuted claim repeated". Disputed and inconclusive findings, and the uncertain ones, are reported and left out of both | confirmed 2026-12-07 |
 | D11 | What the tool decides | The tool groups findings that may correspond and flags structural differences (severity, dimension, model, evidence). Whether two findings say the same thing is adjudicated by a person: equivalent, partial or different. No language model judges agreement in the first version | confirmed 2026-12-07 |
 | D12 | Execution boundary | The replay agent runs where client credentials, client tool servers, git remotes and every network endpoint other than the approved model endpoint are absent; the frozen inputs and the kit are read-only; the confirmed reference is not present. A preflight check verifies this before each run. The technology (container, virtual machine, separate account) is the person's choice | confirmed 2026-12-07 |
-| D13 | Assessment types | The first version covers stage 4 of either assessment type, observability or SRE. A combined engagement is replayed once per type: each type has its own state file, boundaries, snapshot, reference, eligibility sheet, runs and report, under the one retention record of the engagement. A replay reads one type's stage 4 only; results are never pooled across types, as they are never pooled across engagements (D7) | confirmed 2026-12-14 |
+| D13 | Assessment types | The first version covers stage 4 of either assessment type, observability or SRE. A combined engagement is replayed once per type: each type has its own state file, boundaries, snapshot, reference, eligibility sheet, runs and report, under the one retention record of the engagement. A replay reads one type's stage 4 only; results are never pooled across types, as they are never pooled across engagements (D7). A finding belongs to the population of the stage that produced it, read from the history or attributed by a person; its Model line describes it and never decides membership. The leave lists the types it covers | confirmed 2026-12-14 |
 
 ## Functional requirements
 
@@ -64,7 +64,8 @@ be repeated. The first version replays stage 4 of either type (D13).
 
 - FR1. A retention record, kept with the snapshot, names the decision ref, the approved store,
   the approved processing environment and model provider, the responsible person, the data
-  categories, and `delete_by` (a date, inclusive, read in UTC). The decision ref must resolve
+  categories, the assessment types the leave covers (D13; processing of a type not listed is
+  refused), and `delete_by` (a date, inclusive, read in UTC). The decision ref must resolve
   to exactly one decision of the register, with the uniqueness rules the gate checks already
   use.
 - FR2. Snapshots, run outputs, comparisons, reviews, agent transcripts and temporary workspaces
@@ -93,8 +94,11 @@ be repeated. The first version replays stage 4 of either type (D13).
   class (confirmed earlier-stage output, owner answer before the boundary, pre-existing finding
   written by a person, register, questions), its SHA-256, and the source commit. Pre-existing
   findings are marked as supplied: reproducing one is not a discovery. In a combined engagement the
-  shared `findings/` folder is split by type: a finding of the other type is context, never
-  supplied and never in the reference (architecture, "Assessment types").
+  shared `findings/` folder is split by provenance, the stage that produced each finding, read
+  from the history or, where it cannot settle it, from a person's attribution record frozen before
+  the first run. A finding the other type's stage produced is context, never supplied and never in
+  the reference; one of unknown provenance is in neither type's population and outside agreement.
+  Supplied and context identities are frozen by original id (architecture, "Assessment types").
 - FR5. The reference is written from the reference commit, kept apart from the snapshot and
   never placed where the replay agent can read it.
 - FR6. Before every run the manifest is verified against the stored files: a missing, changed
@@ -102,7 +106,7 @@ be repeated. The first version replays stage 4 of either type (D13).
   still holding the files.
 - FR7. A person records the eligibility of each reference finding (D10) before the first run:
   every reference finding exactly once, no other id. `prepare` refuses until it is complete; its
-  hash is then frozen in the manifest, both arms run under the same hash, and grouping refuses if
+  hash, and in a combined engagement the attribution record's, is then frozen in the manifest, both arms run under the same hash, and grouping refuses if
   it changed.
 
 **Run**
