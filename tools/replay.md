@@ -220,10 +220,12 @@ are at the input (RS14), and:
 
 - a finding at the input that is not declared refuses, named (RS14);
 - a declared id that is not at the input refuses (RS15);
-- a declared finding whose file was changed, on the input's first-parent history, at a commit
-  where stage 4's status was not `not_started` refuses, naming the commit (RS16). The state is
-  read at each commit with the boundary checks' reader; a commit with no state file at all
-  comes before the engagement's stages, and one whose state cannot be read refuses.
+- a declared finding whose file was changed, on the input's first-parent history, by a commit
+  where stage 4's status was not `not_started` refuses, naming the commit (RS16). Stage 4's
+  state is read both before the change (the commit's first parent) and after it (the commit),
+  so a commit that resets stage 4 and adds the finding at once is seen. The state is read with
+  the boundary checks' reader; a commit with no state file at all comes before the
+  engagement's stages, and a state that cannot be read refuses.
 
 The declaration is recorded in the manifest beside the input's reason, and each reference
 finding carries `supplied: true` or `false` from it. Later steps read supplied status from the
@@ -236,9 +238,12 @@ manifest and the finding's original id, never from its group.
   file at the input must also show no drafting: status `not_started`, no `harness` or `agent`,
   no review (RS05). The boundary checks read the status only; this is where an input such as
   the fixture's `stage4-draft` stops.
-- **Required files.** The state file, the decision register, the facts ledger and the owner
-  questions must each be a regular file at the input commit (RS13). A register that exists only
-  in the working tree is not enough: the snapshot is read from the commit.
+- **Required files.** The state file, the facts ledger and the owner questions must each be a
+  regular file at exactly their path at the input commit (RS13): a folder of that name, with
+  files below it, is not the file. The decision register is such a file too, or, when it is a
+  folder of records, a folder holding at least one file that enters the snapshot as a register.
+  A register that exists only in the working tree is not enough: the snapshot is read from the
+  commit.
 - **The trees.** Every entry of both trees, wherever it is: a path that is absolute, has an
   empty, `.` or `..` component, a `.git` component in any case, a control character (DEL
   included) or a backslash, or is not valid Unicode refuses (RS01); a symbolic link refuses (RS02), and
@@ -335,10 +340,10 @@ workspace.
 | RS10 | `replay/manifest.yml` already exists |
 | RS11 | A tree or a file cannot be read at its commit, or a tree entry is not a file |
 | RS12 | Writing failed: what this invocation made is removed, or each path that could not be is named |
-| RS13 | The state file, the decision register, the facts ledger or the owner questions is not a regular file at the input commit |
+| RS13 | The state file, the facts ledger or the owner questions is not a regular file at exactly its path at the input commit; or the decision register is neither such a file nor a folder holding a file that enters the snapshot as a register |
 | RS14 | Findings are at the input and `--supplied` is not given, or a finding at the input is not declared |
 | RS15 | A finding named by `--supplied` is not at the input |
-| RS16 | A finding named by `--supplied` was changed at a commit where stage 4 had begun (or whose state cannot be read) |
+| RS16 | A finding named by `--supplied` was changed by a commit where stage 4 had begun before or after it (or whose state there cannot be read) |
 | RS17 | `replay/`, or a folder built in the store, is a symbolic link or not a folder |
 | RS18 | An earlier snapshot was left incomplete: the marker, one half without the other, or a temporary file; each path to delete is named |
 | RS19 | A file under `findings/`, at the input or the reference, is not named `F-NNN.md` |

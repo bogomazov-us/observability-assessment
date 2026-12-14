@@ -108,7 +108,7 @@ refuses() {
 # only RULE...: the refusals in $out name exactly these rules
 only() {
   local got want
-  got="$(grep -oE ': R[TBS][0-9]{2} ' <<<"$out" | tr -d ': ' | sort -u | tr '\n' ' ')"
+  got="$({ grep -oE ': R[TBS][0-9]{2} ' <<<"$out" || true; } | tr -d ': ' | sort -u | tr '\n' ' ')"
   want="$(printf '%s\n' "$@" | sort -u | tr '\n' ' ')"
   [ "$got" = "$want" ] && ok "  and no other reason" || ko "  reasons $got, expected $want: $out"
 }
@@ -354,6 +354,15 @@ SUPPLIED=F-001,F-002,F-010 refuses "the reset run's finding, declared: written w
   "assessment/findings/F-010.md@$(short "$X1") (An earlier stage 4 run drafts F-010): RS16 F-010 is declared supplied but was changed at $(short "$X1")" "$I" "$B"
 grep -qF "where stage 4 is draft there" <<<"$out" && ok "  and says stage 4 was a draft there" || ko "  RS16 reason: $out"
 only RS16
+# The reset and the finding in one commit: stage 4 is a draft before it and not_started after it,
+# so the state after the change alone would pass. The state before it (the first parent) refuses.
+DR="$(ct "$(indexed input "100644,$drafted,assessment/engagement-state.yml")" "Stage 4 drafted, nothing kept" input)"
+IR="$(ct "$(indexed input "100644,$blob,assessment/findings/F-010.md")" "Stage 4 reset to not_started and F-010 added" "$DR")"
+BR="$(ct reference "Stage 4 confirmed after the reset" "$IR")"
+SUPPLIED=F-001,F-002,F-010 refuses "a finding added by the very commit that resets stage 4" RS16 \
+  "RS16 F-010 is declared supplied but was changed at $(short "$IR")" "$IR" "$BR"
+grep -qF "where stage 4 is draft before it" <<<"$out" && ok "  and says stage 4 was a draft before the change" || ko "  RS16 before: $out"
+only RS16
 
 read -r I B <<<"$(late "$(indexed input "100644,$blob,assessment/stage-4-notes.md")" "Stage 4 notes begun, state untouched")"
 refuses "a stage 4 report alone at the input, the state file untouched" RS04 "assessment/stage-4-notes.md@$(short "$I")" "$I" "$B"
@@ -394,6 +403,39 @@ for f in facts.md assessment/owner-questions.md; do
   refuses "$f missing at the input" RS13 "$f@$(short "$I")" "$I" "$B"
   only RS13
 done
+# A folder where a required file belongs: a file below it is not the file.
+for f in facts.md assessment/owner-questions.md; do
+  read -r I B <<<"$(late "$(indexed "$(without input "$f")" "100644,$blob,$f/stray")" "$f as a folder")"
+  refuses "$f a folder holding a stray file" RS13 "$f@$(short "$I")" "$I" "$B"
+  only RS13
+done
+# A decision register given as a folder (retention reads a file, so plan_snapshot() directly).
+python3 - "$kit/tools" "$E" "$(ct "$(indexed input "100644,$blob,registers/D-01.md")" "A register folder" input)" \
+  "$(ct "$(indexed input "100644,$blob,assessment/findings/F-011.md")" "Findings only" input)" <<'PY' || fail=1
+import sys
+sys.path.insert(0, sys.argv[1])
+import replay
+E, with_file, only_findings = sys.argv[2:5]
+bad = 0
+def check(cond, m):
+    global bad
+    print(("✓ " if cond else "✗ ") + m)
+    bad |= not cond
+lay = replay.LAYOUTS["observability"]
+def plan(a, register, supplied):
+    held, refusals = replay.check_boundaries(E, "input", "reference", "a", "b")
+    held.input = replay.Git(held.root, held.state).resolve(a)
+    return replay.plan_snapshot(replay.Git(held.root, held.state), held, register, supplied, "observability", lay)
+snap, out = plan(with_file, "registers", ["F-001", "F-002"])
+check(snap is not None and ("registers/D-01.md", "register") in [(f[0], f[1]) for f in snap.files],
+      f"a register folder holding a file: the file enters the snapshot as a register {[str(r) for r in out]}")
+snap, out = plan(with_file, "nowhere", ["F-001", "F-002"])
+check(snap is None and [r.rule for r in out] == ["RS13"], f"a register folder that does not exist: RS13 {[str(r) for r in out]}")
+snap, out = plan(only_findings, "assessment/findings", ["F-001", "F-002", "F-011"])
+check(snap is None and "RS13" in [r.rule for r in out] and any("holds no file that enters the snapshot as a register" in str(r) for r in out),
+      f"a register folder whose files are all findings: RS13 {[str(r) for r in out]}")
+sys.exit(bad)
+PY
 read -r I B <<<"$(late "$(indexed input "100644,$blob,assessment/findings/README.md")" "A README among the findings")"
 refuses "a file under findings/ not named F-NNN.md, at the input" RS19 "assessment/findings/README.md@$(short "$I")" "$I" "$B"
 only RS19
@@ -503,14 +545,23 @@ def output(name):
     text = open(os.path.join(kit, "tools/agent", name), encoding="utf-8").read()
     return text.split("\n## Output", 1)[1].split("\n## ", 1)[0]
 def named(sec):
-    """The paths a prompt's Output names in its numbered items: backticked, no space, a file
+    """The paths a prompt's Output names in its numbered items, continuation lines included:
+    backticked, no space, a file
     name with an extension or a folder with /, not a kit file (templates/, tools/); a field name
     such as `journeys` is not a path."""
-    found = []
+    items, item = [], None
     for line in sec.splitlines():
         if re.match(r"\d+\. ", line):
-            found += [x for x in re.findall(r"`([^`\s]+)`", line)
-                      if re.search(r"\.[a-z]+$|/$", x) and not x.startswith(("templates/", "tools/"))]
+            item = [line]
+            items.append(item)
+        elif item is not None and line.startswith((" ", "\t")) and line.strip():
+            item.append(line)  # a continuation line of the item
+        else:
+            item = None
+    found = []
+    for text in ("\n".join(i) for i in items):
+        found += [x for x in re.findall(r"`([^`\s]+)`", text)
+                  if re.search(r"\.[a-z]+$|/$", x) and not x.startswith(("templates/", "tools/"))]
     return found
 def is_output(r, n):
     return any(replay.matches(r, x) for x in lay["confirmed_outputs"][n])

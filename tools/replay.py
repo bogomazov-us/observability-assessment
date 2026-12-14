@@ -930,18 +930,24 @@ def collisions(paths, label, out):
 
 
 def authored_during_stage_4(g, a, path):
-    """The commits on the input's first-parent history that changed path while stage 4's status
-    was not not_started (or could not be read): [(commit, why)]. A commit with no state file at
+    """The commits on the input's first-parent history that changed path while stage 4 had
+    begun: [(commit, why)]. Stage 4's state is read both before the change (the commit's first
+    parent) and after it (the commit), so a commit that resets stage 4 and adds the finding at
+    once is seen; either not not_started, or unreadable, counts. A commit with no state file at
     all comes before the engagement's stages, so no stage had begun there."""
     found = []
     for c in g.read("rev-list", "--first-parent", a, "--", path).split():
-        stages, why = g.stages(c)
-        if stages is None:
-            if why and why.endswith("is not in the commit"):
+        parents = g.parents(c)
+        for side, sha in (("before it", parents[0] if parents else None), ("there", c)):
+            if sha is None:
                 continue
-            found.append((c, f"the state cannot be read there ({why})"))
-        elif status(stages[REPLAYED]) != "not_started":
-            found.append((c, f"stage {REPLAYED} is {status(stages[REPLAYED])} there"))
+            stages, why = g.stages(sha)
+            if stages is None:
+                if why and why.endswith("is not in the commit"):
+                    continue
+                found.append((c, f"the state {side} cannot be read ({why})"))
+            elif status(stages[REPLAYED]) != "not_started":
+                found.append((c, f"stage {REPLAYED} is {status(stages[REPLAYED])} {side}"))
     return found
 
 
@@ -1013,12 +1019,22 @@ def plan_snapshot(g, held, register, declared, kind, lay):
     files, reference, left_out, present = [], [], [], []
     late = False
     if at_a is not None:
-        required = [("the state file", held.state), ("the decision register", register),
-                    ("the facts ledger", lay["facts"]), ("the owner questions", own(lay["owner_questions"]))]
-        missing = [(what, p) for what, p in required if not any(under(x, p) for x in at_a)]
-        for what, p in missing:
+        # Each required artifact exactly at its path, a regular file: a folder of that name, or a
+        # file below it, is not the artifact. The decision register alone may be a folder of
+        # records, and then at least one regular file in it must enter the snapshot as a register.
+        required = [("the state file", held.state), ("the facts ledger", lay["facts"]),
+                    ("the owner questions", own(lay["owner_questions"]))]
+        missing = [(what, p, "") for what, p in required if p not in at_a]
+        if register not in at_a:
+            inside = [x for x in at_a if x.startswith(register + "/")]
+            if not inside:
+                missing.append(("the decision register", register, ""))
+            elif not any(classify(x) == "register" for x in inside):
+                missing.append(("the decision register", register, " (the folder holds no file that enters the "
+                                                                    "snapshot as a register)"))
+        for what, p, more in missing:
             hint = (" (a facts ledger at another path is not supported in this version)"
-                    if p == lay["facts"] else "")
+                    if p == lay["facts"] else more)
             out.append(Refusal(f"{p}@{g.name(a)}", "RS13", f"{what} is not a file at the input commit{hint}: the "
                                                             "snapshot is read from the commit, never the working "
                                                             "tree, and stage 4 needs it"))
