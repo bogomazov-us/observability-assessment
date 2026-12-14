@@ -52,7 +52,7 @@ refuses() {
   if [ $code -eq 1 ] && grep -F ": $rule " <<<"$out" | grep -qF -- "$text"; then ok "$name: $rule"
   else ko "$name: expected exit 1 and $rule ($text), got exit $code: $out"; fi
 }
-edit() { perl -0pi -e "$1" "$R"; }
+edit() { perl -CSD -0pi -e "$1" "$R"; }
 
 # ---- passes ----
 base
@@ -111,6 +111,7 @@ base; edit 's/^delete_by:[^\n]*/delete_by: 2027-08-31T23:59:59/m'; refuses "dele
 base; edit 's/^delete_by:[^\n]*/delete_by: !!timestamp garbage/m'; refuses "delete_by tagged a timestamp, not one" RT04 "delete_by is a date"
 base; edit 's/^delete_by:[^\n]*/delete_by: 2027-W35-1/m'; refuses "delete_by an ISO week date" RT04 "delete_by is a date"
 base; edit 's/^delete_by:[^\n]*/delete_by: "20270831"/m'; refuses "delete_by in basic ISO form" RT04 "delete_by is a date"
+base; edit 's/^delete_by:[^\n]*/delete_by: "\x{0662}\x{0660}\x{0662}\x{0667}-\x{0660}\x{0668}-\x{0663}\x{0661}"/m'; refuses "delete_by in non-ASCII digits" RT04 "delete_by is a date"
 base; edit 's/^withdrawn_ref:[^\n]*/withdrawn_ref: 15/m'; refuses "withdrawn_ref a number" RT04 "withdrawn_ref is null"
 base; edit 's/^withdrawn_ref:[^\n]*/withdrawn_ref: ""/m'; refuses "withdrawn_ref empty text" RT04 "withdrawn_ref is null"
 base; edit 's/^delete_by:/delete-by:/m'; refuses "a misspelt field" RT05 "delete-by: not a field"
@@ -175,6 +176,10 @@ refuses "a store equal to the recorded text once .. is dropped, elsewhere once t
 replay --store "$T/a/store"
 [ $code -eq 0 ] && grep -qF "store $RT/a/store," <<<"$out" \
   && ok "the store as resolved passes, and the check names the canonical path" || ko "resolved store: exit $code: $out"
+base; edit "s|^store:[^\n]*|store: $T/store|m"
+refuses "the reversed case: a store used through a link and .., recorded plainly" RT12 \
+  "is not the one recorded ($T/store, resolved: $RT/store)" --store "$T/b/../store"
+base; edit 's/^store:[^\n]*/store: "\/tmp\/x\\0y"/m'; refuses "a store holding a NUL character" RT04 "store is not a usable filesystem path"
 REPO="$T/a/real" refuses "a folder outside any git repository" RT14 "not inside a git repository"
 
 # ---- several reasons at once: every one is named ----

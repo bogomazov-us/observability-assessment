@@ -38,7 +38,7 @@ REGISTER = "decisions.md"
 # until a later decision withdraws the leave.
 TEXT_FIELDS = ("decision_ref", "store", "environment", "model_provider", "responsible")
 FIELDS = TEXT_FIELDS + ("data_categories", "delete_by", "withdrawn_ref")
-DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # The reasons a retention check refuses (tools/replay.md, "Rules"). RT09 and RT10 are the ones
 # that end processing while stopping and deletion stay possible (FR3).
 RULES = {
@@ -272,6 +272,9 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
 
     canonical = None
     s = doc.get("store")
+    if "store" not in bad and is_text(s) and not path_ok(s.strip()):
+        out.append(Refusal(where, "RT04", "store is not a usable filesystem path (it holds a NUL character)", "store"))
+        bad.add("store")
     if "store" not in bad and is_text(s):
         if not os.path.isabs(s.strip()):
             out.append(Refusal(where, "RT11", f"store is an absolute path, as the leave names it: {s}"))
@@ -280,13 +283,22 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
             if overlap(canonical, root):
                 out.append(Refusal(where, "RT11", f"store {s} (resolved: {canonical}) and the engagement repository "
                                                   f"{root} overlap: client data stays out of its git history"))
-            if store is not None and os.path.realpath(os.path.abspath(store)) != canonical:
-                out.append(Refusal(where, "RT12", f"the store used ({store}, resolved: "
-                                                  f"{os.path.realpath(os.path.abspath(store))}) is not the one "
-                                                  f"recorded ({s}, resolved: {canonical})"))
+            if store is not None:
+                used = os.path.realpath(store) if path_ok(store) else None
+                if used is None:
+                    out.append(Refusal(where, "RT12", "the store used is not a usable filesystem path "
+                                                      "(it holds a NUL character)"))
+                elif used != canonical:
+                    out.append(Refusal(where, "RT12", f"the store used ({store}, resolved: {used}) is not the one "
+                                                      f"recorded ({s}, resolved: {canonical})"))
     if out:
         return None, out
     return Retention(doc, root, canonical), []
+
+
+def path_ok(p):
+    """A path the filesystem can take: realpath() raises on a NUL character."""
+    return "\0" not in p
 
 
 def require_retention(repo, decisions=None, store=None, today=None):
