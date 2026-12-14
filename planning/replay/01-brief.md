@@ -78,7 +78,8 @@ The client does not use it and does not receive it. A replay is an internal meas
 
 - A replay of stage 4 of one confirmed engagement runs on the engagement's own kit version and
   on a new one, under the same conditions, without any client access, from the snapshot alone
-  (scope narrowed in [02-prd.md](02-prd.md), D1 and D9).
+  (scope narrowed in [02-prd.md](02-prd.md), D1 and D9; stage 4 of either assessment type,
+  observability or SRE, D13).
 - The grouping tool places every finding of both sides in exactly one group, and a person
   adjudicates agreement.
 - A person reviews the differences in a fraction of the original review time; the time is

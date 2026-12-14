@@ -1,6 +1,7 @@
 # Replay: epics and stories (phase 5)
 
-**Status:** ready, on the decisions confirmed 2026-12-07. Each story is one pull request with its tests;
+**Status:** ready, on the decisions confirmed 2026-12-07; amended for D13 (both assessment types,
+confirmed 2026-12-14) with stories 5.5, 2.5 and 5.6 and a follow-up to 1.1. Each story is one pull request with its tests;
 the order below respects the dependencies. Sizes: S (a day), M (two to three days), L (a week).
 Requirements and sections: [04-readiness.md](../04-readiness.md).
 
@@ -14,6 +15,17 @@ subcommand calls first.
 *Done when:* each field missing or malformed, a duplicate or absent decision ref, the day after
 `delete_by`, and a withdrawal each refuse with a named reason; the last day passes.
 
+*Follow-up for D13 (1.1 is merged; a small pull request before 2.5).* `assessments` in the record:
+a non-empty list of `observability` and/or `sre`, each once (RT04, the schema). A record without
+the field (story 1.1's form) reads as observability only. The shared check takes the command's
+type, and every type-specific processing command refuses a type not covered (RT15), so a leave
+for observability alone never authorizes SRE processing. `stop` and `purge-check` stay available
+for both types whatever the list says. `cross_type_context`: true or false, absent false (RT04).
+*Done when:* a field present and empty, null, with an
+unknown or repeated type, or not a list, refuses; a record without the field passes
+`observability` and refuses `sre` with RT15, as does `[observability]`; `stop` and `purge-check`
+work for both types under any list; `cross_type_context` that is not a boolean refuses.
+
 **1.2 Stop, withdraw, purge-check (M).** `withdraw D-NN` writes `withdrawn_ref` and calls `stop`;
 `stop` ends running runs (outcome `stopped`) and lists their workspaces; the runner's watchdog
 ends a run at the end of `delete_by`; `purge-check` lists the store, registered workspaces and
@@ -22,6 +34,8 @@ the attested items, checks what it can see after deletion, records the attestati
 register, writes the record atomically, and a stale copy of the record must never authorise
 processing again. `stop` and `purge-check` work when the retention record is missing or
 malformed as well (story 1.1's check refuses such a record even with `processing=False`).
+The record is the engagement's, so `stop` and `purge-check` cover both types' ledgers and store
+folders.
 *Done when:* both commands work after expiry and after withdrawal, when processing refuses; a
 run past `delete_by` is stopped without another command; purge-check fails while a listed file
 remains.
@@ -45,64 +59,151 @@ manifest are the engagement's paths, with no mapping.
 *Done when:* the manifest lists every file once; the reference is outside the snapshot tree; a
 late boundary names the offending file.
 
-**2.3 Verify (S).** Recompute hashes from the store; missing, changed or extra file stops.
+**2.3 Verify (S).** Recompute hashes from the store; missing, changed or extra file stops. One
+manifest at a time, the type's (`--assessment`).
 *Done when:* each of the three cases refuses; verification works with the source repository
-absent.
+absent; on the combined fixture, a file changed in one type's store folder refuses that type only.
 
-**2.4 Eligibility sheet (S).** Generate the sheet from the reference; refuse `prepare` until it
-covers every reference finding once and no other id; freeze its hash at the first `prepare`;
+**2.4 Eligibility sheet (S).** Generate the sheet from the type's reference, and in a combined
+engagement the reference attribution record (`attribution.yml`) with a row for each
+unattributed finding new at the reference (input attribution is settled by 2.5's `snapshot`);
+refuse `prepare`
+until the sheet covers every reference finding once and no other id; freeze its hash at the first `prepare`;
 `group` refuses if it changed.
 *Done when:* a missing row, a duplicate, an unknown id and an edit after the first run each
-refuse.
+refuse; in a combined engagement the reference attribution record is frozen with the sheet, a change to
+it after the first `prepare` makes `group` refuse, and a record that contradicts the other
+type's frozen one refuses `prepare`; the reference record refuses on the same row checks as the
+input record of 2.5 (duplicate, unknown id, invalid type, missing field, creation commit).
+
+**2.5 Both assessment types in the snapshot (M).** Runs right after 2.2 and the 1.1 follow-up,
+on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
+- `--assessment observability|sre` on `snapshot` and every later subcommand, default
+  observability; the default `--state` follows it; the state file's `assessment` field must name
+  the chosen type at both commits (RS13); the leave must list the type (RT15).
+- The type and working folder rule (RS14); the SRE manifest, ledger and store folder at
+  `replay/sre/` and `sre/stage-4/`, the observability ones where 2.2 put them.
+- The boundary checks of 2.1 read the type's state file only, unchanged.
+- The SRE class table, from the SRE stage prompts and the path table, with 2.2's sync test
+  extended to it.
+- In a combined engagement: provenance of each finding from its creation commit (the first on
+  the first-parent history where it is present) and both state files read as metadata; the
+  classes `supplied_finding`, `context_finding`, `unattributed_finding`, `reference_finding` and
+  `other_type` from it, never from the Model line; review files owned by the state file that
+  names them, a conflict refused (RS15).
+- Input attribution: `snapshot` lists each unattributed finding at the input with its creation
+  commit and refuses (RS16) until `attribution-input.yml` beside the type's store folder has a
+  row for it (id, creation commit, type, reason, actor, date); the rows and hash go into the
+  manifest.
+- Shared context: in a combined engagement `snapshot` refuses (RS17) before reading the other
+  type's state file or copying a finding, unless `assessments` lists both types or
+  `cross_type_context` is true.
+- The reference keeps every candidate: this type's reference findings, supplied findings'
+  reference versions and every unattributed finding, stored and hashed at snapshot time.
+- Manifest version 2: `assessment`, the new classes, each finding's original id, creation commit,
+  provenance and attribution, the input attribution record's hash; every consuming command refuses version 1, and a type that differs from
+  `--assessment`, from the manifest's folder or from the ledger's.
+
+*Done when:*
+- the SRE fixture snapshots with every file in its class;
+- a type that disagrees with the state file's `assessment` refuses; an SRE state outside a folder
+  named `sre` refuses; a leave listing observability alone refuses an SRE snapshot (RT15);
+- on the combined fixture both types snapshot from their own commits into their own manifests and
+  store folders, the second without touching the first;
+- the other type's stage 4 notes at the input do not refuse; a review file named by both state
+  files refuses;
+- an observability stage 4 finding at the SRE input is a context finding, in the snapshot and not
+  in `supplied`;
+- an SRE stage 4 finding naming observability dimension 8 is an SRE reference finding;
+- a finding added while both stage 4s were drafting, and one a person added outside both, are
+  unattributed, whatever their Model line; at the input such a finding without a row refuses the
+  snapshot (RS16); an input attribution record with a duplicate row, an unknown id, a type other
+  than `observability`, `sre` or `unresolved`, a missing field, or a creation commit that differs
+  from the history each refuses; one attributed `unresolved` is in neither population and listed
+  apart;
+- an unattributed reference finding is stored and hashed at snapshot time, and attributing it to
+  the type later changes no stored file and needs no source repository;
+- on the combined fixture, an SRE snapshot with `assessments: [sre]` and no `cross_type_context`
+  refuses (RS17), and passes with it set;
+- a side branch forked before the SRE type was set up, merged between its input and reference,
+  refuses (RB06);
+- a version 1 manifest, and a manifest read with the other type, each refuse in `verify`.
 
 ## Epic 3. Runner
 
 **3.1 Prepare and the run ledger (M).** Build the workspace (read-only snapshot files, writable
 working copies verified on creation, kit at the arm's commit read-only, instructions file, local
-repository without remote); assign the run id; append to `runs.yml` with arm, kit version,
-commit, tree hash, and the two status fields.
-*Done when:* run ids never repeat; a reused id refuses; working copies match the manifest when
-created.
+repository without remote); assign the run id; append to the type's ledger with the type, arm,
+kit version, commit, tree hash, and the two status fields. For SRE the workspace keeps the SRE
+paths (state file in `assessment/sre/`, findings and questions in `assessment/`), with the
+context findings in the writable `findings/`.
+*Done when:* run ids never repeat within a ledger; a reused id refuses; working copies match the
+manifest when created; a run of one type cannot be prepared from the other type's manifest.
 
 **3.2 Preflight (M).** The checks of the architecture's table, with an adapter per agent tool for
 its server configuration; the state file differs from the snapshot only in permitted changes;
-network attestation recorded.
+network attestation recorded. Reference unreachable covers both types' references in the store,
+whichever type runs; nothing of the other type's store folder and no other run can be read
+from the runner.
 *Done when:* each check fails on a planted violation (a credential variable, a configured
 server, a git remote, a readable reference, a writable input, an earlier run's output) and the
-run stays `prepared`.
+run stays `prepared`; on the combined fixture, a readable snapshot, run or report of the other
+type fails the check.
 
 **3.3 Replay instructions and the workflow adapter (S).** `templates/replay-instructions.md`
-with the adapter table; no change to any stage prompt or rule file.
-*Done when:* the assembled stage 4 prompt is byte-identical with and without a replay (golden
-test); the template states every row of the adapter table.
+with the adapter table, its paths and gate command filled per type by `prepare`; no change to any
+stage prompt, reference or rule file.
+*Done when:* the assembled stage 4 prompt is byte-identical with and without a replay for both
+types, `prompt.sh 4` and `prompt.sh --assessment sre 4` (golden test); the files the SRE prompt
+binds without appending (`sre/agent/reference/stage-4-reference.md`,
+`tools/agent/reference/evidence-sources.md`) are byte-identical in the workspace's kit and at the
+arm's commit; the template states every row of the adapter table, for each type.
 
 **3.4 Collect (S).** Known output paths only; symlinks and paths outside the workspace refused;
 collection status `collected`, outcome kept; workspace deleted; would ask and would check
 counted against the input (questions by `Q-` id, checks by kind, source, query or path, and
 purpose; a missing catalog field gives "comparability unknown"); a re-asked open question is an
-event citing its `Q-` id. The execution outcome (blocked included) is recorded in `runs.yml`;
-the notes explain it but are not its record.
+event citing its `Q-` id. For SRE the known paths are the SRE ones and the checks are compared with
+the SRE frozen catalogs only; context findings are checked unchanged against the manifest by
+original id, and a changed or dropped one is recorded, never reclassified. The execution outcome
+(blocked included) is recorded in the type's run ledger; the notes explain it but are not its
+record.
 *Done when:* a symlink, a traversal path and an unknown file are refused; a blocked run collects
 with outcome `blocked`; an old question is not counted as new, and asking it again adds an event,
 not a second question record; a check gets each of the three classes from an exact match, an
 incomplete compatible entry, and entries that differ on a known field; precedence holds when an
 exact match sits beside an incomplete entry (not new), when the only incomplete entry has a known
-field that differs (new), and when the catalog cannot be read (comparability unknown).
+field that differs (new), and when the catalog cannot be read (comparability unknown). For SRE:
+an exact match, an incomplete compatible entry and an unreadable catalog in `sre/stage-3-gap.md`
+give not new, comparability unknown and comparability unknown; a check only the other type's
+catalog holds is new; in the combined fixture a new question takes the next id after both types'
+questions, a re-asked question the other type opened is one event citing its `Q-` id and is not
+new, also when the run lists it in its own state file, and a context finding edited to name the SRE model stays context.
 
 ## Epic 4. Comparison
 
-**4.1 Finding reader (S).** Read function ids, `E-` ids under *What we see*, severity, dimension
-and model from finding files, reusing `recordcheck.py`'s parsing.
-*Done when:* the fixture's findings read as expected; a finding without `E-` ids is reported
-malformed.
+**4.1 Finding reader (S).** Read the unit ids (function ids for observability; for SRE the `S-`
+ids that are rows of the frozen catalogue), `E-` ids under *What we see*, severity, dimension
+and model from finding files, reusing `recordcheck.py`'s parsing and `harness-metrics.py`'s
+reading of the Model line. The Model line is descriptive: which findings are read comes from
+the manifest's identities and the attribution record.
+*Done when:* the findings of all three fixtures read as expected; a finding without `E-` ids is
+reported malformed in both types; an SRE finding that cites only `B-` or `T-` rows has no `E-`
+set and is malformed; an `S-` id not in the catalogue is listed and gives no unit; a
+dimension-wide SRE finding has no unit; a tier-2 service's `S-` id is a unit like a tier-1's.
 
 **4.2 Grouping (M).** Evidence ids qualified by provenance; edges by the two rules; connected
 components; the shape table; flags; the accounting invariant; no scores, no tie-breaking. Before
 this story, the fixture gains a run whose own `E-4xx` ids collide with the reference's.
-*Done when:* every shape and flag appears in the tests; random orderings of the inputs give the
-same groups; the invariant holds on every fixture; matching stage 4 ids, or stage 4 entries that
-describe the same check, never create an edge by themselves; findings that also share evidence
-from the frozen input still join through it.
+*Done when:* every shape and flag appears in the tests, for each type; random orderings of the
+inputs give the same groups; the invariant holds on every fixture; matching stage 4 ids, or stage
+4 entries that describe the same check, never create an edge by themselves; findings that also
+share evidence from the frozen input still join through it; SRE findings sharing an `S-` id and
+one input `E-` id join by rule 1, and different services on the same evidence join by rule 2
+with "unit differs"; in the combined fixture every group holds only findings of the replayed
+type's population, an SRE finding naming observability dimension 8 is grouped in the SRE replay
+with "model differs" where it applies, and an `E-` id from the other type's catalogs, or one a run
+defines that the input also defines, is `unresolved:` and joins nothing.
 
 **4.3 Adjudication sheet (S).** One cell per reference finding within its group, the refuted
 variant, and one cell per new replay finding; sample recording.
@@ -116,13 +217,18 @@ without a baseline arm.
 *Done when:* each case has a fixture and an expected report; supplied findings kept, changed
 and dropped are each tested, including a changed supplied finding left alone in its group, which
 is not counted as new; stopped runs are counted beside blocked and failed ones; the report never
-states significance.
+states significance; the report names its type, and the combined fixture gives two reports with
+no figure over both, each listing its context findings changed or dropped and its unattributed
+findings as "provenance unresolved", outside agreement and the discovery measures, and counting
+findings by Model line as description only.
 
 ## Epic 5. Integration
 
-**5.1 Measures (S).** `harness-metrics.py` prints a `replay` section and JSON key from the ledger
-and the report.
-*Done when:* the engagement's own output is byte-identical with and without a replay.
+**5.1 Measures (S).** `harness-metrics.py` prints a `replay` section and JSON key from the ledgers
+and the reports, one entry per type.
+*Done when:* the engagement's own output is byte-identical with and without a replay, for an SRE
+engagement and a combined one too; the combined fixture prints `replay.observability` and
+`replay.sre` apart, and nothing summed over both.
 
 **5.2 Packaging and the kit (S).** `package.sh` refuses `replay/` paths and the store path;
 release, export and init scripts ignore `replay/`.
@@ -132,13 +238,54 @@ canary written at snapshot time is found only in the store.
 **5.3 Method page and SOW clause (S).** `method/agent-replay.md`; a pointer from
 `method/agent-data-handling.md`; an optional clause in `templates/sow.md` naming every field of
 the retention record.
-*Done when:* guardrails and the PDF build pass; the page states what a replay does not measure.
+*Done when:* guardrails and the PDF build pass; the page states what a replay does not measure,
+and that each assessment type is replayed and reported apart.
 
 **5.4 Fixture engagement (M).** A test script that builds a fictional engagement repository with
 stages 1 to 4 confirmed, a re-opened stage, a retention decision, supplied findings and
 reference findings of every verdict; stub agent outputs for both arms.
 *Done when:* the full flow from snapshot to report runs in `test-tools.sh` without network.
 Built first: every other story's tests use it.
+
+**5.5 Fixture engagements for SRE and the combined format (M).** Construction and ground truth
+only; the flow over them is 5.6. The same builder, with its fixed author, dates and git
+configuration, builds two more engagements; the observability build stays byte-identical, which
+its test checks. Each new engagement has its own ground truth, as 5.4 has: `reference.yml` (per
+finding its provenance, class, eligibility, verdict and supplied status), the input and reference
+attribution records a person would write, and stub runs for both arms, checked against their files by the fixture's
+own checker.
+- **SRE alone,** the same fictional company: SRE stages 1 to 4 confirmed in
+  `assessment/sre/`, a re-opened stage, `S-`, `T-` and `B-` rows (one `B-` *not measured*, one
+  tier-2 service), supplied findings, reference findings of every verdict; findings that share an
+  `S-` id and one input `E-` id, different services on the same evidence, a finding on the tier-2
+  service, a dimension-wide finding with no `S-`, an `S-` id that is not in the catalogue, and a
+  finding that cites only `B-` rows (malformed).
+- **Combined, in sequence:** the observability engagement of 5.4, then the SRE type set up after
+  its stage 4 is confirmed (`scope.combined: true` in both state files), SRE stages 1 to 4, and a
+  leave decision naming both types (the tests also write a record listing observability alone,
+  for RT15). At the SRE input: observability findings produced by its stage 4 (context), the supplied
+  F-001 and F-002, which a person wrote outside both stage 4s (unattributed; the input
+  attribution record attributes them to observability, so they are context), and the observability stage 4 notes. Between the SRE input
+  and reference: an SRE stage 4 finding on alerts naming observability dimension 8 (SRE
+  provenance, in the SRE reference); observability stage 4 re-opened while SRE stage 4 drafts, and
+  one finding added then (both drafting: unattributed; the reference attribution record
+  attributes it to SRE), and one more added then and left `unresolved`; a
+  finding with no Model line added by SRE stage 4 (SRE provenance); a review file named by both
+  state files on a tag of its own, for RS15. An SRE stub run re-asks Q-03, which the observability
+  type opened and left open. SRE stage 4 ids continue the engagement's `E-4xx`
+  block, and one SRE finding cites an observability `E-1xx` id. The side branch forked before the
+  SRE set-up is built by the test on these commits' trees, as 2.1's tests build theirs, so the
+  main line stays valid.
+*Done when:* both builds are deterministic; the observability build's commits are unchanged; the
+fixture checker passes on the ground truth and fails on broken copies of it. Built before 2.5,
+whose tests use it.
+
+**5.6 SRE and combined end to end (S).** The full flow, snapshot to report and measures, on the
+fixtures of 5.5, in `test-tools.sh` without network.
+*Done when:* the SRE engagement and each type of the combined one run from snapshot to the
+`replay` section of `harness-metrics.py`, and every value of the ground truth is reproduced: the
+classes, the attribution, the groups, the reports per type and the two entries of the measures.
+Runs after 5.1.
 
 ## Epic 6. Pilot (phase 6, in the engagement's repository)
 
@@ -150,5 +297,7 @@ and the store is purged on its date.
 
 ## Order
 
-5.4 → 1.1 → 2.1 → 2.2 → 2.3 → 2.4 → 1.2 → 3.1 → 3.3 → 3.2 → 3.4 → 4.1 → 4.2 → 4.3 → 4.4 →
-5.1 → 5.2 → 5.3 → 6.1. Epics 1 to 5 fit one minor release (0.24.0); 6.1 follows it.
+5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 → 2.4 → 1.2 → 3.1 → 3.3 → 3.2 → 3.4 →
+4.1 → 4.2 → 4.3 → 4.4 → 5.1 → 5.6 → 5.2 → 5.3 → 6.1. Epics 1 to 5 fit one minor release (0.24.0);
+6.1 follows it. 5.4, 1.1, 2.1 are merged; 2.2 is in review for observability alone, and 2.5
+brings SRE into what 2.1 and 2.2 built.

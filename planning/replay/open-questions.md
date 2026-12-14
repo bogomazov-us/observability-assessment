@@ -15,10 +15,11 @@ document updated.
 | 8 | Does a replay reuse the stage prompts unchanged, with a replay mode in the rules, or a separate wrapper? | Changing the prompts for replay would measure a different harness | Architecture |
 | 9 | How are "would ask" questions counted and shown? | A version that asks more is not worse by itself | Requirements |
 | 10 | Is the replay share shown per stage, per dimension, per severity? | Decides what a maintainer can act on | Requirements |
+| 11 | Does the first version cover the SRE assessment as well, and how is a combined engagement replayed? | The SRE type has its own stages, records and folders; a combined engagement shares `findings/` | Requirements, after confirmation |
 
 ## Answers so far
 
-All ten are closed: the owner confirmed D1 to D12 on 2026-12-07.
+All eleven are closed: the owner confirmed D1 to D12 on 2026-12-07, and D13 on 2026-12-14.
 
 | # | Answer |
 |---|---|
@@ -32,3 +33,4 @@ All ten are closed: the owner confirmed D1 to D12 on 2026-12-07.
 | 8 | Prompts unchanged; a workspace with its own instructions file and a workflow adapter, in an isolated runner ([architecture](03-architecture.md#the-runner-and-the-workspace-fr8-to-fr11-d12-open-question-8)) |
 | 9 | Only questions and checks new against the input count (D6) |
 | 10 | Per finding group, by severity and dimension; agreement per run and arm (D7) |
+| 11 | Stage 4 of either type; a combined engagement once per type, never pooled ([architecture](03-architecture.md#assessment-types-d13), D13) |
