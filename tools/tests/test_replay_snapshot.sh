@@ -48,7 +48,7 @@ withdrawn_ref: null
 EOF
 }
 record "$STORE"
-M="$E/replay/manifest.yml"
+M="$E/replay/manifest.yml"; ER="$(cd "$E" && pwd -P)"
 G() { git -C "$E" "$@"; }
 ct() { local tree="$1" msg="$2"; shift 2; local p=(); for x in "$@"; do p+=(-p "$x"); done; G commit-tree "$tree^{tree}" ${p[@]+"${p[@]}"} -m "$msg"; }
 short() { G rev-parse --short "$1"; }
@@ -68,16 +68,33 @@ indexed() {
   for e in "$@"; do GIT_INDEX_FILE="$idx" G update-index --add --cacheinfo "$e"; done
   GIT_INDEX_FILE="$idx" G write-tree; rm -f "$idx"
 }
+# without REV PATH: the tree of REV without PATH
+without() {
+  local idx="$T/index.$$"; rm -f "$idx"
+  GIT_INDEX_FILE="$idx" G read-tree "$1"; GIT_INDEX_FILE="$idx" G update-index --force-remove "$2"
+  GIT_INDEX_FILE="$idx" G write-tree; rm -f "$idx"
+}
+# state REV 'KEY: VALUE' [STAGE]: a blob of REV's state file with KEY set at the top level, or on
+# stage STAGE's record
+state() {
+  G show "$1:assessment/engagement-state.yml" | python3 -c 'import sys, yaml
+doc = yaml.safe_load(sys.stdin)
+target = next(x for x in doc["stages"] if x["number"] == int(sys.argv[2])) if len(sys.argv) > 2 else doc
+target.update(yaml.safe_load(sys.argv[1]))
+sys.stdout.write(yaml.safe_dump(doc, sort_keys=False))' "$2" ${3:+"$3"} | G hash-object -w --stdin
+}
 # late TREE MESSAGE: an input commit with TREE on top of `input`, and a reference after it with the
 # reference's tree, so the boundaries hold: prints "INPUT REFERENCE"
 late() { local i; i="$(ct "$1" "$2" input)"; echo "$i $(ct reference "Stage 4 confirmed after: $2" "$i")"; }
-clean() { chmod -R u+w "$STORE" 2>/dev/null || true; rm -rf "${STORE:?}"/* "${STORE:?}"/.[!.]* "$M"; }
-# snapshot INPUT REFERENCE [ARGS...]: the snapshot with both reasons, on day TODAY
+clean() { chmod -R u+w "$STORE" 2>/dev/null || true; rm -rf "${STORE:?}"/* "${STORE:?}"/.[!.]* "$M" "$E"/replay/.manifest.*.partial; }
+# snapshot INPUT REFERENCE [ARGS...]: the snapshot with both reasons, on day TODAY, declaring
+# F-001 and F-002 supplied unless SUPPLIED says otherwise (omit: no --supplied at all)
 snapshot() {
-  local a="$1" b="$2"; shift 2
+  local a="$1" b="$2" sup=(); shift 2
+  [ "${SUPPLIED-}" = omit ] || sup=(--supplied "${SUPPLIED:-F-001,F-002}")
   run python3 "$T/drive.py" "$kit/tools" "${TODAY:-2027-06-15}" snapshot --repo "$E" --input-commit "$a" \
     --reference-commit "$b" --reason-input "the last commit before stage 4 began drafting" \
-    --reason-reference "the confirmation that closed that run" "$@"
+    --reason-reference "the confirmation that closed that run" ${sup[@]+"${sup[@]}"} "$@"
 }
 # nothing: the store is empty and no manifest exists
 nothing() { [ -z "$(find "$STORE" -mindepth 1 2>/dev/null)" ] && [ ! -e "$M" ]; }
@@ -191,7 +208,7 @@ check(all(f["class"] == "process_record" for f in m["left_out"] if "/progress/" 
 
 # supplied findings marked, as reference.yml gives them
 truth = yaml.safe_load(open(os.path.join(kit, "tools/tests/fixtures/replay/reference.yml")))["findings"]
-check(m["supplied"] == ["F-001", "F-002"] and [f["id"] for f in snap if f["class"] == "supplied_finding"] == ["F-001", "F-002"],
+check(m["input"]["supplied"] == ["F-001", "F-002"] and [f["id"] for f in snap if f["class"] == "supplied_finding"] == ["F-001", "F-002"],
       "F-001 and F-002, written before stage 4, are marked supplied")
 check({f["id"]: f["supplied"] for f in ref} == {k: v["supplied"] for k, v in truth.items()},
       "each reference finding's supplied mark is reference.yml's: F-001 and F-002 supplied, F-003 to F-009 not")
@@ -216,7 +233,7 @@ def walk(x, key=None):
         leaves.append((key, x))
 walk(m)
 keys = {k for k, _ in leaves}
-check(keys <= {"manifest", "stage", "written_on", "decision_ref", "state", "commit", "reason", "rule", "held",
+check(keys <= {"manifest", "stage", "assessment", "written_on", "decision_ref", "state", "commit", "reason", "rule", "held",
                "supplied", "folder", "path", "class", "id", "sha256"}, f"the manifest's values are all metadata: {sorted(keys)}")
 lines = set()
 for top in (S, Rf):
@@ -227,13 +244,14 @@ for top in (S, Rf):
 check(not [x for x in lines if x in text], "no line of any stored file appears in the manifest")
 
 # boundaries, reasons and checks
-check(m["input"] == {"commit": a, "reason": "the last commit before stage 4 began drafting"}
+check(m["input"] == {"commit": a, "reason": "the last commit before stage 4 began drafting", "supplied": ["F-001", "F-002"]}
       and m["reference"] == {"commit": b, "reason": "the confirmation that closed that run"},
-      "both commits, in full, and both reasons are recorded")
+      "both commits, in full, both reasons and the person's declaration of supplied findings are recorded")
 check([c["rule"] for c in m["checks"]] == ["RB05", "RB07", "RB08", "RB09", "RB10", "RB11", "RB14",
-                                           "RS01", "RS02", "RS03", "RS04", "RS05", "RS06"],
+                                           "RS01", "RS02", "RS03", "RS04", "RS05", "RS06", "RS13", "RS14", "RS16",
+                                           "RS19"],
       f"the checks that held are recorded: {[c['rule'] for c in m['checks']]}")
-check(m["decision_ref"] == "D-14" and m["written_on"] == "2027-06-15" and m["state"] == "assessment/engagement-state.yml",
+check(m["assessment"] == "observability" and m["decision_ref"] == "D-14" and m["written_on"] == "2027-06-15" and m["state"] == "assessment/engagement-state.yml",
       "the leave's decision, the day (the one a Python caller gives) and the state file are recorded")
 
 # the schema
@@ -252,7 +270,12 @@ else:
     Draft7Validator.check_schema(S_)
     errs = [e.message for e in Draft7Validator(S_).iter_errors(m)]
     check(not errs, f"the manifest validates against the schema {errs[:2]}")
-check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 13)}, "SNAPSHOT_RULES lists RS01 to RS12")
+check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 21)}, "SNAPSHOT_RULES lists RS01 to RS20")
+import re
+pat = re.compile(S_["definitions"]["path"]["pattern"])
+probe = ["a/b.md", "../a", "a/./b", "/a", "a//b", "a/", "a\\b", ".git/x", "x/.GIT", "x/.github/y", "a\x7fb", "a\x01b", ".hidden/x"]
+check(all(bool(pat.search(x)) == (replay.unsafe(x.encode())[1] is None) for x in probe),
+      "the schema's path pattern allows exactly what unsafe() allows, on the probes")
 sys.exit(bad)
 PY
 
@@ -265,9 +288,15 @@ snapshot input reference
 only RS09 RS10
 rm -f "$M"
 snapshot input reference
-[ $code -eq 1 ] && grep -q ": RS09 " <<<"$out" && [ ! -e "$M" ] \
-  && ok "the store's snapshot alone, its manifest deleted, still refuses (RS09), and writes no manifest" || ko "store only: $out"
-only RS09
+[ $code -eq 1 ] && grep -q ": RS09 " <<<"$out" && grep -q ": RS18 an earlier snapshot was left incomplete (only part of it is there): delete $STORE/stage-4 " <<<"$out" && [ ! -e "$M" ] \
+  && ok "the store's snapshot alone, its manifest deleted: incomplete (RS18, naming what to delete), and RS09; no manifest written" \
+  || ko "store only: $out"
+only RS09 RS18
+clean; : >"$M"
+snapshot input reference
+[ $code -eq 1 ] && grep -qF "delete $ER/replay/manifest.yml under the leave" <<<"$out" && [ -z "$(find "$STORE" -mindepth 1)" ] \
+  && ok "a manifest alone, with no stage-4/ in the store: RS10, and RS18 naming the manifest" || ko "manifest only: $out"
+only RS10 RS18
 clean; mkdir -p "$STORE/stage-4"; : >"$M"
 snapshot input reference
 [ $code -eq 1 ] && only RS09 RS10
@@ -291,8 +320,41 @@ TODAY=2027-09-01 refuses "past delete_by into an empty store: nothing is written
 refuses "an input at stage4-draft names the stage 4 notes" RS04 "assessment/stage-4-notes.md@$(short stage4-draft)" stage4-draft reference
 grep -qF "assessment/progress/stage-4.md@$(short stage4-draft)" <<<"$out" && grep -qF "assessment/engagement-state.yml@$(short stage4-draft)" <<<"$out" \
   && grep -qF "RS05 at the input, stage 4's record shows its drafting had begun (its status is draft; harness is set; agent is set)" <<<"$out" \
-  && ok "  and the progress log, and the state file where stage 4 is a draft (RS05)" || ko "  stage4-draft: $out"
-only RS04 RS05
+  && grep -qF ": RS14 F-003 is at the input but not declared supplied" <<<"$out" \
+  && ok "  and the progress log, the state file where stage 4 is a draft (RS05), and the undeclared drafts (RS14)" || ko "  stage4-draft: $out"
+only RS04 RS05 RS14
+
+# A register named by --decisions never takes a stage 4 output out of RS04: the notes, holding a
+# valid decision table in the working tree too, so that retention passes.
+read -r I B <<<"$(late "$(indexed input "100644,$(G rev-parse leave:decisions.md),assessment/stage-4-notes.md")" "Stage 4 notes holding a register")"
+cp "$E/assessment/stage-4-notes.md" "$T/notes.bak"; cp "$E/decisions.md" "$E/assessment/stage-4-notes.md"
+refuses "--decisions naming the stage 4 notes: the notes still refuse as stage 4's" RS04 "assessment/stage-4-notes.md@$(short "$I")" \
+  "$I" "$B" --decisions "$E/assessment/stage-4-notes.md"
+only RS04
+cp "$T/notes.bak" "$E/assessment/stage-4-notes.md"
+
+# ---- supplied findings: the person's declaration, never presence alone ----
+SUPPLIED=omit refuses "findings at the input and no --supplied" RS14 "findings are at the input (F-001, F-002) and --supplied is not given" input reference
+only RS14
+SUPPLIED=none refuses "--supplied none while F-001 and F-002 are at the input" RS14 "F-001 is at the input but not declared supplied" input reference
+only RS14
+SUPPLIED=F-001,F-002,F-099 refuses "a declared finding that is not at the input" RS15 "--supplied names F-099" input reference
+only RS15
+SUPPLIED=F1 snapshot input reference
+[ $code -eq 2 ] && ok "a malformed --supplied is a usage error, exit 2" || ko "--supplied F1: exit $code"
+# An earlier stage 4 run left F-010; the state is then reset to not_started and its notes removed.
+drafted="$(state input '{status: draft, harness: 0.23.0, agent: Example Agent}' 4)"
+X1="$(ct "$(indexed input "100644,$blob,assessment/findings/F-010.md" "100644,$drafted,assessment/engagement-state.yml")" \
+  "An earlier stage 4 run drafts F-010" input)"
+I="$(ct "$(indexed input "100644,$blob,assessment/findings/F-010.md")" "State reset, notes removed" "$X1")"
+B="$(ct reference "Stage 4 confirmed after the reset" "$I")"
+refuses "the reset run's finding, not declared" RS14 "F-010 is at the input but not declared" "$I" "$B"
+only RS14
+SUPPLIED=F-001,F-002,F-010 refuses "the reset run's finding, declared: written while stage 4 had begun" RS16 \
+  "assessment/findings/F-010.md@$(short "$X1") (An earlier stage 4 run drafts F-010): RS16 F-010 is declared supplied but was changed at $(short "$X1")" "$I" "$B"
+grep -qF "where stage 4 is draft there" <<<"$out" && ok "  and says stage 4 was a draft there" || ko "  RS16 reason: $out"
+only RS16
+
 read -r I B <<<"$(late "$(indexed input "100644,$blob,assessment/stage-4-notes.md")" "Stage 4 notes begun, state untouched")"
 refuses "a stage 4 report alone at the input, the state file untouched" RS04 "assessment/stage-4-notes.md@$(short "$I")" "$I" "$B"
 only RS04
@@ -322,6 +384,30 @@ only RS06
 
 # ---- the register, the store, the write ----
 cp "$E/decisions.md" "$T/decisions.md"
+mkdir -p "$E/registers"; cp "$E/decisions.md" "$E/registers/decisions.md"
+refuses "a register in the working tree that the input commit does not have" RS13 \
+  "the decision register is not a file at the input commit" input reference --decisions "$E/registers/decisions.md"
+only RS13
+rm -rf "$E/registers"
+for f in facts.md assessment/owner-questions.md; do
+  read -r I B <<<"$(late "$(without input "$f")" "Without $f")"
+  refuses "$f missing at the input" RS13 "$f@$(short "$I")" "$I" "$B"
+  only RS13
+done
+read -r I B <<<"$(late "$(indexed input "100644,$blob,assessment/findings/README.md")" "A README among the findings")"
+refuses "a file under findings/ not named F-NNN.md, at the input" RS19 "assessment/findings/README.md@$(short "$I")" "$I" "$B"
+only RS19
+FR="$(ct "$(indexed reference "100644,$blob,assessment/findings/F-003-old.md")" "A stray file at the reference" "$(G rev-parse reference^)")"
+refuses "a file under findings/ not named F-NNN.md, at the reference" RS19 "assessment/findings/F-003-old.md@$(short "$FR")" input "$FR"
+only RS19
+typed="$(state input 'assessment: sre')"
+read -r I B <<<"$(late "$(indexed input "100644,$typed,assessment/engagement-state.yml")" "Typed SRE")"
+refuses "a state file of type sre" RS20 "the assessment type is sre" "$I" "$B"
+only RS20
+SI="$(ct "$(indexed input "100644,$(G rev-parse input:assessment/engagement-state.yml),assessment/sre/engagement-state.yml")" "An SRE state" input)"
+SB="$(ct "$(indexed reference "100644,$(G rev-parse reference:assessment/engagement-state.yml),assessment/sre/engagement-state.yml")" "SRE confirmed" "$SI")"
+refuses "a state file in an sre/ folder" RS20 "the assessment type is sre" "$SI" "$SB" --state assessment/sre/engagement-state.yml
+only RS20
 refuses "a decision register outside the repository" RS07 "is not inside the engagement repository" input reference --decisions "$T/decisions.md"
 clean; snapshot input reference --decisions "$E/decisions.md"
 [ $code -eq 0 ] && ok "--decisions naming the register inside the repository: written" || ko "--decisions inside: $out"
@@ -338,17 +424,70 @@ fails() {
 clean; chmod 555 "$STORE"
 snapshot input reference
 chmod 755 "$STORE"
-fails RS12 "the snapshot cannot be written, and nothing is left of it" && nothing \
+fails RS12 "what it had written is removed" && nothing \
   && ok "a store that cannot be written: RS12, and nothing is written" || ko "  read-only store: $(find "$STORE" -mindepth 1 | head -3)"
 clean; chmod 555 "$E/replay"
 snapshot input reference
 chmod 755 "$E/replay"
-fails RS12 "nothing is left of it" && nothing \
+fails RS12 "what it had written is removed" && nothing \
   && ok "a manifest that cannot be written: RS12, and the store's snapshot is removed again" \
   || ko "  read-only replay/: $(find "$STORE" -mindepth 1 | head -3)"
+
+# ---- where it writes: no link on the way, and failures injected ----
+mv "$E/replay" "$T/replay-outside"; ln -s "$T/replay-outside" "$E/replay"
+refuses "replay/ a symbolic link out of the repository" RS17 "$ER/replay is a symbolic link" input reference
+[ ! -e "$T/replay-outside/manifest.yml" ] && ok "  and no manifest is written outside" || ko "  a manifest was published outside"
+rm "$E/replay"; mv "$T/replay-outside" "$E/replay"
+# inject MODE: the snapshot of input to reference with a failure injected from Python:
+#   link    the manifest's link fails
+#   stuck   the link fails and the removal of the store's folder does nothing
+#   crash   the process dies at the link, after the folder is renamed into place
+cat >"$T/inject.py" <<'PY2'
+import datetime, os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+mode = sys.argv[2]
+def fail(*a, **k):
+    raise OSError("injected: the link fails")
+if mode in ("link", "stuck"):
+    replay.os.link = fail
+if mode == "stuck":
+    replay.shutil.rmtree = lambda *a, **k: None
+if mode == "crash":
+    replay.os.link = lambda *a, **k: os._exit(3)
+sys.exit(replay.main(sys.argv[3:], today=datetime.date(2027, 6, 15)))
+PY2
+inject() {
+  run python3 "$T/inject.py" "$kit/tools" "$1" snapshot --repo "$E" --input-commit input --reference-commit reference \
+    --reason-input a --reason-reference b --supplied F-001,F-002
+}
+clean; inject link
+fails RS12 "injected: the link fails" && grep -qF "what it had written is removed" <<<"$out" && nothing \
+  && [ -z "$(find "$STORE" "$E/replay" -name '*.partial*')" ] \
+  && ok "the manifest's link fails: RS12, the store's folder and the temporary manifest are removed" || ko "  link: $(find "$STORE" "$E/replay" -mindepth 1)"
+clean; inject stuck
+fails RS12 "these could not be removed and are left: $STORE/stage-4;" && [ -d "$STORE/stage-4" ] && [ ! -e "$M" ] \
+  && ok "the removal fails too: RS12 names what is left, never claims nothing is" || ko "  stuck: $out"
+snapshot input reference
+[ $code -eq 1 ] && grep -qF "RS18 an earlier snapshot was left incomplete (its marker is still in place): delete $STORE/stage-4 " <<<"$out" \
+  && ok "  and the next snapshot refuses it as incomplete (RS18)" || ko "  after stuck: $out"
+only RS09 RS18
+clean; inject crash
+[ $code -eq 3 ] && [ -f "$STORE/stage-4/.incomplete" ] && [ ! -e "$M" ] && ok "a crash between the two steps leaves the marker in place" \
+  || ko "crash: exit $code; $(find "$STORE" -maxdepth 2)"
+snapshot input reference
+[ $code -eq 1 ] && grep -qF "(its marker is still in place): delete $STORE/stage-4, $ER/replay/.manifest." <<<"$out" \
+  && ok "  and the next snapshot refuses it (RS18), naming the folder and the temporary manifest to delete" || ko "  after crash: $out"
+only RS09 RS18
+clean; printf 'not ours\n' >"$E/replay/.manifest.foreign.partial"; cp "$E/replay/.manifest.foreign.partial" "$T/foreign"
+snapshot input reference
+[ $code -eq 1 ] && grep -qF "delete $ER/replay/.manifest.foreign.partial" <<<"$out" && cmp -s "$T/foreign" "$E/replay/.manifest.foreign.partial" \
+  && nothing && ok "a temporary manifest it did not make: RS18, and the file is left as it was" || ko "foreign partial: $out"
+only RS18
+clean
 [ -z "$(find "$STORE" "$E/replay" -name '*.partial*')" ] && ok "  no partial file is left" || ko "  partial files left"
 
-# ---- the classes come from the kit ----
+# ---- the classes come from the kit, both ways ----
 python3 - "$kit" <<'PY' || fail=1
 import os, re, sys
 kit = sys.argv[1]
@@ -359,24 +498,46 @@ def check(cond, m):
     global bad
     print(("✓ " if cond else "✗ ") + m)
     bad |= not cond
+lay = replay.LAYOUTS["observability"]
 def output(name):
     text = open(os.path.join(kit, "tools/agent", name), encoding="utf-8").read()
     return text.split("\n## Output", 1)[1].split("\n## ", 1)[0]
+def named(sec):
+    """The paths a prompt's Output names in its numbered items: backticked, no space, a file
+    name with an extension or a folder with /, not a kit file (templates/, tools/); a field name
+    such as `journeys` is not a path."""
+    found = []
+    for line in sec.splitlines():
+        if re.match(r"\d+\. ", line):
+            found += [x for x in re.findall(r"`([^`\s]+)`", line)
+                      if re.search(r"\.[a-z]+$|/$", x) and not x.startswith(("templates/", "tools/"))]
+    return found
+def is_output(r, n):
+    return any(replay.matches(r, x) for x in lay["confirmed_outputs"][n])
 prompts = {1: "stage-1-inventory.md", 2: "stage-2-target-model.md", 3: "stage-3-gap.md"}
-for n, paths in replay.CONFIRMED_OUTPUTS.items():
+for n, paths in lay["confirmed_outputs"].items():
     sec = output(prompts[n])
     for p in paths:
         check(f"`{p}" in sec, f"stage {n}'s output {p} is named under Output in tools/agent/{prompts[n]}")
+    for p in named(sec):
+        check(is_output(p, n), f"{p}, named under Output in tools/agent/{prompts[n]}, is a confirmed output of stage {n}")
 sec4 = output("stage-4-findings.md")
 check("`stage-4-notes.md`" in sec4 and "`findings/F-NNN.md`" in sec4, "stage 4's report and findings are named under its Output")
-check("`progress/stage-N.md`" in open(os.path.join(kit, "tools/agent/rules/progress-log.md")).read(),
+for p in named(sec4):
+    work = any(replay.matches(p, x) for x in lay["stage_4_work"])
+    check(work or p.startswith(lay["findings"]), f"{p}, named under stage 4's Output, is stage 4's work or a finding")
+check("`progress/stage-N.md`" in open(os.path.join(kit, "tools/agent/rules/progress-log.md")).read()
+      and any(replay.matches("progress/stage-4.md", x) for x in lay["stage_4_work"]),
       "the progress log's path is the rule's: progress/stage-N.md")
-check("reviews/stage-1-round-1.md" in open(os.path.join(kit, "templates/engagement-state.yml")).read(),
+check("reviews/stage-1-round-1.md" in open(os.path.join(kit, "templates/engagement-state.yml")).read()
+      and any(replay.matches("reviews/stage-4-round-1.md", x) for x in lay["stage_4_work"]),
       "the review files' path is the state template's: reviews/stage-N-round-M.md")
 init = open(os.path.join(kit, "tools/agent/init-engagement.sh")).read()
-check('FACTS="facts.md"' in init and 'DECISIONS="decisions.md"' in init and "owner questions and findings stay shared in WORK" in init,
+check(f'FACTS="{lay["facts"]}"' in init and f'DECISIONS="{replay.REGISTER}"' in init
+      and "owner questions and findings stay shared in WORK" in init,
       "the registers' places are init-engagement.sh's defaults")
 check(replay.STATE == "assessment/engagement-state.yml" and 'WORK="assessment"' in init, "the work folder is init's default")
+check(sorted(replay.LAYOUTS) == ["observability"], "one table per assessment type; SRE has none yet and refuses (RS20)")
 sys.exit(bad)
 PY
 

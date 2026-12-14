@@ -10,7 +10,8 @@
 # retention check runs first, on a fixed day, through replay.main() from Python (drive.py). When
 # the boundaries hold, snapshot goes on to write (story 2.2, test_replay_snapshot.sh): each run
 # here starts from an empty store and no manifest, and an input where stage 4 had begun passes
-# these checks and is then refused by the snapshot's own (RS04, RS05). No network.
+# these checks and is then refused by the snapshot's own (RS04, RS05, RS14). F-001 and F-002 are
+# declared supplied. No network.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 kit="$here/../.."
@@ -81,7 +82,7 @@ snapshot() {
   chmod -R u+w "$STORE"; rm -rf "${STORE:?}/stage-4" "$E/replay/manifest.yml"
   run python3 "$T/drive.py" "$kit/tools" "${TODAY:-2027-06-15}" snapshot --repo "$E" --input-commit "$a" \
     --reference-commit "$b" --reason-input "the last commit before stage 4 began drafting" \
-    --reason-reference "the confirmation that closed that run" "$@"
+    --reason-reference "the confirmation that closed that run" --supplied F-001,F-002 "$@"
 }
 # refuses NAME RULE TEXT INPUT REFERENCE [ARGS...]: exit 1 and one line holding `: RULE ` and TEXT
 refuses() {
@@ -168,7 +169,7 @@ refuses "the input after stage 4 is confirmed" RB08 "stage 4 is already confirme
 snapshot stage4-draft reference
 [ $code -eq 1 ] && held && ok "an input where stage 4 is a draft with outputs passes 2.1: the late boundary is story 2.2's check" \
   || ko "stage4-draft: exit $code: $out"
-only RS04 RS05
+only RS04 RS05 RS14
 D="$(ct "$(state_tree input edit4 'status: draft')" "Stage 4 marked draft, no outputs yet" input)"
 BD="$(ct reference "Stage 4 confirmed after a bare draft" "$D")"
 snapshot "$D" "$BD"

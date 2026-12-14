@@ -9,7 +9,7 @@ $schema: http://json-schema.org/draft-07/schema#
 title: Replay manifest
 type: object
 additionalProperties: false
-required: [manifest, stage, written_on, decision_ref, state, input, reference, checks, supplied, snapshot,
+required: [manifest, stage, assessment, written_on, decision_ref, state, input, reference, checks, snapshot,
            reference_findings, left_out]
 properties:
   manifest:
@@ -18,6 +18,9 @@ properties:
   stage:
     description: The stage a replay drafts again.
     const: 4
+  assessment:
+    description: The assessment type whose artifact classes sorted the files.
+    enum: [observability]
   written_on:
     description: The UTC date the snapshot was written.
     type: string
@@ -29,8 +32,19 @@ properties:
     description: The state file, from the repository root.
     $ref: '#/definitions/path'
   input:
-    description: The input commit, the last before stage 4 began drafting, and the person's reason.
-    $ref: '#/definitions/boundary'
+    description: >-
+      The input commit, the last before stage 4 began drafting, the person's reason, and the
+      person's declaration of the findings written before stage 4 (--supplied; empty for none).
+    type: object
+    additionalProperties: false
+    required: [commit, reason, supplied]
+    properties:
+      commit: {$ref: '#/definitions/commit'}
+      reason: {$ref: '#/definitions/text'}
+      supplied:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/definitions/finding_id'}
   reference:
     description: The reference commit, the confirmation that closed that run of stage 4, and the person's reason.
     $ref: '#/definitions/boundary'
@@ -45,11 +59,6 @@ properties:
       properties:
         rule: {type: string, pattern: '^R[BS][0-9]{2}$'}
         held: {$ref: '#/definitions/text'}
-  supplied:
-    description: The ids of the findings a person wrote before stage 4 (present at the input).
-    type: array
-    uniqueItems: true
-    items: {$ref: '#/definitions/finding_id'}
   snapshot:
     description: What the agent may see, at the engagement's own paths, read at the input commit.
     type: object
@@ -104,9 +113,12 @@ definitions:
     type: string
     pattern: '\S'
   path:
-    description: A git path from the repository root, relative, with no empty, . or .. component.
+    description: >-
+      A git path from the repository root, as tools/replay.py's unsafe() allows: relative, no
+      empty, . or .. component, no .git component in any case, no control character (DEL
+      included), no backslash.
     type: string
-    pattern: '^(?!/)(?!.*(^|/)\.{0,2}(/|$))[^\\\x00-\x1f]+$'
+    pattern: '^(?!/)(?!(.*/)?(\.{0,2}|\.[Gg][Ii][Tt])(/|$))[^\\\x00-\x1f\x7f]+$'
   commit:
     type: string
     pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$'

@@ -9,7 +9,8 @@ and the manifest.
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
 tools/replay.py snapshot --input-commit A --reference-commit B --reason-input TEXT
-                         --reason-reference TEXT [--repo DIR] [--decisions FILE] [--state PATH]
+                         --reason-reference TEXT [--supplied IDS] [--repo DIR] [--decisions FILE]
+                         [--state PATH]
 ```
 
 `retention` finds the engagement repository that holds `DIR` (default: the current folder): its
@@ -172,56 +173,85 @@ When the retention check and the boundaries hold, `snapshot` reads both commits 
 (`ls-tree` and `cat-file`, replace refs ignored, every exit status checked). Nothing is checked
 out and no file of the working tree is read. It sorts each file of the input commit into an
 artifact class ([planning/replay](../planning/replay/03-architecture.md), "Snapshot and
-reference"), checks both trees, and only then writes.
+reference"), checks both trees and the place it writes to, and only then writes.
 
 ### Artifact classes
 
 The kit keeps no machine-readable list of what each stage writes. `replay.py` names it in one
-place (`CONFIRMED_OUTPUTS`, `STAGE_4_WORK`, `FINDINGS`, `PROCESS_RECORDS`, `FACTS`,
-`OWNER_QUESTIONS`), read from the kit's own files, and `test_replay_snapshot.sh` checks each
-entry against the file it comes from. Paths are the engagement's own, from the repository root;
-"work folder" is the state file's folder (`assessment/` by default, or that of `--state`).
+table per assessment type (`LAYOUTS`), chosen in one place (`layout()`), read from the kit's own
+files. `test_replay_snapshot.sh` checks it both ways: each entry against the file it comes from,
+and each path a stage 1 to 4 prompt names under Output against the table. Paths are the
+engagement's own, from the repository root; "work folder" is the state file's folder
+(`assessment/` by default, or that of `--state`).
 
 | Class | Which files, at the input commit | Read from | Where it goes |
 |---|---|---|---|
-| `confirmed_output` | `inventory.md`, `scan.md`, `exports/` (stage 1); `spec/observability-spec.yml`, `stage-2-notes.md` (stage 2); `stage-3-gap.md` (stage 3), in the work folder | the numbered items under "Output" in `tools/agent/stage-1-inventory.md`, `stage-2-target-model.md`, `stage-3-gap.md` | snapshot |
-| `register` | `facts.md` and the decision register (`decisions.md`, or `--decisions`: a file or folder inside the repository) at the root; `owner-questions.md` in the work folder | `tools/agent/init-engagement.sh`, its defaults | snapshot |
-| `state` | the state file | `--state` | snapshot |
-| `supplied_finding` | `findings/F-NNN.md` in the work folder: written by a person before stage 4 | `stage-4-findings.md`, "Inputs" and "Output" | snapshot, marked supplied |
 | `stage_4_work` | `stage-4-notes.md`, `progress/stage-4.md`, `reviews/stage-4-*` in the work folder, and any file stage 4's reviews name in the state file | `stage-4-findings.md` "Output", `rules/progress-log.md`, `templates/engagement-state.yml` | nowhere: at the input it refuses (RS04) |
+| `supplied_finding` | `findings/F-NNN.md` in the work folder, each declared by `--supplied` | `stage-4-findings.md`, "Inputs" and "Output" | snapshot, marked supplied |
+| `state` | the state file | `--state` | snapshot |
+| `register` | `facts.md` and the decision register (`decisions.md`, or `--decisions`: a file or folder inside the repository) at the root; `owner-questions.md` in the work folder | `tools/agent/init-engagement.sh`, its defaults | snapshot |
+| `confirmed_output` | `inventory.md`, `scan.md`, `exports/` (stage 1); `spec/observability-spec.yml`, `stage-2-notes.md` (stage 2); `stage-3-gap.md` (stage 3), in the work folder | the numbered items under "Output" in `tools/agent/stage-1-inventory.md`, `stage-2-target-model.md`, `stage-3-gap.md` | snapshot |
 | `process_record` | the other files under `progress/` and `reviews/`: the logs and reviews of stages 1 to 3 | the same | nowhere, listed in the manifest |
 | `not_an_input` | anything else: a README, the kickoff note, captures, a later stage's files, `replay/` | | nowhere, listed in the manifest |
 | `reference_finding` | `findings/F-NNN.md` in the work folder **at the reference commit**, with the verdicts the person set | `stage-4-findings.md`, "Output" | reference |
 
-A finding present at the input is supplied by definition: the input is the last commit before
-stage 4 began drafting (D4), so anything there was written by a person. Its id is recorded in
-the manifest (`supplied`) and on its reference entry (`supplied: true`), which is where later
-steps read supplied status from: the manifest and the finding's original id, never its group.
+The order of the table is the order a file is tried in. Stage 4's work and the findings folder
+come first, so no configurable path (`--decisions`, `--state`) can take a stage 4 output out of
+RS04 or a finding out of the supplied rules. A file under `findings/` that is not named
+`F-NNN.md` refuses (RS19), at the input and at the reference: it would otherwise be neither a
+finding nor visibly left out.
 
 The progress logs and reviews of stages 1 to 3 are not stage 4's inputs (its prompt does not
 list them) and carry reviewers' text, so they are left out, as is the risk register, which the
-architecture does not list among stage 4's inputs. Only the observability stages are covered:
-an SRE state file (`sre/engagement-state.yml`) is not supported in this version, and a facts
-ledger at another path than `facts.md` is not found.
+architecture does not list among stage 4's inputs. "Left out" is a class the manifest lists; a
+required file that is missing is a refusal (RS13), never left out.
+
+**Assessment types.** Only the observability type has a table. A state file whose `assessment`
+field names another type, or a state file in an `sre/` folder, refuses (RS20) until that type's
+table is added. A facts ledger at another path than `facts.md` is not supported either: it is
+missing at the input (RS13), and the refusal says so.
+
+### Supplied findings
+
+A finding at the input is supplied only when the person declares it: `--supplied F-001,F-002`,
+or `--supplied none`. Presence is not authorship: an earlier stage 4 run can leave its findings
+behind with the state reset and its notes removed. The declaration is required whenever findings
+are at the input (RS14), and:
+
+- a finding at the input that is not declared refuses, named (RS14);
+- a declared id that is not at the input refuses (RS15);
+- a declared finding whose file was changed, on the input's first-parent history, at a commit
+  where stage 4's status was not `not_started` refuses, naming the commit (RS16). The state is
+  read at each commit with the boundary checks' reader; a commit with no state file at all
+  comes before the engagement's stages, and one whose state cannot be read refuses.
+
+The declaration is recorded in the manifest beside the input's reason, and each reference
+finding carries `supplied: true` or `false` from it. Later steps read supplied status from the
+manifest and the finding's original id, never from its group.
 
 ### Checks before writing
 
-- **The late boundary.** Each file at the input is classified; a `stage_4_work` file there means
-  the input was named after stage 4 began drafting, and refuses, naming the file (RS04). Stage
-  4's record in the state file at the input must also show no drafting: status `not_started`,
-  no `harness` or `agent`, no review (RS05). The boundary checks read the status only; this is
-  where an input such as the fixture's `stage4-draft` stops.
+- **The late boundary.** A `stage_4_work` file at the input means the input was named after
+  stage 4 began drafting, and refuses, naming the file (RS04). Stage 4's record in the state
+  file at the input must also show no drafting: status `not_started`, no `harness` or `agent`,
+  no review (RS05). The boundary checks read the status only; this is where an input such as
+  the fixture's `stage4-draft` stops.
+- **Required files.** The state file, the decision register, the facts ledger and the owner
+  questions must each be a regular file at the input commit (RS13). A register that exists only
+  in the working tree is not enough: the snapshot is read from the commit.
 - **The trees.** Every entry of both trees, wherever it is: a path that is absolute, has an
-  empty, `.` or `..` component, a `.git` component in any case, a control character or a
-  backslash, or is not valid Unicode refuses (RS01); a symbolic link refuses (RS02), and is never
-  followed; a submodule refuses (RS03), since its files are not in this history. The tool does
-  not decide which link is harmless: a link outside every class refuses too.
+  empty, `.` or `..` component, a `.git` component in any case, a control character (DEL
+  included) or a backslash, or is not valid Unicode refuses (RS01); a symbolic link refuses (RS02), and
+  is never followed; a submodule refuses (RS03), since its files are not in this history. The
+  tool does not decide which link is harmless: a link outside every class refuses too.
 - **Clashes.** Two paths to be written, or their folders, that differ only in case or Unicode
   form refuse (RS06): one would overwrite the other in a store on such a filesystem.
-- **The store.** It must be an existing folder (RS08): the approved store is made as the leave
-  names it, never by the tool.
+- **Where it writes.** The store must be an existing folder (RS08): the approved store is made
+  as the leave names it, never by the tool. `replay/` in the repository must be a real folder,
+  checked with `lstat`, not a symbolic link (RS17), so the manifest is never published outside
+  the repository; the folders it builds in the store are checked the same way as they are made.
 
-### What is written
+### What is written, and how
 
 ```
 STORE/stage-4/snapshot/    the snapshot classes, at the engagement's own paths (assessment/,
@@ -234,13 +264,26 @@ The reference sits beside the snapshot, not in it: a workspace is built from `sn
 so nothing under it can reach the reference (FR5). Nothing from the store is written in the
 engagement repository, and the store is never inside it (RT11).
 
-**Atomic, and once.** The stage-4 folder is built under a temporary name in the store and
-renamed into place; the manifest is written beside its place and hard-linked there, which never
-replaces a file. If either step fails, both are removed and the refusal says so (RS12). A store
-that already has `stage-4/` refuses (RS09), and so does an existing `replay/manifest.yml` (RS10),
-each on its own: what was written once is what verify, eligibility and every run read, and a
-second snapshot must not change it under them. To write another, the person deletes both, under
-the leave.
+**Publication in two steps.** The store and the repository are two places, so no single
+operation publishes both. The snapshot is published in two steps, each to a name this
+invocation made itself:
+
+1. The stage-4 folder is built under a fresh temporary name in the store (`.stage-4.*.partial`,
+   made by `mkdtemp`), with a marker `stage-4/.incomplete` written first, and renamed into place.
+2. The manifest is written to a fresh temporary file in `replay/` (`.manifest.*.partial`, made by
+   `mkstemp`) and hard-linked to `replay/manifest.yml`, which never replaces a file. Then the
+   marker is removed.
+
+If a step fails, the tool removes what this invocation made, and only that, and refuses with
+RS12. When something it made cannot be removed, RS12 names each path left behind, for the person
+to delete under the leave. When nothing is left, it says that what it had written is removed.
+
+An interruption between the steps (a crash, a killed process) leaves the marker in place, or one
+half without the other, or a temporary file. The next `snapshot` refuses such an incomplete
+publication (RS18) and names what to delete; story 2.3's `verify` reads the same signs. A
+complete snapshot refuses a second one: the store's `stage-4/` (RS09) and the manifest (RS10)
+each refuse on their own. What was written once is what verify, eligibility and every run read.
+To write another, the person deletes both, under the leave.
 
 ### The manifest
 
@@ -250,14 +293,14 @@ classes, `sha256` hashes and commits, never a file's content:
 ```yaml
 manifest: 1                       # the version of this form
 stage: 4
+assessment: observability         # the table that sorted the files
 written_on: '2027-06-15'          # UTC
 decision_ref: D-14                # the leave, from replay/retention.yml
 state: assessment/engagement-state.yml
-input: {commit: 18b4fce…, reason: the last commit before stage 4 began drafting}
+input: {commit: 18b4fce…, reason: the last commit before stage 4 began drafting, supplied: [F-001, F-002]}
 reference: {commit: 8d57713…, reason: the confirmation that closed that run}
 checks:                           # the checks that held: RB, then RS
   - {rule: RB05, held: "the input … is on the first-parent history of the reference …"}
-supplied: [F-001, F-002]
 snapshot:
   folder: stage-4/snapshot        # from the store
   files:
@@ -280,7 +323,7 @@ workspace.
 
 | ID | Refuses when |
 |---|---|
-| RS01 | A path in either tree is unsafe: absolute, an empty, `.` or `..` component, `.git` in any case, a control character, a backslash, or not valid Unicode |
+| RS01 | A path in either tree is unsafe: absolute, an empty, `.` or `..` component, `.git` in any case, a control character (DEL included), a backslash, or not valid Unicode |
 | RS02 | Either tree holds a symbolic link, anywhere |
 | RS03 | Either tree holds a submodule |
 | RS04 | A stage 4 output (report, progress log, review) is at the input: the boundary is late; each file is named |
@@ -291,10 +334,18 @@ workspace.
 | RS09 | The store already holds `stage-4/`: a snapshot is written once |
 | RS10 | `replay/manifest.yml` already exists |
 | RS11 | A tree or a file cannot be read at its commit, or a tree entry is not a file |
-| RS12 | Writing failed; nothing of the snapshot, the reference or the manifest is left |
+| RS12 | Writing failed: what this invocation made is removed, or each path that could not be is named |
+| RS13 | The state file, the decision register, the facts ledger or the owner questions is not a regular file at the input commit |
+| RS14 | Findings are at the input and `--supplied` is not given, or a finding at the input is not declared |
+| RS15 | A finding named by `--supplied` is not at the input |
+| RS16 | A finding named by `--supplied` was changed at a commit where stage 4 had begun (or whose state cannot be read) |
+| RS17 | `replay/`, or a folder built in the store, is a symbolic link or not a folder |
+| RS18 | An earlier snapshot was left incomplete: the marker, one half without the other, or a temporary file; each path to delete is named |
+| RS19 | A file under `findings/`, at the input or the reference, is not named `F-NNN.md` |
+| RS20 | The assessment type has no table in this version (SRE) |
 
 Every reason found is reported. The retention check runs first and the boundary checks second;
 either refusing stops `snapshot` before a file is read or the store is looked at, so a past
 `delete_by` refuses with RT09 alone even when a snapshot exists. Exit 0 when the snapshot is
 written (it prints the checks that held, the counts by class, the supplied ids and the
-manifest's path), 1 refused, 2 on a usage error.
+manifest's path), 1 refused, 2 on a usage error (a malformed `--supplied` among them).

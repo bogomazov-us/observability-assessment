@@ -45,20 +45,27 @@ GitHub are taken from the section of the tagged version.
   `schemas/replay-manifest.schema.yml`): when the retention check and the boundaries hold,
   `replay.py snapshot` now writes. It reads both commits with `git ls-tree` and `cat-file`,
   never a checkout, sorts each file at the input into an artifact class (outputs of stages 1 to
-  3, the registers, the state file, findings written before stage 4, marked supplied), and
-  writes them to `STORE/stage-4/snapshot/` at the engagement's own paths; the findings at the
-  reference go to `STORE/stage-4/reference/`, beside the snapshot, never in it; and
-  `replay/manifest.yml` records each file's path, class, SHA-256 and source commit, both commits
-  and reasons and the checks that held, with no file content. The class lists are read from the
-  stage prompts, the progress-log rule, the state template and `init-engagement.sh`, in one
-  place in `replay.py`, and a test keeps them equal. It refuses, each reason with its id (RS01
-  to RS12), a stage 4 output at the input, named (the late boundary), a state file showing stage
-  4 had begun, an unsafe path, a symbolic link or a submodule in either tree, paths that differ
-  only in case, a register outside the repository, a store that does not exist, a second
-  snapshot (the store's `stage-4/` or the manifest already there), a tree that cannot be read,
-  and a failed write, which leaves nothing. Writes are atomic. Stage 4 drafts, notes, reviews
-  and progress logs go nowhere. Tests: `tools/tests/test_replay_snapshot.sh`;
-  `test_replay_boundary.sh` now starts each run from an empty store.
+  3, the registers, the state file, the findings the person declares with the new required
+  `--supplied F-001,F-002` or `--supplied none`), and writes them to `STORE/stage-4/snapshot/` at
+  the engagement's own paths; the findings at the reference go to `STORE/stage-4/reference/`,
+  beside the snapshot, never in it; and `replay/manifest.yml` records each file's path, class,
+  SHA-256 and source commit, both commits and reasons, the declaration and the checks that held,
+  with no file content. The class tables, one per assessment type, are read from the stage
+  prompts, the progress-log rule, the state template and `init-engagement.sh`, and a test checks
+  them both ways. It refuses, each reason with its id (RS01 to RS20), a stage 4 output at the
+  input, named (the late boundary), whatever `--decisions` names; a state file showing stage 4
+  had begun; a state file, register, facts ledger or owner questions missing at the input; a
+  finding at the input not declared, a declared one absent, or one changed while stage 4 had
+  begun (an earlier run's finding left behind); an unsafe path, a symbolic link or a submodule
+  in either tree; a file under `findings/` not named `F-NNN.md`; paths that differ only in case;
+  a register outside the repository; an SRE layout, which has no table yet; a store that does
+  not exist; `replay/` reached through a symbolic link; a second snapshot; an earlier one left
+  incomplete; a tree that cannot be read; and a failed write. Publication takes two steps (the
+  store's folder, then the manifest) with a marker between them: a failure removes what the run
+  made and names anything it could not remove, and an interrupted run is refused next time as
+  incomplete. Stage 4 drafts, notes, reviews and progress logs go nowhere. Tests:
+  `tools/tests/test_replay_snapshot.sh`; `test_replay_boundary.sh` now starts each run from an
+  empty store and declares F-001 and F-002.
 
 ## 0.23.0 — 2026-12-07
 
