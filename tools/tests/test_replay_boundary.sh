@@ -332,6 +332,15 @@ run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$T/missing" -
 [ $code -eq 1 ] && grep -qF ": RB12 the history cannot be read: git rev-list failed" <<<"$out" \
   && ok "a commit object missing on the path: a failed read refuses (RB12), never an empty history" \
   || ko "missing object: exit $code: $out"
+# A state file in the tree whose object is missing: never taken for an absent state file.
+cp -R "$E" "$T/lost"
+lost="$(G rev-parse stage4-returned:assessment/engagement-state.yml)"
+rm -f "$T/lost/.git/objects/${lost:0:2}/${lost:2}"
+run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$T/lost" --input-commit input --reference-commit reference \
+  --reason-input a --reason-reference b --supplied F-001,F-002
+[ $code -eq 1 ] && grep -qF ": RB12 the history cannot be read: assessment/engagement-state.yml is in the commit $(G rev-parse --short=12 stage4-returned) but its object cannot be read" <<<"$out" \
+  && ! grep -q "is not in the commit" <<<"$out" \
+  && ok "a state object missing on the path: RB12, not an absent state file" || ko "lost state object: exit $code: $out"
 # A replacement that would change the verdict: reconfirmed grafted straight onto the input would
 # hide the earlier confirmation at reference. Read as stored, it still refuses with RB10.
 G replace --graft reconfirmed input

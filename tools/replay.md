@@ -129,7 +129,9 @@ counts. The checks:
    first-parent line, where the commit before it has stage 4 unconfirmed.
 
 The walk needs the whole history. A change it cannot establish is not taken for no change: a
-shallow clone or `info/grafts`, a missing commit, or any git read that fails refuses (RB12); a
+shallow clone or `info/grafts`, a missing commit, a state file that is in a commit's tree but
+whose object cannot be read, or any git read that fails refuses (RB12); absence of the state
+file is decided from the commit's tree (`git ls-tree`), never from a failed read; a
 side commit whose parent has no readable state refuses (RB06); and a merged side branch whose root
 commit already holds a state file, an unrelated history, refuses (RB13). Replace refs are
 ignored: the commits are read as stored.
@@ -224,8 +226,9 @@ are at the input (RS14), and:
   where stage 4's status was not `not_started` refuses, naming the commit (RS16). Stage 4's
   state is read both before the change (the commit's first parent) and after it (the commit),
   so a commit that resets stage 4 and adds the finding at once is seen. The state is read with
-  the boundary checks' reader; a commit with no state file at all comes before the
-  engagement's stages, and a state that cannot be read refuses.
+  the boundary checks' reader; a commit whose tree has no state file at all comes before the
+  engagement's stages, and a state that cannot be read refuses, a state file in the tree whose
+  object is missing included: a missing object is never taken for "stage 4 had not begun".
 
 The declaration is recorded in the manifest beside the input's reason, and each reference
 finding carries `supplied: true` or `false` from it. Later steps read supplied status from the

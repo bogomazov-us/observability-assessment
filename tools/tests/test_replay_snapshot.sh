@@ -363,6 +363,16 @@ SUPPLIED=F-001,F-002,F-010 refuses "a finding added by the very commit that rese
   "RS16 F-010 is declared supplied but was changed at $(short "$IR")" "$IR" "$BR"
 grep -qF "where stage 4 is draft before it" <<<"$out" && ok "  and says stage 4 was a draft before the change" || ko "  RS16 before: $out"
 only RS16
+# The same history with the draft state's object deleted: the commit and its tree are there, the
+# state file is in the tree, its blob cannot be read. Never taken for "stage 4 had not begun".
+lost="$(state input '{status: draft, harness: 9.9.9-lost, agent: Example Agent}' 4)"
+DL="$(ct "$(indexed input "100644,$lost,assessment/engagement-state.yml")" "Stage 4 drafted, state object lost later" input)"
+IL="$(ct "$(indexed input "100644,$blob,assessment/findings/F-010.md")" "Reset and F-010, after a lost state" "$DL")"
+BL="$(ct reference "Stage 4 confirmed after the lost state" "$IL")"
+rm -f "$E/.git/objects/${lost:0:2}/${lost:2}"
+SUPPLIED=F-001,F-002,F-010 refuses "a declared finding whose earlier state object is missing" RS16 \
+  "the state before it cannot be read: assessment/engagement-state.yml is in the commit $(G rev-parse --short=12 "$DL") but its object cannot be read" "$IL" "$BL"
+only RS16
 
 read -r I B <<<"$(late "$(indexed input "100644,$blob,assessment/stage-4-notes.md")" "Stage 4 notes begun, state untouched")"
 refuses "a stage 4 report alone at the input, the state file untouched" RS04 "assessment/stage-4-notes.md@$(short "$I")" "$I" "$B"

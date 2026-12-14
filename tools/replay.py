@@ -481,8 +481,16 @@ class Git:
         if sha not in self._stages:
             code, text, _ = self.run("show", f"{sha}:{self.state}")
             if code != 0:
+                # Absence is decided from the commit's tree, never from a failed read: an entry
+                # that is there but cannot be read is not an absent state file.
                 if self.run("cat-file", "-e", f"{sha}^{{commit}}")[0] != 0:
                     raise HistoryError(f"the commit {sha[:12]} is missing from the repository")
+                code, entry, err = self.run("ls-tree", "--full-tree", sha, "--", self.state)
+                if code != 0:
+                    raise HistoryError(f"the tree of {sha[:12]} cannot be read: "
+                                       f"{(err.strip().splitlines() or [f'exit {code}'])[0]}")
+                if entry.strip():
+                    raise HistoryError(f"{self.state} is in the commit {sha[:12]} but its object cannot be read")
                 self._stages[sha] = None, f"{self.state} is not in the commit"
             else:
                 try:
@@ -933,15 +941,20 @@ def authored_during_stage_4(g, a, path):
     """The commits on the input's first-parent history that changed path while stage 4 had
     begun: [(commit, why)]. Stage 4's state is read both before the change (the commit's first
     parent) and after it (the commit), so a commit that resets stage 4 and adds the finding at
-    once is seen; either not not_started, or unreadable, counts. A commit with no state file at
-    all comes before the engagement's stages, so no stage had begun there."""
+    once is seen; either not not_started, or unreadable, counts. A commit whose tree has no state
+    file at all comes before the engagement's stages, so no stage had begun there; a state file
+    in the tree whose object cannot be read counts as unreadable."""
     found = []
     for c in g.read("rev-list", "--first-parent", a, "--", path).split():
         parents = g.parents(c)
         for side, sha in (("before it", parents[0] if parents else None), ("there", c)):
             if sha is None:
                 continue
-            stages, why = g.stages(sha)
+            try:
+                stages, why = g.stages(sha)
+            except HistoryError as e:  # a missing or unreadable object is never "not begun"
+                found.append((c, f"the state {side} cannot be read: {e}"))
+                continue
             if stages is None:
                 if why and why.endswith("is not in the commit"):
                     continue
