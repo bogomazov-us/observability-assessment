@@ -80,8 +80,8 @@ input record of 2.5 (duplicate, unknown id, invalid type, missing field, creatio
 on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
 - `--assessment observability|sre` on `snapshot` and every later subcommand, default
   observability; the default `--state` follows it; the state file's `assessment` field must name
-  the chosen type at both commits (RS13); the leave must list the type (RT15).
-- The type and working folder rule (RS14); the SRE manifest, ledger and store folder at
+  the chosen type at both commits (RS21); the leave must list the type (RT15).
+- The type and working folder rule (RS22); the SRE manifest, ledger and store folder at
   `replay/sre/` and `sre/stage-4/`, the observability ones where 2.2 put them.
 - The boundary checks of 2.1 read the type's state file only, unchanged.
 - The SRE class table, from the SRE stage prompts and the path table, with 2.2's sync test
@@ -90,14 +90,19 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
   the first-parent history where it is present) and both state files read as metadata; the
   classes `supplied_finding`, `context_finding`, `unattributed_finding`, `reference_finding` and
   `other_type` from it, never from the Model line; review files owned by the state file that
-  names them, a conflict refused (RS15).
+  names them, a conflict refused (RS23).
 - Input attribution: `snapshot` lists each unattributed finding at the input with its creation
-  commit and refuses (RS16) until `attribution-input.yml` beside the type's store folder has a
+  commit and refuses (RS24) until `attribution-input.yml` beside the type's store folder has a
   row for it (id, creation commit, type, reason, actor, date); the rows and hash go into the
   manifest.
-- Shared context: in a combined engagement `snapshot` refuses (RS17) before reading the other
+- Shared context: in a combined engagement `snapshot` refuses (RS25) before reading the other
   type's state file or copying a finding, unless `assessments` lists both types or
   `cross_type_context` is true.
+- `--supplied` (2.2) stays for an engagement of one type at the input; in a combined one,
+  provenance and the input attribution record decide, and `--supplied` refuses (RS26).
+- Ids: this amendment first proposed RS13 to RS17, which 2.2 had already given; story 2.5 took
+  the next free ones, RS21 to RS25, with RS26 for `--supplied`, and RM01 to RM04 for a consuming
+  command's manifest refusals.
 - The reference keeps every candidate: this type's reference findings, supplied findings'
   reference versions and every unattributed finding, stored and hashed at snapshot time.
 - Manifest version 2: `assessment`, the new classes, each finding's original id, creation commit,
@@ -117,14 +122,14 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
 - an SRE stage 4 finding naming observability dimension 8 is an SRE reference finding;
 - a finding added while both stage 4s were drafting, and one a person added outside both, are
   unattributed, whatever their Model line; at the input such a finding without a row refuses the
-  snapshot (RS16); an input attribution record with a duplicate row, an unknown id, a type other
+  snapshot (RS24); an input attribution record with a duplicate row, an unknown id, a type other
   than `observability`, `sre` or `unresolved`, a missing field, or a creation commit that differs
   from the history each refuses; one attributed `unresolved` is in neither population and listed
   apart;
 - an unattributed reference finding is stored and hashed at snapshot time, and attributing it to
   the type later changes no stored file and needs no source repository;
 - on the combined fixture, an SRE snapshot with `assessments: [sre]` and no `cross_type_context`
-  refuses (RS17), and passes with it set;
+  refuses (RS25), and passes with it set;
 - a side branch forked before the SRE type was set up, merged between its input and reference,
   refuses (RB06);
 - a version 1 manifest, and a manifest read with the other type, each refuse in `verify`.
@@ -271,7 +276,7 @@ own checker.
   one finding added then (both drafting: unattributed; the reference attribution record
   attributes it to SRE), and one more added then and left `unresolved`; a
   finding with no Model line added by SRE stage 4 (SRE provenance); a review file named by both
-  state files on a tag of its own, for RS15. An SRE stub run re-asks Q-03, which the observability
+  state files on a tag of its own, for RS23. An SRE stub run re-asks Q-03, which the observability
   type opened and left open. SRE stage 4 ids continue the engagement's `E-4xx`
   block, and one SRE finding cites an observability `E-1xx` id. The side branch forked before the
   SRE set-up is built by the test on these commits' trees, as 2.1's tests build theirs, so the

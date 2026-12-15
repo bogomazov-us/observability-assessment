@@ -234,7 +234,8 @@ def walk(x, key=None):
 walk(m)
 keys = {k for k, _ in leaves}
 check(keys <= {"manifest", "stage", "assessment", "written_on", "decision_ref", "state", "commit", "reason", "rule", "held",
-               "supplied", "folder", "path", "class", "id", "sha256"}, f"the manifest's values are all metadata: {sorted(keys)}")
+               "supplied", "supplied_by", "context", "unresolved", "attribution", "input", "reference", "folder", "path",
+               "class", "id", "creation_commit", "provenance", "sha256"}, f"the manifest's values are all metadata: {sorted(keys)}")
 lines = set()
 for top in (S, Rf):
     for p in stored(top):
@@ -244,14 +245,20 @@ for top in (S, Rf):
 check(not [x for x in lines if x in text], "no line of any stored file appears in the manifest")
 
 # boundaries, reasons and checks
-check(m["input"] == {"commit": a, "reason": "the last commit before stage 4 began drafting", "supplied": ["F-001", "F-002"]}
-      and m["reference"] == {"commit": b, "reason": "the confirmation that closed that run"},
-      "both commits, in full, both reasons and the person's declaration of supplied findings are recorded")
+check(m["input"] == {"commit": a, "reason": "the last commit before stage 4 began drafting", "supplied_by": "declaration",
+                     "supplied": ["F-001", "F-002"], "context": [], "unresolved": [], "attribution": None}
+      and m["reference"] == {"commit": b, "reason": "the confirmation that closed that run"}
+      and m["combined"] == {"input": False, "reference": False},
+      "both commits, in full, both reasons and the person's declaration of supplied findings are recorded; one type")
+check(all(f["provenance"] == "single" and f["creation_commit"] for f in ref + [f for f in snap if "id" in f])
+      and {f["id"]: f["creation_commit"] for f in ref if f["id"] in ("F-001", "F-002")} == {"F-001": a, "F-002": a}
+      and m["reference_findings"]["left_out"] == [],
+      "each finding's original id, creation commit and provenance (single, an engagement of one type) are recorded")
 check([c["rule"] for c in m["checks"]] == ["RB05", "RB07", "RB08", "RB09", "RB10", "RB11", "RB14",
                                            "RS01", "RS02", "RS03", "RS04", "RS05", "RS06", "RS13", "RS14", "RS16",
-                                           "RS19"],
+                                           "RS19", "RS21", "RS22"],
       f"the checks that held are recorded: {[c['rule'] for c in m['checks']]}")
-check(m["assessment"] == "observability" and m["decision_ref"] == "D-14" and m["written_on"] == "2027-06-15" and m["state"] == "assessment/engagement-state.yml",
+check(m["manifest"] == 2 and m["assessment"] == "observability" and m["decision_ref"] == "D-14" and m["written_on"] == "2027-06-15" and m["state"] == "assessment/engagement-state.yml",
       "the leave's decision, the day (the one a Python caller gives) and the state file are recorded")
 
 # the schema
@@ -260,7 +267,10 @@ props = S_["properties"]
 check(set(S_["required"]) == set(m) == set(props), "schemas/replay-manifest.schema.yml: the manifest's keys, all required")
 check(set(props["snapshot"]["properties"]["files"]["items"]["properties"]["class"]["enum"]) == set(replay.SNAPSHOT_CLASSES)
       and set(props["left_out"]["items"]["properties"]["class"]["enum"]) == set(replay.LEFT_OUT_CLASSES)
-      and props["reference_findings"]["properties"]["files"]["items"]["properties"]["class"]["const"] == replay.REFERENCE_CLASS,
+      and set(props["reference_findings"]["properties"]["files"]["items"]["properties"]["class"]["enum"]) == set(replay.REFERENCE_CLASSES)
+      and set(props["reference_findings"]["properties"]["left_out"]["items"]["properties"]["class"]["enum"]) == set(replay.REFERENCE_LEFT_OUT_CLASSES)
+      and set(props["snapshot"]["properties"]["folder"]["enum"]) == {f"{replay.store_folder(t)}/snapshot" for t in replay.TYPES}
+      and set(props["assessment"]["enum"]) == set(replay.TYPES) and props["manifest"]["const"] == replay.MANIFEST_VERSION,
       "the schema's classes are the tool's")
 try:
     from jsonschema import Draft7Validator
@@ -270,7 +280,7 @@ else:
     Draft7Validator.check_schema(S_)
     errs = [e.message for e in Draft7Validator(S_).iter_errors(m)]
     check(not errs, f"the manifest validates against the schema {errs[:2]}")
-check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 21)}, "SNAPSHOT_RULES lists RS01 to RS20")
+check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 27)}, "SNAPSHOT_RULES lists RS01 to RS26")
 import re
 pat = re.compile(S_["definitions"]["path"]["pattern"])
 probe = ["a/b.md", "../a", "a/./b", "/a", "a//b", "a/", "a\\b", ".git/x", "x/.GIT", "x/.github/y", "a\x7fb", "a\x01b", ".hidden/x"]
@@ -435,7 +445,7 @@ lay = replay.LAYOUTS["observability"]
 def plan(a, register, supplied):
     held, refusals = replay.check_boundaries(E, "input", "reference", "a", "b")
     held.input = replay.Git(held.root, held.state).resolve(a)
-    return replay.plan_snapshot(replay.Git(held.root, held.state), held, register, supplied, "observability", lay)
+    return replay.plan_snapshot(replay.Git(held.root, held.state), held, register, supplied, "observability", lay, "assessment")
 snap, out = plan(with_file, "registers", ["F-001", "F-002"])
 check(snap is not None and ("registers/D-01.md", "register") in [(f[0], f[1]) for f in snap.files],
       f"a register folder holding a file: the file enters the snapshot as a register {[str(r) for r in out]}")
@@ -452,14 +462,30 @@ only RS19
 FR="$(ct "$(indexed reference "100644,$blob,assessment/findings/F-003-old.md")" "A stray file at the reference" "$(G rev-parse reference^)")"
 refuses "a file under findings/ not named F-NNN.md, at the reference" RS19 "assessment/findings/F-003-old.md@$(short "$FR")" input "$FR"
 only RS19
+# The option chooses, the state file verifies (story 2.5): RS21 and RS22, formerly RS20 for any SRE.
 typed="$(state input 'assessment: sre')"
 read -r I B <<<"$(late "$(indexed input "100644,$typed,assessment/engagement-state.yml")" "Typed SRE")"
-refuses "a state file of type sre" RS20 "the assessment type is sre" "$I" "$B"
-only RS20
+refuses "a state file of type sre, read for observability (the default)" RS21 "at the input, the state file's assessment is 'sre'" "$I" "$B"
+only RS21
 SI="$(ct "$(indexed input "100644,$(G rev-parse input:assessment/engagement-state.yml),assessment/sre/engagement-state.yml")" "An SRE state" input)"
 SB="$(ct "$(indexed reference "100644,$(G rev-parse reference:assessment/engagement-state.yml),assessment/sre/engagement-state.yml")" "SRE confirmed" "$SI")"
-refuses "a state file in an sre/ folder" RS20 "the assessment type is sre" "$SI" "$SB" --state assessment/sre/engagement-state.yml
-only RS20
+refuses "an observability state file in an sre/ folder" RS22 "is in a folder named sre" "$SI" "$SB" --state assessment/sre/engagement-state.yml
+only RS22
+python3 - "$kit/tools" <<'PY' || fail=1
+import sys
+sys.path.insert(0, sys.argv[1])
+import replay
+# RS20 is kept for a type with no table; the command line offers only the two types, which have one.
+class Held:
+    state, input = "assessment/engagement-state.yml", "x"
+class G:
+    def name(self, sha):
+        return sha
+lay, work, out, _ = replay.check_layout(G(), Held(), "other")
+ok = lay is None and [r.rule for r in out] == ["RS20"]
+print(("✓ " if ok else "✗ ") + f"a type with no table refuses (RS20), the id kept: {[str(r) for r in out]}")
+sys.exit(0 if ok else 1)
+PY
 refuses "a decision register outside the repository" RS07 "is not inside the engagement repository" input reference --decisions "$T/decisions.md"
 clean; snapshot input reference --decisions "$E/decisions.md"
 [ $code -eq 0 ] && ok "--decisions naming the register inside the repository: written" || ko "--decisions inside: $out"
@@ -539,7 +565,7 @@ only RS18
 clean
 [ -z "$(find "$STORE" "$E/replay" -name '*.partial*')" ] && ok "  no partial file is left" || ko "  partial files left"
 
-# ---- the classes come from the kit, both ways ----
+# ---- the classes come from the kit, both ways, for each type ----
 python3 - "$kit" <<'PY' || fail=1
 import os, re, sys
 kit = sys.argv[1]
@@ -550,9 +576,9 @@ def check(cond, m):
     global bad
     print(("✓ " if cond else "✗ ") + m)
     bad |= not cond
-lay = replay.LAYOUTS["observability"]
-def output(name):
-    text = open(os.path.join(kit, "tools/agent", name), encoding="utf-8").read()
+FOLDER = {"observability": "tools/agent", "sre": "sre/agent"}
+def output(kind, name):
+    text = open(os.path.join(kit, FOLDER[kind], name), encoding="utf-8").read()
     return text.split("\n## Output", 1)[1].split("\n## ", 1)[0]
 def named(sec):
     """The paths a prompt's Output names in its numbered items, continuation lines included:
@@ -573,32 +599,52 @@ def named(sec):
         found += [x for x in re.findall(r"`([^`\s]+)`", text)
                   if re.search(r"\.[a-z]+$|/$", x) and not x.startswith(("templates/", "tools/"))]
     return found
-def is_output(r, n):
-    return any(replay.matches(r, x) for x in lay["confirmed_outputs"][n])
 prompts = {1: "stage-1-inventory.md", 2: "stage-2-target-model.md", 3: "stage-3-gap.md"}
-for n, paths in lay["confirmed_outputs"].items():
-    sec = output(prompts[n])
+setup = open(os.path.join(kit, "tools/agent/setup.md"), encoding="utf-8").read()
+sre_table = setup.split("The SRE type (`--assessment sre`) works in `sre/`", 1)[1].split("\n\n", 2)[1]
+for kind, lay in replay.LAYOUTS.items():
+    def is_output(r, n):
+        return any(replay.matches(r, x) for x in lay["confirmed_outputs"][n])
+    for n, paths in lay["confirmed_outputs"].items():
+        sec = output(kind, prompts[n])
+        for p in paths:
+            check(f"`{p}" in sec, f"{kind}: stage {n}'s output {p} is named under Output in {FOLDER[kind]}/{prompts[n]}")
+        for p in named(sec):
+            check(is_output(p, n), f"{kind}: {p}, named under Output in {FOLDER[kind]}/{prompts[n]}, is a confirmed output of stage {n}")
+    sec4 = output(kind, "stage-4-findings.md")
+    notes = f"{lay['type_folder']}/stage-4-notes.md".lstrip("/")
+    check(f"`{notes}`" in sec4 and "`findings/F-NNN.md`" in sec4, f"{kind}: stage 4's report ({notes}) and findings are named under its Output")
+    for p in named(sec4):
+        work = any(replay.matches(p, x) for x in lay["stage_4_work"])
+        check(work or p.startswith(lay["findings"]), f"{kind}: {p}, named under stage 4's Output, is stage 4's work or a finding")
+    tf = f"{lay['type_folder']}/" if lay["type_folder"] else ""
+    check("`progress/stage-N.md`" in open(os.path.join(kit, "tools/agent/rules/progress-log.md")).read()
+          and any(replay.matches(f"{tf}progress/stage-4.md", x) for x in lay["stage_4_work"]),
+          f"{kind}: the progress log's path is the rule's, in the type folder: {tf}progress/stage-N.md")
+    check("reviews/stage-1-round-1.md" in open(os.path.join(kit, "templates/engagement-state.yml")).read()
+          and any(replay.matches(f"{tf}reviews/stage-4-round-1.md", x) for x in lay["stage_4_work"]),
+          f"{kind}: the review files' path is the state template's, beside the state file: {tf}reviews/stage-N-round-M.md")
+    check(replay.STATES[kind] == "assessment/" + tf + "engagement-state.yml",
+          f"{kind}: the default state file is the kit's, {replay.STATES[kind]}")
+# The SRE paths are the kit's path table's (tools/agent/setup.md, "Artifact paths"), made by the stage
+sre = replay.LAYOUTS["sre"]
+rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([^`]+)`[^|]*\| ([^|]+) \|", sre_table, re.M)}
+for n, paths in sre["confirmed_outputs"].items():
     for p in paths:
-        check(f"`{p}" in sec, f"stage {n}'s output {p} is named under Output in tools/agent/{prompts[n]}")
-    for p in named(sec):
-        check(is_output(p, n), f"{p}, named under Output in tools/agent/{prompts[n]}, is a confirmed output of stage {n}")
-sec4 = output("stage-4-findings.md")
-check("`stage-4-notes.md`" in sec4 and "`findings/F-NNN.md`" in sec4, "stage 4's report and findings are named under its Output")
-for p in named(sec4):
-    work = any(replay.matches(p, x) for x in lay["stage_4_work"])
-    check(work or p.startswith(lay["findings"]), f"{p}, named under stage 4's Output, is stage 4's work or a finding")
-check("`progress/stage-N.md`" in open(os.path.join(kit, "tools/agent/rules/progress-log.md")).read()
-      and any(replay.matches("progress/stage-4.md", x) for x in lay["stage_4_work"]),
-      "the progress log's path is the rule's: progress/stage-N.md")
-check("reviews/stage-1-round-1.md" in open(os.path.join(kit, "templates/engagement-state.yml")).read()
-      and any(replay.matches("reviews/stage-4-round-1.md", x) for x in lay["stage_4_work"]),
-      "the review files' path is the state template's: reviews/stage-N-round-M.md")
+        hit = [r for r in rows if replay.matches(r, p) or r == p]
+        check(hit and all(str(n) in rows[r] for r in hit), f"sre: {p} is in the SRE path table, made by stage {n}: {[(r, rows[r]) for r in hit]}")
+check("4" in rows.get("sre/stage-4-notes.md", "") and "sre/progress/stage-N.md" in rows,
+      "sre: the stage 4 report and the progress logs are the SRE path table's")
+check(any(r.startswith("sre/maturity.yml") for r in rows) and not any(replay.matches("sre/maturity.yml", x)
+      for n in sre["confirmed_outputs"] for x in sre["confirmed_outputs"][n]),
+      "sre: sre/maturity.yml, the person's and stage 5's, is not a stage 4 input")
 init = open(os.path.join(kit, "tools/agent/init-engagement.sh")).read()
-check(f'FACTS="{lay["facts"]}"' in init and f'DECISIONS="{replay.REGISTER}"' in init
-      and "owner questions and findings stay shared in WORK" in init,
-      "the registers' places are init-engagement.sh's defaults")
+for kind, lay in replay.LAYOUTS.items():
+    check(f'FACTS="{lay["facts"]}"' in init and f'DECISIONS="{replay.REGISTER}"' in init
+          and "owner questions and findings stay shared in WORK" in init,
+          f"{kind}: the registers' places are init-engagement.sh's defaults, shared by the types")
 check(replay.STATE == "assessment/engagement-state.yml" and 'WORK="assessment"' in init, "the work folder is init's default")
-check(sorted(replay.LAYOUTS) == ["observability"], "one table per assessment type; SRE has none yet and refuses (RS20)")
+check(sorted(replay.LAYOUTS) == sorted(replay.TYPES), "one table per assessment type: observability and sre")
 sys.exit(bad)
 PY
 

@@ -9,20 +9,26 @@
         --decisions), delete_by not past, withdrawn_ref null, the store an absolute path that
         does not overlap the repository and, with --store, the path a command uses
 
-    tools/replay.py snapshot --input-commit A --reference-commit B --reason-input TEXT
-                             --reason-reference TEXT [--supplied IDS] [--repo DIR] [--decisions FILE]
-                             [--state PATH]
-        after the retention check, check the two boundaries of a replay of stage 4 (FR4): A on
+    tools/replay.py snapshot [--assessment observability|sre] --input-commit A --reference-commit B
+                             --reason-input TEXT --reason-reference TEXT [--supplied IDS] [--repo DIR]
+                             [--decisions FILE] [--state PATH]
+        after the retention check, for the leave and the type, check the two boundaries of a
+        replay of stage 4 of the type (FR4, D13) on its state file (the type's by default): A on
         B's first-parent history; at A stages 1 to 3 confirmed and 4 not; at B stage 4
         confirmed, and at no commit of the first-parent path between them; no merge on that path
-        whose side branch changes stage 4's record. Then read both trees with git (nothing is
-        checked out), refuse a stage 4 output at A (the late boundary), an unsafe path, a
+        whose side branch changes stage 4's record. The state file must name the type at both
+        commits and sit in the type's folder. Then read both trees with git (nothing is checked
+        out), refuse a stage 4 output of the type at A (the late boundary), an unsafe path, a
         symbolic link or a submodule, and write once: the snapshot of A by artifact class to
-        STORE/stage-4/snapshot, the findings at B to STORE/stage-4/reference, and
-        ROOT/replay/manifest.yml (paths, classes, SHA-256, commits, reasons, the checks that
-        held; no file content). --supplied F-001,F-002 (or none) names the findings a person wrote
-        before stage 4; it is required when findings are at the input. A store that already holds
-        a snapshot, or a half-written one, refuses
+        STORE/stage-4/snapshot (SRE: STORE/sre/stage-4/snapshot), the findings at B that are or
+        may become the type's to .../reference, and ROOT/replay/manifest.yml (SRE:
+        ROOT/replay/sre/manifest.yml), version 2: paths, classes, SHA-256, commits, reasons, each
+        finding's creation commit and provenance, the checks that held; no file content. In an
+        engagement of one type --supplied F-001,F-002 (or none) names the findings a person wrote
+        before stage 4, required when findings are at the input. In a combined one each finding's
+        provenance comes from the history, an unattributed one at the input needs its row in
+        STORE[/sre]/attribution-input.yml, and --supplied refuses. A store that already holds the
+        type's snapshot, or a half-written one, refuses
 
 Every subcommand that processes client data calls require_retention() first; a refusal stops it
 and there is no override. "Today" is always the UTC date of the clock: only a caller in Python
@@ -463,7 +469,7 @@ def require_retention(repo, decisions=None, store=None, today=None, assessment=D
     """Run first by every subcommand that processes client data: the Retention (record, root,
     canonical store) when the record holds; otherwise each refusal on standard error and exit 1.
     assessment is the command's type, observability unless the command names another (its
-    --assessment, story 2.5), and the leave must cover it (RT15); None checks no type. Every
+    --assessment), and the leave must cover it (RT15); None checks no type. Every
     processing command, present or future, uses this function, passing its type when it takes
     --assessment, or calls check_retention() with its type explicitly: that one checks no type
     by default. There is no override; today is for a Python caller (a test) only."""
@@ -513,7 +519,7 @@ class Git:
     A git command that fails raises HistoryError."""
 
     def __init__(self, root, state):
-        self.root, self.state, self._stages, self._subjects = root, state, {}, {}
+        self.root, self.state, self._stages, self._subjects, self._docs = root, state, {}, {}, {}
 
     def run_bytes(self, *args):
         env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
@@ -592,6 +598,21 @@ class Git:
         if sha not in self._subjects:
             self._subjects[sha] = self.run("show", "-s", "--format=%h (%s)", sha)[1].strip() or sha[:12]
         return self._subjects[sha]
+
+    def doc(self, sha):
+        """The state file at sha as stagegate.py's reader reads it, or None when it is absent or
+        cannot be read: metadata only (its assessment field, scope, the files its reviews name).
+        The checks that need the stages read them with stages(), which tells the cases apart."""
+        if sha not in self._docs:
+            code, text, _ = self.run("show", f"{sha}:{self.state}")
+            doc = None
+            if code == 0:
+                try:
+                    doc = read_state(text)
+                except STATE_ERRORS:
+                    doc = None
+            self._docs[sha] = doc
+        return self._docs[sha]
 
     def stages(self, sha):
         """(the stages of the state file at sha by number, or None; why not). The file is read
@@ -840,37 +861,66 @@ def walk(g, a, b, out):
     return checks, path, merges
 
 
-# ---- the snapshot (story 2.2) ----
+# ---- the snapshot (stories 2.2 and 2.5) ----
 
-MANIFEST = "replay/manifest.yml"  # from the repository root; a git path, so with /
-MANIFEST_VERSION = 1
-STORE_STAGE = "stage-4"           # the replay's folder in the store
+MANIFEST_VERSION = 2
+# Per assessment type (D13): the default state file, the manifest in the engagement repository and
+# the type's folder under replay/ and in the store. Observability keeps story 2.2's places; SRE
+# mirrors the kit's own layout, under sre/ (planning/replay/03-architecture.md, "Assessment types").
+# Git paths, so always with /.
+STATES = {"observability": STATE, "sre": "assessment/sre/engagement-state.yml"}
+MANIFESTS = {"observability": "replay/manifest.yml", "sre": "replay/sre/manifest.yml"}
+TYPE_DIRS = {"observability": "", "sre": "sre"}
+OTHER = {"observability": "sre", "sre": "observability"}
+MANIFEST = MANIFESTS["observability"]
+STORE_STAGE = "stage-4"           # the replay's folder in the store, under the type's folder
 SNAPSHOT_DIR, REFERENCE_DIR = "snapshot", "reference"
-# A marker in STORE/stage-4 from the moment the folder is built until the manifest is in place:
-# while it is there, or while only one of the folder and the manifest exists, the publication is
-# incomplete (RS18).
+# The input attribution record a person writes beside the type's store folder (never in it, so
+# the write-once rule of stage-4/ holds): STORE/attribution-input.yml, STORE/sre/attribution-input.yml.
+ATTRIBUTION_INPUT = "attribution-input.yml"
+ATTRIBUTION_FIELDS = ("id", "creation_commit", "type", "reason", "actor", "date")
+ATTRIBUTION_TYPES = TYPES + ("unresolved",)
+STATE_NAME = "engagement-state.yml"  # the other type's state file, in its own type folder
+DRAFTING = ("draft", "handed_over", "returned")  # a stage 4 whose drafting is under way
+# A marker in the type's stage-4 folder from the moment it is built until the manifest is in
+# place: while it is there, or while only one of the folder and the manifest exists, the
+# publication is incomplete (RS18).
 INCOMPLETE = ".incomplete"
 
+
+def store_folder(assessment):
+    """The type's stage-4 folder, from the store: stage-4 or sre/stage-4."""
+    return posixpath.join(TYPE_DIRS[assessment], STORE_STAGE)
+
+
+def attribution_input(assessment):
+    """The type's input attribution record, from the store: beside its stage-4 folder."""
+    return posixpath.join(TYPE_DIRS[assessment], ATTRIBUTION_INPUT)
+
+
 # The artifact classes of a replay of stage 4 (planning/replay/03-architecture.md, "Snapshot and
-# reference"), one table per assessment type, chosen in one place (layout()). The kit keeps no
-# machine-readable list of stage outputs, so each table names them, read from the kit's own
-# files. Paths are from the work folder, the state file's folder (assessment/ by default), except
-# facts, which is from the root; a trailing / is a folder, a trailing - a prefix of file names.
+# reference" and "Assessment types"), one table per assessment type, chosen in one place
+# (check_layout()). The kit keeps no machine-readable list of stage outputs, so each table names
+# them, read from the kit's own files. Paths are from the working folder (the one that holds
+# findings/ and owner-questions.md: the state file's folder for observability, its parent for
+# SRE), except facts, which is from the root; a trailing / is a folder, a trailing - a prefix of
+# file names. type_folder is the state file's folder, from the working folder.
 # test_replay_snapshot.sh checks each entry against the file it comes from, both ways.
-#   confirmed_outputs  the numbered items under "Output" of tools/agent/stage-1-inventory.md,
-#                      stage-2-target-model.md and stage-3-gap.md
+#   confirmed_outputs  the numbered items under "Output" of the stage 1 to 3 prompts
+#                      (tools/agent/stage-N-*.md; for SRE sre/agent/stage-N-*.md, whose stage 3
+#                      names its one report in the text) and, for SRE, the path table of
+#                      tools/agent/setup.md ("Artifact paths")
 #   stage_4_work       stage 4's report (stage-4-findings.md, "Output"), its progress log
 #                      (rules/progress-log.md: progress/stage-N.md) and its review files
 #                      (templates/engagement-state.yml: reviews/stage-N-round-M.md), and any file
 #                      stage 4's reviews name in the state file
-#   findings           findings/F-NNN.md (stage-4-findings.md, "Inputs" and "Output")
+#   findings           findings/F-NNN.md (stage-4-findings.md, "Inputs" and "Output"), shared
 #   process_records    the progress logs and reviews of the other stages: not stage 4's inputs
-#   facts, owner_questions  where tools/agent/init-engagement.sh puts them by default; the
+#   facts, owner_questions  where tools/agent/init-engagement.sh puts them by default, shared; the
 #                      decision register is decisions.md at the root, or --decisions
-# The SRE type (sre/engagement-state.yml, its own stage prompts) has no table yet: it refuses
-# (RS20) until one is added here.
 LAYOUTS = {
     "observability": {
+        "type_folder": "",
         "confirmed_outputs": {
             1: ("inventory.md", "scan.md", "exports/"),
             2: ("spec/observability-spec.yml", "stage-2-notes.md"),
@@ -882,14 +932,49 @@ LAYOUTS = {
         "facts": "facts.md",
         "owner_questions": "owner-questions.md",
     },
+    "sre": {
+        "type_folder": "sre",
+        "confirmed_outputs": {
+            1: ("sre/inventory.md", "sre/service-catalogue.md", "sre/baseline.md", "sre/exports/"),
+            2: ("sre/targets/", "sre/service-catalogue.md", "sre/target-model.md"),
+            3: ("sre/stage-3-gap.md",),
+        },
+        "stage_4_work": ("sre/stage-4-notes.md", "sre/progress/stage-4.md", "sre/reviews/stage-4-"),
+        "process_records": ("sre/progress/", "sre/reviews/"),
+        "findings": "findings/",
+        "facts": "facts.md",
+        "owner_questions": "owner-questions.md",
+    },
 }
+
+
+def other_type_patterns(assessment):
+    """The other type's own files, from the working folder, in a combined engagement: for an
+    observability replay everything under sre/; for an SRE replay the observability state file,
+    outputs, stage 4 work, progress logs and reviews. The files the other state names in its
+    reviews are added by name (named_reviews())."""
+    if assessment == "observability":
+        return ("sre/",)
+    o = LAYOUTS["observability"]
+    outputs = tuple(x for n in sorted(o["confirmed_outputs"]) for x in o["confirmed_outputs"][n])
+    return (STATE_NAME,) + outputs + o["stage_4_work"] + o["process_records"]
+
+
 FINDING = re.compile(r"(F-[0-9]+)\.md")
 FINDING_ID = re.compile(r"F-[0-9]+")
+COMMIT_ID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 # Where each class goes: the snapshot (the agent sees it), the reference (never), or nowhere.
-SNAPSHOT_CLASSES = ("confirmed_output", "register", "state", "supplied_finding")
-LEFT_OUT_CLASSES = ("process_record", "not_an_input")
+# unattributed_finding in the snapshot is a finding at the input a person attributed `unresolved`:
+# given to the run as context, in neither population (architecture, "Attribution records").
+SNAPSHOT_CLASSES = ("confirmed_output", "register", "state", "supplied_finding", "context_finding",
+                    "unattributed_finding")
+LEFT_OUT_CLASSES = ("process_record", "not_an_input", "other_type")
 REFERENCE_CLASS = "reference_finding"
-# The reasons the snapshot refuses (tools/replay.md, "Snapshot").
+REFERENCE_CLASSES = (REFERENCE_CLASS, "unattributed_finding")
+REFERENCE_LEFT_OUT_CLASSES = ("context_finding", "unattributed_finding", "other_type")
+PROVENANCES = ("single",) + TYPES + ("unattributed",)
+# The reasons the snapshot refuses (tools/replay.md, "Snapshot"). RS21 to RS26 are story 2.5's;
+# the plan proposed RS13 to RS17 for the first five, ids story 2.2 had already given.
 SNAPSHOT_RULES = {
     "RS01": "a path in a tree is unsafe",
     "RS02": "a symbolic link in a tree",
@@ -900,7 +985,7 @@ SNAPSHOT_RULES = {
     "RS07": "the decision register is not a file of the engagement repository",
     "RS08": "the store is not an existing folder",
     "RS09": "the store already holds a snapshot",
-    "RS10": "the engagement repository already has replay/manifest.yml",
+    "RS10": "the engagement repository already has the type's manifest",
     "RS11": "a tree or a file cannot be read at a commit",
     "RS12": "the snapshot cannot be written",
     "RS13": "a required artifact is missing at the input",
@@ -911,6 +996,20 @@ SNAPSHOT_RULES = {
     "RS18": "an earlier snapshot was left incomplete",
     "RS19": "a file under findings/ is not named F-NNN.md",
     "RS20": "the engagement's layout is not supported",
+    "RS21": "the state file's assessment is not the type chosen",
+    "RS22": "the state file is not in its type's folder",
+    "RS23": "a review file's ownership conflicts",
+    "RS24": "an unattributed finding at the input has no valid attribution",
+    "RS25": "the leave does not cover the other type's shared context",
+    "RS26": "--supplied is given in a combined engagement",
+}
+# The reasons a command that reads a manifest refuses it (tools/replay.md, "The manifest"): story
+# 2.3's verify and every later consumer call read_manifest().
+MANIFEST_RULES = {
+    "RM01": "the manifest cannot be read",
+    "RM02": "the manifest is not version 2",
+    "RM03": "the manifest's assessment is not the command's",
+    "RM04": "the manifest's assessment is not its folder's",
 }
 
 
@@ -933,7 +1032,7 @@ def supplied_arg(text):
 
 
 def matches(rel, pattern):
-    """A path from the work folder against one of a layout's patterns."""
+    """A path from the working folder against one of a layout's patterns."""
     if pattern.endswith("/") or pattern.endswith("-"):
         return rel.startswith(pattern)
     return rel == pattern
@@ -973,12 +1072,21 @@ def shown(raw):
 
 class Snapshot:
     """What a snapshot writes, read and checked, before anything is written: files (snapshot)
-    and reference as [(path, class, bytes, extra)], left_out as [(path, class)], supplied (the
-    ids the person declared), assessment (the layout's type), and the checks that held."""
+    and reference as [(path, class, bytes, extra)], left_out and ref_left_out as [(path, class,
+    extra)], the input's populations (supplied, context and unresolved ids, and supplied_by:
+    declaration or provenance), the input attribution record (None, or its store path, hash and
+    rows), combined (at the input, at the reference), the assessment type, and the checks that
+    held."""
 
-    def __init__(self, files, reference, left_out, supplied, assessment, checks):
+    def __init__(self, files, reference, left_out, ref_left_out, populations, attribution, combined,
+                 assessment, checks):
         self.files, self.reference, self.left_out = files, reference, left_out
-        self.supplied, self.assessment, self.checks = supplied, assessment, checks
+        self.ref_left_out, self.populations, self.attribution = ref_left_out, populations, attribution
+        self.combined, self.assessment, self.checks = combined, assessment, checks
+
+    @property
+    def supplied(self):
+        return self.populations["supplied"]
 
 
 def decisions_path(root, decisions):
@@ -992,22 +1100,60 @@ def decisions_path(root, decisions):
     return posixpath.join(*os.path.relpath(real, root).split(os.sep))
 
 
-def layout(g, held):
-    """(the assessment type, its table) for the state file at the input, or (type, None) when
-    this version has no table for it. The one place a layout is chosen: the state's
-    `assessment` field (absent means observability), and a state file in an sre/ folder is SRE."""
-    kind = "observability"
-    code, text, _ = g.run("show", f"{held.input}:{held.state}")
-    if code == 0:
-        try:
-            doc = read_state(text)
-        except STATE_ERRORS:
-            doc = None
-        if isinstance(doc, dict) and is_text(doc.get("assessment")):
-            kind = doc["assessment"].strip()
-    if posixpath.basename(posixpath.dirname(held.state)) == "sre":
-        kind = "sre"
-    return kind, LAYOUTS.get(kind)
+def state_type(doc):
+    """The assessment type a state file declares: its assessment field, absent meaning
+    observability, as stagegate.py reads it."""
+    if isinstance(doc, dict) and "assessment" in doc:
+        v = doc["assessment"]
+        return v.strip() if is_text(v) else v
+    return DEFAULT_TYPE
+
+
+def is_combined(doc):
+    """True when a state file declares the combined format (scope.combined: true)."""
+    scope = doc.get("scope") if isinstance(doc, dict) else None
+    return isinstance(scope, dict) and scope.get("combined") is True
+
+
+def check_layout(g, held, assessment):
+    """The type and its folders (architecture, "Assessment types"): (table, working folder,
+    refusals, checks). The option chooses and the state file verifies: its assessment field
+    must name the type at the input and at the reference (RS21). An SRE state file is in a
+    folder named sre, whose parent is the working folder; an observability one is not (RS22).
+    A type with no table refuses (RS20)."""
+    out, checks = [], []
+    lay = LAYOUTS.get(assessment)
+    if lay is None:
+        out.append(Refusal(f"{held.state}@{g.name(held.input)}", "RS20",
+                           f"the assessment type is {assessment}: this version has the artifact classes of "
+                           f"{', '.join(sorted(LAYOUTS))} only, so it cannot tell that type's inputs apart"))
+        return None, None, out, checks
+    folder = posixpath.dirname(held.state)
+    in_sre = posixpath.basename(folder) == "sre"
+    if assessment == "sre" and not in_sre:
+        out.append(Refusal("snapshot", "RS22", f"the SRE state file {held.state} is not in a folder named sre: the "
+                                                "kit keeps the SRE type's files in sre/ under the working folder, "
+                                                "which holds findings/ and owner-questions.md; another layout is "
+                                                "not one the kit defines"))
+    elif assessment != "sre" and in_sre:
+        out.append(Refusal("snapshot", "RS22", f"the {assessment} state file {held.state} is in a folder named sre, "
+                                                "the SRE type's folder: name the observability state file, or "
+                                                "--assessment sre"))
+    else:
+        checks.append(("RS22", f"the state file {held.state} is in the {assessment} type's folder"))
+    work = posixpath.dirname(folder) if assessment == "sre" else folder
+    agreed = True
+    for sha, label in ((held.input, "input"), (held.reference, "reference")):
+        kind = state_type(g.doc(sha))
+        if kind != assessment:
+            agreed = False
+            out.append(Refusal(f"{held.state}@{g.name(sha)}", "RS21",
+                               f"at the {label}, the state file's assessment is {kind!r} (absent means "
+                               f"{DEFAULT_TYPE}), not {assessment}, the type chosen (--assessment): the option "
+                               "chooses and the state file verifies; name the type's own state file"))
+    if agreed:
+        checks.append(("RS21", f"the state file's assessment is {assessment} at the input and at the reference"))
+    return lay, work, out, checks
 
 
 def read_tree(g, sha, label, out):
@@ -1083,26 +1229,185 @@ def authored_during_stage_4(g, a, path):
     return found
 
 
-def plan_snapshot(g, held, register, declared, kind, lay):
-    """Read both trees and classify every file (architecture, "Snapshot and reference"):
-    (Snapshot or None, refusals). declared is the --supplied list, or None when not given.
-    Nothing is checked out and nothing is written."""
+def named_reviews(gx, sha, tree, stage=None):
+    """The files gx's state file names in its reviews at sha (of one stage, or of every one),
+    found as the kit finds them (harness-metrics.py): beside the state file, or one folder up,
+    the first that is a file of the tree. A name that is unsafe, leaves the repository or is in
+    neither place is skipped. A set of git paths; empty when the state file is absent."""
+    doc = gx.doc(sha)
+    found = set()
+    if not isinstance(doc, dict):
+        return found
+    base = posixpath.dirname(gx.state)
+    for st in doc.get("stages") or []:
+        if not isinstance(st, dict) or (stage is not None and st.get("number") != stage):
+            continue
+        for r in st.get("reviews") or []:
+            f = r.get("file") if isinstance(r, dict) else None
+            if not is_text(f) or f.strip().startswith("/"):
+                continue
+            for top in (base, posixpath.dirname(base)):
+                p = posixpath.normpath(posixpath.join(top, f.strip()))
+                if p != ".." and not p.startswith("../") and p in tree:
+                    found.add(p)
+                    break
+    return found
+
+
+def creation_commits(g, rev, folder):
+    """{path: its creation commit} for every file under folder at any commit of rev's
+    first-parent history: the first commit on that history, oldest first, where the path is
+    present (architecture, "Provenance of a finding"). A file added on a side branch first
+    appears at the merge that brings it. Raises HistoryError."""
+    first = {}
+    for c in reversed(g.first_parents(rev)):
+        code, out, err = g.run_bytes("ls-tree", "-r", "-z", "--name-only", "--full-tree", c, "--", folder or ".")
+        if code != 0:
+            raise HistoryError(f"git ls-tree failed at {c[:12]}: {(err.strip().splitlines() or [f'exit {code}'])[0]}")
+        for raw in out.split(b"\0"):
+            if raw:
+                first.setdefault(raw.decode("utf-8", "replace"), c)
+    return first
+
+
+def drafting(gx, sha):
+    """True when gx's stage 4 is drafting at sha (draft, handed_over or returned). A type with no
+    state file there is not drafting. Raises HistoryError when the state file is there and cannot
+    be read: an unreadable state is never taken for "not drafting"."""
+    stages, why = gx.stages(sha)
+    if stages is None:
+        if why and why.endswith("is not in the commit"):
+            return False
+        raise HistoryError(f"{gx.state} at {gx.name(sha)} cannot be read: {why}")
+    return status(stages[REPLAYED]) in DRAFTING
+
+
+def read_attribution(path):
+    """The input attribution record at path: (rows, bytes, why not). rows is None when the file is
+    absent; why is the reason it cannot be read or is not the record's form (a mapping with rows:,
+    a list), read with the replay's loader, which refuses a key given twice."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, None, None
+    except OSError as e:
+        return None, None, f"it cannot be read: {e}"
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return None, None, "it is not a regular file (a symbolic link is never followed)"
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        doc = yaml.load(data.decode("utf-8"), Loader=Loader)
+    except (OSError, UnicodeError) as e:
+        return None, None, f"it cannot be read: {e}"
+    except DuplicateKey as e:
+        return None, None, str(e)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError) as e:
+        return None, None, f"it is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}"
+    if not isinstance(doc, dict) or set(doc) != {"rows"} or not isinstance(doc["rows"], list):
+        return None, None, "it is a mapping with one key, rows:, a list of rows"
+    return doc["rows"], data, None
+
+
+def attribution_refusals(rows, unattributed, at_input, where):
+    """RS24 for the rows of an input attribution record: each a mapping of exactly the fields id,
+    creation_commit, type, reason, actor and date, filled; the id of a finding at the input whose
+    provenance the history leaves unattributed (unattributed: {id: creation commit}), once; the
+    creation commit the full id of the one the history gives; the type observability, sre or
+    unresolved; the date YYYY-MM-DD. Then every unattributed finding has its row.
+    (refusals, {id: row} of the rows that hold)."""
+    out, good, seen = [], {}, set()
+    for i, row in enumerate(rows, 1):
+        label = f"row {i}"
+        if not isinstance(row, dict):
+            out.append(Refusal(where, "RS24", f"{label} is not a mapping of {', '.join(ATTRIBUTION_FIELDS)}"))
+            continue
+        fid = row.get("id")
+        if is_text(fid):
+            label = f"row {i} ({fid.strip()})"
+        bad = False
+        for k in ATTRIBUTION_FIELDS:
+            v = row.get(k)
+            if k not in row or v is None or (isinstance(v, str) and not v.strip()) or holds_malformed(v):
+                out.append(Refusal(where, "RS24", f"{label}: {k} is missing or empty: each row has "
+                                                  f"{', '.join(ATTRIBUTION_FIELDS)}"))
+                bad = True
+        for k in row:
+            if k not in ATTRIBUTION_FIELDS:
+                out.append(Refusal(where, "RS24", f"{label}: {k!r} is not a field of a row "
+                                                  f"({', '.join(ATTRIBUTION_FIELDS)})"))
+                bad = True
+        if bad:
+            continue
+        fid = fid.strip() if is_text(fid) else fid
+        if not (is_text(fid) and FINDING_ID.fullmatch(fid)):
+            out.append(Refusal(where, "RS24", f"{label}: id is a finding id F-NNN, not {fid!r}"))
+            continue
+        if fid in seen:
+            out.append(Refusal(where, "RS24", f"{label}: {fid} has a row already: one row per finding"))
+            continue
+        seen.add(fid)
+        if fid not in unattributed:
+            why = ("its provenance is settled by the history, so it takes no row" if fid in at_input
+                   else "it is not a finding at the input")
+            out.append(Refusal(where, "RS24", f"{label}: {fid} is an unknown id here: {why}"))
+            continue
+        cc, t = row["creation_commit"], row["type"]
+        if not (is_text(cc) and cc.strip() == unattributed[fid]):
+            out.append(Refusal(where, "RS24", f"{label}: creation_commit {cc!r} is not {fid}'s creation commit in "
+                                              f"the history, {unattributed[fid]} (its full id)"))
+            continue
+        if t not in ATTRIBUTION_TYPES:
+            out.append(Refusal(where, "RS24", f"{label}: type {t!r} is not one of {', '.join(ATTRIBUTION_TYPES)}"))
+            continue
+        if not is_text(row["reason"]) or not is_text(row["actor"]) or as_day(row["date"]) is None:
+            out.append(Refusal(where, "RS24", f"{label}: reason and actor are text and date YYYY-MM-DD"))
+            continue
+        good[fid] = {"id": fid, "creation_commit": unattributed[fid], "type": t, "reason": row["reason"].strip(),
+                     "actor": row["actor"].strip(), "date": as_day(row["date"]).isoformat()}
+    return out, good
+
+
+def other_attribution(root, assessment):
+    """{(id, creation commit): type} of the other type's frozen input attribution, read from its
+    manifest when one is written (version 2); empty otherwise."""
+    path = os.path.join(root, *MANIFESTS[OTHER[assessment]].split("/"))
+    try:
+        with open(path, encoding="utf-8") as f:
+            m = yaml.safe_load(f)
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return {}
+    if not isinstance(m, dict) or m.get("manifest") != MANIFEST_VERSION:
+        return {}
+    att = (m.get("input") or {}).get("attribution") if isinstance(m.get("input"), dict) else None
+    rows = att.get("rows") if isinstance(att, dict) else None
+    if not isinstance(rows, list):
+        return {}
+    return {(r.get("id"), r.get("creation_commit")): r.get("type") for r in rows if isinstance(r, dict)}
+
+
+def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(False, False), store=None):
+    """Read both trees and classify every file (architecture, "Snapshot and reference" and
+    "Assessment types"): (Snapshot or None, refusals). declared is the --supplied list, or None
+    when not given; work the working folder; combined whether the type's state file declares the
+    combined format at the input and at the reference; store the canonical store, where the
+    input attribution record is read. Nothing is checked out and nothing is written."""
     out, checks = [], []
-    work = posixpath.dirname(held.state)
     a, b = held.input, held.reference
     findings = lay["findings"]
+    comb_in, comb_ref = combined
+    go = Git(held.root, posixpath.join(work, TYPE_DIRS[OTHER[assessment]], STATE_NAME)) if any(combined) else None
 
     def rel(p):
         if not work:
             return p
         return p[len(work) + 1:] if p.startswith(work + "/") else None
 
-    def own(r):  # a path from the work folder, back to the root
+    def own(r):  # a path from the working folder, back to the root
         return posixpath.join(work, r) if work else r
 
     stages, _ = g.stages(a)  # read by the boundary checks, so it can be read
     four = stages[REPLAYED] if isinstance(stages[REPLAYED], dict) else {}
-    named = {r.get("file") for r in four.get("reviews") or [] if isinstance(r, dict) and is_text(r.get("file"))}
     begun = []
     if status(four) != "not_started":
         begun.append(f"its status is {status(four)}")
@@ -1116,15 +1421,53 @@ def plan_snapshot(g, held, register, declared, kind, lay):
     else:
         checks.append(("RS05", f"at the input, stage {REPLAYED} is not_started, with no harness, agent or review"))
 
+    n_out = len(out)
+    at_a = read_tree(g, a, "input", out)
+    at_b = read_tree(g, b, "reference", out)
+    unsafe_found = {x.rule for x in out[n_out:]}
+
+    # Review files belong to the state file that names them, before any pattern (RS23); in a
+    # combined engagement both state files are read, as metadata only, at both commits.
+    named4 = named_reviews(g, a, at_a, REPLAYED) if at_a is not None else set()
+    theirs_at_a = set()
+    if go is not None:
+        clash = False
+        for sha, tree, label, comb in ((a, at_a, "input", comb_in), (b, at_b, "reference", comb_ref)):
+            if tree is None or not comb:
+                continue
+            mine, theirs = named_reviews(g, sha, tree), named_reviews(go, sha, tree)
+            if sha == a:
+                theirs_at_a = theirs
+            obs = mine if assessment == "observability" else theirs
+            sre_folder = own("sre")
+            for p in sorted(mine & theirs):
+                out.append(Refusal(f"{p}@{g.name(sha)}", "RS23", f"at the {label}, both state files ({held.state} and "
+                                                                  f"{go.state}) name this review file: a review "
+                                                                  "file belongs to one type; give each its own"))
+                clash = True
+            for p in sorted(obs - (mine & theirs)):
+                if under(p, sre_folder):
+                    out.append(Refusal(f"{p}@{g.name(sha)}", "RS23", f"at the {label}, the observability state file "
+                                                                      "names a review file inside the SRE type's "
+                                                                      f"folder {sre_folder}/"))
+                    clash = True
+        if not clash:
+            checks.append(("RS23", "no review file is named by both state files, or by the observability state "
+                                   "inside the SRE folder"))
+    other_named = theirs_at_a
+    other_patterns = other_type_patterns(assessment) if comb_in else ()
+
     def classify(p):
-        """Stage 4's work and the findings folder first: no configurable class (--decisions,
-        --state) can take a file out of them."""
+        """This type's stage 4 work and the findings folder first: no configurable class
+        (--decisions, --state) can take a file out of them; then the other type's review files."""
         r = rel(p)
         if r is not None:
-            if r in named or any(matches(r, x) for x in lay["stage_4_work"]):
+            if p in named4 or any(matches(r, x) for x in lay["stage_4_work"]):
                 return "stage_4_work"
             if r.startswith(findings):
-                return "supplied_finding" if FINDING.fullmatch(r[len(findings):]) else "bad_finding"
+                return "finding" if FINDING.fullmatch(r[len(findings):]) else "bad_finding"
+        if p in other_named:
+            return "other_type"
         if p == held.state:
             return "state"
         if p == lay["facts"] or under(p, register):
@@ -1137,6 +1480,8 @@ def plan_snapshot(g, held, register, declared, kind, lay):
             return "confirmed_output"
         if any(matches(r, x) for x in lay["process_records"]):
             return "process_record"
+        if any(matches(r, x) for x in other_patterns):
+            return "other_type"
         return "not_an_input"
 
     def bad_finding(p, sha, label):
@@ -1144,12 +1489,12 @@ def plan_snapshot(g, held, register, declared, kind, lay):
                                                           "F-NNN.md: it would be neither a finding nor left out "
                                                           "without a word; rename it or move it out of the folder"))
 
-    n_out = len(out)
-    at_a = read_tree(g, a, "input", out)
-    at_b = read_tree(g, b, "reference", out)
-    unsafe_found = {x.rule for x in out[n_out:]}
-    files, reference, left_out, present = [], [], [], []
+    files, reference, left_out, ref_left_out, present = [], [], [], [], []
+    populations = {"supplied_by": "provenance" if comb_in else "declaration", "supplied": [], "context": [],
+                   "unresolved": []}
+    attribution = None
     late = False
+    input_class = {}  # path: the class of a finding at the input
     if at_a is not None:
         # Each required artifact exactly at its path, a regular file: a folder of that name, or a
         # file below it, is not the artifact. The decision register alone may be a folder of
@@ -1183,25 +1528,53 @@ def plan_snapshot(g, held, register, declared, kind, lay):
             elif c == "bad_finding":
                 bad_finding(p, a, "input")
             elif c in LEFT_OUT_CLASSES:
-                left_out.append((p, c))
+                left_out.append((p, c, {}))
             else:
                 extra = {}
-                if c == "supplied_finding":
+                if c == "finding":
                     extra["id"] = FINDING.fullmatch(rel(p)[len(findings):]).group(1)
                     present.append(extra["id"])
                 files.append([p, c, at_a[p], extra])
         if not late:
             checks.append(("RS04", f"no stage {REPLAYED} output at the input ({len(at_a)} files classified)"))
 
-        # Supplied is the person's declaration, never presence alone (RS14 to RS16).
+    # Each finding's creation commit, from the reference's first-parent history, which holds the
+    # input's (the input is on it): the first commit where the path is present.
+    created, history = {}, False
+    if at_a is not None and at_b is not None:
+        try:
+            created = creation_commits(g, b, own(findings).rstrip("/"))
+            history = True
+        except HistoryError as e:
+            out.append(Refusal("snapshot", "RS11", f"the history of the findings cannot be read: {e}"))
+
+    def provenance(p, comb):
+        """this type, the other type, unattributed, or single (an engagement of one type at the
+        commit read). Raises HistoryError."""
+        if not comb:
+            return "single"
+        c = created[p]
+        mine, theirs = drafting(g, c), drafting(go, c)
+        if mine != theirs:
+            return assessment if mine else OTHER[assessment]
+        return "unattributed"
+
+    in_findings = [f for f in files if f[1] == "finding"]
+    if at_a is not None and not comb_in:
+        # An engagement of one type at the input: supplied is the person's declaration, never
+        # presence alone (RS14 to RS16).
+        for f in in_findings:
+            f[1] = "supplied_finding"
+            f[3].update({"creation_commit": created.get(f[0]), "provenance": "single"})
+            input_class[f[0]] = "supplied_finding"
         sup = len(out)
         if declared is None and present:
             out.append(Refusal("snapshot", "RS14", f"findings are at the input ({', '.join(present)}) and --supplied "
                                                     "is not given: name the findings a person wrote before stage "
                                                     f"{REPLAYED}, or --supplied none"))
         elif declared is not None:
-            for f in files:
-                if f[1] == "supplied_finding" and f[3]["id"] not in declared:
+            for f in in_findings:
+                if f[3]["id"] not in declared:
                     out.append(Refusal(f"{f[0]}@{g.name(a)}", "RS14", f"{f[3]['id']} is at the input but not declared "
                                                                        "supplied: a finding enters the snapshot only "
                                                                        "when the person names it; delete it from the "
@@ -1211,8 +1584,8 @@ def plan_snapshot(g, held, register, declared, kind, lay):
                     out.append(Refusal("snapshot", "RS15", f"--supplied names {fid}, which is not "
                                                             f"{own(findings)}{fid}.md at the input"))
             try:
-                for f in files:
-                    if f[1] == "supplied_finding" and f[3]["id"] in declared:
+                for f in in_findings:
+                    if f[3]["id"] in declared:
                         for c, why in authored_during_stage_4(g, a, f[0]):
                             out.append(Refusal(f"{f[0]}@{g.name(c)}", "RS16",
                                                f"{f[3]['id']} is declared supplied but was changed at {g.name(c)}, "
@@ -1224,6 +1597,64 @@ def plan_snapshot(g, held, register, declared, kind, lay):
             checks.append(("RS14", f"the findings at the input are exactly those declared supplied "
                                    f"({', '.join(declared) or 'none'})"))
             checks.append(("RS16", f"no finding declared supplied was changed while stage {REPLAYED} had begun"))
+        populations["supplied"] = [f[3]["id"] for f in in_findings if declared and f[3]["id"] in declared]
+    elif at_a is not None and history:
+        # A combined engagement at the input: provenance from the history, and a person's row in
+        # the input attribution record where the history cannot settle it (RS24).
+        unattributed = {}
+        try:
+            for f in in_findings:
+                prov = provenance(f[0], True)
+                f[3].update({"creation_commit": created[f[0]], "provenance": prov})
+                if prov == "unattributed":
+                    unattributed[f[3]["id"]] = created[f[0]]
+        except HistoryError as e:
+            out.append(Refusal("snapshot", "RS11", f"the provenance of the findings cannot be read: {e}"))
+        rel_record = attribution_input(assessment)
+        where = os.path.join(store, *rel_record.split("/")) if store else rel_record
+        rows, data, why = read_attribution(where) if store else (None, None, None)
+        n = len(out)
+        good = {}
+        if why:
+            out.append(Refusal(where, "RS24", f"the input attribution record cannot be used: {why}"))
+        elif rows is not None:
+            bad, good = attribution_refusals(rows, unattributed, set(present), where)
+            out += bad
+            frozen = other_attribution(held.root, assessment)
+            for fid, row in sorted(good.items()):
+                t = frozen.get((fid, row["creation_commit"]))
+                if t is not None and t != row["type"]:
+                    out.append(Refusal(where, "RS24", f"{fid} is attributed {row['type']} here and {t} in the "
+                                                      f"{OTHER[assessment]} manifest's input attribution record: "
+                                                      "both types' records must agree"))
+        for fid, c in sorted(unattributed.items()):
+            if fid not in good and not why:
+                out.append(Refusal(where, "RS24", f"{fid} is unattributed at the input (created at {g.name(c)}, "
+                                                  f"{c}, where both stage 4s or neither were drafting): write its row "
+                                                  f"in {rel_record} beside the type's store folder (id, "
+                                                  "creation_commit, type, reason, actor, date) before the snapshot"))
+        if len(out) == n:
+            checks.append(("RS24", f"every finding the history leaves unattributed at the input has its row "
+                                   f"({', '.join(sorted(unattributed)) or 'none'})"))
+            if data is not None:
+                attribution = {"file": rel_record, "sha256": sha256(data),
+                               "rows": [good[k] for k in sorted(good)]}
+            for f in in_findings:
+                fid, prov = f[3]["id"], f[3]["provenance"]
+                if prov == "unattributed":
+                    t = good[fid]["type"]
+                    f[3]["attribution"] = {"record": "input", "type": t}
+                    prov = t
+                if prov == assessment:
+                    f[1] = "supplied_finding"
+                    populations["supplied"].append(fid)
+                elif prov == OTHER[assessment]:
+                    f[1] = "context_finding"
+                    populations["context"].append(fid)
+                else:
+                    f[1] = "unattributed_finding"
+                    populations["unresolved"].append(fid)
+                input_class[f[0]] = f[1]
     if at_b is not None:
         for p in sorted(at_b):
             r = rel(p)
@@ -1234,7 +1665,33 @@ def plan_snapshot(g, held, register, declared, kind, lay):
                 bad_finding(p, b, "reference")
                 continue
             fid = m.group(1)
-            reference.append([p, REFERENCE_CLASS, at_b[p], {"id": fid, "supplied": fid in (declared or [])}])
+            extra = {"id": fid}
+            if p in input_class:
+                # A finding present at the input keeps the identity the input gave it.
+                src = next(f[3] for f in files if f[0] == p)
+                extra.update({k: src[k] for k in ("creation_commit", "provenance", "attribution") if k in src})
+                if input_class[p] == "supplied_finding":
+                    extra["supplied"] = True
+                    reference.append([p, REFERENCE_CLASS, at_b[p], extra])
+                else:
+                    ref_left_out.append((p, input_class[p], extra))
+                continue
+            if p not in created:
+                continue  # the history could not be read: refused above (RS11)
+            try:
+                prov = provenance(p, comb_ref)
+            except HistoryError as e:
+                out.append(Refusal("snapshot", "RS11", f"the provenance of {fid} cannot be read: {e}"))
+                continue
+            extra.update({"creation_commit": created[p], "provenance": prov})
+            if prov in ("single", assessment):
+                extra["supplied"] = fid in (declared or []) if prov == "single" else False
+                reference.append([p, REFERENCE_CLASS, at_b[p], extra])
+            elif prov == "unattributed":
+                extra["supplied"] = False
+                reference.append([p, "unattributed_finding", at_b[p], extra])
+            else:
+                ref_left_out.append((p, "other_type", extra))
     if at_a is not None and at_b is not None:
         for rule, what in (("RS01", "no unsafe path"), ("RS02", "no symbolic link"), ("RS03", "no submodule")):
             if rule not in unsafe_found:
@@ -1252,7 +1709,8 @@ def plan_snapshot(g, held, register, declared, kind, lay):
             f[2] = g.blob(f[2])
     except HistoryError as e:
         return None, [Refusal("snapshot", "RS11", f"a file cannot be read at its commit: {e}")]
-    return Snapshot(files, reference, left_out, list(declared or []), kind, sorted(checks)), []
+    return Snapshot(files, reference, left_out, ref_left_out, populations, attribution, (comb_in, comb_ref),
+                    assessment, sorted(checks)), []
 
 
 def real_folders(base, rel):
@@ -1272,10 +1730,19 @@ def real_folders(base, rel):
     return []
 
 
-def leftovers(store, root):
-    """Temporary files and folders an interrupted snapshot left: in the store and in replay/."""
+def type_dirs(store, root, assessment):
+    """The type's folder in the store and under replay/ (the store and replay/ themselves for
+    observability)."""
+    sub = TYPE_DIRS[assessment]
+    return (os.path.join(store, sub) if sub else store,
+            os.path.join(root, "replay", sub) if sub else os.path.join(root, "replay"))
+
+
+def leftovers(store, root, assessment):
+    """Temporary files and folders an interrupted snapshot of the type left: in the type's
+    folder in the store and under replay/."""
     found = []
-    for top, prefix in ((store, f".{STORE_STAGE}."), (os.path.join(root, "replay"), ".manifest.")):
+    for top, prefix in zip(type_dirs(store, root, assessment), (f".{STORE_STAGE}.", ".manifest.")):
         try:
             names = os.listdir(top)
         except OSError:
@@ -1284,31 +1751,39 @@ def leftovers(store, root):
     return found
 
 
-def store_refusals(store, root):
-    """RS08 to RS10, RS17, RS18: where the snapshot is published. A second snapshot refuses:
-    what was written once is what verify, eligibility and every run read; the person deletes it,
-    under the leave, before writing another. A publication left half-way refuses too, naming
-    what to delete."""
+def store_refusals(store, root, assessment=DEFAULT_TYPE):
+    """RS08 to RS10, RS17, RS18: where the type's snapshot is published. A second snapshot of the
+    type refuses: what was written once is what verify, eligibility and every run read; the
+    person deletes it, under the leave, before writing another. A publication left half-way
+    refuses too, naming what to delete. The other type's folder is never looked at."""
     out = []
     if not os.path.isdir(store):
         out.append(Refusal("snapshot", "RS08", f"the store {store} is not an existing folder: the approved store is "
                                                 "made as the leave names it, never by the tool"))
         return out
-    folder = os.path.join(store, STORE_STAGE)
-    target = os.path.join(root, *MANIFEST.split("/"))
-    for why in real_folders(root, posixpath.dirname(MANIFEST)):
+    manifest_rel = MANIFESTS[assessment]
+    folder = os.path.join(store, *store_folder(assessment).split("/"))
+    target = os.path.join(root, *manifest_rel.split("/"))
+    for why in real_folders(root, "replay"):
         out.append(Refusal("snapshot", "RS17", f"{why}: the manifest is written in the engagement repository's own "
                                                 "replay/ folder, never through a link"))
+    sub = TYPE_DIRS[assessment]
+    if sub:
+        for base, what in ((os.path.join(root, "replay"), "the manifest"), (store, "the snapshot")):
+            if os.path.lexists(os.path.join(base, sub)):
+                for why in real_folders(base, sub):
+                    out.append(Refusal("snapshot", "RS17", f"{why}: {what} of the {assessment} type is written in a "
+                                                            "real folder, never through a link"))
     has_folder, has_manifest = os.path.lexists(folder), os.path.lexists(target)
     if has_folder:
         out.append(Refusal("snapshot", "RS09", f"the store already holds {folder}: a snapshot is written once; to "
                                                 "write another, delete it and the manifest, under the leave"))
     if has_manifest:
-        out.append(Refusal("snapshot", "RS10", f"{MANIFEST} already exists in the engagement repository: a snapshot "
-                                                "is written once; to write another, delete it and the store's "
-                                                f"{STORE_STAGE} folder, under the leave"))
+        out.append(Refusal("snapshot", "RS10", f"{manifest_rel} already exists in the engagement repository: a "
+                                                "snapshot is written once; to write another, delete it and the "
+                                                f"store's {store_folder(assessment)} folder, under the leave"))
     marker = os.path.lexists(os.path.join(folder, INCOMPLETE))
-    rest = leftovers(store, root)
+    rest = leftovers(store, root, assessment)
     if marker or has_folder != has_manifest or rest:
         what = [p for p, there in ((folder, has_folder), (target, has_manifest)) if there] + rest
         out.append(Refusal("snapshot", "RS18", "an earlier snapshot was left incomplete "
@@ -1322,15 +1797,22 @@ def sha256(data):
 
 
 def manifest(held, retention, snap, today):
-    """The manifest as a mapping: paths, classes, SHA-256 and source commits, both commits and
-    reasons, the person's declaration of supplied findings, the checks that held. Never a file's
-    content."""
+    """The manifest as a mapping (version 2): paths, classes, SHA-256 and source commits, both
+    commits and reasons, the input's populations and attribution, each finding's original id,
+    creation commit and provenance, the checks that held. Never a file's content."""
     def entry(f, commit):
         path, cls, data, extra = f
         e = {"path": path, "class": cls}
         e.update(extra)
         e.update({"sha256": sha256(data), "commit": commit})
         return e
+
+    def listed(x):
+        path, cls, extra = x
+        e = {"path": path, "class": cls}
+        e.update(extra)
+        return e
+    folder = store_folder(snap.assessment)
     return {
         "manifest": MANIFEST_VERSION,
         "stage": REPLAYED,
@@ -1338,19 +1820,60 @@ def manifest(held, retention, snap, today):
         "written_on": (today or today_utc()).isoformat(),
         "decision_ref": retention.record["decision_ref"].strip(),
         "state": held.state,
-        "input": {"commit": held.input, "reason": held.reason_input, "supplied": list(snap.supplied)},
+        "combined": {"input": snap.combined[0], "reference": snap.combined[1]},
+        "input": {"commit": held.input, "reason": held.reason_input,
+                  "supplied_by": snap.populations["supplied_by"], "supplied": list(snap.supplied),
+                  "context": list(snap.populations["context"]), "unresolved": list(snap.populations["unresolved"]),
+                  "attribution": snap.attribution},
         "reference": {"commit": held.reference, "reason": held.reason_reference},
         "checks": [{"rule": r, "held": w} for r, w in held.checks + snap.checks],
-        "snapshot": {"folder": f"{STORE_STAGE}/{SNAPSHOT_DIR}",
+        "snapshot": {"folder": f"{folder}/{SNAPSHOT_DIR}",
                      "files": [entry(f, held.input) for f in snap.files]},
-        "reference_findings": {"folder": f"{STORE_STAGE}/{REFERENCE_DIR}",
-                               "files": [entry(f, held.reference) for f in snap.reference]},
-        "left_out": [{"path": p, "class": c} for p, c in snap.left_out],
+        "reference_findings": {"folder": f"{folder}/{REFERENCE_DIR}",
+                               "files": [entry(f, held.reference) for f in snap.reference],
+                               "left_out": [listed(x) for x in snap.ref_left_out]},
+        "left_out": [listed(x) for x in snap.left_out],
     }
 
 
 MANIFEST_HEAD = ("# Replay manifest, written once by tools/replay.py snapshot (tools/replay.md, \"Snapshot\").\n"
                  "# Paths, classes, SHA-256 and source commits of the files in the store; no file content.\n")
+
+
+def read_manifest(root, assessment, path=None):
+    """The type's manifest for a consuming command (verify, eligibility, prepare, preflight,
+    collect, group, report): (the manifest or None, refusals). path is the manifest from the
+    root, the type's own by default. It refuses a manifest it cannot read (RM01), one that is not
+    version 2 (RM02: a version 1 manifest is never migrated; snapshot again), one whose assessment
+    is not the command's (RM03) or not the type whose folder it was read from (RM04)."""
+    if assessment not in TYPES:
+        raise ValueError(f"assessment is one of {', '.join(TYPES)}, not {assessment!r}")
+    rel = path or MANIFESTS[assessment]
+    where = os.path.join(root, *rel.split("/"))
+    try:
+        with open(where, encoding="utf-8") as f:
+            m = yaml.load(f.read(), Loader=Loader)
+    except (OSError, UnicodeError) as e:
+        return None, [Refusal(where, "RM01", f"the manifest cannot be read: {e}")]
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError) as e:
+        return None, [Refusal(where, "RM01", f"the manifest is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}")]
+    if not isinstance(m, dict):
+        return None, [Refusal(where, "RM01", "the manifest is not a mapping")]
+    out = []
+    if m.get("manifest") != MANIFEST_VERSION:
+        out.append(Refusal(where, "RM02", f"the manifest is version {m.get('manifest')!r}, not {MANIFEST_VERSION}: a "
+                                          "version 1 manifest is not migrated (it may have taken the other type's "
+                                          "findings as supplied); delete it and its store folder under the leave, "
+                                          "then snapshot again"))
+    if m.get("assessment") != assessment:
+        out.append(Refusal(where, "RM03", f"the manifest's assessment is {m.get('assessment')!r}, not {assessment}, "
+                                          "the command's (--assessment)"))
+    folder = next((t for t, p in MANIFESTS.items() if p == rel), None)
+    if folder is None or m.get("assessment") != folder:
+        out.append(Refusal(where, "RM04", f"the manifest's assessment is {m.get('assessment')!r}, but {rel} is "
+                                          f"{'no type' if folder is None else folder}'s manifest "
+                                          f"({', '.join(f'{p} for {t}' for t, p in MANIFESTS.items())})"))
+    return (None, out) if out else (m, [])
 
 
 def write_file(path, data, mode):
@@ -1381,23 +1904,37 @@ def remove(path):
 
 
 def write_snapshot(store, root, snap, text):
-    """Publish in two steps, each to a name this invocation made itself: the stage-4 folder, built
-    under a fresh temporary name in the store with the INCOMPLETE marker first, renamed into
-    place; then the manifest, written to a fresh temporary file in replay/ and hard-linked to its
-    name, which never replaces a file; last, the marker is removed. A failure removes what this
-    invocation made, and only that, and raises PublishError with whatever could not be removed. An
-    interruption between the steps leaves the marker, or one half, which the next snapshot
-    refuses (RS18)."""
-    final = os.path.join(store, STORE_STAGE)
-    target = os.path.join(root, *MANIFEST.split("/"))
+    """Publish in two steps, each to a name this invocation made itself: the type's stage-4
+    folder, built under a fresh temporary name in the type's store folder with the INCOMPLETE
+    marker first, renamed into place; then the manifest, written to a fresh temporary file in the
+    type's replay/ folder and hard-linked to its name, which never replaces a file; last, the
+    marker is removed. The type's folders (sre/ in the store and under replay/) are made when
+    absent. A failure removes what this invocation made, and only that, and raises PublishError
+    with whatever could not be removed. An interruption between the steps leaves the marker, or
+    one half, which the next snapshot refuses (RS18)."""
+    t = snap.assessment
+    final = os.path.join(store, *store_folder(t).split("/"))
+    manifest_rel = MANIFESTS[t]
+    target = os.path.join(root, *manifest_rel.split("/"))
     made = []  # the paths this invocation made, latest last
 
     def undo(e):
         residual = [p for p in (remove(x) for x in reversed(made)) if p]
         raise PublishError(str(e), residual) from e
 
+    def folder(base, sub):
+        """base/sub, made when absent, and checked: a real folder, never a link."""
+        if sub and not os.path.lexists(os.path.join(base, sub)):
+            os.mkdir(os.path.join(base, sub), 0o700)
+            made.append(os.path.join(base, sub))
+        bad = real_folders(base, sub)
+        if bad:
+            raise OSError(bad[0])
+        return os.path.join(base, sub) if sub else base
+
     try:
-        tmp = tempfile.mkdtemp(prefix=f".{STORE_STAGE}.", suffix=".partial", dir=store)
+        in_store = folder(store, TYPE_DIRS[t])
+        tmp = tempfile.mkdtemp(prefix=f".{STORE_STAGE}.", suffix=".partial", dir=in_store)
         made.append(tmp)
         write_file(os.path.join(tmp, INCOMPLETE), b"", 0o600)
         for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
@@ -1412,11 +1949,12 @@ def write_snapshot(store, root, snap, text):
         if os.path.lexists(final):
             raise FileExistsError(f"{final} appeared while the snapshot was written")
         os.rename(tmp, final)
-        made[-1] = final
-        bad = real_folders(root, posixpath.dirname(MANIFEST))
+        made[made.index(tmp)] = final
+        bad = real_folders(root, "replay")
         if bad:
             raise OSError(bad[0])
-        fd, part = tempfile.mkstemp(prefix=".manifest.", suffix=".partial", dir=os.path.dirname(target))
+        in_repo = folder(os.path.join(root, "replay"), TYPE_DIRS[t])
+        fd, part = tempfile.mkstemp(prefix=".manifest.", suffix=".partial", dir=in_repo)
         made.append(part)
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
@@ -1434,15 +1972,18 @@ def write_snapshot(store, root, snap, text):
 
 
 def cmd_snapshot(a, today=None):
-    retention = require_retention(a.repo, a.decisions, None, today)
+    assessment = a.assessment
+    state = a.state or STATES[assessment]
+    retention = require_retention(a.repo, a.decisions, None, today, assessment=assessment)
     held, refusals = check_boundaries(a.repo, a.input_commit, a.reference_commit, a.reason_input,
-                                      a.reason_reference, a.state)
+                                      a.reason_reference, state)
     if refusals:
         for r in refusals:
             print(r, file=sys.stderr)
         return 1
     g = Git(held.root, held.state)
     print(f"boundaries hold: input {g.name(held.input)}, reference {g.name(held.reference)}")
+    print(f"  assessment: {assessment}")
     print(f"  input {held.input}")
     print(f"    reason: {held.reason_input}")
     print(f"  reference {held.reference}")
@@ -1450,20 +1991,40 @@ def cmd_snapshot(a, today=None):
     print(f"  state file: {held.state}")
     for rule, what in held.checks:
         print(f"  ok {rule}: {what}")
-    refusals, snap = [], None
-    kind, lay = layout(g, held)
+    snap = None
+    lay, work, refusals, layout_checks = check_layout(g, held, assessment)
     register = decisions_path(held.root, a.decisions)
-    if lay is None:
-        refusals.append(Refusal(f"{held.state}@{g.name(held.input)}", "RS20",
-                                f"the assessment type is {kind}: this version has the artifact classes of "
-                                f"{', '.join(sorted(LAYOUTS))} only, so it cannot tell that type's inputs apart"))
     if register is None:
         refusals.append(Refusal("snapshot", "RS07", f"--decisions {a.decisions} is not inside the engagement "
                                                      f"repository {held.root}: the register is read at the input "
                                                      "commit, so it must be one of its files"))
-    if lay is not None and register is not None:
-        snap, refusals = plan_snapshot(g, held, register, a.supplied, kind, lay)
-    refusals += store_refusals(retention.store, held.root)
+    if lay is not None and register is not None and not refusals:
+        # Combined or not is read from this type's state file at each commit. Shared context is
+        # checked before the other type's state file is read or a finding copied (RS25).
+        combined = (is_combined(g.doc(held.input)), is_combined(g.doc(held.reference)))
+        shared = []
+        if any(combined) and not retention.shared_context:
+            shared.append(Refusal("snapshot", "RS25", f"the engagement is combined (scope.combined in {held.state}) and "
+                                                       "the leave does not cover the other type's shared context: "
+                                                       "the snapshot copies its findings and reads its state file; "
+                                                       "the record lists both types in assessments, or sets "
+                                                       "cross_type_context: true when the leave covers them"))
+        if combined[0] and a.supplied is not None:
+            shared.append(Refusal("snapshot", "RS26", "--supplied is given, and the input is in a combined "
+                                                       "engagement: there each finding's provenance, and the input "
+                                                       f"attribution record ({attribution_input(assessment)} in the "
+                                                       "store), decide which findings are supplied and which are "
+                                                       "context; leave --supplied out"))
+        if shared:
+            refusals += shared
+        else:
+            snap, refusals = plan_snapshot(g, held, register, a.supplied, assessment, lay, work, combined,
+                                           retention.store)
+            if snap is not None:
+                snap.checks = sorted(snap.checks + layout_checks)
+                if any(combined):
+                    snap.checks = sorted(snap.checks + [("RS25", "the leave covers the other type's shared context")])
+    refusals += store_refusals(retention.store, held.root, assessment)
     if refusals:
         for r in refusals:
             print(r, file=sys.stderr)
@@ -1486,9 +2047,16 @@ def cmd_snapshot(a, today=None):
     for _, c, _, _ in snap.files:
         counts[c] = counts.get(c, 0) + 1
     by = ", ".join(f"{c} {counts[c]}" for c in SNAPSHOT_CLASSES if c in counts)
+    unattributed = [f[3]["id"] for f in snap.reference if f[1] == "unattributed_finding"]
     print(f"snapshot written: {len(snap.files)} files in {os.path.join(final, SNAPSHOT_DIR)} ({by})")
-    print(f"  reference: {len(snap.reference)} findings in {os.path.join(final, REFERENCE_DIR)}")
+    print(f"  reference: {len(snap.reference)} findings in {os.path.join(final, REFERENCE_DIR)}"
+          + (f", of which unattributed: {', '.join(unattributed)}" if unattributed else ""))
     print(f"  supplied: {', '.join(snap.supplied) or 'none'}")
+    if any(snap.combined):
+        print(f"  context: {', '.join(snap.populations['context']) or 'none'}")
+        print(f"  provenance unresolved: {', '.join(snap.populations['unresolved']) or 'none'}")
+        print(f"  the other type's, at the reference: "
+              f"{', '.join(x[2]['id'] for x in snap.ref_left_out if x[1] == 'other_type') or 'none'}")
     print(f"  left out: {len(snap.left_out)} files that are not stage {REPLAYED}'s inputs")
     print(f"  manifest: {target}")
     return 0
@@ -1505,17 +2073,20 @@ def main(argv=None, today=None):
     sn = sub.add_parser("snapshot", help="check the boundaries and write the snapshot, the reference and the manifest")
     sn.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
     sn.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
+    sn.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE,
+                    help=f"the assessment type replayed (default: {DEFAULT_TYPE})")
     sn.add_argument("--input-commit", required=True, metavar="A",
                     help="the last commit before stage 4 began drafting")
     sn.add_argument("--reference-commit", required=True, metavar="B",
                     help="the commit that first confirms stage 4 after A")
     sn.add_argument("--reason-input", metavar="TEXT", help="why A is the input boundary (required)")
     sn.add_argument("--reason-reference", metavar="TEXT", help="why B is the reference boundary (required)")
-    sn.add_argument("--state", default=STATE, metavar="PATH",
-                    help=f"the state file, from the repository root (default: {STATE})")
+    sn.add_argument("--state", metavar="PATH",
+                    help=f"the state file, from the repository root (default: the type's, {STATES['observability']} "
+                         f"or {STATES['sre']})")
     sn.add_argument("--supplied", type=supplied_arg, metavar="IDS",
                     help="the findings a person wrote before stage 4, F-001,F-002, or none; required when "
-                         "findings are at the input")
+                         "findings are at the input of an engagement of one type, refused in a combined one")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.repo):
         print(f"replay.py: {a.repo} is not a folder", file=sys.stderr)

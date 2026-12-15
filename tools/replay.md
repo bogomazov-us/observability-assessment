@@ -4,13 +4,14 @@
 result with the confirmed findings ([backlog](../backlog.md) 33, in progress). A replay
 processes client data, so every subcommand that does starts with the retention check below.
 This version has that check and `snapshot`: the boundary checks, then the snapshot, the reference
-and the manifest.
+and the manifest, for either assessment type, observability or SRE (D13), and `read_manifest()`,
+which every later command reads a manifest with.
 
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
-tools/replay.py snapshot --input-commit A --reference-commit B --reason-input TEXT
-                         --reason-reference TEXT [--supplied IDS] [--repo DIR] [--decisions FILE]
-                         [--state PATH]
+tools/replay.py snapshot [--assessment observability|sre] --input-commit A --reference-commit B
+                         --reason-input TEXT --reason-reference TEXT [--supplied IDS] [--repo DIR]
+                         [--decisions FILE] [--state PATH]
 ```
 
 `retention` finds the engagement repository that holds `DIR` (default: the current folder): its
@@ -88,9 +89,8 @@ commands that must stay possible after expiry or withdrawal (stopping a run, che
 The check takes the command's assessment type: `require_retention(..., assessment=TYPE)` and
 `check_retention(..., assessment=TYPE)` refuse with RT15 when the leave does not cover it, so a
 leave for observability alone never authorizes SRE processing. `require_retention()` checks
-observability unless told otherwise, the type of a command without `--assessment`: `snapshot`
-covers observability only in this version, and so needs a leave that covers it. A command that
-takes `--assessment` (story 2.5) passes the type it was given. `retention` itself checks no type
+observability unless told otherwise, the type of a command without `--assessment`. `snapshot`
+takes `--assessment` and passes the type it was given, before the boundaries are read. `retention` itself checks no type
 (`assessment=None`) and names the types covered. The type is never checked with
 `processing=False`: stopping and deleting stay available for both types whatever the list says.
 
@@ -133,8 +133,9 @@ The person gives a reason for each. It runs the retention check (`require_retent
 `--repo` and `--decisions` as for `retention`), then checks the boundaries, and only then reads
 the files and writes ([Snapshot](#snapshot)).
 
-The state file (`assessment/engagement-state.yml` from the root, or `--state`) is read at each
-commit with `git show`, never from the working tree, and with the readers of
+The state file is the type's (`assessment/engagement-state.yml` for observability,
+`assessment/sre/engagement-state.yml` for SRE, from the root, or `--state`). Only that file is read
+by these checks, at each commit with `git show`, never from the working tree, and with the readers of
 [stagegate.py](stagegate.md) (the same code). A value YAML cannot construct (a date such as
 `2027-13-01`) is a state that cannot be read. Where a stage must be confirmed, the status must be
 `confirmed` and each confirmation field (`confirmed_by`, `confirmed_on`, `decision_ref`) filled:
@@ -216,38 +217,59 @@ reference"), checks both trees and the place it writes to, and only then writes.
 ### Artifact classes
 
 The kit keeps no machine-readable list of what each stage writes. `replay.py` names it in one
-table per assessment type (`LAYOUTS`), chosen in one place (`layout()`), read from the kit's own
-files. `test_replay_snapshot.sh` checks it both ways: each entry against the file it comes from,
-and each path a stage 1 to 4 prompt names under Output against the table. Paths are the
-engagement's own, from the repository root; "work folder" is the state file's folder
-(`assessment/` by default, or that of `--state`).
+table per assessment type (`LAYOUTS`), chosen in one place (`check_layout()`), read from the kit's
+own files. `test_replay_snapshot.sh` checks both tables both ways: each entry against the file it
+comes from, and each path a stage 1 to 4 prompt names under Output against the table, and the SRE
+entries against the SRE path table of [setup.md](agent/setup.md#artifact-paths). Paths are the
+engagement's own, from the repository root. The **type folder** is the state file's folder; the
+**working folder** is the one that holds `findings/` and `owner-questions.md`. For observability
+they are one folder (`assessment/`); for SRE the type folder is `sre/` under the working folder.
 
-| Class | Which files, at the input commit | Read from | Where it goes |
+**Choosing the type.** `--assessment` chooses (default `observability`) and the state file
+verifies: its `assessment` field (absent means observability, as `stagegate.py` reads it) must
+name the chosen type at the input and at the reference (RS21). An SRE state file sits in a folder
+named `sre`, whose parent is the working folder; an observability one does not (RS22). The
+default `--state` follows the type. RS20 is kept for a type with no table, which the command line
+cannot name.
+
+| Class | Observability, from the working folder | SRE, from the working folder | Where it goes |
 |---|---|---|---|
-| `stage_4_work` | `stage-4-notes.md`, `progress/stage-4.md`, `reviews/stage-4-*` in the work folder, and any file stage 4's reviews name in the state file | `stage-4-findings.md` "Output", `rules/progress-log.md`, `templates/engagement-state.yml` | nowhere: at the input it refuses (RS04) |
-| `supplied_finding` | `findings/F-NNN.md` in the work folder, each declared by `--supplied` | `stage-4-findings.md`, "Inputs" and "Output" | snapshot, marked supplied |
-| `state` | the state file | `--state` | snapshot |
-| `register` | `facts.md` and the decision register (`decisions.md`, or `--decisions`: a file or folder inside the repository) at the root; `owner-questions.md` in the work folder | `tools/agent/init-engagement.sh`, its defaults | snapshot |
-| `confirmed_output` | `inventory.md`, `scan.md`, `exports/` (stage 1); `spec/observability-spec.yml`, `stage-2-notes.md` (stage 2); `stage-3-gap.md` (stage 3), in the work folder | the numbered items under "Output" in `tools/agent/stage-1-inventory.md`, `stage-2-target-model.md`, `stage-3-gap.md` | snapshot |
-| `process_record` | the other files under `progress/` and `reviews/`: the logs and reviews of stages 1 to 3 | the same | nowhere, listed in the manifest |
-| `not_an_input` | anything else: a README, the kickoff note, captures, a later stage's files, `replay/` | | nowhere, listed in the manifest |
-| `reference_finding` | `findings/F-NNN.md` in the work folder **at the reference commit**, with the verdicts the person set | `stage-4-findings.md`, "Output" | reference |
+| `stage_4_work` | `stage-4-notes.md`, `progress/stage-4.md`, `reviews/stage-4-*`, and any file stage 4's reviews name in the state file | `sre/stage-4-notes.md`, `sre/progress/stage-4.md`, `sre/reviews/stage-4-*`, and any file SRE stage 4's reviews name | nowhere: at the input it refuses (RS04) |
+| `supplied_finding` | `findings/F-NNN.md`: declared by `--supplied` in an engagement of one type; this type's provenance in a combined one | the same | snapshot, marked supplied |
+| `context_finding` | combined only: a finding at the input the other type's stage 4 produced, or a person attributed to it | the same | snapshot, never supplied, never in the reference |
+| `unattributed_finding` | combined only: at the input, a finding a person attributed `unresolved`; new at the reference, one the history leaves unattributed | the same | snapshot (input) or reference (new at the reference) |
+| `state` | the state file | `sre/engagement-state.yml` | snapshot |
+| `register` | `facts.md` and the decision register (`decisions.md`, or `--decisions`) at the root; `owner-questions.md` | the same files, shared | snapshot |
+| `confirmed_output` | `inventory.md`, `scan.md`, `exports/` (stage 1); `spec/observability-spec.yml`, `stage-2-notes.md` (2); `stage-3-gap.md` (3) | `sre/inventory.md`, `sre/service-catalogue.md`, `sre/baseline.md`, `sre/exports/` (1); `sre/targets/`, `sre/target-model.md` and the catalogue's tiers (2); `sre/stage-3-gap.md` (3) | snapshot |
+| `process_record` | the other files under `progress/` and `reviews/` | the other files under `sre/progress/` and `sre/reviews/` | nowhere, listed in the manifest |
+| `other_type` | combined only: everything under `sre/`, and the files the SRE state names in its reviews; at the reference, a finding SRE stage 4 produced | combined only: the observability state file, outputs, stage 4 work, progress logs and reviews, and the files its state names; at the reference, a finding observability stage 4 produced | nowhere, listed in the manifest |
+| `not_an_input` | anything else: a README, the kickoff note, captures, a later stage's files, `replay/` | anything else (`sre/maturity.yml`, the kick-off note) | nowhere, listed in the manifest |
+| `reference_finding` | a finding at the reference this type's stage 4 produced, or a supplied one's reference version | the same | reference |
 
-The order of the table is the order a file is tried in. Stage 4's work and the findings folder
-come first, so no configurable path (`--decisions`, `--state`) can take a stage 4 output out of
-RS04 or a finding out of the supplied rules. A file under `findings/` that is not named
-`F-NNN.md` refuses (RS19), at the input and at the reference: it would otherwise be neither a
-finding nor visibly left out.
+The observability entries come from the numbered items under "Output" in
+`tools/agent/stage-1-inventory.md`, `stage-2-target-model.md` and `stage-3-gap.md`; the SRE ones
+from `sre/agent/stage-1-inventory.md` to `stage-3-gap.md` and the SRE path table. Stage 4's work
+comes from each type's `stage-4-findings.md` "Output", `rules/progress-log.md` and
+`templates/engagement-state.yml`; the registers' places from `tools/agent/init-engagement.sh`.
+
+The order of the table is the order a file is tried in. This type's stage 4 work and the findings
+folder come first, so no configurable path (`--decisions`, `--state`) can take a stage 4 output
+out of RS04 or a finding out of the supplied rules; the other type's named review files next. A
+file under `findings/` that is not named `F-NNN.md` refuses (RS19), at the input and at the
+reference: it would otherwise be neither a finding nor visibly left out.
 
 The progress logs and reviews of stages 1 to 3 are not stage 4's inputs (its prompt does not
 list them) and carry reviewers' text, so they are left out, as is the risk register, which the
 architecture does not list among stage 4's inputs. "Left out" is a class the manifest lists; a
-required file that is missing is a refusal (RS13), never left out.
+required file that is missing is a refusal (RS13), never left out. A facts ledger at another path
+than `facts.md` is not supported either: it is missing at the input (RS13), and the refusal says
+so.
 
-**Assessment types.** Only the observability type has a table. A state file whose `assessment`
-field names another type, or a state file in an `sre/` folder, refuses (RS20) until that type's
-table is added. A facts ledger at another path than `facts.md` is not supported either: it is
-missing at the input (RS13), and the refusal says so.
+**Review files** belong to the state file that names them, before any pattern: the kit finds a
+review file beside the state file or one folder up (`harness-metrics.py`), the first that exists,
+so an SRE review may sit in the shared working folder. In a combined engagement both state files
+are read, at the input and at the reference, and a review file both name, or one the
+observability state names inside the SRE type folder, refuses, named (RS23).
 
 ### Supplied findings
 
@@ -266,9 +288,69 @@ are at the input (RS14), and:
   engagement's stages, and a state that cannot be read refuses, a state file in the tree whose
   object is missing included: a missing object is never taken for "stage 4 had not begun".
 
-The declaration is recorded in the manifest beside the input's reason, and each reference
-finding carries `supplied: true` or `false` from it. Later steps read supplied status from the
-manifest and the finding's original id, never from its group.
+The declaration is recorded in the manifest beside the input's reason (`supplied_by:
+declaration`), and each reference finding carries `supplied: true` or `false` from it. Later
+steps read supplied status from the manifest and the finding's original id, never from its group.
+
+The declaration is for an engagement of one type at the input: the type's state file does not
+declare `scope.combined: true` there. In a combined one, provenance and the input attribution
+record decide which findings are supplied and which are context, and `--supplied` refuses (RS26)
+rather than be weighed against them.
+
+### A combined engagement: provenance and attribution
+
+A combined engagement (the type's state file declares `scope.combined: true` at the commit read)
+is replayed once per type, each on its own commits, into its own manifest and store folder. Its
+snapshot processes some of the other type's data, so it needs the leave to cover **shared
+context**: `assessments` lists both types or `cross_type_context` is true. Otherwise it refuses
+(RS25) before the other type's state file is read or a finding is copied.
+
+**Provenance** of each finding comes from the history, never from its Model line:
+
+1. Its **creation commit** is the first commit on the reference's first-parent history (which
+   holds the input's) where its path is present; a file added on a side branch first appears at
+   the merge that brings it. A history that cannot be read refuses (RS11).
+2. At that commit each type's stage 4 status is read from its state file, as metadata only, with
+   the boundary checks' reader. Stage 4 is drafting when its status is `draft`, `handed_over` or
+   `returned`; a type with no state file there is not drafting; a state file that is there and
+   cannot be read refuses (RS11).
+3. Exactly one type drafting: the finding is that type's. Both, or neither: unattributed. This is
+   stage attribution, not authorship; who wrote a finding is never inferred from timing.
+
+At the input, this type's findings are `supplied_finding`, the other type's `context_finding`.
+New at the reference, this type's are `reference_finding`, the other type's `other_type`, left out
+and listed by path, and an unattributed one is `unattributed_finding`, stored and hashed in the
+reference: the reference keeps every candidate, so a later attribution (story 2.4, with the
+eligibility sheet) selects from files already stored and needs no source repository. A finding
+present at the input keeps the identity the input gave it: a supplied one's reference version is
+stored, a context or unresolved one is left out of the reference and listed by path.
+
+**The input attribution record.** An unattributed finding at the input needs a person's row
+before the manifest is written: `snapshot` lists each with its creation commit and refuses (RS24)
+until `attribution-input.yml` has its row. The record sits beside the type's store folder, never
+in it, so the write-once rule of `stage-4/` holds: `STORE/attribution-input.yml` for observability,
+`STORE/sre/attribution-input.yml` for SRE. It is read only for a combined input.
+
+```yaml
+rows:
+  - id: F-001
+    creation_commit: 18b4fcef9274b251e6b1ca43a048a13c18602f92   # the full id the history gives
+    type: observability          # observability, sre or unresolved
+    reason: written by a person before observability stage 4 and taken into its verdict batch
+    actor: engagement lead
+    date: 2027-07-02
+```
+
+Each row has exactly these six fields, filled; one row per finding, and only for a finding the
+history leaves unattributed at the input; the creation commit is the full commit id the tool
+found, never a tag; the date is `YYYY-MM-DD`. A row for a finding the history settles, or one not
+at the input, an unknown type, a missing or extra field, a duplicate, a key given twice, a missing
+row, or a type that contradicts the other type's frozen record (its manifest's input attribution)
+each refuses (RS24). Attributed to this type, the finding is supplied; to the other, context;
+`unresolved`, it is in neither population: given to the run as context (class
+`unattributed_finding`), never supplied, never in the reference, listed apart in the manifest's
+`input.unresolved`. On the run that succeeds, the rows and the record's `sha256` hash go into
+the manifest.
 
 ### Checks before writing
 
@@ -293,16 +375,23 @@ manifest and the finding's original id, never from its group.
 - **Where it writes.** The store must be an existing folder (RS08): the approved store is made
   as the leave names it, never by the tool. `replay/` in the repository must be a real folder,
   checked with `lstat`, not a symbolic link (RS17), so the manifest is never published outside
-  the repository; the folders it builds in the store are checked the same way as they are made.
+  the repository; so must the SRE type's `replay/sre/` and `STORE/sre/` when they exist (the
+  tool makes them when absent); the folders it builds in the store are checked the same way as
+  they are made.
 
 ### What is written, and how
 
 ```
 STORE/stage-4/snapshot/    the snapshot classes, at the engagement's own paths (assessment/,
                            the registers at the root), each file read-only
-STORE/stage-4/reference/   the reference findings, at their own paths; never inside snapshot/
+STORE/stage-4/reference/   the reference candidates, at their own paths; never inside snapshot/
 ROOT/replay/manifest.yml   the manifest; nothing else is written in the engagement repository
 ```
+
+For SRE the same under the type's folder: `STORE/sre/stage-4/snapshot/`,
+`STORE/sre/stage-4/reference/` and `ROOT/replay/sre/manifest.yml`. Each type's snapshot is
+written once, apart from the other's: the second type's snapshot never touches the first's
+folder or manifest.
 
 The reference sits beside the snapshot, not in it: a workspace is built from `snapshot/` alone,
 so nothing under it can reach the reference (FR5). Nothing from the store is written in the
@@ -325,8 +414,8 @@ to delete under the leave. When nothing is left, it says that what it had writte
 An interruption between the steps (a crash, a killed process) leaves the marker in place, or one
 half without the other, or a temporary file. The next `snapshot` refuses such an incomplete
 publication (RS18) and names what to delete; story 2.3's `verify` reads the same signs. A
-complete snapshot refuses a second one: the store's `stage-4/` (RS09) and the manifest (RS10)
-each refuse on their own. What was written once is what verify, eligibility and every run read.
+complete snapshot of the type refuses a second one: the type's `stage-4/` in the store (RS09) and
+its manifest (RS10) each refuse on their own. What was written once is what verify, eligibility and every run read.
 To write another, the person deletes both, under the leave.
 
 ### The manifest
@@ -335,31 +424,49 @@ Schema: [replay-manifest.schema.yml](../schemas/replay-manifest.schema.yml). It 
 classes, `sha256` hashes and commits, never a file's content:
 
 ```yaml
-manifest: 1                       # the version of this form
+manifest: 2                       # the version of this form
 stage: 4
-assessment: observability         # the table that sorted the files
-written_on: '2027-06-15'          # UTC
-decision_ref: D-14                # the leave, from replay/retention.yml
-state: assessment/engagement-state.yml
-input: {commit: 18b4fce…, reason: the last commit before stage 4 began drafting, supplied: [F-001, F-002]}
-reference: {commit: 8d57713…, reason: the confirmation that closed that run}
+assessment: sre                   # the type replayed; replay/sre/manifest.yml for SRE
+written_on: '2027-07-15'          # UTC
+decision_ref: D-22                # the leave, from replay/retention.yml
+state: assessment/sre/engagement-state.yml
+combined: {input: true, reference: true}   # scope.combined in the type's state file
+input:
+  commit: fb025f2…
+  reason: the last commit before stage 4 began drafting
+  supplied_by: provenance         # or declaration (--supplied), in an engagement of one type
+  supplied: []
+  context: [F-001, F-002, F-003, …]
+  unresolved: []                  # attributed unresolved: in neither population
+  attribution:                    # the input attribution record, or null
+    file: sre/attribution-input.yml
+    sha256: …
+    rows: [{id: F-001, creation_commit: 18b4fce…, type: observability, reason: …, actor: …, date: '2027-07-02'}]
+reference: {commit: bdaa634…, reason: the confirmation that closed that run}
 checks:                           # the checks that held: RB, then RS
   - {rule: RB05, held: "the input … is on the first-parent history of the reference …"}
 snapshot:
-  folder: stage-4/snapshot        # from the store
+  folder: sre/stage-4/snapshot    # from the store
   files:
-    - {path: assessment/findings/F-001.md, class: supplied_finding, id: F-001, sha256: …, commit: 18b4fce…}
+    - {path: assessment/findings/F-003.md, class: context_finding, id: F-003, creation_commit: f5e2d45…, provenance: observability, sha256: …, commit: fb025f2…}
 reference_findings:
-  folder: stage-4/reference
+  folder: sre/stage-4/reference
   files:
-    - {path: assessment/findings/F-003.md, class: reference_finding, id: F-003, supplied: false, sha256: …, commit: 8d57713…}
+    - {path: assessment/findings/F-010.md, class: reference_finding, id: F-010, supplied: false, creation_commit: bb4e958…, provenance: sre, sha256: …, commit: bdaa634…}
+    - {path: assessment/findings/F-019.md, class: unattributed_finding, id: F-019, supplied: false, creation_commit: a6876f6…, provenance: unattributed, sha256: …, commit: bdaa634…}
+  left_out:                       # findings at the reference never stored, by path only
+    - {path: assessment/findings/F-003.md, class: context_finding, id: F-003, creation_commit: f5e2d45…, provenance: observability}
 left_out:                         # the other files at the input, by path only
-  - {path: assessment/reviews/stage-1-round-1.md, class: process_record}
+  - {path: assessment/stage-4-notes.md, class: other_type}
 ```
 
-Every file at the input is listed exactly once, in `snapshot` or `left_out`, and every finding
-at the reference once, in `reference_findings`. The commit of each file is the one it was read
-from. The reference files are listed with their hashes: the reference is a stored file like the
+Each finding entry carries its original id, its creation commit and its provenance
+(`observability`, `sre`, `unattributed`, or `single` in an engagement of one type at the commit
+read), and for one a person attributed, its `attribution` (`record: input` and the type). Every
+file at the input is listed exactly once, in `snapshot` or `left_out`, and every finding at the
+reference once, in `reference_findings.files` or `reference_findings.left_out`.
+
+The commit of each file is the one it was read from. The reference files are listed with their hashes: the reference is a stored file like the
 snapshot, and verify (story 2.3, FR6) must find a missing, changed or extra file under
 `reference/` as well, without the source repository, since eligibility and grouping read it. A
 path and a hash give an agent nothing to read (FR5), and the manifest is never placed in a
@@ -375,21 +482,66 @@ workspace.
 | RS06 | Two paths to be written differ only in case or Unicode form |
 | RS07 | `--decisions` names a register outside the engagement repository, which cannot be read at the input commit |
 | RS08 | The store is not an existing folder |
-| RS09 | The store already holds `stage-4/`: a snapshot is written once |
-| RS10 | `replay/manifest.yml` already exists |
+| RS09 | The store already holds the type's `stage-4/` (`sre/stage-4/` for SRE): a snapshot is written once |
+| RS10 | The type's manifest (`replay/manifest.yml`, `replay/sre/manifest.yml`) already exists |
 | RS11 | A tree or a file cannot be read at its commit, or a tree entry is not a file |
 | RS12 | Writing failed: what this invocation made is removed, or each path that could not be is named |
 | RS13 | The state file, the facts ledger or the owner questions is not a regular file at exactly its path at the input commit; or the decision register is neither such a file nor a folder holding a file that enters the snapshot as a register |
-| RS14 | Findings are at the input and `--supplied` is not given, or a finding at the input is not declared |
+| RS14 | In an engagement of one type, findings are at the input and `--supplied` is not given, or a finding at the input is not declared |
 | RS15 | A finding named by `--supplied` is not at the input |
 | RS16 | A finding named by `--supplied` was changed by a commit where stage 4 had begun before or after it (or whose state there cannot be read) |
-| RS17 | `replay/`, or a folder built in the store, is a symbolic link or not a folder |
+| RS17 | `replay/`, `replay/sre/` or `STORE/sre/` when present, or a folder built in the store, is a symbolic link or not a folder |
 | RS18 | An earlier snapshot was left incomplete: the marker, one half without the other, or a temporary file; each path to delete is named |
 | RS19 | A file under `findings/`, at the input or the reference, is not named `F-NNN.md` |
-| RS20 | The assessment type has no table in this version (SRE) |
+| RS20 | The assessment type has no table (not reached from the command line, which offers the two types that have one) |
+| RS21 | The state file's `assessment` (absent: observability) is not the type chosen with `--assessment`, at the input or at the reference |
+| RS22 | An SRE state file is not in a folder named `sre`, or an observability one is |
+| RS23 | In a combined engagement, at the input or the reference, a review file is named by both state files, or the observability state names one inside the SRE type folder |
+| RS24 | In a combined engagement, a finding the history leaves unattributed at the input has no row in the input attribution record, or the record is not usable: not YAML or a key twice, a row with a field missing, extra or malformed, a duplicate, an id the history settles or not at the input, a type other than `observability`, `sre` or `unresolved`, a creation commit other than the history's, or a type that contradicts the other type's frozen record |
+| RS25 | The engagement is combined at the input or the reference and the leave does not cover shared context (`assessments` lists one type and `cross_type_context` is not true) |
+| RS26 | `--supplied` is given and the input is in a combined engagement |
 
-Every reason found is reported. The retention check runs first and the boundary checks second;
+Every reason found is reported. RS21 to RS26 are story 2.5's: the plan first proposed RS13 to
+RS17 for the first five, ids story 2.2 had already given, so they took the next free numbers. The
+retention check runs first and the boundary checks second;
 either refusing stops `snapshot` before a file is read or the store is looked at, so a past
 `delete_by` refuses with RT09 alone even when a snapshot exists. Exit 0 when the snapshot is
 written (it prints the checks that held, the counts by class, the supplied ids and the
 manifest's path), 1 refused, 2 on a usage error (a malformed `--supplied` among them).
+
+## Reading a manifest
+
+Every command that reads a snapshot (story 2.3's `verify` and every later one) reads the type's
+manifest with `read_manifest(root, assessment)`, which returns it or refuses. A version 1
+manifest (story 2.2's, observability alone) is never migrated: one written on a combined
+engagement may have taken the other type's findings as supplied. The person deletes it and its
+store folder under the leave, and snapshots again.
+
+| ID | Refuses when |
+|---|---|
+| RM01 | The manifest cannot be read, is not YAML, has a key twice, or is not a mapping |
+| RM02 | The manifest is not version 2 |
+| RM03 | Its `assessment` is not the command's (`--assessment`) |
+| RM04 | Its `assessment` is not the type whose manifest path it was read from (`replay/manifest.yml` for observability, `replay/sre/manifest.yml` for SRE) |
+
+## Rules this version decided
+
+Where the plan is silent, story 2.5 takes the smallest rule:
+
+- **`--supplied` and attribution.** The declaration stays for an engagement of one type at the
+  input, as story 2.2 has it. In a combined one, provenance and the input attribution record
+  decide, and `--supplied` refuses (RS26) rather than be checked against them. RS16 (a declared
+  finding changed while stage 4 had begun) applies to the declaration only.
+- **Combined or not** is read from the replayed type's state file at each commit: the input's
+  findings follow the input, the findings new at the reference follow the reference. A combined
+  input or reference needs shared context (RS25).
+- **The input attribution record** is read only for a combined input; a row's creation commit is
+  the full commit id, never a tag or a short id; a row for a finding the history settles refuses.
+- **A finding attributed `unresolved` at the input** is `unattributed_finding` in the snapshot,
+  listed apart, and left out of the reference, listed by path; only findings new at the reference
+  are stored as unattributed candidates.
+- **A review file "inside the other type's folder"** is one the observability state names under
+  `sre/`. The SRE state may name a file in the shared working folder, where the kit finds it one
+  folder up, unless the observability state names it too.
+- **The other type's frozen record** is its manifest's input attribution; reference attribution
+  is story 2.4's.

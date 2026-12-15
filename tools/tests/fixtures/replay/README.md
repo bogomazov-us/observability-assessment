@@ -199,7 +199,7 @@ compares), then:
 | SRE stage 4 handed over (Q-07); verdict batch (D-20) | | The second type's own batch |
 | SRE stage 4 confirmed (D-21) | `sre-reference` | The SRE reference |
 | Leave, observability and SRE (D-22) | `leave` | The tip of `main` |
-| SRE stage 4 confirmed after a joint review (D-21), on the branch `review-conflict` | `review-conflict` | Forked from the verdict commit: a reference candidate where both state files name `assessment/reviews/stage-4-joint.md` (RS15) |
+| SRE stage 4 confirmed after a joint review (D-21), on the branch `joint-review` | `review-conflict` | Forked from the verdict commit: a reference candidate where both state files name `assessment/reviews/stage-4-joint.md` (RS23). The branch and the tag have different names, so `review-conflict` names one ref |
 
 Attribution: `attribution-input.yml` gives F-001 and F-002 to observability, so they are context;
 `attribution.yml` gives F-019 to SRE (a reference finding) and leaves F-020 `unresolved` (in
@@ -208,7 +208,8 @@ agreement denominator F-010, F-011, F-015, F-017, F-018 and F-019; F-012 refuted
 unavailable; no supplied finding. Each claim says only what its SRE input shows: F-017 the time
 and route of every dock-gateway page (E-111), F-018 the absence of the service from one
 pipeline's export (E-109), F-019 the incident export's `detected_by` field (E-108) and the
-missing SLO (E-315); F-020's narrative reads the export's `cause` field. The observability type replays from `input` to `reference`,
+missing SLO (E-315); F-020 the incident export's `cause` field for INC-205, in March, and only that the
+deploy export (E-109, April) cannot trace it: it neither covers March nor names a change's kind. The observability type replays from `input` to `reference`,
 where its state does not yet declare `scope.combined`: its ground truth and stubs are the ones
 above.
 
@@ -277,8 +278,9 @@ stories that consume it may refine it:
 - **The malformed SRE finding and the `S-` id outside the catalogue** are in stub runs, not in
   the reference, which a confirmed stage 4 would not hold (as the observability malformed
   finding is).
-- **The review conflict** is a reference candidate on a branch of its own, so the main line
-  stays valid for every boundary check.
+- **The review conflict** is a reference candidate on a branch of its own (`joint-review`, tagged
+  `review-conflict`; no branch shares a tag's name), so the main line stays valid for every
+  boundary check.
 - **Catalog cases** (empty, unreadable, a field unstated) are not repeated for SRE here: the
   classification is the observability checker's, against the SRE catalogs; story 3.4 tests them.
 
@@ -286,7 +288,7 @@ stories that consume it may refine it:
 
 | Story | What it uses |
 |---|---|
-| 2.5 | Both engagements' tags; the classes and provenance of `combined/reference.yml`; the two attribution records; `review-conflict` for RS15; the leave of each engagement (the tests write a record listing observability alone, for RT15) |
+| 2.5 | `tools/tests/test_replay_types.sh`: both engagements' tags; the classes and provenance of `combined/reference.yml`; the two attribution records; `review-conflict` for RS23; the leave of each engagement (the tests write a record listing observability alone, for RT15) |
 | 2.3 | The combined engagement: one type's store folder changed |
 | 2.4 | `sre/reference.yml`; in the combined one, `attribution.yml` beside the sheet |
 | 3.4 | `sre/candidate-1` (Q-02 asked again, checks); `combined/candidate-1` (Q-03 asked again, the edited context finding, a check only observability holds) |

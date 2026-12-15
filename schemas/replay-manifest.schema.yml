@@ -1,26 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
-# JSON Schema (draft-07), written in YAML, for a replay's manifest (replay/manifest.yml in the
-# engagement repository; planning/replay, story 2.2). tools/replay.py snapshot writes it once;
-# nobody edits it. It records what the store holds, by path, artifact class, SHA-256 and source
-# commit, with both boundaries, their reasons and the checks that held. It holds no file
-# content: no field here takes a file's text. tools/replay.md, "Snapshot", is the authority;
-# tools/tests/test_replay_snapshot.sh validates the manifest the fixture gives against it.
+# JSON Schema (draft-07), written in YAML, for a replay's manifest, version 2 (replay/manifest.yml
+# for observability, replay/sre/manifest.yml for SRE, in the engagement repository;
+# planning/replay, stories 2.2 and 2.5). tools/replay.py snapshot writes it once; nobody edits
+# it. It records what the store holds, by path, artifact class, SHA-256 and source commit, with
+# both boundaries, their reasons, each finding's original id, creation commit and provenance, the
+# input attribution record's rows and hash, and the checks that held. It holds no file content:
+# no field here takes a file's text. tools/replay.md, "Snapshot", is the authority;
+# tools/tests/test_replay_snapshot.sh and test_replay_types.sh validate the manifests the
+# fixtures give against it.
 $schema: http://json-schema.org/draft-07/schema#
 title: Replay manifest
 type: object
 additionalProperties: false
-required: [manifest, stage, assessment, written_on, decision_ref, state, input, reference, checks, snapshot,
-           reference_findings, left_out]
+required: [manifest, stage, assessment, written_on, decision_ref, state, combined, input, reference, checks,
+           snapshot, reference_findings, left_out]
 properties:
   manifest:
-    description: The version of this form.
-    const: 1
+    description: The version of this form; every consuming command refuses another (RM02).
+    const: 2
   stage:
     description: The stage a replay drafts again.
     const: 4
   assessment:
-    description: The assessment type whose artifact classes sorted the files.
-    enum: [observability]
+    description: >-
+      The assessment type replayed (--assessment), whose artifact classes sorted the files; it
+      matches the manifest's folder (RM04).
+    enum: [observability, sre]
   written_on:
     description: The UTC date the snapshot was written.
     type: string
@@ -31,20 +36,54 @@ properties:
   state:
     description: The state file, from the repository root.
     $ref: '#/definitions/path'
+  combined:
+    description: Whether the type's state file declares scope.combined at the input and at the reference.
+    type: object
+    additionalProperties: false
+    required: [input, reference]
+    properties:
+      input: {type: boolean}
+      reference: {type: boolean}
   input:
     description: >-
       The input commit, the last before stage 4 began drafting, the person's reason, and the
-      person's declaration of the findings written before stage 4 (--supplied; empty for none).
+      input's populations by original id: supplied (the person's --supplied declaration in an
+      engagement of one type; provenance and the input attribution record in a combined one),
+      context (the other type's findings) and unresolved (attributed unresolved: in neither
+      population, listed apart). attribution is the input attribution record's rows and hash, or
+      null when none was read.
     type: object
     additionalProperties: false
-    required: [commit, reason, supplied]
+    required: [commit, reason, supplied_by, supplied, context, unresolved, attribution]
     properties:
       commit: {$ref: '#/definitions/commit'}
       reason: {$ref: '#/definitions/text'}
-      supplied:
-        type: array
-        uniqueItems: true
-        items: {$ref: '#/definitions/finding_id'}
+      supplied_by: {enum: [declaration, provenance]}
+      supplied: {$ref: '#/definitions/ids'}
+      context: {$ref: '#/definitions/ids'}
+      unresolved: {$ref: '#/definitions/ids'}
+      attribution:
+        oneOf:
+          - type: 'null'
+          - type: object
+            additionalProperties: false
+            required: [file, sha256, rows]
+            properties:
+              file: {enum: [attribution-input.yml, sre/attribution-input.yml]}
+              sha256: {$ref: '#/definitions/sha256'}
+              rows:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [id, creation_commit, type, reason, actor, date]
+                  properties:
+                    id: {$ref: '#/definitions/finding_id'}
+                    creation_commit: {$ref: '#/definitions/commit'}
+                    type: {enum: [observability, sre, unresolved]}
+                    reason: {$ref: '#/definitions/text'}
+                    actor: {$ref: '#/definitions/text'}
+                    date: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
   reference:
     description: The reference commit, the confirmation that closed that run of stage 4, and the person's reason.
     $ref: '#/definitions/boundary'
@@ -65,7 +104,7 @@ properties:
     additionalProperties: false
     required: [folder, files]
     properties:
-      folder: {const: stage-4/snapshot}
+      folder: {enum: [stage-4/snapshot, sre/stage-4/snapshot]}
       files:
         type: array
         items:
@@ -74,30 +113,55 @@ properties:
           required: [path, class, sha256, commit]
           properties:
             path: {$ref: '#/definitions/path'}
-            class: {enum: [confirmed_output, register, state, supplied_finding]}
+            class: {enum: [confirmed_output, register, state, supplied_finding, context_finding, unattributed_finding]}
             id: {$ref: '#/definitions/finding_id'}
+            creation_commit: {$ref: '#/definitions/commit'}
+            provenance: {$ref: '#/definitions/provenance'}
+            attribution: {$ref: '#/definitions/attribution'}
             sha256: {$ref: '#/definitions/sha256'}
             commit: {$ref: '#/definitions/commit'}
   reference_findings:
-    description: The stage 4 findings with their verdicts, read at the reference commit; never where an agent can read them.
+    description: >-
+      The stage 4 findings with their verdicts, read at the reference commit; never where an agent
+      can read them. files are every reference candidate, stored and hashed: this type's reference
+      findings, the reference versions of supplied findings, and every finding new at the
+      reference whose provenance the history leaves unattributed. left_out lists by path the
+      findings the history gives to the other type and the input's context and unresolved
+      findings, never stored.
     type: object
     additionalProperties: false
-    required: [folder, files]
+    required: [folder, files, left_out]
     properties:
-      folder: {const: stage-4/reference}
+      folder: {enum: [stage-4/reference, sre/stage-4/reference]}
       files:
         type: array
         items:
           type: object
           additionalProperties: false
-          required: [path, class, id, supplied, sha256, commit]
+          required: [path, class, id, supplied, creation_commit, provenance, sha256, commit]
           properties:
             path: {$ref: '#/definitions/path'}
-            class: {const: reference_finding}
+            class: {enum: [reference_finding, unattributed_finding]}
             id: {$ref: '#/definitions/finding_id'}
             supplied: {type: boolean}
+            creation_commit: {$ref: '#/definitions/commit'}
+            provenance: {$ref: '#/definitions/provenance'}
+            attribution: {$ref: '#/definitions/attribution'}
             sha256: {$ref: '#/definitions/sha256'}
             commit: {$ref: '#/definitions/commit'}
+      left_out:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [path, class, id, creation_commit, provenance]
+          properties:
+            path: {$ref: '#/definitions/path'}
+            class: {enum: [context_finding, unattributed_finding, other_type]}
+            id: {$ref: '#/definitions/finding_id'}
+            creation_commit: {$ref: '#/definitions/commit'}
+            provenance: {$ref: '#/definitions/provenance'}
+            attribution: {$ref: '#/definitions/attribution'}
   left_out:
     description: The other files at the input, not stage 4's inputs, written nowhere; listed by path only.
     type: array
@@ -107,7 +171,7 @@ properties:
       required: [path, class]
       properties:
         path: {$ref: '#/definitions/path'}
-        class: {enum: [process_record, not_an_input]}
+        class: {enum: [process_record, not_an_input, other_type]}
 definitions:
   text:
     type: string
@@ -128,6 +192,24 @@ definitions:
   finding_id:
     type: string
     pattern: '^F-[0-9]+$'
+  ids:
+    type: array
+    uniqueItems: true
+    items: {$ref: '#/definitions/finding_id'}
+  provenance:
+    description: >-
+      The stage that produced the finding, read from its creation commit: observability or sre
+      (that type's stage 4 alone drafting), unattributed (both or neither), or single in an
+      engagement of one type at the commit read.
+    enum: [single, observability, sre, unattributed]
+  attribution:
+    description: A person's attribution of a finding the history leaves unattributed, and the record it is in.
+    type: object
+    additionalProperties: false
+    required: [record, type]
+    properties:
+      record: {const: input}
+      type: {enum: [observability, sre, unresolved]}
   boundary:
     type: object
     additionalProperties: false

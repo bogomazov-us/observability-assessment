@@ -282,7 +282,7 @@ base; printf 'assessments: [sre]\ncross_type_context: true\n' >>"$R"; replay
 [ $code -eq 0 ] && grep -q "^retention ok: D-14, .*, covers sre, shared context$" <<<"$out" \
   && ok "retention passes a record for sre alone, naming the types covered and the shared context" || ko "retention, [sre]: exit $code: $out"
 
-# snapshot (observability alone until story 2.5) runs the type check with the retention check
+# snapshot, without --assessment (observability), runs the type check with the retention check
 # snapshot_with: the snapshot of input to reference on day 2027-06-15, through drive.py
 snapshot_with() {
   run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$E" --input-commit input --reference-commit reference \
