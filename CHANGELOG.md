@@ -23,7 +23,8 @@ GitHub are taken from the section of the tagged version.
   combined one the input and reference attribution records) and stub runs for both arms, checked
   by `check_sre_fixture.py`, which keeps a person's claim, resolution and context evidence apart
   per finding, qualifies each `E-` id as input, side-local (the side's own stage 4 catalog) or
-  unresolved, reads open questions from the shared questions file, and refuses an attribution row
+  unresolved (an id both the input and the side's stage 4 catalog define is unresolved), excludes
+  per side (a run's own new id is never excluded for a later historical number), reads open questions from the shared questions file, and refuses an attribution row
   for a finding the history settles and a key given twice. The observability build is unchanged: its commits are pinned in
   `observability-refs.yml`. Tests: `tools/tests/test_replay_sre_fixture.sh`. No tool changes.
 - **Replay retention record and check** (backlog 33, story 1.1; new `tools/replay.py`,

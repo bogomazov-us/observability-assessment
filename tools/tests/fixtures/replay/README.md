@@ -223,7 +223,7 @@ At the SRE paths: `assessment/findings/`, `assessment/owner-questions.md`,
 | SRE | `baseline-1` | completed | One to one; split, one part joined by rule 1 alone (S-03 and E-103, overlap under half); the refuted F-005 matched, with S-02 named only under *Why it matters* (unit differs); different services on the same evidence (rule 2, unit differs); new; missing; Q-03 new |
 | SRE | `baseline-2` | blocked | `sre/exports/` unreadable; only the supplied findings |
 | SRE | `candidate-1` | completed | Ambiguous; merge with the Model line naming observability; malformed (B- rows only); a finding on S-07, not in the catalogue (no unit), new; the refuted claim not repeated; Q-02 asked again, Q-03 new; three checks: E-303, new, new |
-| Combined | `baseline-1` | completed | F-017 matched by a finding naming the SRE model (model differs), joined through S-03 and E-111 while E-103 is unresolved on both sides (`unresolved_evidence`); F-013 cites E-499, defined nowhere: kept in its set, its overlap with F-010 is 1/3 and it is new (dropping E-499 would make it 1/2 and join it); every context finding kept |
+| Combined | `baseline-1` | completed | F-017 matched by a finding naming the SRE model (model differs), joined through S-03 and E-111 while E-103 is unresolved on both sides (`unresolved_evidence`); F-013 cites E-499, defined nowhere: kept in its set, its overlap with F-010 is 1/3 and it is new (dropping E-499 would make it 1/2 and join it); the run's own F-020 grouped one to one with F-013, though the history's F-020 is unresolved; every context finding kept |
 | Combined | `candidate-1` | completed | Q-03, opened by observability, asked again and listed in the run's SRE state: not new; Q-07 new; the context F-006 edited to name the SRE model, still context (changed); F-019 merged with F-015; checks: E-314, and one only the observability catalog holds (new) |
 
 Across the SRE runs every shape and every flag appears, `unit_differs` in place of
@@ -242,12 +242,16 @@ stories that consume it may refine it:
   Grouping section reads the unit from "the `S-` ids it cites that are rows of the frozen
   `sre/service-catalogue.md`", and the evidence from "the `E-` ids under *What we see*": the
   first is not limited to that paragraph.
-- **Evidence provenance.** `input:` when the SRE input catalogs define the id; `reference:` or
-  `run:` only when that side's own SRE stage 4 catalog (`assessment/sre/stage-4-notes.md`)
-  defines it; otherwise `unresolved:<side>:`, an id from the other type's catalogs or defined
-  nowhere. An unresolved id equals no other, so it makes no edge, but it stays in the set and
+- **Evidence provenance.** `input:` when the SRE input catalogs define the id and the side's
+  own SRE stage 4 catalog (`assessment/sre/stage-4-notes.md`) does not; `reference:` or `run:`
+  when only that catalog defines it; otherwise `unresolved:<side>:`: an id both define (a
+  collision, story 4.2), one from the other type's catalogs, or one defined nowhere. An unresolved id equals no other, so it makes no edge, but it stays in the set and
   counts in the Jaccard union; its group is flagged `unresolved_evidence`. It does not make a
   finding malformed.
+- **Exclusions are per side.** The reference leaves out what is outside the selected type's
+  historical population; a run leaves out only the context and unresolved ids present at the
+  frozen input. Any other run id is the executing type's (rule B), even one the history numbers
+  later: the combined `baseline-1` writes its own F-020, grouped with F-013.
 - **Eligibility.** The ground truth keeps a person's reading per finding: `claim` (the ids the
   claim rests on), `resolution` (ids that record only a resolution, on a resolved finding),
   `context`, and a `rationale`. Together they are exactly the finding's cited ids. A finding is

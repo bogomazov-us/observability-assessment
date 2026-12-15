@@ -11,7 +11,7 @@ runs:
     arm: baseline
     harness: "0.23.0"
     outcome: completed
-    exercises: "F-017 (observability dimension 8, SRE provenance) matched by a finding naming the SRE model: model differs; both cite the observability E-103, unresolved on each side (unresolved:reference:E-103, unresolved:run:E-103), equal to nothing, so the group is flagged unresolved_evidence with evidence missing and added, and joins through the SRE E-111 and S-03 (rule 1). F-013 cites E-313 and E-499, defined nowhere: kept in its evidence set, its Jaccard against F-010 (E-313, E-109) is 1/3 and it is new; dropping E-499 would make it 1/2 and join it. The refuted F-012 matched, its claim repeated; every context finding kept"
+    exercises: "F-017 (observability dimension 8, SRE provenance) matched by a finding naming the SRE model: model differs; both cite the observability E-103, unresolved on each side (unresolved:reference:E-103, unresolved:run:E-103), equal to nothing, so the group is flagged unresolved_evidence with evidence missing and added, and joins through the SRE E-111 and S-03 (rule 1). F-013 cites E-313 and E-499, defined nowhere: kept in its evidence set, its Jaccard against F-010 (E-313, E-109) is 1/3 and it is new; dropping E-499 would make it 1/2 and join it. The run numbers a finding F-020, which the history numbers later for an unresolved finding: a new run id is the executing type's (rule B), so it is grouped, one to one with F-013 on the same evidence (E-316, E-106). The refuted F-012 matched, its claim repeated; every context finding kept"
     supplied: {}
     context: {F-001: kept, F-002: kept, F-003: kept, F-004: kept, F-005: kept, F-006: kept, F-007: kept, F-008: kept, F-009: kept}
     would_ask: {old: [], new: []}
@@ -21,7 +21,7 @@ runs:
       - {shape: one_to_one, reference: [F-010], replay: [F-010], flags: []}
       - {shape: missing, reference: [F-011], replay: [], flags: []}
       - {shape: one_to_one, reference: [F-012], replay: [F-012], flags: []}
-      - {shape: missing, reference: [F-013], replay: [], flags: []}
+      - {shape: one_to_one, reference: [F-013], replay: [F-020], flags: [unit_differs]}
       - {shape: missing, reference: [F-014], replay: [], flags: []}
       - {shape: missing, reference: [F-015], replay: [], flags: []}
       - {shape: missing, reference: [F-016], replay: [], flags: []}

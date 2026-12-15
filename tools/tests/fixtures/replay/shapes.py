@@ -4,7 +4,7 @@
 shapes stub/runs.yml promises. Not the replay tool: story 4.2 owns grouping, and its tests
 replace this check. Rules: planning/replay/03-architecture.md, "Grouping".
 
-    python3 shapes.py [--assessment sre] [--exclude F-NNN,...] INPUT_DIR REFERENCE_FINDINGS_DIR RUN_FINDINGS_DIR
+    python3 shapes.py [--assessment sre] [--exclude-reference F-NNN,...] [--exclude-run F-NNN,...] INPUT_DIR REFERENCE_FINDINGS_DIR RUN_FINDINGS_DIR
 
 INPUT_DIR is the working folder at the input commit; its catalogs (`scan.md`, `stage-3-gap.md`)
 are the only evidence both sides share. Every other E- id is qualified by where it was written
@@ -12,9 +12,10 @@ are the only evidence both sides share. Every other E- id is qualified by where 
 amended architecture, "Evidence identity"). Prints one line per group: shape, reference ids,
 replay ids, flags.
 
-An id is input: when the input's catalogs define it, side-local (reference: or run:) only when
-that side's own stage 4 catalog defines it (`stage-4-notes.md` beside the findings folder), and
-otherwise unresolved: with its side, from the other type's catalogs or defined nowhere
+An id is input: when the input's catalogs define it and the side's own stage 4 catalog
+(`stage-4-notes.md` beside the findings folder) does not; side-local (reference: or run:) when
+only that catalog defines it; and otherwise unresolved: with its side: one both define (a
+collision), one from the other type's catalogs, or one defined nowhere
 (architecture, "Evidence identity"). An unresolved id equals no other id on either side, so it
 never makes an edge, but it stays in the finding's evidence set, so it counts in the Jaccard
 union; the group is flagged unresolved_evidence.
@@ -22,8 +23,11 @@ union; the group is flagged unresolved_evidence.
 With --assessment sre (story 5.5) the shared catalogs are the SRE type's (`sre/inventory.md`,
 `sre/stage-3-gap.md`), the side's stage 4 catalog `sre/stage-4-notes.md`, the unit an `S-` id
 cited anywhere in the finding that is a row of `sre/service-catalogue.md` at the input (an `S-`
-id not there gives no unit), and the flag unit_differs. --exclude leaves findings out on both
-sides: the context and unresolved findings of a combined engagement, which are never grouped.
+id not there gives no unit), and the flag unit_differs. The exclusions are per side:
+--exclude-reference leaves out reference findings outside the selected type's historical
+population; --exclude-run leaves out run findings whose ids are context or unresolved findings
+present at the frozen input. A run finding with any other id is the executing type's (rule B),
+even when the same number appears later in the history.
 """
 import itertools
 import os
@@ -61,9 +65,11 @@ def local(folder):
 
 
 def qualify(e, side, inputs, own):
-    if e in inputs:
+    """input: only when the frozen input defines the id and the side's own stage 4 catalog does not
+    define it again: an id both define is a collision, unresolved (story 4.2)."""
+    if e in inputs and e not in own:
         return f"input:{e}"
-    return f"{side}:{e}" if e in own else f"unresolved:{side}:{e}"
+    return f"{side}:{e}" if e in own and e not in inputs else f"unresolved:{side}:{e}"
 
 
 def read(folder, side, inputs, exclude=()):
@@ -157,12 +163,12 @@ UNITS: set = set()          # S- ids that are rows of the SRE catalogue at the i
 
 def main():
     global SRE, UNITS
-    args, exclude = sys.argv[1:], set()
+    args, exclude = sys.argv[1:], {"--exclude-reference": set(), "--exclude-run": set()}
     while args and args[0].startswith("--"):
         if args[0] == "--assessment" and args[1] == "sre":
             SRE = True
-        elif args[0] == "--exclude":
-            exclude = set(filter(None, args[1].split(",")))
+        elif args[0] in exclude:
+            exclude[args[0]] = set(filter(None, args[1].split(",")))
         else:
             sys.exit(f"shapes.py: unknown option {args[0]}")
         args = args[2:]
@@ -170,7 +176,8 @@ def main():
     if SRE:
         cat = os.path.join(args[0], "sre/service-catalogue.md")
         UNITS = set(re.findall(r"^\| (S-\d+) \|", open(cat, encoding="utf-8").read(), re.M))
-    ref, run = read(args[1], "reference", inputs, exclude), read(args[2], "run", inputs, exclude)
+    ref = read(args[1], "reference", inputs, exclude["--exclude-reference"])
+    run = read(args[2], "run", inputs, exclude["--exclude-run"])
     for shape, cs, rs, flags in groups(ref, run):
         print(f"{shape} reference={','.join(cs) or '-'} replay={','.join(rs) or '-'} flags={','.join(flags) or '-'}")
 

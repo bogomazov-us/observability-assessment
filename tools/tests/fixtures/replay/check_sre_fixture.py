@@ -108,11 +108,15 @@ for name in ("sre/inventory.md", "sre/stage-3-gap.md"):
 inputs = set(catalog)
 # the reference's own SRE stage 4 catalog: an id it defines is reference-local; any other id that
 # is not input (the other type's, or defined nowhere) is unresolved, qualified with its side
-ref_local = set(re.findall(r"^\| (E-\d+) \|", text(RT, SW, "stage-4-notes.md"), re.M)) - inputs
+# is not input (the other type's, or defined nowhere) is unresolved, qualified with its side; an id
+# both the input and that catalog define is a collision, unresolved too (story 4.2)
+ref_local = set(re.findall(r"^\| (E-\d+) \|", text(RT, SW, "stage-4-notes.md"), re.M))
 
 
 def qualify(x):
-    return f"input:{x}" if x in inputs else f"reference:{x}" if x in ref_local else f"unresolved:reference:{x}"
+    if x in inputs and x not in ref_local:
+        return f"input:{x}"
+    return f"reference:{x}" if x in ref_local and x not in inputs else f"unresolved:reference:{x}"
 
 
 def classify(row):
@@ -300,7 +304,11 @@ ids_in = {m["Q"] for m in q_in}
 open_in = {m["Q"] for m in q_in if not (m.get("Answer") or m.get("Decided by, date") or m.get("Decision"))}
 supplied_in = [f for f in at_input if truth["findings"][f]["class"] == "supplied_finding"]
 context_in = [f for f in at_input if truth["findings"][f]["class"] in ("context_finding", "unresolved")]
-exclude = sorted(set(truth["findings"]) - set(F))
+# per side: the reference leaves out what is outside this type's historical population; a run
+# leaves out only the context and unresolved ids present at the frozen input. Any other run id is
+# the executing type's (rule B), even one the history numbers later (F-020)
+exclude_ref = sorted(set(truth["findings"]) - set(F))
+exclude_run = sorted(context_in)
 refuted = [f for f in F if F[f]["by_verdict"] == "refuted"]
 shapes, flags = set(), set()
 for r in runs:
@@ -325,13 +333,14 @@ for r in runs:
 
     if completed:
         got = subprocess.run([sys.executable, os.path.join(HERE, "shapes.py"), "--assessment", "sre",
-                              "--exclude", ",".join(exclude), os.path.join(INP, W), os.path.join(RT, W, "findings"),
+                              "--exclude-reference", ",".join(exclude_ref), "--exclude-run", ",".join(exclude_run),
+                              os.path.join(INP, W), os.path.join(RT, W, "findings"),
                               os.path.join(d, W, "findings")], capture_output=True, text=True, check=True).stdout.splitlines()
         exp = [f"{g['shape']} reference={','.join(g['reference']) or '-'} replay={','.join(g['replay']) or '-'} "
                f"flags={','.join(g['flags']) or '-'}" for g in r["groups"]]
         check(got == exp, f"{run}: the groups are those stub/runs.yml lists" + ("" if got == exp else f": {got}"))
-        grouped = {i for g in r["groups"] for i in g["reference"] + g["replay"]}
-        check(not grouped & (set(context_in) | set(exclude)),
+        check(not ({i for g in r["groups"] for i in g["reference"]} & set(exclude_ref))
+              and not ({i for g in r["groups"] for i in g["replay"]} & set(exclude_run)),
               f"{run}: groups hold only the SRE population; context and unresolved findings are never grouped")
         for g in r["groups"]:
             shapes.add(g["shape"])

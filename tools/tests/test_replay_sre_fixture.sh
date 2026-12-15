@@ -352,5 +352,14 @@ mutant sre "the candidate's adjudication flipped" "candidate-1: an adjudication"
 # Ground truth with a key given twice refuses.
 mutant combined "F-017 listed twice" "reference.yml loads with every key once" \
   's/(\n  F-018:\n)/\n  F-017: {provenance: sre, created: sre-stage4-draft, class: other_type}$1/' reference.yml
+# Review round 2.
+# A run's stage 4 catalog defining an input id again: a collision, unresolved; F-017's match
+# through E-111 goes, since E-103 is unresolved on both sides already.
+mutant combined "a run-local E-111 shadowing the input's" "baseline-1: the groups" \
+  's/(no new check was run\.\n)/$1\n| Id | Kind | Source | Query or path | Purpose | Date or window | Result | Limits |\n|---|---|---|---|---|---|---|---|\n| E-111 | query | paging tool | routes in force | an unrelated read | 2027-08-02 | 2 routes | one day |\n/' \
+  stub/baseline-1/assessment/sre/stage-4-notes.md
+# One exclusion set for both sides: the run's own F-020 dropped because the history's F-020 is unresolved.
+mutant combined "the run's F-020 excluded by the reference's exclusions" "baseline-1: the groups" \
+  's/"--exclude-run", ",".join\(exclude_run\)/"--exclude-run", ",".join(exclude_ref)/' ../check_sre_fixture.py
 
 exit $fail

@@ -2,7 +2,7 @@
 
 ## 1. Result
 
-Four new findings, F-010 to F-013; F-013 cites E-499, which no catalog defines; the observability findings F-001 to F-009 were read (step 8).
+Five new findings, F-010 to F-013 and F-020 (numbered by this run, not the history); F-013 cites E-499, which no catalog defines; the observability findings F-001 to F-009 were read (step 8).
 
 ## Evidence catalog
 
