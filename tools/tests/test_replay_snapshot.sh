@@ -256,7 +256,7 @@ check(all(f["provenance"] == "single" and f["creation_commit"] for f in ref + [f
       "each finding's original id, creation commit and provenance (single, an engagement of one type) are recorded")
 check([c["rule"] for c in m["checks"]] == ["RB05", "RB07", "RB08", "RB09", "RB10", "RB11", "RB14",
                                            "RS01", "RS02", "RS03", "RS04", "RS05", "RS06", "RS13", "RS14", "RS16",
-                                           "RS19", "RS21", "RS22"],
+                                           "RS19", "RS21", "RS22", "RS27"],
       f"the checks that held are recorded: {[c['rule'] for c in m['checks']]}")
 check(m["manifest"] == 2 and m["assessment"] == "observability" and m["decision_ref"] == "D-14" and m["written_on"] == "2027-06-15" and m["state"] == "assessment/engagement-state.yml",
       "the leave's decision, the day (the one a Python caller gives) and the state file are recorded")
@@ -280,7 +280,7 @@ else:
     Draft7Validator.check_schema(S_)
     errs = [e.message for e in Draft7Validator(S_).iter_errors(m)]
     check(not errs, f"the manifest validates against the schema {errs[:2]}")
-check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 27)}, "SNAPSHOT_RULES lists RS01 to RS26")
+check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 29)}, "SNAPSHOT_RULES lists RS01 to RS28")
 import re
 pat = re.compile(S_["definitions"]["path"]["pattern"])
 probe = ["a/b.md", "../a", "a/./b", "/a", "a//b", "a/", "a\\b", ".git/x", "x/.GIT", "x/.github/y", "a\x7fb", "a\x01b", ".hidden/x"]

@@ -24,7 +24,7 @@ properties:
   assessment:
     description: >-
       The assessment type replayed (--assessment), whose artifact classes sorted the files; it
-      matches the manifest's folder (RM04).
+      matches the manifest's folder (RM04); the snapshot and reference folders are this type's (RM05).
     enum: [observability, sre]
   written_on:
     description: The UTC date the snapshot was written.

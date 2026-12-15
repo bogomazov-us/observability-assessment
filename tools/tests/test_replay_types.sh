@@ -326,32 +326,35 @@ sys.exit(bad)
 PY
 
 # The reference keeps every candidate: attributing an unattributed reference finding later changes
-# no stored file and needs no source repository.
+# no stored file and needs no source repository. Only the manifest is copied out; the repository is
+# then moved away and made unreadable while the candidates are selected.
 ref_before="$(fp "$CS/sre/stage-4")"
-mv "$C" "$T/combined-away"
-python3 - "$T/combined-away" "$CS" <<'PY' || fail=1
-import hashlib, os, sys
+cp "$C/replay/sre/manifest.yml" "$T/sre-manifest-copy.yml"
+mv "$C" "$T/combined-away"; chmod 000 "$T/combined-away"
+python3 - "$T/sre-manifest-copy.yml" "$CS" "$T/combined-away" <<'PY' || fail=1
+import hashlib, os, subprocess, sys
 import yaml
-E, store = sys.argv[1:3]
+manifest, store, away = sys.argv[1:4]
 bad = 0
 def check(cond, m):
     global bad
     print(("✓ " if cond else "✗ ") + m)
     bad |= not cond
-m = yaml.safe_load(open(os.path.join(E, "replay/sre/manifest.yml")))
+unreadable = subprocess.run(["git", "-C", away, "rev-parse", "HEAD"], capture_output=True).returncode != 0
+check(unreadable and not os.access(away, os.R_OK), "the source repository cannot be read while the candidates are selected")
+m = yaml.safe_load(open(manifest))
 # The reference attribution record as the fixture gives it (F-019 to SRE, F-020 unresolved),
-# applied to the stored candidates alone: the source repository is moved away.
+# applied to the stored candidates alone.
 rows = {"F-019": "sre", "F-020": "unresolved"}
 pop = [f for f in m["reference_findings"]["files"]
        if f["class"] == "reference_finding" or (f["class"] == "unattributed_finding" and rows.get(f["id"]) == "sre")]
 stored = lambda f: os.path.join(store, "sre/stage-4/reference", *f["path"].split("/"))  # noqa: E731
-check(not os.path.exists(os.path.join(os.path.dirname(E), "combined")), "the source repository is absent")
 check(sorted(f["id"] for f in pop) == [f"F-0{n}" for n in range(10, 20)]
       and all(hashlib.sha256(open(stored(f), "rb").read()).hexdigest() == f["sha256"] for f in pop),
       "combined: the SRE population after attribution (F-010 to F-019) is selected from files already stored and hashed")
 sys.exit(bad)
 PY
-mv "$T/combined-away" "$C"
+chmod 755 "$T/combined-away"; mv "$T/combined-away" "$C"
 [ "$ref_before" = "$(fp "$CS/sre/stage-4")" ] && ok "combined: attribution changed no stored file" || ko "combined: the store changed"
 obs_manifest="$(cat "$C/replay/manifest.yml")"
 
@@ -477,9 +480,11 @@ for t in ("observability", "sre"):
     m, out = replay.read_manifest(C, t)
     check(m is not None and not out and m["assessment"] == t, f"read_manifest: the combined {t} manifest reads with --assessment {t}")
 m, out = replay.read_manifest(C, "observability", "replay/sre/manifest.yml")
-check(m is None and rules(out) == ["RM03"], f"the SRE manifest read with observability refuses (RM03) {[str(r) for r in out]}")
+check(m is None and rules(out) == ["RM03", "RM05", "RM05"],
+      f"the SRE manifest read with observability refuses (RM03), its SRE store folders too (RM05) {[str(r) for r in out]}")
 m, out = replay.read_manifest(C, "sre", "replay/manifest.yml")
-check(m is None and rules(out) == ["RM03"], f"the observability manifest read with sre refuses (RM03) {[str(r) for r in out]}")
+check(m is None and rules(out) == ["RM03", "RM05", "RM05"],
+      f"the observability manifest read with sre refuses (RM03, RM05) {[str(r) for r in out]}")
 p = os.path.join(C, "replay/manifest.yml")
 keep = open(p).read()
 doc = yaml.safe_load(keep)
@@ -490,12 +495,226 @@ check(m is None and rules(out) == ["RM02"] and "snapshot again" in str(out[0]), 
 doc["manifest"], doc["assessment"] = 2, "sre"
 open(p, "w").write(yaml.safe_dump(doc))
 m, out = replay.read_manifest(C, "sre", "replay/manifest.yml")
-check(m is None and rules(out) == ["RM04"], f"a manifest whose type is not its folder's refuses (RM04) {[str(r) for r in out]}")
+check(m is None and rules(out) == ["RM04", "RM05", "RM05"],
+      f"a manifest whose type is not its folder's refuses (RM04, and its folders RM05) {[str(r) for r in out]}")
+doc["assessment"] = "observability"
+doc["snapshot"]["folder"], doc["reference_findings"]["folder"] = "sre/stage-4/snapshot", "sre/stage-4/reference"
+open(p, "w").write(yaml.safe_dump(doc))
+m, out = replay.read_manifest(C, "observability")
+check(m is None and rules(out) == ["RM05", "RM05"],
+      f"an observability manifest that names the SRE store folders refuses (RM05) {[str(r) for r in out]}")
 open(p, "w").write(keep)
+# A manifest, or a folder on the way to it, reached through a symbolic link is never opened (RM01).
+import shutil
+sre_dir = os.path.join(C, "replay", "sre")
+away = os.path.join(os.path.dirname(C), "replay-sre-away")
+shutil.move(sre_dir, away)
+os.symlink(away, sre_dir)
+opened = []
+real_open = replay.os.open
+replay.os.open = lambda *a, **k: (opened.append(a[0]), real_open(*a, **k))[1]
+m, out = replay.read_manifest(C, "sre")
+replay.os.open = real_open
+check(m is None and rules(out) == ["RM01"] and "is a symbolic link" in str(out[0]) and not opened,
+      f"replay/sre/ a symbolic link: RM01 before the manifest is opened {[str(r) for r in out]} {opened}")
+os.unlink(sre_dir)
+shutil.move(away, sre_dir)
+os.symlink(os.path.join(sre_dir, "manifest.yml"), os.path.join(C, "replay", "linked.yml"))
+m, out = replay.read_manifest(C, "observability", "replay/linked.yml")
+check(m is None and rules(out) == ["RM01"] and "symbolic link" in str(out[0]), f"a manifest that is a link: RM01 {[str(r) for r in out]}")
+os.unlink(os.path.join(C, "replay", "linked.yml"))
 m, out = replay.read_manifest(S, "observability")
 check(m is None and rules(out) == ["RM01"], f"an absent manifest refuses (RM01) {[str(r) for r in out]}")
-check(set(replay.MANIFEST_RULES) == {"RM01", "RM02", "RM03", "RM04"}, "MANIFEST_RULES lists RM01 to RM04")
+check(set(replay.MANIFEST_RULES) == {"RM01", "RM02", "RM03", "RM04", "RM05"}, "MANIFEST_RULES lists RM01 to RM05")
 sys.exit(bad)
 PY
+
+
+# ---- round 1 regressions: authorization and isolation fail closed ----
+cat >"$T/guarded.py" <<'PY'
+# The snapshot with every read of the other type's data made to fail: its state file's content,
+# any blob, and the input attribution record. A refusal that comes before them exits 1 untouched;
+# a read before it raises, which the test sees as a traceback.
+import datetime, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+companion = sys.argv[2]
+def guard(name, orig):
+    def f(self, *a):
+        if self.state == companion:
+            raise AssertionError(f"read before authorization: {name} of {companion}")
+        return orig(self, *a)
+    return f
+replay.Git.doc = guard("doc", replay.Git.doc)
+replay.Git.stages = guard("stages", replay.Git.stages)
+def blob(self, oid):
+    raise AssertionError("read before authorization: a blob")
+replay.Git.blob = blob
+def attribution(*a):
+    raise AssertionError("read before authorization: the input attribution record")
+replay.read_attribution = attribution
+sys.exit(replay.main(sys.argv[3:], today=datetime.date(2027, 7, 15)))
+PY
+# guarded REPO TYPE COMPANION INPUT REFERENCE [ARGS...]
+guarded() {
+  local repo="$1" type="$2" comp="$3" a="$4" b="$5"; shift 5
+  run python3 "$T/guarded.py" "$kit/tools" "$comp" snapshot --repo "$repo" --assessment "$type" --input-commit "$a" \
+    --reference-commit "$b" --reason-input "the last commit before stage 4 began drafting" \
+    --reason-reference "the confirmation that closed that run" "$@"
+}
+# edit_state REPO REV PATH PYTHON: a blob of the state file at PATH in REV, changed by PYTHON (the state as d)
+edit_state() {
+  G "$1" show "$2:$3" | python3 -c 'import sys, yaml
+d = yaml.safe_load(sys.stdin)
+exec(sys.argv[1])
+sys.stdout.write(yaml.safe_dump(d, sort_keys=False))' "$4" | G "$1" hash-object -w --stdin
+}
+OST=assessment/engagement-state.yml
+sre_clean "$CS" "$C"; cp "$T/attribution-input.yml" "$AI"
+
+# R1-01: the combined marker is checked against the other state file's presence (RS27), with ls-tree only.
+record "$C" D-22 "$CS" "assessments: [sre]" "cross_type_context: false"
+for change in 'd["scope"].pop("combined")' 'd["scope"]["combined"] = False' 'd["scope"]["combined"] = "true"'; do
+  si="$(edit_state "$C" sre-input "$SST" "$change")" sr="$(edit_state "$C" sre-reference "$SST" "$change")"
+  I="$(ct "$C" "$(tree "$C" sre-input "100644,$si,$SST")" "SRE marker: $change" sre-input)"
+  B="$(ct "$C" "$(tree "$C" sre-reference "100644,$sr,$SST")" "SRE confirmed, marker: $change" "$I")"
+  guarded "$C" sre "$OST" "$I" "$B" --supplied F-001,F-002,F-003,F-004,F-005,F-006,F-007,F-008,F-009
+  has RS27 "at the input, " && has RS27 "at the reference, " && ! grep -q "Traceback\|AssertionError" <<<"$out" && sre_none "$CS" "$C" \
+    && ok "combined: the SRE marker ($change) with the observability state present refuses (RS27), on an SRE-only leave, before the other state's content, a blob or the record is read" \
+    || ko "combined: RS27 ($change): $out"
+  only RS27
+  case "$change" in *'"true"'*)
+    has RS27 "scope.combined is 'true': true or false (absent: false), never text" \
+      && ok "combined: the text \"true\" is named as a malformed marker, not read as a disagreement" || ko "combined: RS27 text marker: $out";;
+  esac
+done
+# The marker true where the other state file is not: an observability replay before the SRE set-up.
+oi="$(edit_state "$C" input "$OST" 'd["scope"]["combined"] = True')" orf="$(edit_state "$C" reference "$OST" 'd["scope"]["combined"] = True')"
+I="$(ct "$C" "$(tree "$C" input "100644,$oi,$OST")" "Observability marked combined, no SRE state" input)"
+B="$(ct "$C" "$(tree "$C" reference "100644,$orf,$OST")" "Confirmed, marked combined" "$I")"
+record "$C" D-22 "$CS" "assessments: [observability, sre]"
+snapshot "$C" observability "$I" "$B"
+has RS27 "assessment/sre/engagement-state.yml is not in the commit" && [ "$obs_before" = "$(fp "$CS/stage-4"; shasum -a 256 "$C/replay/manifest.yml")" ] \
+  && ok "combined: a combined marker with no other state file at the boundary refuses (RS27)" || ko "combined: RS27 marker without companion: $out"
+# The consistent combined engagement on an SRE-only leave: RS25, still before any read of shared context.
+record "$C" D-22 "$CS" "assessments: [sre]"
+guarded "$C" sre "$OST" sre-input sre-reference
+has RS25 "shared context" && ! grep -q "Traceback\|AssertionError" <<<"$out" && sre_none "$CS" "$C" \
+  && ok "combined: RS25 refuses before the other state's content, a blob or the record is read" || ko "combined: guarded RS25: $out"
+only RS25
+record "$C" D-22 "$CS" "assessments: [observability, sre]"
+
+# R1-02: --decisions naming the other type's file, holding a valid decision table, refuses (RS28).
+dec="$(G "$C" rev-parse leave:decisions.md)"
+I="$(ct "$C" "$(tree "$C" sre-input "100644,$dec,assessment/scan.md")" "The scan report holds a decision table" sre-input)"
+B="$(ct "$C" "$(tree "$C" sre-reference "100644,$dec,assessment/scan.md")" "SRE confirmed" "$I")"
+cp "$C/assessment/scan.md" "$T/scan.bak"; cp "$C/decisions.md" "$C/assessment/scan.md"
+snapshot "$C" sre "$I" "$B" --decisions "$C/assessment/scan.md"
+has RS28 "assessment/scan.md@$(G "$C" rev-parse --short "$I")" && sre_none "$CS" "$C" \
+  && ok "combined: --decisions naming an observability file refuses (RS28); it never enters the SRE snapshot" || ko "combined: RS28: $out"
+only RS28
+cp "$T/scan.bak" "$C/assessment/scan.md"
+
+# R1-03: the other state file there but unreadable at a combined boundary refuses (RS11), never "no conflict".
+junk="$(printf 'stages: [unclosed\n' | G "$C" hash-object -w --stdin)"
+B="$(ct "$C" "$(tree "$C" sre-reference "100644,$junk,$OST")" "SRE confirmed; the observability state unreadable" "$(G "$C" rev-parse sre-reference^)")"
+snapshot "$C" sre sre-input "$B"
+has RS11 "the review files the state files name cannot be read" && sre_none "$CS" "$C" \
+  && ok "combined: an unreadable observability state at the SRE reference refuses (RS11); RS23 is not claimed" || ko "combined: RS11 companion: $out"
+only RS11
+
+# R1-04: a historical state object that provenance needs, missing: RS11, no traceback.
+C2="$T/combined-2" CS2="$T/store-combined-2"
+cp -R "$C" "$C2"; mkdir -p "$CS2/sre"; CS2="$(cd "$CS2" && pwd -P)"
+record "$C2" D-22 "$CS2" "assessments: [observability, sre]"; cp "$AI" "$CS2/sre/attribution-input.yml"
+lost="$(G "$C2" rev-parse "stage4-draft:$OST")"
+G "$C2" cat-file -e "$(G "$C2" rev-parse "sre-input:$OST")" && [ "$lost" != "$(G "$C2" rev-parse "sre-input:$OST")" ] && [ "$lost" != "$(G "$C2" rev-parse "sre-reference:$OST")" ]
+rm -f "$C2/.git/objects/${lost:0:2}/${lost:2}"
+snapshot "$C2" sre sre-input sre-reference
+has RS11 "the provenance of the findings cannot be read" && ! grep -q "Traceback\|KeyError" <<<"$out" && sre_none "$CS2" "$C2" \
+  && ok "combined: the observability state at a creation commit missing: RS11, no traceback" || ko "combined: RS11 provenance: $out"
+only RS11
+
+# R1-05: the other type's frozen attribution, read strictly.
+cp "$C/replay/manifest.yml" "$T/obs-manifest.keep"
+frozen() {  # frozen NAME TEXT REPLACEMENT: the observability manifest's attribution replaced, then the SRE snapshot
+  sre_clean "$CS" "$C"
+  python3 - "$T/obs-manifest.keep" "$3" >"$C/replay/manifest.yml" <<'PY'
+import sys
+text = open(sys.argv[1]).read()
+assert "  attribution: null\n" in text
+sys.stdout.write(text.replace("  attribution: null\n", sys.argv[2]))
+PY
+  snapshot "$C" sre sre-input sre-reference
+  has RS24 "$2" && sre_none "$CS" "$C" && ok "combined: $1 refuses (RS24)" || ko "combined: $1: $out"
+  only RS24
+}
+row="    - id: F-001
+      creation_commit: $I1
+      type: observability
+      reason: r
+      actor: a
+      date: '2027-07-02'
+"
+frozen "a frozen attribution row with a key given twice" "cannot be used (RM01)" "  attribution:
+    file: attribution-input.yml
+    sha256: $(printf '0%.0s' {1..64})
+    rows:
+    - id: F-001
+      creation_commit: $I1
+      type: sre
+      type: observability
+      reason: r
+      actor: a
+      date: '2027-07-02'
+"
+frozen "a frozen attribution with two rows for one finding" "gives F-001 more than one row" "  attribution:
+    file: attribution-input.yml
+    sha256: $(printf '0%.0s' {1..64})
+    rows:
+$row$row"
+frozen "an unreadable other-type manifest" "cannot be used (RM01)" "  attribution: [unclosed
+"
+frozen "a frozen attribution row that is malformed" "row 1 of the observability manifest's input attribution is malformed" "  attribution:
+    file: attribution-input.yml
+    sha256: $(printf '0%.0s' {1..64})
+    rows:
+    - {id: F-001, type: observability}
+"
+cp "$T/obs-manifest.keep" "$C/replay/manifest.yml"
+
+# R1-06: a review the SRE state names, at a path the observability stage 4 pattern would match, is
+# the SRE type's in an observability snapshot: other_type, not RS04.
+sre_state="$(edit_state "$C" sre-input "$SST" 'r = dict(d["stages"][2]["reviews"][0], file="reviews/stage-4-sre-handover.md")
+for s in d["stages"]:
+    s["reviews"] = []
+d["stages"][2]["reviews"] = [r]')"
+note="$(printf '# SRE hand-over note, filed as a review\n' | G "$C" hash-object -w --stdin)"
+oi="$(edit_state "$C" input "$OST" 'd["scope"]["combined"] = True')" orf="$(edit_state "$C" reference "$OST" 'd["scope"]["combined"] = True')"
+I="$(ct "$C" "$(tree "$C" input "100644,$oi,$OST" "100644,$sre_state,$SST" "100644,$note,assessment/reviews/stage-4-sre-handover.md")" "SRE set up beside observability" input)"
+B="$(ct "$C" "$(tree "$C" reference "100644,$orf,$OST" "100644,$sre_state,$SST" "100644,$note,assessment/reviews/stage-4-sre-handover.md")" "Observability stage 4 confirmed" "$I")"
+mv "$C/replay/manifest.yml" "$T/obs-manifest"; chmod -R u+w "$CS/stage-4"; mv "$CS/stage-4" "$T/obs-stage-4"
+I1b="$(G "$C" rev-parse 'input^{commit}')"
+printf 'rows:\n' >"$CS/attribution-input.yml"
+for f in F-001 F-002; do printf '  - {id: %s, creation_commit: %s, type: observability, reason: written by a person, actor: engagement lead, date: 2027-07-02}\n' "$f" "$I1b" >>"$CS/attribution-input.yml"; done
+snapshot "$C" observability "$I" "$B"
+[ $code -eq 0 ] && python3 -c 'import sys, yaml
+m = yaml.safe_load(open(sys.argv[1]))
+c = {f["path"]: f["class"] for f in m["left_out"]}
+assert c["assessment/reviews/stage-4-sre-handover.md"] == "other_type", c
+assert c["assessment/sre/engagement-state.yml"] == "other_type", c' "$C/replay/manifest.yml" \
+  && ok "combined: a review the SRE state names under reviews/stage-4-* is other_type in an observability snapshot, not RS04" \
+  || ko "combined: explicit ownership: $out"
+rm -rf "$C/replay/manifest.yml" "$CS/attribution-input.yml"; chmod -R u+w "$CS/stage-4"; rm -rf "$CS/stage-4"
+mv "$T/obs-manifest" "$C/replay/manifest.yml"; mv "$T/obs-stage-4" "$CS/stage-4"
+
+# R1-07: STORE/sre a symbolic link: RS17 before the attribution record in it is opened.
+sre_clean "$CS" "$C"
+mv "$CS/sre" "$T/sre-elsewhere"; ln -s "$T/sre-elsewhere" "$CS/sre"
+guarded "$C" sre "/nowhere" sre-input sre-reference
+has RS17 "$CS/sre is a symbolic link" && ! grep -q "Traceback\|AssertionError" <<<"$out" && [ ! -e "$T/sre-elsewhere/stage-4" ] \
+  && ok "combined: STORE/sre a symbolic link refuses (RS17) before the attribution record is opened" || ko "combined: RS17 link: $out"
+only RS17
+rm "$CS/sre"; mv "$T/sre-elsewhere" "$CS/sre"
 
 exit $fail

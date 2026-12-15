@@ -105,11 +105,18 @@ GitHub are taken from the section of the tagged version.
   row in `STORE[/sre]/attribution-input.yml` (RS24, which also refuses a malformed row); a review
   file both state files name refuses (RS23); a leave that does not cover shared context refuses
   (RS25); `--supplied` stays for an engagement of one type and refuses in a combined one (RS26).
+  `scope.combined` is checked against the other type's state file in each boundary's tree, before
+  any of its content is read: a missing, false or text marker beside it, or true without it,
+  refuses (RS27); a `--decisions` that names the other type's file refuses (RS28); a review file
+  the other state names is the other type's before any pattern; an unreadable state, a history
+  that fails during provenance, an unusable frozen attribution of the other type and a linked
+  `STORE/sre/` each refuse before anything after them is read.
   The manifest is version 2 (`schemas/replay-manifest.schema.yml`): the type, each finding's
   original id, creation commit and provenance, the input's populations and attribution record.
   `read_manifest()`, for every later command, refuses a version 1 manifest and one read with the
-  other type (RM01 to RM04). The plan's proposed RS13 to RS17 were ids story 2.2 had already
-  given: the new refusals take RS21 to RS26, and the plan says so. Fixture: F-020's narrative now
+  other type (RM01 to RM04), one reached through a link (RM01) and one naming another type's
+  store folders (RM05). The plan's proposed RS13 to RS17 were ids story 2.2 had already
+  given: the new refusals take RS21 to RS28, and the plan says so. Fixture: F-020's narrative now
   claims only what its evidence shows, and the combined build's branch is `joint-review`, so the
   tag `review-conflict` names one ref; the observability build is unchanged.
   Tests: `tools/tests/test_replay_types.sh`, on the SRE and combined engagements; the snapshot

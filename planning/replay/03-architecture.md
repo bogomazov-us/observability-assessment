@@ -275,7 +275,8 @@ Story 2.2 writes `manifest: 1`, for observability alone. Story 2.5 writes `manif
 
 Every consuming command (`verify`, `eligibility`, `prepare`, `preflight`, `collect`, `group`,
 `report`, and `harness-metrics.py`) refuses a manifest that is not version 2 (RM02), one whose
-`assessment` differs from `--assessment` (RM03) or from the folder it was read from (RM04), and a
+`assessment` differs from `--assessment` (RM03) or from the folder it was read from (RM04), one
+whose store folders are not its type's (RM05), and a
 run entry whose `assessment` differs from its ledger's. Story 2.5 ships the shared reader,
 `read_manifest()`, with these refusals; each consuming story calls it. A version 1 manifest is not migrated: 0.24.0 carries
 stories 2.2 and 2.5 together, so none exists outside the tests, and one written on a combined

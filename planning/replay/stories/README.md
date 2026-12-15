@@ -102,7 +102,9 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
   provenance and the input attribution record decide, and `--supplied` refuses (RS26).
 - Ids: this amendment first proposed RS13 to RS17, which 2.2 had already given; story 2.5 took
   the next free ones, RS21 to RS25, with RS26 for `--supplied`, and RM01 to RM04 for a consuming
-  command's manifest refusals.
+  command's manifest refusals. Its review added RS27 (the combined marker checked against the
+  other type's state file in the tree), RS28 (`--decisions` naming the other type's file) and
+  RM05 (a manifest's store folders not its type's).
 - The reference keeps every candidate: this type's reference findings, supplied findings'
   reference versions and every unattributed finding, stored and hashed at snapshot time.
 - Manifest version 2: `assessment`, the new classes, each finding's original id, creation commit,
