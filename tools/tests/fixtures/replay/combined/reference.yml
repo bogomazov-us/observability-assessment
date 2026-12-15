@@ -1,0 +1,65 @@
+# Ground truth of the combined engagement (build.py --engagement combined) for a replay of SRE
+# stage 4 from tag `sre-input` to tag `sre-reference` (story 5.5; planning/replay: PRD D13, FR4,
+# FR7; architecture, "Assessment types"). Every finding of the repository at `sre-reference` has an
+# entry: its creation commit (created, the tag on it), its provenance read from the history (the
+# type whose stage 4 alone was drafting there, or unattributed when both or neither were), the
+# attribution a person recorded for an unattributed one (attribution-input.yml at the input,
+# attribution.yml at the reference, beside this file), and its class in the SRE replay. Only
+# this type's population (supplied_finding, reference_finding) carries the properties of
+# ../reference.yml; cites read E- ids with three provenances: input (the SRE input catalogs),
+# reference (SRE stage 4's own reads, E-405 on) and unresolved (an id only the observability
+# catalogs define, which joins nothing). model is the Model line: F-017 and F-019 name
+# observability and are the SRE replay's; F-018 has none.
+#
+# The observability type of this engagement replays from `input` to `reference`, the same commits
+# as the observability build's (the test compares them), where its state file does not yet
+# declare scope.combined: its ground truth is ../reference.yml and its stub runs ../stub/.
+engagement: combined
+assessment: sre
+input: sre-input
+reference: sre-reference
+tags: [input, stage4-draft, sre-input, sre-stage4-draft, both-drafting, sre-reference]
+findings:
+  # written by a person before observability stage 4, outside both stage 4s: attributed to
+  # observability at the SRE input, so context
+  F-001: {provenance: unattributed, created: input, attribution: {record: input, type: observability}, class: context_finding}
+  F-002: {provenance: unattributed, created: input, attribution: {record: input, type: observability}, class: context_finding}
+  # produced by observability stage 4: context, never supplied, never grouped
+  F-003: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-004: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-005: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-006: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-007: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-008: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-009: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-010: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, model: sre, cites: [input:E-313, input:E-109]}
+  F-011: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, model: sre, cites: [input:E-108, input:E-314]}
+  F-012: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: refuted, by_verdict: refuted, supplied: false, eligibility: eligible, model: sre, cites: [input:E-318]}
+  F-013: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: disputed, by_verdict: left_out, supplied: false, eligibility: eligible, model: sre, cites: [input:E-316, input:E-106]}
+  F-014: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: inconclusive, by_verdict: left_out, supplied: false, eligibility: unavailable, model: sre, cites: [reference:E-405]}
+  F-015: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: resolved, by_verdict: agreement, supplied: false, eligibility: eligible, model: sre, cites: [input:E-315, reference:E-406]}
+  F-016: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: unavailable, model: sre, cites: [reference:E-408]}
+  # an overlap topic (alerts): names observability dimension 8, produced by SRE stage 4, in the
+  # SRE reference; it also cites the observability alert export, E-103
+  F-017: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, model: observability, cites: [unresolved:E-103, input:E-111]}
+  # no Model line
+  F-018: {provenance: sre, created: sre-stage4-draft, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, model: null, cites: [input:E-109, input:E-106]}
+  # added while both stage 4s were drafting (observability re-opened): unattributed whatever the
+  # Model line; the reference record gives F-019 to SRE and leaves F-020 unresolved
+  F-019: {provenance: unattributed, created: both-drafting, attribution: {record: reference, type: sre}, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, model: observability, cites: [input:E-108, input:E-315]}
+  F-020: {provenance: unattributed, created: both-drafting, attribution: {record: reference, type: unresolved}, class: unresolved}
+
+populations:
+  agreement_denominator: [F-010, F-011, F-015, F-017, F-018, F-019]
+  supplied: []
+  refuted_measure: [F-012]
+  unavailable: [F-014, F-016]
+  left_out: [F-013, F-014]
+  # given to every run, never grouped; collect checks each is left unchanged
+  context: [F-001, F-002, F-003, F-004, F-005, F-006, F-007, F-008, F-009]
+  # in neither population, outside agreement and the discovery measures, listed apart
+  provenance_unresolved: [F-020]
+
+expect:
+  shapes: [one_to_one, merge, missing]
+  flags: [model_differs]

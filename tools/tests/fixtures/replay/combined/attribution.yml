@@ -1,0 +1,17 @@
+# The reference attribution record for the SRE replay of the combined engagement, written with
+# the eligibility sheet (architecture, "Attribution records"): a row for each finding unattributed
+# and new at `sre-reference`. The tool expects it at STORE/sre/stage-4/attribution.yml.
+# creation_commit names a tag, resolved by the test as in attribution-input.yml.
+rows:
+  - id: F-019
+    creation_commit: both-drafting
+    type: sre
+    reason: written in the SRE review of the wallet SLO, while observability stage 4 was re-opened
+    actor: engagement lead
+    date: 2027-07-02
+  - id: F-020
+    creation_commit: both-drafting
+    type: unresolved
+    reason: written in the joint read of both drafts; neither stage claims it
+    actor: engagement lead
+    date: 2027-07-02

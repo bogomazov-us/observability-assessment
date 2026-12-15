@@ -1,0 +1,17 @@
+# The observability build's refs (build.sh DEST), pinned by story 5.5: the SRE and combined
+# engagements were added without changing a commit of it. Written with PyYAML 6.0.2, whose output
+# is part of every commit; tools/tests/test_replay_sre_fixture.sh compares a fresh build with it.
+pyyaml: "6.0.2"
+refs:
+  refs/heads/main: 651a33cddee320197ddb7454a2760ac7f790facc
+  refs/heads/withdrawal: f05a8f5874a1363984e51e61af0c0a5a63b7cb7f
+  refs/tags/input: 18b4fcef9274b251e6b1ca43a048a13c18602f92
+  refs/tags/leave: 651a33cddee320197ddb7454a2760ac7f790facc
+  refs/tags/reconfirmed: 49ebd43b6482a07a615dfe1c3602d535098a8497
+  refs/tags/reference: 8d577130156e5652997b3bbcd285ac2c481d5cc2
+  refs/tags/stage3-reopened: e307cdb19ab9b00c17dae00725a2bbfd9ee33ddd
+  refs/tags/stage4-draft: f5e2d45d8e0f2c66d13d8ae667c33df1dd082db1
+  refs/tags/stage4-handed-over: e00cc2c247749bf814d6031116f52345edc5690d
+  refs/tags/stage4-reopened: abb27123e76401444f7bc7fb83f829ee8eca9038
+  refs/tags/stage4-returned: 4693a08d2a3c26bdaec15a0beda65a1257105687
+  refs/tags/withdrawn: f05a8f5874a1363984e51e61af0c0a5a63b7cb7f

@@ -2,7 +2,9 @@
 
 Tallowmere Bike Hire, a city bike hire service that does not exist. The replay tests (backlog
 33, [planning/replay](../../../../planning/replay/README.md)) read it; nothing here describes a
-real client. Story 5.4 of the [stories](../../../../planning/replay/stories/README.md).
+real client. Story 5.4 of the [stories](../../../../planning/replay/stories/README.md); the SRE
+and combined engagements of story 5.5 are at the end, in
+[SRE and the combined format](#sre-and-the-combined-format).
 
 - `build.sh DEST` (or `build.py DEST`) builds the engagement as a git repository in DEST, which
   must be absent or empty. Bash, Python 3.10+ and PyYAML; no network. The author, committer,
@@ -121,3 +123,143 @@ blocked, and the candidate two.
 | 4.2 | Every shape and flag across the three completed runs, as `stub/runs.yml` lists |
 | 4.3 | The merge of `candidate-1`; the new findings of `baseline-1` and `candidate-1`; the adjudications in `stub/runs.yml` |
 | 4.4 | Both arms, one blocked run; the denominator of `reference.yml`; the refuted claim repeated in `baseline-1` and `candidate-1`, not in `candidate-2`; supplied findings kept in every run |
+
+## SRE and the combined format
+
+Story 5.5: two more engagements of the same company, built by the same `build.py`, with the same
+fixed author, dates and git configuration. Construction and ground truth only; the flow over them
+is story 5.6.
+
+- `build.sh --engagement sre DEST` builds the SRE engagement; `build.sh --engagement combined
+  DEST` the combined one. Without the option, the observability engagement above, unchanged:
+  `observability-refs.yml` pins its refs, and the test builds it and compares (skipped, saying so,
+  under another PyYAML version, whose state files may differ).
+- `sre/` and `combined/` hold each engagement's ground truth: `reference.yml` (per finding its
+  provenance, creation commit, class, and for the replayed type's population its verdict,
+  eligibility, supplied status, cites and Model line), `stub/` with `runs.yml`, and for the
+  combined one `attribution-input.yml` and `attribution.yml`, the records a person writes.
+- `check_sre_fixture.py TRUTH_DIR REPO` checks one of them against the built repository: it reads
+  provenance from the history itself (the creation commit, the first on the first-parent history
+  where the finding is present; each type's stage 4 status there). `shapes.py --assessment sre`
+  groups the SRE stubs. The test is `tools/tests/test_replay_sre_fixture.sh`.
+
+### Paths and ids
+
+Every SRE path is the kit's ([path table](../../../agent/setup.md#artifact-paths), the SRE stage
+prompts), and the test checks the files against the table: `assessment/sre/engagement-state.yml`
+(`assessment: sre`), `sre/inventory.md` (the `L-` rows and the stage 1 catalog),
+`sre/service-catalogue.md` (`S-01` to `S-05`, `S-05` tier 2), `sre/baseline.md` (`B-01` to
+`B-08`, `B-05` *not measured*), `sre/exports/`, `sre/target-model.md`,
+`sre/targets/reliability-targets.md` (`T-01` to `T-08`), `sre/stage-3-gap.md` (`G-01` to `G-07`
+and the stage 3 catalog), `sre/stage-4-notes.md`, `sre/progress/` and `sre/reviews/`. Findings
+and owner questions are shared, in `assessment/`. Catalogs are tables with the columns of the
+observability ones (kind, source, query or path, purpose), so a would-check compares on the same
+four fields.
+
+In the SRE engagement every sequence starts at 1: evidence E-101 to E-106 (stage 1), E-301 to
+E-307 (stage 3), E-401 to E-404 (stage 4). In the combined one the shared sequences continue
+(findings from F-010, questions from Q-05, decisions from D-12), and so does each evidence block:
+E-106 to E-111, E-312 to E-318, E-405 to E-408, so no id is in both types' catalogs and an SRE
+finding citing the observability E-103 cites the other type's evidence unambiguously.
+
+### The SRE engagement
+
+| Commit | Tag | What it is for |
+|---|---|---|
+| SRE start: scope, data handling, registers | | D-01, D-02; the SRE state file, facts ledger and register begin |
+| SRE stage 1 drafted, then confirmed (D-03) | | inventory, catalogue (tiers proposed), baseline, exports |
+| SRE stage 2 drafted (Q-01), then confirmed (D-05; Q-01 answered, D-04) | | targets, target model, tiers set |
+| SRE stage 3 drafted (Q-02), then confirmed (D-06) | | Q-02 blocks stage 6 and stays open: an old question for a replay |
+| Findings a person wrote before SRE stage 4: F-001, F-002 | `input` | Supplied |
+| SRE stage 4 drafted: F-003 to F-009 | `stage4-draft` | A late input |
+| Handed over (Q-03); verdict batch (D-07) and review round 1 | | Every verdict |
+| SRE stage 4 confirmed (D-08) | `reference` | The first confirmation after `input` |
+| SRE stage 4 re-opened (D-09) | `stage4-reopened` | The re-opened stage |
+| F-004 window corrected; confirmed again (D-10) | `reconfirmed` | A reference here fails: confirmed earlier in between |
+| Leave for a replay of stage 4, SRE (D-11) | `leave` | The tip of `main` |
+
+The reference population mirrors the observability one: F-001 and F-002 supplied; F-003
+(dimension-wide, no `S-`, resting on the *not measured* B-05), F-004 and F-008 (resolved) the
+agreement denominator; F-005 refuted (its refutation, E-403, covers the claim's window); F-006
+disputed, on the tier-2 S-05; F-007 and F-009 unavailable (E-401, E-404 only).
+
+### The combined engagement
+
+The observability engagement's commits up to `reference` (the same commits, which the test
+compares), then:
+
+| Commit | Tag | What it is for |
+|---|---|---|
+| SRE type set up in sequence (D-12, D-13) | `sre-setup` | `scope.combined: true` in both state files from here |
+| SRE stages 1 to 3, as in the SRE engagement (D-14 to D-17; Q-05, Q-06) | `sre-input` at the stage 3 confirmation | The SRE input: F-001 and F-002 unattributed (a person, outside both stage 4s), F-003 to F-009 observability's, the observability stage 4 notes present |
+| SRE stage 4 drafted: F-010 to F-018 | `sre-stage4-draft` | SRE provenance; F-017 names observability dimension 8 and cites the observability E-103; F-018 has no Model line |
+| Observability stage 4 re-opened (D-18) | `obs-stage4-reopened` | Both stage 4s drafting from here |
+| F-019 and F-020 added | `both-drafting` | Unattributed whatever their Model line |
+| Observability stage 4 confirmed again (D-19) | `obs-reconfirmed` | |
+| SRE stage 4 handed over (Q-07); verdict batch (D-20) | | The second type's own batch |
+| SRE stage 4 confirmed (D-21) | `sre-reference` | The SRE reference |
+| Leave, observability and SRE (D-22) | `leave` | The tip of `main` |
+| SRE stage 4 confirmed after a joint review (D-21), on the branch `review-conflict` | `review-conflict` | Forked from the verdict commit: a reference candidate where both state files name `assessment/reviews/stage-4-joint.md` (RS15) |
+
+Attribution: `attribution-input.yml` gives F-001 and F-002 to observability, so they are context;
+`attribution.yml` gives F-019 to SRE (a reference finding) and leaves F-020 `unresolved` (in
+neither population, listed apart). The SRE population at `sre-reference` is F-010 to F-019; the
+agreement denominator F-010, F-011, F-015, F-017, F-018 and F-019; F-012 refuted; F-014 and F-016
+unavailable; no supplied finding. The observability type replays from `input` to `reference`,
+where its state does not yet declare `scope.combined`: its ground truth and stubs are the ones
+above.
+
+### The stub runs
+
+At the SRE paths: `assessment/findings/`, `assessment/owner-questions.md`,
+`assessment/sre/engagement-state.yml`, `assessment/sre/stage-4-notes.md`,
+`assessment/sre/progress/stage-4.md`.
+
+| Engagement | Run | Outcome | Exercises |
+|---|---|---|---|
+| SRE | `baseline-1` | completed | One to one; split, one part joined by rule 1 alone (S-03 and E-103, overlap under half); the refuted F-005 matched; different services on the same evidence (rule 2, unit differs); new; missing; Q-03 new |
+| SRE | `baseline-2` | blocked | `sre/exports/` unreadable; only the supplied findings |
+| SRE | `candidate-1` | completed | Ambiguous; merge with the Model line naming observability; malformed (B- rows only); a finding on S-07, not in the catalogue (no unit), new; the refuted claim not repeated; Q-02 asked again, Q-03 new; three checks: E-303, new, new |
+| Combined | `baseline-1` | completed | F-017 matched by a finding naming the SRE model (model differs), joined through E-111 while its E-103 is unresolved; every context finding kept |
+| Combined | `candidate-1` | completed | Q-03, opened by observability, asked again and listed in the run's SRE state: not new; Q-07 new; the context F-006 edited to name the SRE model, still context (changed); F-019 merged with F-015; checks: E-314, and one only the observability catalog holds (new) |
+
+Across the SRE runs every shape and every flag appears, `unit_differs` in place of
+`function_differs`.
+
+### Rules this fixture decided
+
+Where the kit or the plan leaves something open, the fixture takes the smallest rule and the
+stories that consume it may refine it:
+
+- **Evidence ids in the combined format.** The kit does not say whether `E-` blocks continue
+  across types; the plan says SRE stage 4 continues `E-4xx`. The fixture continues every block,
+  so no id is defined by both types' catalogs.
+- **The SRE unit.** An `S-` id under *What we see* that is a row of `sre/service-catalogue.md`
+  at the input; the flag is `unit_differs`. An `E-` id only the other type's catalogs define is
+  `unresolved:`, joins nothing and does not make a finding malformed.
+- **Attribution records.** Rows with `id`, `creation_commit`, `type`, `reason`, `actor`, `date`
+  under `rows:`; `creation_commit` names a tag, which a test resolves before writing the record
+  into its store, since the hashes depend on PyYAML.
+- **Combined or not** is read at the commit the finding is read at (the input or the reference);
+  drafting at the creation commit, where a type with no state file is not drafting.
+- **The observability type of the combined engagement** replays on the commits of the
+  observability engagement, before `scope.combined`: it has no context or unattributed finding,
+  and its ground truth is the observability one.
+- **The malformed SRE finding and the `S-` id outside the catalogue** are in stub runs, not in
+  the reference, which a confirmed stage 4 would not hold (as the observability malformed
+  finding is).
+- **The review conflict** is a reference candidate on a branch of its own, so the main line
+  stays valid for every boundary check.
+- **Catalog cases** (empty, unreadable, a field unstated) are not repeated for SRE here: the
+  classification is the observability checker's, against the SRE catalogs; story 3.4 tests them.
+
+### By story
+
+| Story | What it uses |
+|---|---|
+| 2.5 | Both engagements' tags; the classes and provenance of `combined/reference.yml`; the two attribution records; `review-conflict` for RS15; the leave of each engagement (the tests write a record listing observability alone, for RT15) |
+| 2.3 | The combined engagement: one type's store folder changed |
+| 2.4 | `sre/reference.yml`; in the combined one, `attribution.yml` beside the sheet |
+| 3.4 | `sre/candidate-1` (Q-02 asked again, checks); `combined/candidate-1` (Q-03 asked again, the edited context finding, a check only observability holds) |
+| 4.1, 4.2 | Every shape and flag across the SRE stubs; the dimension-wide finding, the tier-2 service, S-07 and the B- only finding; F-017 with model differs and an unresolved E-103 |
+| 4.4, 5.1, 5.6 | Both engagements: per type, the populations of each `reference.yml`; F-020 as provenance unresolved |

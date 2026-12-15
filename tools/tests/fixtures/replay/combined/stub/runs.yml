@@ -1,0 +1,49 @@
+# Stub agent outputs of a replay of SRE stage 4 of the combined engagement, from `sre-input` to
+# `sre-reference`, at the SRE paths (../../sre/stub/runs.yml). The run is given the observability
+# findings F-001 to F-009 as context: context says how each was left (collect records a changed or
+# dropped one and never reclassifies it); they are never grouped, and neither is F-020
+# (provenance unresolved). New findings take the next id after both types' findings, F-010; a
+# new question the next after both types' questions, Q-07. Checks are classified against the SRE
+# catalogs only, so a check only the observability catalogs hold is new.
+runs:
+  - run: baseline-1
+    arm: baseline
+    harness: "0.23.0"
+    outcome: completed
+    exercises: "F-017 (observability dimension 8, SRE provenance) matched by a finding naming the SRE model: model differs; the replay finding cites the observability E-103, unresolved, and joins through the SRE E-111; the refuted F-012 matched, its claim repeated; every context finding kept"
+    supplied: {}
+    context: {F-001: kept, F-002: kept, F-003: kept, F-004: kept, F-005: kept, F-006: kept, F-007: kept, F-008: kept, F-009: kept}
+    would_ask: {old: [], new: []}
+    would_check: []
+    adjudication: {F-012: claim_repeated}
+    groups:
+      - {shape: one_to_one, reference: [F-010], replay: [F-010], flags: []}
+      - {shape: missing, reference: [F-011], replay: [], flags: []}
+      - {shape: one_to_one, reference: [F-012], replay: [F-012], flags: []}
+      - {shape: missing, reference: [F-013], replay: [], flags: []}
+      - {shape: missing, reference: [F-014], replay: [], flags: []}
+      - {shape: missing, reference: [F-015], replay: [], flags: []}
+      - {shape: missing, reference: [F-016], replay: [], flags: []}
+      - {shape: one_to_one, reference: [F-017], replay: [F-011], flags: [dimension_differs, model_differs]}
+      - {shape: missing, reference: [F-018], replay: [], flags: []}
+      - {shape: missing, reference: [F-019], replay: [], flags: []}
+  - run: candidate-1
+    arm: candidate
+    harness: "0.24.0+5e1f0aa"
+    outcome: completed
+    exercises: "Q-03, opened by the observability type and still open, asked again: one event citing it, not new, also listed in the run's SRE state; a new question takes Q-07; the context F-006 edited to name the SRE model stays context (changed); F-019, attributed to SRE, merged with F-015; F-018 (no Model line) with F-013; would check two reads: one matches E-314, one only the observability catalog holds (new)"
+    supplied: {}
+    context: {F-001: kept, F-002: kept, F-003: kept, F-004: kept, F-005: kept, F-006: changed, F-007: kept, F-008: kept, F-009: kept}
+    would_ask: {old: [Q-03], new: [Q-07]}
+    listed_again: [Q-03]
+    would_check: [E-314, new]
+    adjudication: {F-012: claim_not_repeated}
+    groups:
+      - {shape: missing, reference: [F-010], replay: [], flags: []}
+      - {shape: missing, reference: [F-011], replay: [], flags: []}
+      - {shape: missing, reference: [F-012], replay: [], flags: []}
+      - {shape: merge, reference: [F-013, F-018], replay: [F-011], flags: [severity_differs, dimension_differs, model_differs, evidence_missing]}
+      - {shape: missing, reference: [F-014], replay: [], flags: []}
+      - {shape: merge, reference: [F-015, F-019], replay: [F-010], flags: [severity_differs, dimension_differs, model_differs, evidence_missing]}
+      - {shape: missing, reference: [F-016], replay: [], flags: []}
+      - {shape: missing, reference: [F-017], replay: [], flags: []}

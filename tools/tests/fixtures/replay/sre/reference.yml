@@ -1,0 +1,58 @@
+# Ground truth of the SRE engagement (build.py --engagement sre) for a replay of SRE stage 4 from
+# tag `input` to tag `reference` (story 5.5; planning/replay: PRD D13, FR4, FR7; architecture,
+# "Assessment types"). One SRE type, so provenance is `single` (the state file does not declare
+# scope.combined): every finding at the input is supplied, every finding new at the reference is
+# this type's. Per finding, as in ../reference.yml: the class, the verdict, by_verdict (what the
+# verdict alone puts it in), supplied, eligibility (eligible when an E- id under *What we see* is in
+# the SRE input catalogs, sre/inventory.md and sre/stage-3-gap.md), cites (each E- id with its
+# provenance: input, or reference for SRE stage 4's own reads), and the Model line's model, which
+# describes the finding and decides nothing. created names the tag of the creation commit. `tags`
+# lists every tag the checker resolves; `expect` the shapes and flags the stub runs must show.
+engagement: sre
+assessment: sre
+input: input
+reference: reference
+tags: [input, stage4-draft, reference]
+findings:
+  F-001: {provenance: single, created: input, class: supplied_finding, verdict: confirmed, by_verdict: agreement, supplied: true, eligibility: eligible, model: sre, cites: [input:E-105, input:E-301]}
+  F-002: {provenance: single, created: input, class: supplied_finding, verdict: confirmed, by_verdict: agreement, supplied: true, eligibility: eligible, model: sre, cites: [input:E-306]}
+  # dimension-wide: no S- id; the B- row it cites is the baseline number marked not measured
+  F-003: {provenance: single, created: stage4-draft, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, model: sre, cites: [input:E-302, input:E-104]}
+  F-004: {provenance: single, created: stage4-draft, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: eligible, model: sre, cites: [input:E-103, input:E-303]}
+  F-005:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: refuted
+    by_verdict: refuted
+    supplied: false
+    eligibility: eligible
+    model: sre
+    cites: [input:E-307]
+    note: its claim rests on the input; the re-check that refutes it (reference E-403, the paging routes in force 2027-02-01 to 05-03) does not
+  # the tier-2 service, S-05
+  F-006: {provenance: single, created: stage4-draft, class: reference_finding, verdict: disputed, by_verdict: left_out, supplied: false, eligibility: eligible, model: sre, cites: [input:E-305, input:E-101]}
+  F-007: {provenance: single, created: stage4-draft, class: reference_finding, verdict: inconclusive, by_verdict: left_out, supplied: false, eligibility: unavailable, model: sre, cites: [reference:E-401]}
+  F-008:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: resolved
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: sre
+    cites: [input:E-304, reference:E-402]
+    note: the claim (no wallet SLO as of 2027-05-21) is reproducible from E-304; its resolution (an SLO added 2027-06-05, reference E-402) is not
+  F-009: {provenance: single, created: stage4-draft, class: reference_finding, verdict: confirmed, by_verdict: agreement, supplied: false, eligibility: unavailable, model: sre, cites: [reference:E-404]}
+
+populations:
+  agreement_denominator: [F-003, F-004, F-008]
+  supplied: [F-001, F-002]
+  refuted_measure: [F-005]
+  unavailable: [F-007, F-009]
+  left_out: [F-006, F-007]
+
+expect:
+  shapes: [one_to_one, split, merge, ambiguous, new, missing, malformed]
+  flags: [severity_differs, dimension_differs, model_differs, unit_differs, evidence_missing, evidence_added]

@@ -1,0 +1,18 @@
+# The input attribution record a person writes for the SRE replay of the combined engagement
+# (architecture, "Attribution records"): a row for each finding unattributed at `sre-input`. The
+# tool expects it at STORE/sre/attribution-input.yml. creation_commit names a tag of the built
+# repository: a test writes the record into its store with the tag resolved to its commit
+# (git rev-parse TAG^{commit}), because the hashes depend on the PyYAML version that built it.
+rows:
+  - id: F-001
+    creation_commit: input
+    type: observability
+    reason: written by a person before observability stage 4 and taken into its verdict batch (D-10)
+    actor: engagement lead
+    date: 2027-07-02
+  - id: F-002
+    creation_commit: input
+    type: observability
+    reason: written by a person before observability stage 4 and taken into its verdict batch (D-10)
+    actor: engagement lead
+    date: 2027-07-02

@@ -1,0 +1,80 @@
+# Tallowmere Bike Hire (fictional): SRE engagement state. Skeleton and rules:
+# templates/engagement-state.yml in the kit. Built by tools/tests/fixtures/replay/build.py.
+
+assessment: sre
+scope:
+  decision_ref: D-12
+  access_granted_on: 2027-05-05
+  combined: true
+stages:
+- number: 1
+  status: confirmed
+  confirmed_by: engagement lead
+  confirmed_on: 2027-05-10
+  decision_ref: D-14
+  rework_hours: 0
+  harness: 0.23.0
+  agent: Example Agent, model 2027-03
+  reviews:
+  - date: 2027-05-10
+    by: engagement lead
+    file: reviews/stage-1-round-1.md
+    review_hours: 1.5
+    prepared: person
+- number: 2
+  status: confirmed
+  confirmed_by: engagement lead
+  confirmed_on: 2027-05-18
+  decision_ref: D-16
+  rework_hours: 0.5
+  harness: 0.23.0
+  agent: Example Agent, model 2027-03
+  reviews:
+  - date: 2027-05-18
+    by: engagement lead
+    file: reviews/stage-2-round-1.md
+    review_hours: 2.0
+    prepared: person
+- number: 3
+  status: confirmed
+  confirmed_by: engagement lead
+  confirmed_on: 2027-05-27
+  decision_ref: D-17
+  rework_hours: 0.5
+  harness: 0.23.0
+  agent: Example Agent, model 2027-03
+  reviews:
+  - date: 2027-05-27
+    by: engagement lead
+    file: reviews/stage-3-round-1.md
+    review_hours: 2.5
+    prepared: person
+- number: 4
+  status: handed_over
+  harness: 0.23.0
+  agent: Example Agent, model 2027-03
+  reviews: []
+- number: 5
+  status: not_started
+  reviews: []
+- number: 6
+  status: not_started
+  reviews: []
+questions:
+- id: Q-05
+  question: What restore time and data loss must the hires database meet?
+  to: platform technical owner
+  blocks:
+  - 3
+  answer_ref: D-15
+  answered_by:
+    name: platform technical owner
+    role: owner
+- id: Q-06
+  question: Who owns the paging route of rider-notifications?
+  to: head of engineering
+  blocks:
+  - 6
+replay:
+  arm: baseline
+  run: baseline-1
