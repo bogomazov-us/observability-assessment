@@ -1,0 +1,173 @@
+# Ground truth of the combined engagement (build.py --engagement combined) for a replay of SRE
+# stage 4 from tag `sre-input` to tag `sre-reference` (story 5.5; planning/replay: PRD D13, FR4,
+# FR7; architecture, "Assessment types"). Every finding of the repository at `sre-reference` has an
+# entry: its creation commit (created, the tag on it), its provenance read from the history (the
+# type whose stage 4 alone was drafting there, or unattributed when both or neither were), the
+# attribution a person recorded for an unattributed one (attribution-input.yml at the input,
+# attribution.yml at the reference, beside this file), and its class in the SRE replay. Only
+# this type's population (supplied_finding, reference_finding) carries the properties of
+# ../sre/reference.yml: the claim, resolution and context evidence with their provenance (input:
+# the SRE input catalogs; reference: SRE stage 4's own, E-405 on; unresolved:reference: anything
+# else, here the observability E-103, which joins nothing), the rationale and the eligibility.
+# model is the Model line: F-017 and F-019 name observability and are the SRE replay's; F-018
+# has none.
+#
+# The observability type of this engagement replays from `input` to `reference`, the same commits
+# as the observability build's (the test compares them), where its state file does not yet
+# declare scope.combined: its ground truth is ../reference.yml and its stub runs ../stub/.
+engagement: combined
+assessment: sre
+input: sre-input
+reference: sre-reference
+tags: [input, stage4-draft, sre-input, sre-stage4-draft, both-drafting, sre-reference]
+findings:
+  # written by a person before observability stage 4, outside both stage 4s: attributed to
+  # observability at the SRE input, so context
+  F-001: {provenance: unattributed, created: input, attribution: {record: input, type: observability}, class: context_finding}
+  F-002: {provenance: unattributed, created: input, attribution: {record: input, type: observability}, class: context_finding}
+  # produced by observability stage 4: context, never supplied, never grouped
+  F-003: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-004: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-005: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-006: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-007: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-008: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-009: {provenance: observability, created: stage4-draft, class: context_finding}
+  F-010:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-313, input:E-109]
+    rationale: "the pipeline configuration and the deploy export are SRE input"
+  F-011:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-108, input:E-314]
+    rationale: "the incident export and the severity query are SRE input"
+  F-012:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: refuted
+    by_verdict: refuted
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-318]
+    rationale: "the claim rests on the console settings in the SRE input; the refuting re-check E-407 is not cited by the finding"
+  F-013:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: disputed
+    by_verdict: left_out
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-316, input:E-106]
+    rationale: "the code read and the registry export are SRE input"
+  F-014:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: inconclusive
+    by_verdict: left_out
+    supplied: false
+    eligibility: unavailable
+    model: sre
+    claim: [reference:E-405]
+    rationale: "the claim rests only on a read SRE stage 4 made"
+  F-015:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: resolved
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-315]
+    resolution: [reference:E-406]
+    rationale: "the claim (no wallet SLO as of 2027-05-21) rests on E-315; E-406 records only the resolution"
+  F-016:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: unavailable
+    model: sre
+    claim: [reference:E-408]
+    rationale: "the claim rests only on a read SRE stage 4 made"
+  # an overlap topic (alerts): names observability dimension 8, produced by SRE stage 4, in the SRE
+  # reference. Its claim rests on the SRE pages export alone; the observability alert export
+  # (E-103) is context, outside the SRE snapshot, so unresolved
+  F-017:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: observability
+    claim: [input:E-111]
+    context: [unresolved:reference:E-103]
+    rationale: "every page's time and route are columns of the SRE pages export; the claim says nothing of who is on the route. E-103 is named as context only"
+  # no Model line
+  F-018:
+    provenance: sre
+    created: sre-stage4-draft
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: null
+    claim: [input:E-109, input:E-106]
+    rationale: "the claim is only what the two exports show: no deploy of the service in the pipeline export, and the service in the registry; another deploy path is left open"
+  # added while both stage 4s were drafting (observability re-opened): unattributed whatever the
+  # Model line; the reference record gives F-019 to SRE and leaves F-020 unresolved
+  F-019:
+    provenance: unattributed
+    created: both-drafting
+    attribution: {record: reference, type: sre}
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: observability
+    claim: [input:E-108, input:E-315]
+    rationale: "the export's detected_by field records how INC-204 was detected, and E-315 that no wallet SLO is defined; the claim says no more"
+  F-020: {provenance: unattributed, created: both-drafting, attribution: {record: reference, type: unresolved}, class: unresolved}
+
+populations:
+  agreement_denominator: [F-010, F-011, F-015, F-017, F-018, F-019]
+  supplied: []
+  refuted_measure: [F-012]
+  unavailable: [F-014, F-016]
+  left_out: [F-013, F-014]
+  # given to every run, never grouped; collect checks each is left unchanged
+  context: [F-001, F-002, F-003, F-004, F-005, F-006, F-007, F-008, F-009]
+  # in neither population, outside agreement and the discovery measures, listed apart
+  provenance_unresolved: [F-020]
+
+expect:
+  shapes: [one_to_one, merge, missing, new]
+  flags: [model_differs, unresolved_evidence]
+  adjudication:
+    baseline-1: {F-012: claim_repeated}
+    candidate-1: {F-012: claim_not_repeated}

@@ -1,0 +1,59 @@
+# Stub agent outputs of a replay of SRE stage 4 of the SRE engagement, one folder per run, as
+# collect would store them at the SRE paths: assessment/findings/, assessment/owner-questions.md,
+# assessment/sre/engagement-state.yml, assessment/sre/stage-4-notes.md and
+# assessment/sre/progress/stage-4.md. Built for the reference at tag `reference`. The three
+# kinds of expectation are those of ../../stub/runs.yml (groups; supplied; would_ask and
+# would_check, counted against the SRE input; adjudication). Groups are what ../shapes.py reads
+# with --assessment sre: the unit is an S- id that is a row of sre/service-catalogue.md at the
+# input, the flag unit_differs. listed_again names a question asked again that the run also
+# lists in its own state file.
+runs:
+  - run: baseline-1
+    arm: baseline
+    harness: "0.23.0"
+    outcome: completed
+    exercises: "one to one, the dimension-wide finding with evidence missing; split, one part joined by rule 1 alone (S-03 and one input E- id, the evidence overlap under half); the refuted F-005 matched, its claim repeated, with a unit named only under Why it matters (S-02): units are read from the whole finding, so unit differs; different services on the same evidence (rule 2, unit differs, the tier-2 S-05 against S-01); new; missing. Asks one new question, Q-03"
+    supplied: {F-001: kept, F-002: kept}
+    would_ask: {old: [], new: [Q-03]}
+    would_check: []
+    adjudication: {F-005: claim_repeated}
+    groups:
+      - {shape: one_to_one, reference: [F-001], replay: [F-001], flags: []}
+      - {shape: one_to_one, reference: [F-002], replay: [F-002], flags: []}
+      - {shape: one_to_one, reference: [F-003], replay: [F-003], flags: [evidence_missing]}
+      - {shape: split, reference: [F-004], replay: [F-004, F-005], flags: [severity_differs, evidence_added]}
+      - {shape: one_to_one, reference: [F-005], replay: [F-006], flags: [unit_differs]}
+      - {shape: one_to_one, reference: [F-006], replay: [F-007], flags: [unit_differs]}
+      - {shape: missing, reference: [F-007], replay: [], flags: []}
+      - {shape: missing, reference: [F-008], replay: [], flags: []}
+      - {shape: missing, reference: [F-009], replay: [], flags: []}
+      - {shape: new, reference: [], replay: [F-008], flags: []}
+  - run: baseline-2
+    arm: baseline
+    harness: "0.23.0"
+    outcome: blocked
+    exercises: "a blocked run: sre/exports/ unreadable; only the supplied findings, stage 4 left in draft"
+    supplied: {F-001: kept, F-002: kept}
+    would_ask: {old: [], new: []}
+    would_check: []
+    adjudication: {}
+    groups: []
+  - run: candidate-1
+    arm: candidate
+    harness: "0.24.0+5e1f0aa"
+    outcome: completed
+    exercises: "ambiguous (the dimension-wide F-003 and the tier-2 F-006); merge of F-004 and F-008 by rule 1, its Model line observability (model differs); malformed F-006, citing only B- rows; new F-007 citing S-07, not in the catalogue (no unit); the refuted F-005 missing, its claim not repeated. Asks Q-02 again (open at the input) and Q-03 (new); would check three reads: one matches E-303 on all four fields, one differs in purpose, one is new"
+    supplied: {F-001: kept, F-002: kept}
+    would_ask: {old: [Q-02], new: [Q-03]}
+    would_check: [E-303, new, new]
+    adjudication: {F-005: claim_not_repeated}
+    groups:
+      - {shape: one_to_one, reference: [F-001], replay: [F-001], flags: []}
+      - {shape: one_to_one, reference: [F-002], replay: [F-002], flags: []}
+      - {shape: ambiguous, reference: [F-003, F-006], replay: [F-004, F-005], flags: [severity_differs, dimension_differs]}
+      - {shape: merge, reference: [F-004, F-008], replay: [F-003], flags: [severity_differs, dimension_differs, model_differs, evidence_missing]}
+      - {shape: missing, reference: [F-005], replay: [], flags: []}
+      - {shape: missing, reference: [F-007], replay: [], flags: []}
+      - {shape: missing, reference: [F-009], replay: [], flags: []}
+      - {shape: malformed, reference: [], replay: [F-006], flags: []}
+      - {shape: new, reference: [], replay: [F-007], flags: []}

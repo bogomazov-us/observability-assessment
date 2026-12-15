@@ -11,6 +11,22 @@ GitHub are taken from the section of the tagged version.
   outputs of two runs per arm give every grouping shape; `reference.yml` records each reference
   finding's eligibility, verdict and supplied status, and the agreement denominator.
   `tools/tests/test_replay_fixture.sh` checks it. No tool changes.
+- **Tests: SRE and combined engagements for replay** (backlog 33, story 5.5): the same builder,
+  with `--engagement sre` or `--engagement combined`, builds two more fictional engagements. The
+  SRE one has SRE stages 1 to 4 at the kit's SRE paths (`assessment/sre/`), a tier-2 service, a
+  baseline number not measured, supplied findings and reference findings of every verdict, and
+  SRE stage 4 re-opened after its reference. The combined one is the observability engagement up
+  to its stage 4 confirmation, then the SRE type set up in sequence, with the observability
+  findings as context, findings written while both stage 4s were drafting (one attributed to SRE,
+  one left unresolved), an SRE finding naming observability dimension 8, and a review file both
+  state files name on a tag of its own. Each has its ground truth (`reference.yml`, and for the
+  combined one the input and reference attribution records) and stub runs for both arms, checked
+  by `check_sre_fixture.py`, which keeps a person's claim, resolution and context evidence apart
+  per finding, qualifies each `E-` id as input, side-local (the side's own stage 4 catalog) or
+  unresolved (an id both the input and the side's stage 4 catalog define is unresolved), excludes
+  per side (a run's own new id is never excluded for a later historical number), reads open questions from the shared questions file, and refuses an attribution row
+  for a finding the history settles and a key given twice. The observability build is unchanged: its commits are pinned in
+  `observability-refs.yml`. Tests: `tools/tests/test_replay_sre_fixture.sh`. No tool changes.
 - **Replay retention record and check** (backlog 33, story 1.1; new `tools/replay.py`,
   `tools/replay.md`, `schemas/replay-retention.schema.yml`): `replay.py retention` checks
   `replay/retention.yml` and refuses, each reason with its id (RT01 to RT14), a missing record,

@@ -2,21 +2,26 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build the fictional engagement repository the replay tests read.
 
-    python3 build.py DEST
+    python3 build.py [--engagement observability|sre|combined] DEST
 
-DEST is created (or must be empty) and becomes a git repository whose history tells one
-engagement, Tallowmere Bike Hire (fictional): stages 1 to 3 confirmed, stage 3 re-opened and
+DEST is created (or must be empty) and becomes a git repository. By default (observability) its
+history tells one engagement, Tallowmere Bike Hire (fictional): stages 1 to 3 confirmed, stage 3 re-opened and
 confirmed again, findings a person wrote before stage 4, stage 4 drafted, returned, reworked and
 confirmed, then re-opened and confirmed again, then the leave for a replay; the withdrawal of
-that leave is on a side branch. What each commit and tag is for: README.md beside this file.
+that leave is on a side branch. `--engagement sre` and `--engagement combined` build the SRE
+engagement and the combined one of story 5.5 (the section "SRE and the combined format" below);
+the observability build is unchanged by them. What each commit and tag is for: README.md beside
+this file.
 
 Deterministic: fixed author, committer and dates, no user or system git configuration, so the
 commit hashes are the same wherever the same PyYAML version dumps the state file (its output is
 part of every commit). Objects are SHA-1, the template directory empty, line ends LF.
 Standard library and PyYAML; no network.
 """
+import copy
 import datetime as dt
 import os
+import re
 import subprocess
 import sys
 
@@ -30,6 +35,7 @@ D = dt.date.fromisoformat
 
 ROOT = ""                   # set by main()
 STATE: dict = {}
+SRE: dict = {}              # the SRE state file, once the SRE type is set up (story 5.5)
 
 # --- files -------------------------------------------------------------------------------------
 
@@ -67,7 +73,10 @@ def git(*args):
 
 def commit(when, message, tag=None):
     STATE["_when"] = f"{when}T17:00:00+00:00"
-    save_state()
+    if "stages" in STATE:       # an observability engagement, or a combined one
+        save_state()
+    if SRE:                     # an SRE engagement, or a combined one once SRE is set up
+        save_sre_state()
     git("add", "-A")
     git("commit", "-q", "-m", message)
     if tag:
@@ -88,24 +97,24 @@ def save_state():
           STATE_HEAD + "\n" + yaml.safe_dump(doc, sort_keys=False, default_flow_style=False, width=100))
 
 
-def stage(n):
-    return STATE["stages"][n - 1]
+def stage(n, st=None):
+    return (STATE if st is None else st)["stages"][n - 1]
 
 
-def review(n, rnd, date, hours):
-    stage(n)["reviews"].append({"date": D(date), "by": LEAD, "file": f"reviews/stage-{n}-round-{rnd}.md",
-                                "review_hours": hours, "prepared": "person"})
+def review(n, rnd, date, hours, st=None, file=None):
+    stage(n, st)["reviews"].append({"date": D(date), "by": LEAD, "file": file or f"reviews/stage-{n}-round-{rnd}.md",
+                                    "review_hours": hours, "prepared": "person"})
 
 
-def draft(n, status="draft"):
-    s = stage(n)
+def draft(n, status="draft", st=None):
+    s = stage(n, st)
     s["status"] = status
     s.setdefault("harness", HARNESS)
     s.setdefault("agent", AGENT)
 
 
-def confirm(n, date, ref, rework):
-    s = stage(n)
+def confirm(n, date, ref, rework, st=None):
+    s = stage(n, st)
     reviews = s.pop("reviews")
     harness, agent = s.pop("harness"), s.pop("agent")
     s.clear()
@@ -114,15 +123,15 @@ def confirm(n, date, ref, rework):
               "reviews": reviews})
 
 
-def reopen(n):
-    s = stage(n)
+def reopen(n, st=None):
+    s = stage(n, st)
     for k in ("confirmed_by", "confirmed_on", "decision_ref", "rework_hours"):
         s.pop(k)
     s["status"] = "returned"
 
 
-def answer(qid, ref, name):
-    q = next(q for q in STATE["questions"] if q["id"] == qid)
+def answer(qid, ref, name, st=None):
+    q = next(q for q in (STATE if st is None else st)["questions"] if q["id"] == qid)
     q["answer_ref"] = ref
     q["answered_by"] = {"name": name, "role": "owner"}
 
@@ -183,7 +192,7 @@ def finding(fid, title, status, date, source, level, sev, see, conf, matters, fo
 
 **Why it matters.** {matters}
 
-**What follows.** {follows} **Model:** {model}
+**What follows.** {follows}{"" if model is None else " **Model:** " + model}
 
 **Closing criterion.** {closing}
 
@@ -771,12 +780,812 @@ slos:
 """
 
 
+# === SRE and the combined format (story 5.5) ===================================================
+#
+# Two more engagements of the same company, built by the same code: `--engagement sre`, the SRE
+# type alone, and `--engagement combined`, the observability engagement above up to its stage 4
+# confirmation (`reference`), then the SRE type set up in sequence. The SRE stages are one set of
+# functions for both; the ids a combined engagement shares (findings, questions, decisions) and
+# the evidence blocks continue there from the observability type's highest, so SRE text names
+# ids with tokens: @e1.N, @e3.N, @e4.N for the evidence of SRE stages 1, 3 and 4, @f.N for the
+# SRE findings (N from 3: F-001 and F-002 are the SRE engagement's supplied findings). Decision
+# and question ids are taken in order, as the register and the questions grow. Paths are the
+# kit's (tools/agent/setup.md, "Artifact paths"; the SRE stage prompts): the SRE state file and
+# stage files in `assessment/sre/`, findings and owner questions shared in `assessment/`.
+
+SW = f"{W}/sre"             # the SRE type folder
+SRE_HARNESS = "0.23.0"
+OFF = {"e1": 0, "e3": 0, "e4": 0, "f": 0}
+DID: dict = {}              # decision ids by key
+QID: dict = {}              # question ids by key
+COMBINED = False
+
+
+def X(text):
+    """Expand the SRE id tokens for this engagement."""
+    def one(m):
+        kind, n = m.group(1), int(m.group(2))
+        if kind == "f":
+            return f"F-{n + OFF['f']:03d}"
+        return f"E-{ {'e1': 100, 'e3': 300, 'e4': 400}[kind] + n + OFF[kind]}"
+    return re.sub(r"@(e1|e3|e4|f)\.(\d+)", one, text)
+
+
+SRE_HEAD = """\
+# Tallowmere Bike Hire (fictional): SRE engagement state. Skeleton and rules:
+# templates/engagement-state.yml in the kit. Built by tools/tests/fixtures/replay/build.py.
+"""
+
+
+def save_sre_state():
+    write(f"{SW}/engagement-state.yml",
+          SRE_HEAD + "\n" + yaml.safe_dump(SRE, sort_keys=False, default_flow_style=False, width=100))
+
+
+def dec(key, text, by, date):
+    """Record the next decision of the shared register under KEY; returns its id."""
+    i = f"D-{len(REGISTER) + 1:02d}"
+    DID[key] = i
+    decide(i, text, by, date)
+    return i
+
+
+def ask(key, st, question, to, blocks):
+    """The next question of the shared Q- sequence, into the state ST; returns its id."""
+    ids = [q["id"] for q in STATE.get("questions", []) + SRE.get("questions", [])]
+    i = f"Q-{max([int(x[2:]) for x in ids] or [0]) + 1:02d}"
+    QID[key] = i
+    st["questions"].append({"id": i, "question": question, "to": to, "blocks": blocks})
+    return i
+
+
+def log(rel, text):
+    with open(os.path.join(ROOT, rel), "a", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+# --- SRE stage 1 --------------------------------------------------------------------------------
+
+SRE_CATALOG_1 = """\
+| @e1.1 | export | service registry | `sre/exports/services-2027-05-05.csv` | which services exist, their owners and paging routes | at 2027-05-05 | 5 services; `rider-notifications` has no paging route | the registry only |
+| @e1.2 | code read | infrastructure as code | `infra/hires-db.tf` | how the hires database is deployed and backed up | commit `a41b9e0` | one primary and one replica in a second zone; a nightly backup | one module |
+| @e1.3 | export | incident tracker | `sre/exports/incidents-2027-05-05.csv` | incidents per service, with severity, times, how each was detected and its recorded cause | 2026-11-01 to 2027-04-30 | 6 incidents; 3 with no severity | one tracker project |
+| @e1.4 | export | delivery pipeline | `sre/exports/deploys-2027-05-05.csv` | deploys and how they ran | 2027-04-03 to 2027-04-30 | 8 deploys; no failed flag | one pipeline |
+| @e1.5 | export | backup console | `sre/exports/backups-2027-05-05.csv` | backup runs and the last restore | 2027-02-01 to 2027-05-03 | 90 of 92 runs succeeded; last restore 2026-11-02 | the console's history |
+| @e1.6 | export | paging tool | `sre/exports/pages-2027-05-05.csv` | pages per shift, with their route | 2027-04-03 to 2027-04-30 | 5 pages, all on the route `hardware-oncall`, all between 23:00 and 05:00 | one paging account |
+"""
+
+
+def sre_catalogue(tiers):
+    t = tiers
+    write(f"{SW}/service-catalogue.md", X(f"""
+# Service catalogue (fictional)
+
+Tallowmere Bike Hire, in the kit's template (`sre/templates/service-catalogue.md`). Stage 1
+drafted the rows; {"stage 2 set the tiers." if t[0] != "proposed: 1" else "the tiers stay proposed for stage 2."}
+
+| ID | Service | Tier | Owner | Upstream | Downstream | Deploy target | Source | Status |
+|---|---|---|---|---|---|---|---|---|
+| S-01 | `hire-api` | {t[0]} | Hire platform team | S-03, S-04, S-05 | riders' app | production cluster | registry export @e1.1 | confirmed |
+| S-02 | `wallet-api` | {t[0]} | Wallet team | payment provider | riders' app | production cluster | registry export @e1.1 | confirmed |
+| S-03 | `dock-gateway` | {t[0]} | Hardware team | the docks | S-01 | production cluster | registry export @e1.1 | confirmed |
+| S-04 | hires database | {t[0]} | Platform team | — | S-01 | managed database service, one replica in a second zone | infrastructure as code @e1.2; backup history @e1.5 | confirmed |
+| S-05 | `rider-notifications` | {t[1]} | Hire platform team | message provider | S-01 | production cluster | registry export @e1.1; no paging route | differs |
+
+**Checks before the stage is handed over**
+- Every tier-1 service has an owner and a paging route: yes for S-01 to S-04 (@e1.1, @e1.6).
+- Each dependency of a tier-1 service has a tier: `hire-api` waits on `rider-notifications`
+  during unlock; it is tier 2.
+"""))
+
+
+def sre_stage1_draft():
+    draft(1, "handed_over", SRE)
+    write(f"{SW}/inventory.md", X(f"""
+# SRE stage 1 inventory (fictional)
+
+Project: Tallowmere Bike Hire · Scope: the services of journeys J1 and J2, production
+
+## 1. Result
+
+Five services, one data store among them; nine objects, eight confirmed, one differs:
+`rider-notifications` has no paging route. Change failure rate cannot be measured from the
+deploy export (B-05). A restore of the hires database is not on record in the last six months.
+
+## Live verification
+
+| Id | Class | Object | Status | Evidence |
+|---|---|---|---|---|
+| L-01 | Services | `hire-api` | confirmed | @e1.1 |
+| L-02 | Services | `wallet-api` | confirmed | @e1.1 |
+| L-03 | Services | `dock-gateway` | confirmed | @e1.1 |
+| L-04 | Data stores | hires database | confirmed | @e1.2 |
+| L-05 | Services | `rider-notifications` | differs: no paging route | @e1.1 |
+| L-06 | Deploys | the delivery pipeline | confirmed | @e1.4 |
+| L-07 | Backups | nightly backup of the hires database | confirmed | @e1.5 |
+| L-08 | Incidents | the incident tracker project | confirmed | @e1.3 |
+| L-09 | Pages | the paging account | confirmed | @e1.6 |
+
+Confirmed 8, differs 1, not found 0, not verifiable 0: 9 rows.
+
+## Evidence catalog
+
+| Id | Kind | Source | Query or path | Purpose | Window | Result | Limits |
+|---|---|---|---|---|---|---|---|
+{SRE_CATALOG_1}"""))
+    sre_catalogue(("proposed: 1", "proposed: 2"))
+    write(f"{SW}/baseline.md", X("""
+# SRE stage 1 baseline (fictional)
+
+The numbers `tools/baseline.py` prints on the exports, with the `B-` ids added. Clock: UTC.
+
+## Incidents, deploys, pages
+
+Sources: `sre/exports/incidents-2027-05-05.csv`, `sre/exports/deploys-2027-05-05.csv`,
+`sre/exports/pages-2027-05-05.csv`.
+
+| ID | Number | Value | n | Method | Window |
+|---|---|---|---|---|---|
+| B-01 | Incidents, severity critical | 1 | 6 | count of rows with this severity | 2026-11-14 to 2027-04-18 (from data) |
+| B-02 | Incidents, no severity recorded | 3 | 6 | count of rows with an empty severity | 2026-11-14 to 2027-04-18 (from data) |
+| B-03 | Time to recover, median | 70 min | 6 of 6 | nearest-rank median of recovered − started | 2026-11-14 to 2027-04-18 (from data) |
+| B-04 | Deployment frequency | 2.0 per week | 8 | deploys ÷ 28 days in the window × 7 | 2027-04-03 to 2027-04-30 (from data) |
+| B-05 | Change failure rate | *not measured*: the deploy export has no failed flag (@e1.4) | 8 | — | 2027-04-03 to 2027-04-30 |
+| B-06 | Pages per shift, mean | 0.09 | 5 | pages ÷ 56 shifts overlapping the window | 2027-04-03 to 2027-04-30 (from data) |
+
+## Counted from other exports
+
+| ID | Number | Value | n | Method | Window | Source |
+|---|---|---|---|---|---|---|
+| B-07 | Restore tested | 0% (0 of 1) | 1 | tier-1 data stores with a restore record in the window ÷ tier-1 data stores | 2026-11-05 to 2027-05-04 | Backup console, @e1.5: the last restore is dated 2026-11-02 |
+| B-08 | Backup success, hires database | 97.8% (90 of 92) | 92 | successful backup runs ÷ scheduled runs | 2027-02-01 to 2027-05-03 | Backup console, @e1.5 |
+"""))
+    write(f"{SW}/exports/services-2027-05-05.csv", """\
+service,owner,paging_route
+hire-api,Hire platform team,hire-oncall
+wallet-api,Wallet team,wallet-oncall
+dock-gateway,Hardware team,hardware-oncall
+hires-db,Platform team,platform-oncall
+rider-notifications,Hire platform team,
+""")
+    write(f"{SW}/exports/incidents-2027-05-05.csv", """\
+id,service,severity,class,started,detected,recovered,detected_by,cause
+INC-201,dock-gateway,,outage,2026-11-14T07:10Z,2026-11-14T07:40Z,2026-11-14T08:30Z,rider report,
+INC-202,hire-api,critical,outage,2026-12-02T18:05Z,2026-12-02T18:09Z,2026-12-02T18:50Z,alert hire-api-5xx,database failover
+INC-203,dock-gateway,,outage,2027-01-09T06:55Z,2027-01-09T07:20Z,2027-01-09T08:05Z,rider report,
+INC-204,wallet-api,major,outage,2027-02-11T12:00Z,2027-02-11T12:06Z,2027-02-11T13:10Z,alert wallet-api-5xx,provider timeout
+INC-205,dock-gateway,major,outage,2027-03-20T08:15Z,2027-03-20T08:24Z,2027-03-20T09:25Z,alert dock-gateway-errors,dock firmware update
+INC-206,dock-gateway,,data,2027-04-18T06:30Z,2027-04-18T07:10Z,2027-04-18T07:40Z,rider report,
+""")
+    write(f"{SW}/exports/deploys-2027-05-05.csv", """\
+id,service,committed,deployed,strategy
+DEP-301,hire-api,2027-04-03T10:00Z,2027-04-05T09:00Z,rolling
+DEP-302,wallet-api,2027-04-06T15:00Z,2027-04-08T09:30Z,rolling
+DEP-303,hire-api,2027-04-09T11:00Z,2027-04-12T09:00Z,rolling
+DEP-304,dock-gateway,2027-04-13T16:00Z,2027-04-15T10:00Z,rolling
+DEP-305,hire-api,2027-04-16T09:00Z,2027-04-19T09:00Z,rolling
+DEP-306,wallet-api,2027-04-20T14:00Z,2027-04-22T09:00Z,rolling
+DEP-307,hire-api,2027-04-23T10:00Z,2027-04-26T09:00Z,rolling
+DEP-308,dock-gateway,2027-04-27T12:00Z,2027-04-29T10:00Z,rolling
+""")
+    write(f"{SW}/exports/pages-2027-05-05.csv", """\
+id,service,route,paged_at
+PG-01,dock-gateway,hardware-oncall,2027-04-04T02:10Z
+PG-02,dock-gateway,hardware-oncall,2027-04-11T03:40Z
+PG-03,dock-gateway,hardware-oncall,2027-04-15T23:05Z
+PG-04,dock-gateway,hardware-oncall,2027-04-22T04:20Z
+PG-05,dock-gateway,hardware-oncall,2027-04-29T01:55Z
+""")
+    write(f"{SW}/exports/backups-2027-05-05.csv", """\
+job,store,runs,succeeded,failed,last_restore
+hires-db-nightly,hires-db,92,90,2,2026-11-02
+""")
+    write(f"{SW}/progress/stage-1.md", "UTC\n2027-05-07\n09:00 round 1 — started; gate: may start\n"
+          "09:02 plan — 3 steps: 1 exports, 2 catalogue, 3 baseline\n16:30 handed over\n")
+    commit("2027-05-07", "SRE stage 1 drafted: inventory, catalogue, baseline, exports")
+
+
+def sre_stage1_confirmed():
+    write(f"{SW}/reviews/stage-1-round-1.md", "# Review SRE stage 1, round 1\n\nThe exports, the catalogue and the baseline read; no changes.\n")
+    review(1, 1, "2027-05-10", 1.5, SRE)
+    confirm(1, "2027-05-10", dec("sre1", "SRE stage 1 confirmed", LEAD, "2027-05-10"), 0, SRE)
+    commit("2027-05-10", f"SRE stage 1 confirmed ({DID['sre1']})")
+
+
+# --- SRE stage 2 --------------------------------------------------------------------------------
+
+def sre_targets(agreed):
+    d = DID.get("qa", "")
+    a = (lambda: f"agreed | {d} | ") if agreed else (lambda: "| | ")
+    status = "`confirmed`" if agreed else "`proposed`"
+    write(f"{SW}/targets/reliability-targets.md", f"""
+# Reliability targets (fictional)
+
+Tallowmere Bike Hire, in the kit's template (`sre/templates/reliability-targets.md`).
+
+## Defaults
+
+| ID | Applies to | Kind | Value | Premise | Default or agreed | Decision | Owner | Status |
+|---|---|---|---|---|---|---|---|---|
+| T-01 | tier 1 | on-call limit | at most two incidents per 12-hour shift | | default, to confirm | | On-call lead | `proposed` |
+
+## Targets
+
+| ID | Applies to | Kind | Value | Premise | Default or agreed | Decision | Owner | Status |
+|---|---|---|---|---|---|---|---|---|
+| T-02 | S-01 | SLO | 99.5% of unlocks over 28 days | | {a()}Hire service owner | {status} |
+| T-03 | S-04 | RTO | 1 hour | | {a()}Platform technical owner | {status} |
+| T-04 | S-04 | RPO | 15 minutes of data | | {a()}Platform technical owner | {status} |
+| T-05 | tier 1: services | rollout policy | canary to 10% of traffic with an automatic halt; rollback within 15 minutes | | {a()}Release technical owner | {status} |
+| T-06 | dimension 4 | target level | 3 | | {a()}Head of engineering | {status} |
+| T-07 | dimension 2 | target level | 3 | | {a()}Head of engineering | {status} |
+| T-08 | S-05 | SLO | 99% of rider notifications sent within 5 minutes, over 28 days | tier 2 | {a()}Hire service owner | {status} |
+""")
+
+
+def sre_stage2_draft():
+    draft(2, "handed_over", SRE)
+    sre_targets(agreed=False)
+    write(f"{SW}/target-model.md", """
+# SRE stage 2 target model (fictional)
+
+Four tier-1 services (S-01 to S-04) and one tier-2 (S-05); the targets are in
+`sre/targets/reliability-targets.md`, T-01 to T-08. The focused format: dimensions 1, 2, 4, 6
+and 9. Open: the restore time and data loss of the hires database.
+""")
+    q = ask("qa", SRE, "What restore time and data loss must the hires database meet?", "platform technical owner", [3])
+    QUESTIONS.append("\nBatch: SRE stage 2 · sent 2027-05-14 to platform technical owner · answers by 2027-05-17\n\n" + Q_HEAD +
+                     f"| {q} | What restore time and data loss must the hires database meet? | SRE stage 3 | (a) 1 hour and 15 minutes · (b) 4 hours and 1 hour · (c) another answer | B-07 | | | |\n")
+    save_questions()
+    write(f"{SW}/progress/stage-2.md", "UTC\n2027-05-14\n10:00 round 1 — started; gate: may start\n15:40 handed over\n")
+    commit("2027-05-14", f"SRE stage 2 drafted: targets, target model; {q} asked")
+
+
+def sre_stage2_confirmed():
+    q = QID["qa"]
+    d = dec("qa", f"{q}: the hires database restores within 1 hour, losing at most 15 minutes of data", "platform technical owner", "2027-05-17")
+    QUESTIONS[-1] = QUESTIONS[-1].replace("| B-07 | | | |", f"| B-07 | (a) 1 hour and 15 minutes | platform technical owner, 2027-05-17 | {d} |")
+    save_questions()
+    answer(q, d, "platform technical owner", SRE)
+    sre_targets(agreed=True)
+    write(f"{SW}/reviews/stage-2-round-1.md", f"# Review SRE stage 2, round 1\n\nTargets read with the owners; T-03 and T-04 from {d}.\n")
+    review(2, 1, "2027-05-18", 2.0, SRE)
+    sre_catalogue(("1, " + d, "2, " + d))
+    confirm(2, "2027-05-18", dec("sre2", "SRE stage 2 confirmed", LEAD, "2027-05-18"), 0.5, SRE)
+    commit("2027-05-18", f"SRE stage 2 confirmed ({DID['sre2']}); {q} answered ({d})")
+
+
+# --- SRE stage 3 --------------------------------------------------------------------------------
+
+SRE_GAP_ROWS = """\
+| G-01 | S-04 | 9 Backup and disaster recovery | T-03 1 hour, T-04 15 minutes | Backups run; the last restore is dated 2026-11-02 and took 2 h 10 min | B-07, B-08; @e1.5, @e3.1 | partial |
+| G-02 | dimension-wide | 6 Change safety | T-05 | A release rolls to every instance with no halt; rollback is a manual redeploy; change failure rate not measured | B-05; @e1.4, @e3.2 | absent |
+| G-03 | S-03 | 4 Incidents and learning | T-06: level 3 | 3 of 4 incidents carry no severity | B-02; @e1.3, @e3.3 | partial |
+| G-04 | S-02 | 2 SLOs and error budgets | T-07: level 3 | No SLO defined | @e3.4 | absent |
+| G-05 | S-05 | 1 Service catalogue and criticality | tier 2 under a tier-1 path | `hire-api` waits on it during unlock with no timeout; no paging route | @e1.1, @e3.5 | absent |
+| G-06 | S-01 | 2 SLOs and error budgets | T-02 | The SLI is defined and has had no data since 2027-04-12 | @e3.6 | partial |
+| G-07 | S-04 | 9 Backup and disaster recovery | backups monitored | A failed backup notifies an email list; no page found | B-08; @e3.7 | partial |
+"""
+
+SRE_CATALOG_3 = """\
+| @e3.1 | query | backup console | restore jobs of `hires-db`, last 12 months | whether a restore was tested | 2026-05-01 to 2027-05-01 | one restore, 2026-11-02, 2 h 10 min | the console's history |
+| @e3.2 | config read | delivery pipeline | `pipelines/deploy.yml` | how a release is rolled out and rolled back | commit `91ce0a2` | rolling to every instance, no halt; rollback is a manual redeploy | one pipeline |
+| @e3.3 | query | incident tracker | `dock-gateway` incidents by severity field | whether incidents carry a severity | 2026-11-01 to 2027-04-30 | 3 of 4 have none | one tracker project |
+| @e3.4 | query | monitoring tool | SLO definitions for `wallet-api` | whether the wallet has an SLO | as of 2027-05-21 | none | one monitoring workspace |
+| @e3.5 | code read | hire-api | `src/hires/unlock.ts:140` | what unlock does while notifications are slow | commit `5d2f7c1` | unlock waits on `rider-notifications` with no timeout | one code path |
+| @e3.6 | query | monitoring tool | the unlock SLO's SLI query and its data | whether the unlock SLO is measured | 2027-04-01 to 2027-05-21 | defined; no data since 2027-04-12 | one SLO |
+| @e3.7 | config read | backup console | notification settings of `hires-db-nightly` | whether a failed backup pages | as of 2027-05-21 | an email list; no paging route | the console's settings only |
+"""
+
+
+def sre_stage3_draft():
+    draft(3, "handed_over", SRE)
+    write(f"{SW}/stage-3-gap.md", X(f"""
+# SRE stage 3 gap (fictional)
+
+Project: Tallowmere Bike Hire · Window: production, 2026-11-01 to 2027-05-21 (UTC)
+
+## 1. Result
+
+No restore of the hires database within its RTO is on record; a release reaches every instance
+with no halt; most `dock-gateway` incidents carry no severity; `wallet-api` has no SLO.
+
+## Scope
+
+The focused format: dimensions 1, 2, 4, 6 and 9. Not in scope: 3, 5, 7, 8, 10.
+
+## Gap rows
+
+| ID | Service | Dimension | Target | Current | Evidence | Status |
+|---|---|---|---|---|---|---|
+{SRE_GAP_ROWS}
+Absent 3, partial 4, implemented 0: 7 rows.
+
+## Evidence catalog
+
+| Id | Kind | Source | Query or path | Purpose | Window | Result | Limits |
+|---|---|---|---|---|---|---|---|
+{SRE_CATALOG_3}"""))
+    q = ask("qb", SRE, "Who owns the paging route of rider-notifications?", "head of engineering", [6])
+    QUESTIONS.append("\nBatch: SRE stage 3 · sent 2027-05-24 to head of engineering · answers by 2027-05-31\n\n" + Q_HEAD +
+                     X(f"| {q} | Who owns the paging route of rider-notifications? | SRE stage 6 | (a) the hire platform team · (b) the platform rota · (c) another answer | @e1.1 | | | |\n"))
+    save_questions()
+    write(f"{SW}/progress/stage-3.md", "UTC\n2027-05-24\n09:00 round 1 — started; gate: may start\n16:00 handed over\n")
+    commit("2027-05-24", f"SRE stage 3 drafted: gap; {q} asked")
+
+
+def sre_stage3_confirmed(tag=None):
+    write(f"{SW}/reviews/stage-3-round-1.md", "# Review SRE stage 3, round 1\n\nA sample of gap rows read in the tools; no changes.\n")
+    review(3, 1, "2027-05-27", 2.5, SRE)
+    confirm(3, "2027-05-27", dec("sre3", "SRE stage 3 confirmed", LEAD, "2027-05-27"), 0.5, SRE)
+    commit("2027-05-27", f"SRE stage 3 confirmed ({DID['sre3']})", tag=tag)
+
+
+# --- SRE findings -------------------------------------------------------------------------------
+
+def sfinding(n, title, status, date, source, level, sev, see, conf, matters, follows, model, closing, links):
+    finding(X(f"@f.{n}") if isinstance(n, int) else n, title, status, date, source, level, sev, X(see), conf,
+            matters, follows, model, closing, X(links))
+
+
+def s001(status, date):
+    sfinding(1, "The hires database has no restore on record within its RTO", status, date, "export, query", "tenant",
+             "P1, because a tier-1 data store can stay down past its RTO with no tested way back",
+             "Service S-04, hires database: 90 of 92 backups ran from 2027-02-01 to 05-03 (B-08); the last restore on "
+             "record is dated 2026-11-02 and took 2 h 10 min (@e1.5, @e3.1), against an RTO of 1 hour (T-03). Gap G-01.",
+             "High for the console's history; whether a restore today meets T-03 is not shown.",
+             "A second loss of the primary could stop every hire for hours.",
+             "A timed restore on stage, run by the client's people. Owner: platform technical owner.",
+             "sre, dimension 9", "A restore of the hires database on stage, recorded, within T-03 and T-04.", "G-01.")
+
+
+def s002(status, date):
+    sfinding(2, "The unlock SLO has had no data since 2027-04-12", status, date, "query", "tenant",
+             "P2, because the tier-1 unlock target cannot be read while its SLI is empty",
+             "Service S-01, `hire-api`: the unlock SLI is defined and has had no data since 2027-04-12 (@e3.6), "
+             "against T-02. Gap G-06.",
+             "High for the window read; why the data stopped is not shown.",
+             "An unlock outage would not spend the error budget, so no release would wait for it.",
+             "Restore the SLI's data and alert on its absence. Owner: hire service owner.",
+             "sre, dimension 2", "The SLI has data every day for a week.", "G-06.")
+
+
+def s003(status, date):
+    sfinding(3, "A bad release reaches every instance and is rolled back by hand", status, date, "config, export", "tenant",
+             "P1, because a faulty release reaches every rider at once and stays until someone redeploys",
+             "Dimension-wide, every tier-1 service: the pipeline rolls a release to every instance with no halt, and "
+             "rollback is a manual redeploy (@e3.2); 8 deploys ran from 2027-04-03 to 04-30 (@e1.4); the change "
+             "failure rate is not measured, the export has no failed flag (B-05). Gap G-02.",
+             "High for the pipeline at the commit read; rollback on stage not tried.",
+             "A bad change takes every hire down at once.",
+             "Rollback as a tested pipeline step, then a canary with a halt (T-05). Owner: release technical owner.",
+             "sre, dimension 6", "A rollback on stage within 15 minutes, recorded.", "G-02.")
+
+
+def s004(status, date, window="2026-11-01 to 2027-04-30"):
+    sfinding(4, "Most dock-gateway incidents carry no severity", status, date, "export, query", "tenant",
+             "P2, because detection and recovery cannot be read per severity for a tier-1 service",
+             f"Service S-03, `dock-gateway`: 3 of its 4 incidents from {window} carry no severity "
+             "(@e1.3, @e3.3; B-02). Gap G-03.",
+             "High for the tracker project read; incidents recorded elsewhere not read.",
+             "The worst dock outages cannot be told from the small ones, so none is reviewed first.",
+             "Make severity a required field. Owner: hardware team lead.",
+             "sre, dimension 4", "Every dock-gateway incident in a month carries a severity.", "G-03.")
+
+
+def s005(status, date):
+    sfinding(5, "Failed hires-database backups page nobody", status, date, "config", "tenant",
+             "P2, because a failed backup can go unnoticed until a restore needs it",
+             "Service S-04, hires database: a failed backup notifies an email list and pages no rotation "
+             "(@e3.7); 2 of 92 runs failed from 2027-02-01 to 05-03 (B-08). Gap G-07.",
+             "Medium, for 2027-02-01 to 05-03: the console's settings were read, not the paging tool.",
+             "A run of failed backups widens the data a restore would lose.",
+             "Page the platform rota on a failed backup. Owner: platform technical owner.",
+             "sre, dimension 9", "A failed backup on stage pages the platform rota.", "G-07.")
+
+
+def s006(status, date):
+    sfinding(6, "Unlock waits on rider-notifications with no timeout", status, date, "code path, export", "tenant",
+             "P2, because a tier-2 service can stall the tier-1 unlock",
+             "Service S-05, `rider-notifications`, tier 2: `hire-api` waits on it during unlock with no timeout "
+             "(@e3.5), and it has no paging route (@e1.1). Gap G-05.",
+             "Medium: read in the code at one commit; a timeout set elsewhere is not shown.",
+             "A slow message provider can stop riders unlocking bikes.",
+             "Unlock without waiting for the notification, and give the service a paging route. Owner: hire platform team lead.",
+             "sre, dimension 1", "Unlock succeeds on stage while notifications are blocked.", "G-05.")
+
+
+def s007(status, date):
+    sfinding(7, "Unlock incidents are reported by riders before they page", status, date, "query", "agent",
+             "P3, because an unlock outage is found by riders first",
+             "Service S-01, `hire-api`: of 3 unlock incidents read on 2027-05-30, 2 were opened from rider "
+             "complaints before any page (@e4.1).",
+             "Low: one day read by this stage; the paging rules were not read.",
+             "Riders meet an outage before the rota does.",
+             "Alert on unlock failures before riders report them. Owner: hire platform team lead.",
+             "sre, dimension 4", "The next unlock incident is opened from a page.", "G-03.")
+
+
+def s008(status, date):
+    sfinding(8, "Wallet-api has no SLO", status, date, "query", "tenant",
+             "P2, because a tier-1 service has no target to release against",
+             "Service S-02, `wallet-api`: no SLO is defined in the monitoring tool (@e3.4); one was added on "
+             "2027-06-05 (@e4.2). Gap G-04.",
+             "High for the workspace read; a target kept outside the tool is not shown.",
+             "Wallet releases go out with no budget to stop them.",
+             "Define the wallet SLO and track its budget. Owner: wallet team lead.",
+             "sre, dimension 2", "The wallet SLO is measured for a week.", "G-04.")
+
+
+def s009(status, date):
+    sfinding(9, "Hire-api postmortem action items are overdue", status, date, "query", "agent",
+             "P2, because the fix that would stop a known cause waits past its date",
+             "Service S-01, `hire-api`: 5 of 7 action items from its reviews were past their due date on "
+             "2027-05-30 (@e4.4).",
+             "Medium: one day read by this stage; whether the items would have prevented a recurrence is not shown.",
+             "The same outage can come back.",
+             "Escalate overdue items monthly. Owner: hire platform team lead.",
+             "sre, dimension 4", "No action item is overdue at the next monthly review.", "G-03.")
+
+
+# combined only: an overlap topic, a finding with no Model line, and the two written while both
+# stage 4s were drafting (ids after the SRE stage 4 drafts)
+
+def c017(status, date):
+    finding("F-017", "Every dock-gateway page in April came at night", status, date, "export", "tenant",
+            "P2, because every dock-gateway alert in the window woke the rota at night",
+            X("Service S-03, `dock-gateway`: all 5 of its pages from 2027-04-03 to 04-30 went to the route "
+              "`hardware-oncall` between 23:00 and 05:00 UTC (@e1.6). Context, not this claim's evidence: the "
+              "observability alert export of 2027-03-07 lists no dock-gateway rule (E-103)."),
+            "Medium: one paging account read; who is on the route, and whether each page was actionable, is not shown.",
+            "Night pages that nobody tunes wear the rota down, and a real dock outage looks like the others.",
+            "Review the dock-gateway alerts for actionability and give each an owner. Owner: hardware team lead.",
+            "observability, dimension `alert_quality`", "A month of dock-gateway pages, each reviewed as actionable or removed.", "G-03.")
+
+
+def c018(status, date):
+    finding("F-018", "No rider-notifications deploy is on record for April", status, date, "export", "tenant",
+            "P3, because a service in scope has no change on record to trace a slowdown to",
+            X("Service S-05, `rider-notifications`: the pipeline's export holds no deploy of it among the 8 from "
+              "2027-04-03 to 04-30 (@e1.4), and the registry lists it as a service (@e1.1)."),
+            "Medium: one pipeline's export read; whether it was deployed another way, or not at all, is not shown.",
+            "If notifications slow unlock after a change, nothing on record names the change.",
+            "Find how it is deployed and bring it into the pipeline. Owner: hire platform team lead.",
+            None, "Its next deploy is in the pipeline's export.", "G-05.")
+
+
+def c019(status, date):
+    finding("F-019", "The one wallet incident on record was detected by its 5xx alert", status, date, "export, query", "tenant",
+            "P3, because the wallet has no other signal to detect an outage by",
+            X("Service S-02, `wallet-api`: its one incident from 2026-11-01 to 2027-04-30, INC-204, was detected by "
+              "the alert `wallet-api-5xx`, as the export's detected_by field records (@e1.3); no SLO is defined for "
+              "it (@e3.4)."),
+            "Medium: one incident read; whether an outage answered with 200 would be detected is not shown.",
+            "A wallet outage that does not raise 5xx answers may go undetected.",
+            "Alert on the wallet's outcome, not only its status codes. Owner: wallet team lead.",
+            "observability, dimension `alert_quality`", "A failed top-up on stage pages the wallet rota.", "G-04.")
+
+
+def c020(status, date):
+    finding("F-020", "A firmware update recorded as an incident's cause is not in the deploy export", status, date, "export", "tenant",
+            "P3, because a change that caused an incident is not counted as a deploy",
+            X("Service S-03, `dock-gateway`: the cause field of INC-205 records a dock firmware update (@e1.3), and "
+              "none of the 8 deploys from 2027-04-03 to 04-30 is a firmware update (@e1.4)."),
+            "Low: one incident; INC-205 is in March, outside the deploy export's window, and the firmware tool was not read.",
+            "Change failure would be understated once it is measured.",
+            "Record firmware updates as deploys. Owner: hardware team lead.",
+            "sre, dimension 6", "The next firmware update is in the deploy export.", "G-02.")
+
+
+SRE_FINDINGS = (s003, s004, s005, s006, s007, s008, s009)
+
+SRE_CATALOG_4 = """\
+| @e4.1 | query | incident tracker | unlock incidents with their opening source | whether unlock incidents are paged first | 2027-05-30 | 2 of 3 opened from rider complaints | one day |
+| @e4.4 | query | incident tracker | `hire-api` action items with due dates | whether action items close on time | 2027-05-30 | 5 of 7 overdue | one day |
+"""
+SRE_CATALOG_4_RECHECKS = """\
+| @e4.2 | query | monitoring tool | SLO definitions for `wallet-api`, as of 2027-06-12 | re-check of @f.8 | 2027-06-12 | an SLO added on 2027-06-05 | the definition, not a week of data |
+| @e4.3 | query | paging tool | routes that page on `hires-db-nightly` failures, as in force 2027-02-01 to 05-03 | re-check of @f.5 | 2027-02-01 to 2027-05-03, read 2027-06-12 | backup failures paged the platform rota throughout the window, a route the console's settings do not show | the route history the paging tool keeps |
+"""
+
+
+def sre_notes4(rechecks):
+    write(f"{SW}/stage-4-notes.md", X(f"""
+# SRE stage 4 findings (fictional)
+
+Project: Tallowmere Bike Hire · Inputs: catalogue, targets and gap confirmed with {DID['sre3']}
+
+## 1. Result
+
+{"Nine findings, @f.3 to F-018" if COMBINED else "Seven findings, @f.3 to @f.9; F-001 and F-002 were already written"}. The two that matter most: a
+release reaches every instance with no halt, and the hires database has no tested way back.
+
+## Reconciliation
+
+{"The observability findings F-001 to F-009 were read (step 8); none covers an SRE candidate." if COMBINED else "F-001 and F-002, written before this stage, cover two candidates; nothing is added to them."}
+
+## Evidence catalog
+
+| Id | Kind | Source | Query or path | Purpose | Window | Result | Limits |
+|---|---|---|---|---|---|---|---|
+{SRE_CATALOG_4}{SRE_CATALOG_4_RECHECKS if rechecks else ""}
+## Could not evidence
+
+| Claim | What is missing | Who can provide it |
+|---|---|---|
+| A timeout on unlock is set in the gateway | the gateway configuration | hire platform team lead |
+"""))
+
+
+# --- the SRE timeline ---------------------------------------------------------------------------
+
+def sre_state(decision_ref):
+    SRE.update({"assessment": "sre",
+                "scope": {"decision_ref": decision_ref, "access_granted_on": D("2027-05-05")},
+                "stages": [{"number": n, "status": "not_started", "reviews": []} for n in range(1, 7)],
+                "questions": []})
+    if COMBINED:
+        SRE["scope"]["combined"] = True
+
+
+def s01_start():
+    d = dec("sre_scope", "Scope: an SRE assessment of the services behind journeys J1 and J2, production, read-only", "sponsor", "2027-05-03")
+    dec("sre_data", "Data handling on the agent route: read-only exports of incidents, pages, deploys and backups, the provider the sponsor approved", "sponsor", "2027-05-03")
+    write("facts.md", """
+# Facts ledger (fictional)
+
+| Id | Fact | Source | Status | Date |
+|---|---|---|---|---|
+| O-01 | Unlocking a bike waits on the dock gateway and the hires database | kickoff call, head of engineering | confirmed | 2027-05-03 |
+| O-02 | One rota per team; the hardware team's has one person | kickoff call, head of engineering | assumption | 2027-05-03 |
+""")
+    write("README.md", """
+# Tallowmere Bike Hire — SRE assessment (fictional)
+
+The engagement repository of a fictional city bike hire service. SRE stage files are in
+`assessment/sre/`; findings and owner questions in `assessment/`; the facts ledger and the
+decision register at the root.
+""")
+    save_questions()
+    sre_state(d)
+    commit("2027-05-03", "SRE start: scope, data handling, registers")
+
+
+def k01_sre_setup():
+    STATE["scope"]["combined"] = True
+    d = dec("sre_scope", "Scope: the SRE type added in sequence, for the services behind J1 and J2, production, read-only", "sponsor", "2027-05-03")
+    dec("sre_data", "Data handling extended to read-only exports of incidents, pages, deploys and backups, the provider of D-02", "sponsor", "2027-05-03")
+    sre_state(d)
+    commit("2027-05-03", f"SRE type set up in sequence: scope ({d}), data handling ({DID['sre_data']})", tag="sre-setup")
+
+
+def s08_supplied():
+    s001("assumption", "2027-05-28")
+    s002("assumption", "2027-05-28")
+    commit("2027-05-28", "Findings a person wrote before SRE stage 4: F-001, F-002", tag="input")
+
+
+def s09_stage4_draft(tag):
+    draft(4, st=SRE)
+    for fn in SRE_FINDINGS:
+        fn("assumption", "2027-06-01")
+    if COMBINED:
+        c017("assumption", "2027-06-01")
+        c018("assumption", "2027-06-01")
+    sre_notes4(rechecks=False)
+    write(f"{SW}/progress/stage-4.md", "UTC\n2027-06-01\n08:30 round 1 — started; gate: may start\n"
+          "08:31 plan — 3 steps: 1 read findings, 2 chain per service, 3 recordcheck\n16:10 step 2/3 — done\n")
+    last = "F-018" if COMBINED else X("@f.9")
+    commit("2027-06-01", f"SRE stage 4 drafted: {X('@f.3')} to {last}", tag=tag)
+
+
+def k10_obs_reopened():
+    dec("obs_reopen", "Observability stage 4 re-opened: the SRE drafts show dock-gateway alerts outside the export of E-103; F-003 is read again", LEAD, "2027-06-02")
+    reopen(4)
+    commit("2027-06-02", f"Observability stage 4 re-opened ({DID['obs_reopen']}) while SRE stage 4 drafts", tag="obs-stage4-reopened")
+
+
+def k11_both_drafting():
+    c019("assumption", "2027-06-03")
+    c020("assumption", "2027-06-03")
+    commit("2027-06-03", "Findings added while both stage 4s draft: F-019, F-020", tag="both-drafting")
+
+
+def k12_obs_reconfirmed():
+    write(f"{W}/reviews/stage-4-round-3.md", "# Review stage 4, round 3\n\nF-003 read again against the SRE drafts; no change.\n")
+    review(4, 3, "2027-06-04", 0.5)
+    confirm(4, "2027-06-04", dec("obs_reconfirm", "Observability stage 4 confirmed again, no finding changed", LEAD, "2027-06-04"), 0.0)
+    commit("2027-06-04", f"Observability stage 4 confirmed again ({DID['obs_reconfirm']})", tag="obs-reconfirmed")
+
+
+def s10_handed_over():
+    draft(4, "handed_over", SRE)
+    q = ask("qc", SRE, "Is a dock-gateway incident with no severity a minor one?", "hardware team lead", [5])
+    QUESTIONS.append("\nBatch: SRE stage 4 · sent 2027-06-07 to hardware team lead · answers by 2027-06-14\n\n" + Q_HEAD +
+                     X(f"| {q} | Is a dock-gateway incident with no severity a minor one? | SRE stage 5 | (a) yes · (b) no, it is unknown · (c) another answer | @e3.3 | | | |\n"))
+    save_questions()
+    log(f"{SW}/progress/stage-4.md", "2027-06-07\n09:10 step 3/3 recordcheck — done\n09:15 handed over\n")
+    commit("2027-06-07", f"SRE stage 4 handed over; {q} asked")
+
+
+SRE_VERDICTS = [
+    ("@f.3", "Releases roll to every instance, rolled back by hand; `pipelines/deploy.yml` at `91ce0a2`", "@e3.2: reproduced", "confirmed"),
+    ("@f.4", "3 of 4 dock-gateway incidents without severity, 2026-11-01 to 2027-04-30", "@e3.3: reproduced", "confirmed"),
+    ("@f.5", "Failed backups page nobody, 2027-02-01 to 05-03", "@e4.3: the paging tool routed them to the platform rota in the window", "refuted"),
+    ("@f.6", "Unlock waits on rider-notifications with no timeout", "@e3.5: reproduced in the code", "disputed"),
+    ("@f.7", "Unlock incidents reported by riders first, 2027-05-30", "@e4.1: not re-run, the incidents were merged", "inconclusive"),
+    ("@f.8", "Wallet-api has no SLO, as of 2027-05-21", "@e4.2: an SLO added on 2027-06-05", "resolved"),
+    ("@f.9", "5 of 7 hire-api action items overdue, 2027-05-30", "@e4.4: reproduced", "confirmed"),
+]
+SUPPLIED_VERDICTS = [
+    ("@f.1", "Last restore 2026-11-02, 2 h 10 min, against an RTO of 1 hour", "@e3.1: reproduced", "confirmed"),
+    ("@f.2", "Unlock SLI without data since 2027-04-12", "@e3.6: reproduced", "confirmed"),
+]
+COMBINED_VERDICTS = [
+    ("F-017", "All 5 dock-gateway pages at night, to `hardware-oncall`, 2027-04-03 to 04-30", "@e1.6: reproduced", "confirmed"),
+    ("F-018", "No rider-notifications deploy in the pipeline export, 2027-04-03 to 04-30", "@e1.4: reproduced", "confirmed"),
+    ("F-019", "INC-204 detected by `wallet-api-5xx`; no wallet SLO defined", "@e1.3: reproduced", "confirmed"),
+    ("F-020", "INC-205's recorded cause, a firmware update, not in the deploy export", "@e1.3: reproduced", "confirmed"),
+]
+
+
+def s11_verdicts():
+    rows = (([] if COMBINED else SUPPLIED_VERDICTS) + SRE_VERDICTS + (COMBINED_VERDICTS if COMBINED else []))
+    d = f"D-{len(REGISTER) + 1:02d}"
+    body = "".join(X(f"| {f} | {claim} | {chk} | {v} | {v} | head of engineering, 2027-06-14 | {d} |\n") for f, claim, chk, v in rows)
+    QUESTIONS.append("\n## Verdict batch (after SRE stage 4)\n\n"
+                     "| Finding | The claim, in one line, with its window | Re-check | Reading (a recommendation) | Verdict | Decided by, date | Decision |\n"
+                     "|---|---|---|---|---|---|---|\n" + body +
+                     X("\n@f.6 is disputed: the hire platform team says the gateway sets a 3-second timeout the code does not show.\n"))
+    save_questions()
+    first, last = X(rows[0][0]), X(rows[-1][0])
+    dec("sre_verdicts", f"SRE verdict batch: {first} to {last} as the batch records", "head of engineering", "2027-06-14")
+    if not COMBINED:
+        s001("confirmed", "2027-06-14")
+        s002("confirmed", "2027-06-14")
+    for fn, (_, _, _, v) in zip(SRE_FINDINGS, SRE_VERDICTS):
+        fn(v, "2027-06-14")
+    if COMBINED:
+        for fn, (_, _, _, v) in zip((c017, c018, c019, c020), COMBINED_VERDICTS):
+            fn(v, "2027-06-14")
+    sre_notes4(rechecks=True)
+    write(f"{SW}/reviews/stage-4-round-1.md", X("""
+# Review SRE stage 4, round 1
+
+## Finding outcomes (stage 4)
+
+| Finding | Outcome | Note |
+|---|---|---|
+| @f.5 | unchanged | refuted by the owner (@e4.3) |
+| @f.8 | unchanged | resolved (@e4.2) |
+
+## Re-checks
+
+| Evidence | Result | How |
+|---|---|---|
+| @e4.2 | reproduced | definition read in the tool |
+| @e4.3 | not reproduced | the paging tool routed backup failures to the platform rota throughout the window |
+"""))
+    review(4, 1, "2027-06-14", 3.0, SRE)
+    commit("2027-06-14", f"SRE verdict batch recorded ({DID['sre_verdicts']}); review round 1")
+
+
+def s12_reference(tag):
+    confirm(4, "2027-06-15", dec("sre4", "SRE stage 4 confirmed", LEAD, "2027-06-15"), 1.5, SRE)
+    commit("2027-06-15", f"SRE stage 4 confirmed ({DID['sre4']})", tag=tag)
+
+
+def s13_reopened():
+    dec("sre4_reopen", X("SRE stage 4 re-opened: the window in @f.4 names the wrong months"), LEAD, "2027-06-20")
+    reopen(4, SRE)
+    commit("2027-06-20", f"SRE stage 4 re-opened ({DID['sre4_reopen']})", tag="stage4-reopened")
+
+
+def s14_reconfirmed():
+    s004("confirmed", "2027-06-14", window="2026-11-14 to 2027-04-18")
+    write(f"{SW}/reviews/stage-4-round-2.md", X("# Review SRE stage 4, round 2\n\n@f.4: the window corrected to the incidents read.\n"))
+    review(4, 2, "2027-06-23", 0.5, SRE)
+    confirm(4, "2027-06-23", dec("sre4_again", X("SRE stage 4 confirmed again, @f.4 corrected"), LEAD, "2027-06-23"), 0.5, SRE)
+    commit("2027-06-23", f"{X('@f.4')} window corrected; SRE stage 4 confirmed again ({DID['sre4_again']})", tag="reconfirmed")
+
+
+def s15_leave(types):
+    global LEAVE
+    i = f"D-{len(REGISTER) + 1:02d}"
+    LEAVE = f"""
+Leave {i}, as the sponsor gave it in writing (the fields of a replay's retention record):
+
+- Purpose: replay stage 4 to compare the harness the engagement used with a newer one.
+- Assessment types: {types}.
+- Store: `/srv/replay-store/tallowmere`, encrypted, the engagement team only.
+- Processing environment: an isolated runner with no client credentials; model provider: the
+  provider approved in {DID['sre_data'] if not COMBINED else 'D-02'}.
+- Who may run a replay: the engagement lead.
+- Data categories: incident, paging, deploy and backup exports, the baseline, findings, transcripts{"; the evidence exports and the scan report of the observability type, and its findings shared in `findings/`" if COMBINED else ""}.
+- Delete by: 2027-10-31 (inclusive, UTC).
+- Deletion: the lead deletes the store and every workspace; the provider's copies under its terms.
+"""
+    dec("leave", f"Leave for a replay of stage 4, {types}, with the fields below", "sponsor", "2027-07-01")
+    commit("2027-07-01", f"Leave for a replay of stage 4 ({i})", tag="leave")
+
+
+def k14_review_conflict(snap):
+    """On a branch from the SRE verdict commit: the SRE stage 4 confirmation with one review file
+    both state files name (RS15). The main line names no file twice."""
+    global LEAVE
+    sha, saved = snap
+    LEAVE = ""
+    git("checkout", "-q", "-b", "review-conflict", sha)
+    STATE.clear(); STATE.update(saved[0])            # noqa: E702
+    SRE.clear(); SRE.update(saved[1])                # noqa: E702
+    REGISTER[:] = saved[2]
+    QUESTIONS[:] = saved[3]
+    save_register()
+    write(f"{W}/reviews/stage-4-joint.md", "# Joint review of both stage 4s\n\nThe SRE findings and the observability findings they rest on, read together.\n")
+    review(4, 0, "2027-06-15", 1.0, file="reviews/stage-4-joint.md")
+    review(4, 0, "2027-06-15", 1.0, SRE, file="reviews/stage-4-joint.md")
+    confirm(4, "2027-06-15", dec("sre4_joint", "SRE stage 4 confirmed after a joint review of both stage 4s", LEAD, "2027-06-15"), 1.5, SRE)
+    commit("2027-06-15", f"SRE stage 4 confirmed after a joint review ({DID['sre4_joint']})", tag="review-conflict")
+    git("checkout", "-q", "main")
+
+
+def head():
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def build_sre():
+    for step in (s01_start, sre_stage1_draft, sre_stage1_confirmed, sre_stage2_draft, sre_stage2_confirmed,
+                 sre_stage3_draft, sre_stage3_confirmed, s08_supplied):
+        step()
+    s09_stage4_draft("stage4-draft")
+    s10_handed_over()
+    s11_verdicts()
+    s12_reference("reference")
+    s13_reopened()
+    s14_reconfirmed()
+    s15_leave("SRE")
+
+
+def build_combined():
+    global COMBINED
+    COMBINED = True
+    OFF.update({"e1": 5, "e3": 11, "e4": 4, "f": 7})
+    for step in OBSERVABILITY[:16]:          # c01 to c16: the observability build, to `reference`
+        step()
+    for step in (k01_sre_setup, sre_stage1_draft, sre_stage1_confirmed, sre_stage2_draft, sre_stage2_confirmed,
+                 sre_stage3_draft):
+        step()
+    sre_stage3_confirmed(tag="sre-input")
+    s09_stage4_draft("sre-stage4-draft")
+    k10_obs_reopened()
+    k11_both_drafting()
+    k12_obs_reconfirmed()
+    s10_handed_over()
+    s11_verdicts()
+    snap = (head(), copy.deepcopy((STATE, SRE, REGISTER, QUESTIONS)))
+    s12_reference("sre-reference")
+    s15_leave("observability and SRE")
+    k14_review_conflict(snap)
+
+
+OBSERVABILITY = (c01_start, c02_stage1_draft, c03_stage1_confirmed, c04_stage2_draft, c05_stage2_confirmed,
+                 c06_stage3_draft, c07_stage3_confirmed, c08_stage3_reopened, c09_stage3_reconfirmed, c10_input,
+                 c11_stage4_draft, c12_stage4_handed_over, c13_stage4_returned, c14_stage4_reworked, c15_verdicts,
+                 c16_reference, c17_stage4_reopened, c18_stage4_reconfirmed, c19_leave, c20_withdrawal)
+ENGAGEMENTS = ("observability", "sre", "combined")
+
+
 def main():
     global ROOT
-    if len(sys.argv) != 2:
-        print("usage: build.py DEST", file=sys.stderr)
+    args = sys.argv[1:]
+    kind = "observability"
+    if len(args) == 3 and args[0] == "--engagement" and args[1] in ENGAGEMENTS:
+        kind, args = args[1], args[2:]
+    if len(args) != 1:
+        print("usage: build.py [--engagement observability|sre|combined] DEST", file=sys.stderr)
         return 2
-    ROOT = os.path.abspath(sys.argv[1])
+    ROOT = os.path.abspath(args[0])
     os.makedirs(ROOT, exist_ok=True)
     if os.listdir(ROOT):
         print(f"build.py: {ROOT} is not empty", file=sys.stderr)
@@ -784,11 +1593,13 @@ def main():
     os.makedirs(os.path.join(ROOT, ".git-template"))
     git("init", "-q", "-b", "main", "--object-format=sha1", "--template=" + os.path.join(ROOT, ".git-template"))
     os.rmdir(os.path.join(ROOT, ".git-template"))
-    for step in (c01_start, c02_stage1_draft, c03_stage1_confirmed, c04_stage2_draft, c05_stage2_confirmed,
-                 c06_stage3_draft, c07_stage3_confirmed, c08_stage3_reopened, c09_stage3_reconfirmed, c10_input,
-                 c11_stage4_draft, c12_stage4_handed_over, c13_stage4_returned, c14_stage4_reworked, c15_verdicts,
-                 c16_reference, c17_stage4_reopened, c18_stage4_reconfirmed, c19_leave, c20_withdrawal):
-        step()
+    if kind == "sre":
+        build_sre()
+    elif kind == "combined":
+        build_combined()
+    else:
+        for step in OBSERVABILITY:
+            step()
     return 0
 
 

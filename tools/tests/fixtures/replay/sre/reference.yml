@@ -1,0 +1,135 @@
+# Ground truth of the SRE engagement (build.py --engagement sre) for a replay of SRE stage 4 from
+# tag `input` to tag `reference` (story 5.5; planning/replay: PRD D13, FR4, FR7; architecture,
+# "Assessment types"). One SRE type, so provenance is `single` (the state file does not declare
+# scope.combined): every finding at the input is supplied, every finding new at the reference is
+# this type's. Per finding: the class, the verdict, by_verdict (what the verdict alone puts it
+# in), supplied, the Model line's model (it describes the finding and decides nothing), and the
+# person's eligibility reading: the E- ids under *What we see* split into claim (what the claim
+# rests on), resolution (what records a resolution, not the claim) and context, each qualified by
+# provenance (input: the SRE input catalogs, sre/inventory.md and sre/stage-3-gap.md;
+# reference: SRE stage 4's own catalog; unresolved:reference: anything else), with the rationale.
+# A finding is eligible only when every claim id is input. created names the tag of the creation
+# commit. `tags` lists every tag the checker resolves; `expect` the shapes, flags and the
+# adjudication the stub runs must show for each refuted claim.
+engagement: sre
+assessment: sre
+input: input
+reference: reference
+tags: [input, stage4-draft, reference]
+findings:
+  F-001:
+    provenance: single
+    created: input
+    class: supplied_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: true
+    eligibility: eligible
+    model: sre
+    claim: [input:E-105, input:E-301]
+    rationale: "the backup runs and the last restore with its duration are both in the stage 1 and 3 catalogs"
+  F-002:
+    provenance: single
+    created: input
+    class: supplied_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: true
+    eligibility: eligible
+    model: sre
+    claim: [input:E-306]
+    rationale: "the SLI's missing data is read in the stage 3 catalog"
+  # dimension-wide: no S- id; B-05, the baseline number marked not measured, is cited beside the E- ids
+  F-003:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-302, input:E-104]
+    rationale: "the pipeline configuration and the deploy export are both frozen input"
+  F-004:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-103, input:E-303]
+    rationale: "the incident export and the severity query are frozen input"
+  F-005:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: refuted
+    by_verdict: refuted
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-307]
+    rationale: "the claim rests on the console settings in the input; the refuting re-check (reference E-403, the routes in force 2027-02-01 to 05-03) is not cited by the finding and covers the claim's window"
+  # the tier-2 service, S-05
+  F-006:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: disputed
+    by_verdict: left_out
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-305, input:E-101]
+    rationale: "the code read and the registry export are frozen input"
+  F-007:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: inconclusive
+    by_verdict: left_out
+    supplied: false
+    eligibility: unavailable
+    model: sre
+    claim: [reference:E-401]
+    rationale: "the claim rests only on a read stage 4 made, which no replay can see"
+  F-008:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: resolved
+    by_verdict: agreement
+    supplied: false
+    eligibility: eligible
+    model: sre
+    claim: [input:E-304]
+    resolution: [reference:E-402]
+    rationale: "the claim (no wallet SLO as of 2027-05-21) rests on E-304 in the input; E-402 records only the resolution (an SLO added 2027-06-05), which no replay can show"
+  F-009:
+    provenance: single
+    created: stage4-draft
+    class: reference_finding
+    verdict: confirmed
+    by_verdict: agreement
+    supplied: false
+    eligibility: unavailable
+    model: sre
+    claim: [reference:E-404]
+    rationale: "the claim rests only on a read stage 4 made"
+
+populations:
+  agreement_denominator: [F-003, F-004, F-008]
+  supplied: [F-001, F-002]
+  refuted_measure: [F-005]
+  unavailable: [F-007, F-009]
+  left_out: [F-006, F-007]
+
+expect:
+  shapes: [one_to_one, split, merge, ambiguous, new, missing, malformed]
+  flags: [severity_differs, dimension_differs, model_differs, unit_differs, evidence_missing, evidence_added]
+  adjudication:
+    baseline-1: {F-005: claim_repeated}
+    candidate-1: {F-005: claim_not_repeated}
