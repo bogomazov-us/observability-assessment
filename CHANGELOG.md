@@ -25,6 +25,16 @@ GitHub are taken from the section of the tagged version.
   behaviour: its register reading (`parse_decisions`) and lookup (`register_lookup`) are split
   out so the replay resolves `decision_ref` by the gate's own rules.
   Tests: `tools/tests/test_replay_retention.sh`, on the fixture engagement.
+- **Replay retention: the types the leave covers** (backlog 33, the follow-up to story 1.1 for
+  D13): `replay/retention.yml` may name `assessments`, a non-empty list of `observability`
+  and/or `sre`, each once, and `cross_type_context`, true or false. A record without them reads
+  as observability only, without shared context. A list that is empty, null, not a list, or holds
+  an unknown or repeated type, and a `cross_type_context` that is not a boolean, refuse (RT04).
+  `check_retention()` and `require_retention()` take the command's type and refuse a type the
+  leave does not cover (RT15, new); `snapshot` needs a leave that covers observability, and
+  `processing=False` (stop, purge-check) never checks the type. `retention` names the types
+  covered and whether shared context is. The schema has both fields.
+  Tests: `tools/tests/test_replay_retention.sh`.
 - **Replay boundary checks** (backlog 33, story 2.1): `replay.py snapshot --input-commit A
   --reference-commit B --reason-input … --reason-reference …` runs the retention check, then
   checks the two boundaries of a replay of stage 4 and refuses, each reason with its id (RB01 to

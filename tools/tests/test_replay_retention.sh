@@ -105,10 +105,10 @@ base; edit 's/^model_provider:[^\n]*/model_provider: true/m'; refuses "model_pro
 base; edit 's/^responsible:[^\n]*/responsible: "[Name]"/m'; refuses "responsible a placeholder" RT04 "responsible is still a template placeholder"
 base; edit 's/^data_categories:[^\n]*/data_categories: findings/m'; refuses "data_categories text, not a list" RT04 "data_categories is a list"
 base; edit 's/^data_categories:[^\n]*/data_categories: [findings, 3]/m'; refuses "data_categories with a number" RT04 "data_categories is a list"
-base; edit 's/^delete_by:[^\n]*/delete_by: 2027-13-01/m'; refuses "delete_by not a real date" RT04 "delete_by is a date"
+base; edit 's/^delete_by:[^\n]*/delete_by: 2027-13-01/m'; refuses "delete_by not a real date" RT04 "delete_by holds a value its YAML tag cannot hold: !!timestamp '2027-13-01'"
 base; edit 's/^delete_by:[^\n]*/delete_by: 31 August 2027/m'; refuses "delete_by in words" RT04 "delete_by is a date"
 base; edit 's/^delete_by:[^\n]*/delete_by: 2027-08-31T23:59:59/m'; refuses "delete_by with a time" RT04 "delete_by is a date"
-base; edit 's/^delete_by:[^\n]*/delete_by: !!timestamp garbage/m'; refuses "delete_by tagged a timestamp, not one" RT04 "delete_by is a date"
+base; edit 's/^delete_by:[^\n]*/delete_by: !!timestamp garbage/m'; refuses "delete_by tagged a timestamp, not one" RT04 "delete_by holds a value its YAML tag cannot hold: !!timestamp 'garbage'"
 base; edit 's/^delete_by:[^\n]*/delete_by: 2027-W35-1/m'; refuses "delete_by an ISO week date" RT04 "delete_by is a date"
 base; edit 's/^delete_by:[^\n]*/delete_by: "20270831"/m'; refuses "delete_by in basic ISO form" RT04 "delete_by is a date"
 base; edit 's/^delete_by:[^\n]*/delete_by: "\x{0662}\x{0660}\x{0662}\x{0667}-\x{0660}\x{0668}-\x{0663}\x{0661}"/m'; refuses "delete_by in non-ASCII digits" RT04 "delete_by is a date"
@@ -216,7 +216,175 @@ try:
     check(False, "require_retention returned on a withdrawn record")
 except SystemExit as e:
     check(e.code == 1 and "RT10" in err.getvalue(), "require_retention exits 1 and names the reason")
-check(set(replay.RULES) == {f"RT{n:02d}" for n in range(1, 15)}, "RULES lists RT01 to RT14")
+check(set(replay.RULES) == {f"RT{n:02d}" for n in range(1, 16)}, "RULES lists RT01 to RT15")
+sys.exit(bad)
+PY
+
+# ---- the types the leave covers (D13; the follow-up to story 1.1) ----
+# assessments present and empty, null, not a list, with an unknown or repeated type: RT04
+base; printf 'assessments: []\n' >>"$R"; refuses "assessments present and empty" RT04 "assessments is a non-empty list"
+base; printf 'assessments:\n' >>"$R"; refuses "assessments null" RT04 "assessments is a non-empty list"
+base; printf 'assessments: observability\n' >>"$R"; refuses "assessments text, not a list" RT04 "assessments is a non-empty list"
+base; printf 'assessments: {observability: true}\n' >>"$R"; refuses "assessments a mapping, not a list" RT04 "assessments is a non-empty list"
+base; printf 'assessments: [observability, security]\n' >>"$R"; refuses "assessments with an unknown type" RT04 "assessments names an unknown type 'security'"
+base; printf 'assessments: [SRE]\n' >>"$R"; refuses "assessments with a type not in lower case" RT04 "assessments names an unknown type 'SRE'"
+base; printf 'assessments: [sre, observability, sre]\n' >>"$R"; refuses "assessments with a type twice" RT04 "assessments lists sre twice"
+# cross_type_context that is not a boolean: RT04
+base; printf 'cross_type_context: "true"\n' >>"$R"; refuses "cross_type_context the text \"true\"" RT04 "cross_type_context is true or false"
+base; printf 'cross_type_context: 1\n' >>"$R"; refuses "cross_type_context a number" RT04 "cross_type_context is true or false"
+base; printf 'cross_type_context:\n' >>"$R"; refuses "cross_type_context null" RT04 "cross_type_context is true or false"
+base; printf 'cross_type_context: !!bool maybe\n' >>"$R"; refuses "cross_type_context !!bool maybe" RT04 "cross_type_context holds a value its YAML tag cannot hold: !!bool 'maybe'"
+base; printf 'cross_type_context: !!bool 1\n' >>"$R"; refuses "cross_type_context !!bool 1" RT04 "cross_type_context holds a value its YAML tag cannot hold: !!bool '1'"
+# a value its YAML tag cannot hold never becomes a valid one: each refuses, none authorizes
+tagged() {  # tagged NAME RULE TEXT LINE...: the record with LINEs added, on the retention and snapshot checks
+  local name="$1" rule="$2" text="$3"; shift 3
+  base; printf '%s\n' "$@" >>"$R"; refuses "$name" "$rule" "$text"
+}
+tagged "assessments: [!!bool sre]" RT04 "assessments holds a value its YAML tag cannot hold: [!!bool 'sre' (not a bool)]" \
+  'assessments: [!!bool sre]'
+tagged "assessments: [!!bool observability, !!bool sre] with no shared context of its own" RT04 \
+  "assessments holds a value its YAML tag cannot hold" 'assessments: [!!bool observability, !!bool sre]'
+base; perl -0pi -e 's/\z/!!bool assessments: [sre]\n/' "$R"
+refuses "!!bool assessments: [sre], a malformed key" RT05 "!!bool 'assessments' (not a bool): not a field"
+TODAY=2027-06-15 run python3 - "$kit/tools" "$E" <<'PY2'
+import datetime, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+held, refusals = replay.check_retention(sys.argv[2], today=datetime.date(2027, 6, 15), assessment="sre")
+sys.exit(0 if held is None and refusals else 1)
+PY2
+[ $code -eq 0 ] && ok "  ... and the check for sre refuses under it" || ko "  a malformed key authorized sre: $out"
+# a structure that contains itself through a YAML alias is a malformed field, never a crash
+tagged "assessments: &a [*a], a list inside itself" RT04 "assessments names an unknown type" 'assessments: &a [*a]'
+base; edit 's/^data_categories:[^\n]*/data_categories: &a {self: *a}/m'
+refuses "data_categories: &a {self: *a}, a mapping inside itself" RT04 "data_categories is a list"
+tagged "assessments: &a [*a, !!bool sre]" RT04 "assessments holds a value its YAML tag cannot hold" 'assessments: &a [*a, !!bool sre]'
+base; edit 's/^decision_ref:[^\n]*/decision_ref: !!timestamp D-14/m'
+refuses "decision_ref: !!timestamp D-14 is not the text D-14" RT04 "decision_ref holds a value its YAML tag cannot hold: !!timestamp 'D-14'"
+base; edit 's/^store:[^\n]*/store: !!timestamp \/srv\/replay-store\/tallowmere/m'
+refuses "store: !!timestamp PATH is not the path" RT04 "store holds a value its YAML tag cannot hold"
+base; edit 's/^delete_by:[^\n]*/delete_by: !!timestamp 2027-02-30/m'
+refuses "delete_by: !!timestamp 2027-02-30, a date field" RT04 "delete_by holds a value its YAML tag cannot hold: !!timestamp '2027-02-30'"
+base; edit 's/^withdrawn_ref:[^\n]*/withdrawn_ref: !!null D-15/m'
+refuses "withdrawn_ref: !!null D-15 does not clear the withdrawal" RT04 "withdrawn_ref holds a value its YAML tag cannot hold: !!null 'D-15'"
+base; edit 's/^withdrawn_ref:[^\n]*/withdrawn_ref: !!null null/m'; replay
+[ $code -eq 0 ] && ok "withdrawn_ref: !!null null is null" || ko "!!null null: exit $code: $out"
+
+# YAML 1.1's boolean words read as booleans (PyYAML); the docs recommend true and false
+for w in yes on no off; do
+  case $w in yes|on) want=", shared context" ;; *) want="" ;; esac
+  base; printf 'cross_type_context: %s\n' "$w" >>"$R"; replay
+  [ $code -eq 0 ] && grep -q "^retention ok: D-14, .*, covers observability$want$" <<<"$out" \
+    && ok "cross_type_context: $w reads as a YAML 1.1 boolean" || ko "cross_type_context: $w: exit $code: $out"
+done
+# the retention command checks no type: a well-formed list passes, and the check names it
+base; printf 'assessments: [sre]\ncross_type_context: true\n' >>"$R"; replay
+[ $code -eq 0 ] && grep -q "^retention ok: D-14, .*, covers sre, shared context$" <<<"$out" \
+  && ok "retention passes a record for sre alone, naming the types covered and the shared context" || ko "retention, [sre]: exit $code: $out"
+
+# snapshot (observability alone until story 2.5) runs the type check with the retention check
+# snapshot_with: the snapshot of input to reference on day 2027-06-15, through drive.py
+snapshot_with() {
+  run python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$E" --input-commit input --reference-commit reference \
+    --reason-input "the last commit before stage 4 began drafting" --reason-reference "the confirmation that closed that run"
+}
+base; printf 'assessments: [sre]\ncross_type_context: true\n' >>"$R"; snapshot_with
+[ $code -eq 1 ] && grep -qF ": RT15 the leave does not cover observability: assessments lists sre" <<<"$out" \
+  && ! grep -q "boundaries hold" <<<"$out" \
+  && ok "snapshot under a leave for sre alone (with shared context) refuses with RT15 before any boundary is read" \
+  || ko "snapshot, [sre]: exit $code: $out"
+for list in "" "assessments: [observability]" "assessments: [sre, observability]"; do
+  base; [ -z "$list" ] || printf '%s\n' "$list" >>"$R"; snapshot_with
+  # what follows the boundaries (story 2.2) has its own checks: here, no RT reason and the boundaries read
+  ! grep -qE ': RT[0-9]{2} ' <<<"$out" && grep -q "^boundaries hold:" <<<"$out" \
+    && ok "snapshot passes the type check under ${list:-a record without assessments}" || ko "snapshot, ${list:-no list}: exit $code: $out"
+done
+
+# the shared check takes the command's type; stop and purge-check (processing=False) never check it
+base
+python3 - "$kit/tools" "$E" "$R" <<'PY' || fail=1
+import datetime, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+E, R = sys.argv[2], sys.argv[3]
+base = open(R).read()
+day = datetime.date(2027, 6, 15)
+bad = 0
+def check(cond, m):
+    global bad
+    print(("✓ " if cond else "✗ ") + m)
+    bad |= not cond
+def with_(extra):
+    open(R, "w").write(base + extra)
+def rules(**kw):
+    held, refusals = replay.check_retention(E, today=day, **kw)
+    return held, [r.rule for r in refusals], [str(r) for r in refusals]
+
+for extra, name in (("", "a record without assessments"), ("assessments: [observability]\n", "[observability]")):
+    with_(extra)
+    held, got, text = rules(assessment="observability")
+    check(held is not None and got == [] and held.assessments == ["observability"],
+          f"{name} passes observability: {text}")
+    held, got, text = rules(assessment="sre")
+    check(held is None and got == ["RT15"], f"{name} refuses sre with RT15: {text}")
+
+# the defaults: check_retention checks no type, require_retention checks observability
+with_("assessments: [sre]\n")
+held, got, text = rules()
+check(held is not None and got == [], f"check_retention without assessment checks no type ([sre] passes): {text}")
+import contextlib, io
+err = io.StringIO()
+try:
+    with contextlib.redirect_stderr(err):
+        replay.require_retention(E, today=day)
+    check(False, "require_retention without assessment passed a leave for sre alone")
+except SystemExit as e:
+    check(e.code == 1 and ": RT15 the leave does not cover observability" in err.getvalue(),
+          f"require_retention without assessment checks observability: RT15 under [sre]: {err.getvalue().strip()}")
+with_("")
+check(replay.require_retention(E, today=day).assessments == ["observability"],
+      "require_retention without assessment passes a record without assessments")
+
+# the reviewer's pair: SRE with observability context does not authorize an observability replay
+with_("assessments: [sre]\ncross_type_context: true\n")
+held, got, text = rules(assessment="sre")
+check(held is not None and got == [] and held.assessments == ["sre"] and held.shared_context is True,
+      f"[sre] with cross_type_context true covers sre, with the observability context: {text}")
+held, got, text = rules(assessment="observability")
+check(held is None and got == ["RT15"], f"... and still refuses an observability replay with RT15: {text}")
+
+# shared context: both types listed, or cross_type_context true; absent is false
+for extra, want in (("", False), ("assessments: [sre]\n", False), ("cross_type_context: false\n", False),
+                    ("assessments: [observability, sre]\n", True),
+                    ("assessments: [observability, sre]\ncross_type_context: false\n", True),
+                    ("assessments: [observability]\ncross_type_context: true\n", True)):
+    with_(extra)
+    held, got, text = rules()
+    check(held is not None and held.shared_context is want,
+          f"shared context {want} for {extra.strip().replace(chr(10), ', ') or 'a record without either field'}: {text}")
+
+# stop and purge-check stay available for both types under any list
+for extra in ("", "assessments: [observability]\n", "assessments: [sre]\n", "assessments: [observability, sre]\n",
+              "assessments: [sre]\ncross_type_context: true\n"):
+    with_(extra)
+    for t in ("observability", "sre"):
+        held, got, text = rules(processing=False, assessment=t)
+        check(held is not None and got == [],
+              f"processing=False ({t}) passes under {extra.strip().replace(chr(10), ', ') or 'no list'}: {text}")
+
+# RT15 is reported with every other reason, and not over a malformed list
+open(R, "w").write(base.replace("withdrawn_ref: null", "withdrawn_ref: D-15") + "assessments: [observability]\n")
+held, got, text = rules(assessment="sre")
+check(sorted(got) == ["RT10", "RT15"], f"withdrawn and not covering sre: RT10 and RT15 both named: {text}")
+with_("assessments: [sre, sre]\n")
+held, got, text = rules(assessment="observability")
+check(got == ["RT04"], f"a malformed list refuses with RT04 alone, not RT15 over it: {text}")
+try:
+    replay.check_retention(E, today=day, assessment="security")
+    check(False, "check_retention accepted an unknown assessment type from its caller")
+except ValueError:
+    check(True, "check_retention refuses an unknown type from its caller (a programming error, not a refusal)")
+open(R, "w").write(base)
 sys.exit(bad)
 PY
 
@@ -231,10 +399,14 @@ import replay  # noqa: E402
 S = yaml.safe_load(open(f"{kit}/schemas/replay-retention.schema.yml"))
 fields = list(replay.FIELDS)
 bad = 0
-if S["required"] == fields and sorted(S["properties"]) == sorted(fields) and S.get("additionalProperties") is False:
-    print("✓ schemas/replay-retention.schema.yml: the fields of tools/replay.py, all required, no other")
+if (S["required"] == fields and sorted(S["properties"]) == sorted(fields + list(replay.TYPE_FIELDS))
+        and S.get("additionalProperties") is False
+        and S["properties"]["assessments"]["items"]["enum"] == list(replay.TYPES)):
+    print("✓ schemas/replay-retention.schema.yml: the fields of tools/replay.py, the eight required, "
+          "assessments and cross_type_context optional, the same types, no other")
 else:
-    print(f"✗ schema fields {S['required']} != replay.py FIELDS {fields}"); bad = 1
+    print(f"✗ schema fields {S['required']}, {sorted(S['properties'])} != replay.py FIELDS {fields} "
+          f"and TYPE_FIELDS {replay.TYPE_FIELDS}"); bad = 1
 try:
     from jsonschema import Draft7Validator
 except ImportError:
@@ -247,7 +419,15 @@ if errs:
     print(f"✗ the fixture's record does not validate: {errs[0].message}"); bad = 1
 else:
     print("✓ the fixture's record validates against the schema")
-for k, v in (("withdrawn_ref", 15), ("withdrawn_ref", "[D-NN]"), ("responsible", "[Name]"),
+for extra in ({"assessments": ["observability"]}, {"assessments": ["sre", "observability"]},
+              {"assessments": ["sre"], "cross_type_context": True}, {"cross_type_context": False}):
+    if list(Draft7Validator(S).iter_errors(dict(doc, **extra))):
+        print(f"✗ the schema refuses {extra}"); bad = 1
+    else:
+        print(f"✓ the schema accepts {extra}")
+for k, v in (("assessments", []), ("assessments", None), ("assessments", "sre"), ("assessments", ["sre", "sre"]),
+             ("assessments", ["security"]), ("cross_type_context", "true"), ("cross_type_context", None),
+             ("withdrawn_ref", 15), ("withdrawn_ref", "[D-NN]"), ("responsible", "[Name]"),
              ("data_categories", ["[category]"]), ("delete_by", "2027-W35-1")):
     if list(Draft7Validator(S).iter_errors(dict(doc, **{k: v}))):
         print(f"✓ the schema refuses {k}: {v!r}")
