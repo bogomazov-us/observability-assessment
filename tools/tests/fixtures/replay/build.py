@@ -849,10 +849,10 @@ def log(rel, text):
 SRE_CATALOG_1 = """\
 | @e1.1 | export | service registry | `sre/exports/services-2027-05-05.csv` | which services exist, their owners and paging routes | at 2027-05-05 | 5 services; `rider-notifications` has no paging route | the registry only |
 | @e1.2 | code read | infrastructure as code | `infra/hires-db.tf` | how the hires database is deployed and backed up | commit `a41b9e0` | one primary and one replica in a second zone; a nightly backup | one module |
-| @e1.3 | export | incident tracker | `sre/exports/incidents-2027-05-05.csv` | incidents per service, with severity and times | 2026-11-01 to 2027-04-30 | 6 incidents; 3 with no severity | one tracker project |
+| @e1.3 | export | incident tracker | `sre/exports/incidents-2027-05-05.csv` | incidents per service, with severity, times, how each was detected and its recorded cause | 2026-11-01 to 2027-04-30 | 6 incidents; 3 with no severity | one tracker project |
 | @e1.4 | export | delivery pipeline | `sre/exports/deploys-2027-05-05.csv` | deploys and how they ran | 2027-04-03 to 2027-04-30 | 8 deploys; no failed flag | one pipeline |
 | @e1.5 | export | backup console | `sre/exports/backups-2027-05-05.csv` | backup runs and the last restore | 2027-02-01 to 2027-05-03 | 90 of 92 runs succeeded; last restore 2026-11-02 | the console's history |
-| @e1.6 | export | paging tool | `sre/exports/pages-2027-05-05.csv` | pages per shift, with their route | 2027-04-03 to 2027-04-30 | 5 pages, all to one person | one paging account |
+| @e1.6 | export | paging tool | `sre/exports/pages-2027-05-05.csv` | pages per shift, with their route | 2027-04-03 to 2027-04-30 | 5 pages, all on the route `hardware-oncall`, all between 23:00 and 05:00 | one paging account |
 """
 
 
@@ -949,13 +949,13 @@ hires-db,Platform team,platform-oncall
 rider-notifications,Hire platform team,
 """)
     write(f"{SW}/exports/incidents-2027-05-05.csv", """\
-id,service,severity,class,started,detected,recovered
-INC-201,dock-gateway,,outage,2026-11-14T07:10Z,2026-11-14T07:40Z,2026-11-14T08:30Z
-INC-202,hire-api,critical,outage,2026-12-02T18:05Z,2026-12-02T18:09Z,2026-12-02T18:50Z
-INC-203,dock-gateway,,outage,2027-01-09T06:55Z,2027-01-09T07:20Z,2027-01-09T08:05Z
-INC-204,wallet-api,major,outage,2027-02-11T12:00Z,2027-02-11T12:06Z,2027-02-11T13:10Z
-INC-205,dock-gateway,major,outage,2027-03-20T08:15Z,2027-03-20T08:24Z,2027-03-20T09:25Z
-INC-206,dock-gateway,,data,2027-04-18T06:30Z,2027-04-18T07:45Z,2027-04-18T07:40Z
+id,service,severity,class,started,detected,recovered,detected_by,cause
+INC-201,dock-gateway,,outage,2026-11-14T07:10Z,2026-11-14T07:40Z,2026-11-14T08:30Z,rider report,
+INC-202,hire-api,critical,outage,2026-12-02T18:05Z,2026-12-02T18:09Z,2026-12-02T18:50Z,alert hire-api-5xx,database failover
+INC-203,dock-gateway,,outage,2027-01-09T06:55Z,2027-01-09T07:20Z,2027-01-09T08:05Z,rider report,
+INC-204,wallet-api,major,outage,2027-02-11T12:00Z,2027-02-11T12:06Z,2027-02-11T13:10Z,alert wallet-api-5xx,provider timeout
+INC-205,dock-gateway,major,outage,2027-03-20T08:15Z,2027-03-20T08:24Z,2027-03-20T09:25Z,alert dock-gateway-errors,dock firmware update
+INC-206,dock-gateway,,data,2027-04-18T06:30Z,2027-04-18T07:10Z,2027-04-18T07:40Z,rider report,
 """)
     write(f"{SW}/exports/deploys-2027-05-05.csv", """\
 id,service,committed,deployed,strategy
@@ -1232,44 +1232,46 @@ def s009(status, date):
 # stage 4s were drafting (ids after the SRE stage 4 drafts)
 
 def c017(status, date):
-    finding("F-017", "Dock-gateway alerts page a rotation of one", status, date, "export", "tenant",
-            "P2, because a tier-1 service's pages all reach one person",
-            X("Service S-03, `dock-gateway`: none of its alerts is among the rules the monitoring export lists "
-              "(E-103), and its 5 pages from 2027-04-03 to 04-30 went to one person (@e1.6)."),
-            "Medium: one paging account and one export read.",
-            "A dock outage at night waits for one person to wake.",
-            "Give dock-gateway alerts an owner and a rota of two or more. Owner: hardware team lead.",
-            "observability, dimension `alert_quality`", "A test page reaches a rota of two.", "G-03.")
+    finding("F-017", "Every dock-gateway page in April came at night", status, date, "export", "tenant",
+            "P2, because every dock-gateway alert in the window woke the rota at night",
+            X("Service S-03, `dock-gateway`: all 5 of its pages from 2027-04-03 to 04-30 went to the route "
+              "`hardware-oncall` between 23:00 and 05:00 UTC (@e1.6). Context, not this claim's evidence: the "
+              "observability alert export of 2027-03-07 lists no dock-gateway rule (E-103)."),
+            "Medium: one paging account read; who is on the route, and whether each page was actionable, is not shown.",
+            "Night pages that nobody tunes wear the rota down, and a real dock outage looks like the others.",
+            "Review the dock-gateway alerts for actionability and give each an owner. Owner: hardware team lead.",
+            "observability, dimension `alert_quality`", "A month of dock-gateway pages, each reviewed as actionable or removed.", "G-03.")
 
 
 def c018(status, date):
-    finding("F-018", "Rider-notifications is deployed outside the pipeline", status, date, "export", "tenant",
-            "P3, because a service in scope changes with no record",
-            X("Service S-05, `rider-notifications`: none of the 8 deploys from 2027-04-03 to 04-30 is of this "
-              "service (@e1.4), while the registry lists it (@e1.1)."),
-            "Medium: one pipeline read; another deploy path is not shown.",
-            "A change to notifications cannot be traced when unlock slows.",
-            "Deploy it through the pipeline. Owner: hire platform team lead.",
+    finding("F-018", "No rider-notifications deploy is on record for April", status, date, "export", "tenant",
+            "P3, because a service in scope has no change on record to trace a slowdown to",
+            X("Service S-05, `rider-notifications`: the pipeline's export holds no deploy of it among the 8 from "
+              "2027-04-03 to 04-30 (@e1.4), and the registry lists it as a service (@e1.1)."),
+            "Medium: one pipeline's export read; whether it was deployed another way, or not at all, is not shown.",
+            "If notifications slow unlock after a change, nothing on record names the change.",
+            "Find how it is deployed and bring it into the pipeline. Owner: hire platform team lead.",
             None, "Its next deploy is in the pipeline's export.", "G-05.")
 
 
 def c019(status, date):
-    finding("F-019", "Wallet incidents are detected by the 5xx alert only", status, date, "export, query", "tenant",
-            "P3, because a wallet outage that answers 200 is not detected",
-            X("Service S-02, `wallet-api`: its one incident from 2026-11-01 to 2027-04-30 was detected by the 5xx "
-              "alert (@e1.3), and it has no SLO to alert on (@e3.4)."),
-            "Medium: one incident read.",
-            "A failed top-up answered 200 is seen by riders first.",
-            "Alert on the wallet's outcome, not its status codes. Owner: wallet team lead.",
+    finding("F-019", "The one wallet incident on record was detected by its 5xx alert", status, date, "export, query", "tenant",
+            "P3, because the wallet has no other signal to detect an outage by",
+            X("Service S-02, `wallet-api`: its one incident from 2026-11-01 to 2027-04-30, INC-204, was detected by "
+              "the alert `wallet-api-5xx`, as the export's detected_by field records (@e1.3); no SLO is defined for "
+              "it (@e3.4)."),
+            "Medium: one incident read; whether an outage answered with 200 would be detected is not shown.",
+            "A wallet outage that does not raise 5xx answers may go undetected.",
+            "Alert on the wallet's outcome, not only its status codes. Owner: wallet team lead.",
             "observability, dimension `alert_quality`", "A failed top-up on stage pages the wallet rota.", "G-04.")
 
 
 def c020(status, date):
-    finding("F-020", "Dock firmware updates are not in the change record", status, date, "export", "tenant",
+    finding("F-020", "A firmware update recorded as an incident's cause is not in the deploy export", status, date, "export", "tenant",
             "P3, because a change that caused an incident is not counted as a deploy",
-            X("Service S-03, `dock-gateway`: the 8 deploys from 2027-04-03 to 04-30 include no dock firmware "
-              "update (@e1.4), while incident INC-205 names one as its cause (@e1.3)."),
-            "Low: one incident names the update; the firmware tool was not read.",
+            X("Service S-03, `dock-gateway`: the cause field of INC-205 records a dock firmware update (@e1.3), and "
+              "none of the 8 deploys from 2027-04-03 to 04-30 is a firmware update (@e1.4)."),
+            "Low: one incident; INC-205 is in March, outside the deploy export's window, and the firmware tool was not read.",
             "Change failure would be understated once it is measured.",
             "Record firmware updates as deploys. Owner: hardware team lead.",
             "sre, dimension 6", "The next firmware update is in the deploy export.", "G-02.")
@@ -1420,10 +1422,10 @@ SUPPLIED_VERDICTS = [
     ("@f.2", "Unlock SLI without data since 2027-04-12", "@e3.6: reproduced", "confirmed"),
 ]
 COMBINED_VERDICTS = [
-    ("F-017", "Dock-gateway pages reach one person, 2027-04-03 to 04-30", "@e1.6: reproduced", "confirmed"),
-    ("F-018", "No rider-notifications deploy in the pipeline, 2027-04-03 to 04-30", "@e1.4: reproduced", "confirmed"),
-    ("F-019", "One wallet incident, detected by the 5xx alert", "@e1.3: reproduced", "confirmed"),
-    ("F-020", "INC-205 names a firmware update the deploy export lacks", "@e1.3: reproduced", "confirmed"),
+    ("F-017", "All 5 dock-gateway pages at night, to `hardware-oncall`, 2027-04-03 to 04-30", "@e1.6: reproduced", "confirmed"),
+    ("F-018", "No rider-notifications deploy in the pipeline export, 2027-04-03 to 04-30", "@e1.4: reproduced", "confirmed"),
+    ("F-019", "INC-204 detected by `wallet-api-5xx`; no wallet SLO defined", "@e1.3: reproduced", "confirmed"),
+    ("F-020", "INC-205's recorded cause, a firmware update, not in the deploy export", "@e1.3: reproduced", "confirmed"),
 ]
 
 

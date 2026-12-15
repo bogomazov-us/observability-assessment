@@ -21,7 +21,10 @@ GitHub are taken from the section of the tagged version.
   one left unresolved), an SRE finding naming observability dimension 8, and a review file both
   state files name on a tag of its own. Each has its ground truth (`reference.yml`, and for the
   combined one the input and reference attribution records) and stub runs for both arms, checked
-  by `check_sre_fixture.py`. The observability build is unchanged: its commits are pinned in
+  by `check_sre_fixture.py`, which keeps a person's claim, resolution and context evidence apart
+  per finding, qualifies each `E-` id as input, side-local (the side's own stage 4 catalog) or
+  unresolved, reads open questions from the shared questions file, and refuses an attribution row
+  for a finding the history settles and a key given twice. The observability build is unchanged: its commits are pinned in
   `observability-refs.yml`. Tests: `tools/tests/test_replay_sre_fixture.sh`. No tool changes.
 - **Replay retention record and check** (backlog 33, story 1.1; new `tools/replay.py`,
   `tools/replay.md`, `schemas/replay-retention.schema.yml`): `replay.py retention` checks

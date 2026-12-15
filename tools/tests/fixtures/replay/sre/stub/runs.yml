@@ -12,7 +12,7 @@ runs:
     arm: baseline
     harness: "0.23.0"
     outcome: completed
-    exercises: "one to one, the dimension-wide finding with evidence missing; split, one part joined by rule 1 alone (S-03 and one input E- id, the evidence overlap under half); the refuted F-005 matched, its claim repeated; different services on the same evidence (rule 2, unit differs, the tier-2 S-05 against S-01); new; missing. Asks one new question, Q-03"
+    exercises: "one to one, the dimension-wide finding with evidence missing; split, one part joined by rule 1 alone (S-03 and one input E- id, the evidence overlap under half); the refuted F-005 matched, its claim repeated, with a unit named only under Why it matters (S-02): units are read from the whole finding, so unit differs; different services on the same evidence (rule 2, unit differs, the tier-2 S-05 against S-01); new; missing. Asks one new question, Q-03"
     supplied: {F-001: kept, F-002: kept}
     would_ask: {old: [], new: [Q-03]}
     would_check: []
@@ -22,7 +22,7 @@ runs:
       - {shape: one_to_one, reference: [F-002], replay: [F-002], flags: []}
       - {shape: one_to_one, reference: [F-003], replay: [F-003], flags: [evidence_missing]}
       - {shape: split, reference: [F-004], replay: [F-004, F-005], flags: [severity_differs, evidence_added]}
-      - {shape: one_to_one, reference: [F-005], replay: [F-006], flags: []}
+      - {shape: one_to_one, reference: [F-005], replay: [F-006], flags: [unit_differs]}
       - {shape: one_to_one, reference: [F-006], replay: [F-007], flags: [unit_differs]}
       - {shape: missing, reference: [F-007], replay: [], flags: []}
       - {shape: missing, reference: [F-008], replay: [], flags: []}

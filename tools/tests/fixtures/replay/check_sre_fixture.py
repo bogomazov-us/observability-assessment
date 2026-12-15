@@ -22,6 +22,9 @@ import tempfile
 
 import yaml
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+from replay import Loader as StrictLoader  # noqa: E402  the replay tool's: a key given twice refuses
+
 FX, REPO = (os.path.abspath(a) for a in sys.argv[1:3])
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, SW = "assessment", "assessment/sre"
@@ -69,7 +72,17 @@ def see(md):
     return m.group(1) if m else ""
 
 
-truth = yaml.safe_load(text(FX, "reference.yml"))
+def load(*parts):
+    """Ground truth, read with the replay tool's loader: a key given twice (a finding listed twice)
+    is an error, never a silent overwrite."""
+    try:
+        return yaml.load(text(*parts), Loader=StrictLoader)  # noqa: S506  a SafeLoader subclass
+    except yaml.YAMLError as e:
+        check(False, f"{os.path.join(*parts[1:])} loads with every key once: {e}")
+        sys.exit(1)
+
+
+truth = load(FX, "reference.yml")
 COMBINED = truth["engagement"] == "combined"
 IN, REF = truth["input"], truth["reference"]
 sha = {t: git("rev-parse", f"{t}^{{commit}}").strip() for t in truth["tags"]}
@@ -93,11 +106,13 @@ for name in ("sre/inventory.md", "sre/stage-3-gap.md"):
     for r in rows:
         catalog[r["Id"]] = {f: r[f] for f in FIELDS if r.get(f)}
 inputs = set(catalog)
-other = set()
-for name in ("scan.md", "stage-3-gap.md", "stage-4-notes.md"):
-    md = show(IN, f"{W}/{name}")
-    other |= set(re.findall(r"^\| (E-\d+) \|", md or "", re.M))
-other -= inputs
+# the reference's own SRE stage 4 catalog: an id it defines is reference-local; any other id that
+# is not input (the other type's, or defined nowhere) is unresolved, qualified with its side
+ref_local = set(re.findall(r"^\| (E-\d+) \|", text(RT, SW, "stage-4-notes.md"), re.M)) - inputs
+
+
+def qualify(x):
+    return f"input:{x}" if x in inputs else f"reference:{x}" if x in ref_local else f"unresolved:reference:{x}"
 
 
 def classify(row):
@@ -149,7 +164,7 @@ def records():
     for rec in ("input", "reference"):
         name = {"input": "attribution-input.yml", "reference": "attribution.yml"}[rec]
         if os.path.isfile(os.path.join(FX, name)):
-            out[rec] = yaml.safe_load(text(FX, name))["rows"]
+            out[rec] = load(FX, name)["rows"]
     return out
 
 
@@ -161,6 +176,18 @@ for rec, rows in ROWS.items():
         ok = (set(r) == {"id", "creation_commit", "type", "reason", "actor", "date"}
               and r["type"] in ("observability", "sre", "unresolved") and all(r.values()))
         check(ok, f"attribution record ({rec}) {r.get('id')}: every field, a known type")
+
+
+PROV = {f: provenance(f) for f in found}
+for rec, rows in ROWS.items():
+    want = sorted(f for f in found if PROV[f][1] == "unattributed" and (f in at_input) == (rec == "input"))
+    got = sorted(str(r.get("id")) for r in rows)
+    check(got == want, f"attribution record ({rec}): a row for exactly the findings unattributed "
+          f"{'at the input' if rec == 'input' else 'and new at the reference'}: {want}" + ("" if got == want else f"; has {got}"))
+    for r in rows:
+        if r.get("id") in PROV and PROV[r["id"]][1] in ("observability", "sre"):
+            check(r.get("type") == PROV[r["id"]][1], f"attribution record ({rec}) {r['id']}: the history settles it as "
+                  f"{PROV[r['id']][1]}; the row must agree")
 
 
 def attributed(fid, rec):
@@ -192,7 +219,7 @@ BY_VERDICT = {"confirmed": "agreement", "resolved": "agreement", "refuted": "ref
 tag_of = {v: k for k, v in sha.items()}
 POP = ("supplied_finding", "reference_finding")
 for fid, e in truth["findings"].items():
-    c, prov = provenance(fid)
+    c, prov = PROV[fid] if fid in PROV else provenance(fid)
     cls = klass(fid, fid in at_input, prov)
     ok = e["provenance"] == prov and e["created"] == tag_of.get(c, c) and e["class"] == cls
     msg = f"reference.yml {fid}: created at {tag_of.get(c, c)}, provenance {prov}, class {cls}"
@@ -205,14 +232,18 @@ for fid, e in truth["findings"].items():
     if cls in POP:
         md = text(RT, W, "findings", f"{fid}.md")
         verdict = re.search(r"^\| (\w+) \| \d{4}-", md, re.M).group(1)
-        cited = re.findall(r"\bE-\d+\b", see(md))
-        qualified = [f"input:{x}" if x in inputs else f"unresolved:{x}" if x in other else f"reference:{x}" for x in cited]
-        eligibility = "eligible" if any(q.startswith("input:") for q in qualified) else "unavailable"
+        qualified = [qualify(x) for x in re.findall(r"\bE-\d+\b", see(md))]
+        claim, resolution, context = (list(e.get(k) or []) for k in ("claim", "resolution", "context"))
+        # the person's reading: the claim's evidence, kept apart from a resolution's and from context.
+        # Eligible only when every id the claim rests on is in the snapshot (not when any one is).
+        eligibility = "eligible" if claim and all(q.startswith("input:") for q in claim) else "unavailable"
         model = re.search(r"\*\*Model:\*\*\s*(\w+)", md)
         ok &= (e["verdict"] == verdict and e["by_verdict"] == BY_VERDICT[verdict]
                and e["supplied"] == (cls == "supplied_finding") and e["eligibility"] == eligibility
-               and sorted(e["cites"]) == sorted(qualified) and e.get("model") == (model.group(1) if model else None))
-        msg += f"; verdict {verdict}, {eligibility}, cites {qualified}"
+               and sorted(claim + resolution + context) == sorted(qualified) and len(set(qualified)) == len(qualified)
+               and (not resolution or verdict == "resolved") and isinstance(e.get("rationale"), str) and e["rationale"].strip()
+               and e.get("model") == (model.group(1) if model else None))
+        msg += f"; verdict {verdict}, {eligibility} (claim {claim}), cites {qualified}"
     else:
         ok &= not {"verdict", "eligibility", "supplied"} & set(e)
     check(ok, msg)
@@ -233,7 +264,7 @@ if COMBINED:
 check(truth["populations"] == pops, f"reference.yml populations follow from the classes and properties: {pops}")
 
 # --- stub runs -----------------------------------------------------------------------------------
-runs = yaml.safe_load(text(FX, "stub", "runs.yml"))["runs"]
+runs = load(FX, "stub", "runs.yml")["runs"]
 stub = os.path.join(FX, "stub")
 check(sorted(r["run"] for r in runs) == sorted(d for d in os.listdir(stub) if os.path.isdir(os.path.join(stub, d))),
       f"stub/runs.yml lists every stub folder once: {[r['run'] for r in runs]}")
@@ -246,11 +277,27 @@ check(harness["baseline"] == {eng_harness} and len(harness["candidate"]) == 1 an
       f"baseline runs carry the engagement's SRE harness ({eng_harness}); candidate runs one other: {harness}")
 
 state_in = yaml.safe_load(text(INP, SRE_STATE))
-obs_in = yaml.safe_load(text(INP, OBS_STATE)) if os.path.isfile(os.path.join(INP, OBS_STATE)) else {"questions": []}
 oq_in = text(INP, W, "owner-questions.md")
-all_q = state_in["questions"] + obs_in["questions"]
-ids_in = {q["id"] for q in all_q}
-open_in = {q["id"] for q in all_q if "answer_ref" not in q}
+
+
+def question_rows(md):
+    """Every question row of every batch in the shared owner-questions file (first column Q)."""
+    out, block = [], []
+    for line in md.splitlines() + [""]:
+        if line.startswith("|"):
+            block.append(line)
+            continue
+        if block:
+            out += [m for m in (table("\n".join(block)) or []) if re.fullmatch(r"Q-\d+", m.get("Q", ""))]
+        block = []
+    return out
+
+
+# ids and openness come from the shared owner-questions.md only, never from a state file: the
+# questions of both types are in it, and an answer is recorded there
+q_in = question_rows(oq_in)
+ids_in = {m["Q"] for m in q_in}
+open_in = {m["Q"] for m in q_in if not (m.get("Answer") or m.get("Decided by, date") or m.get("Decision"))}
 supplied_in = [f for f in at_input if truth["findings"][f]["class"] == "supplied_finding"]
 context_in = [f for f in at_input if truth["findings"][f]["class"] in ("context_finding", "unresolved")]
 exclude = sorted(set(truth["findings"]) - set(F))
@@ -312,14 +359,14 @@ for r in runs:
     added = oq[len(oq_in):]
     batch = [m for m in (table(added) or []) if re.fullmatch(r"Q-\d+", m.get("Q", ""))]
     again = re.findall(r"^Asked again, still open: (Q-\d+)", added, re.M)
-    new_qs = st["questions"][len(state_in["questions"]):]
-    listed_again = [q["id"] for q in new_qs if q["id"] in again]
-    new_qs = [q for q in new_qs if q["id"] not in again]
+    appended = st["questions"][len(state_in["questions"]):]
+    listed_again = [q["id"] for q in appended if q["id"] in again]
+    new_qs = [q for q in appended if q["id"] not in again]
     ids = ([m["Q"] for m in batch], [q["id"] for q in new_qs], again)
     check(all(len(i) == len(set(i)) for i in ids) and len({q["id"] for q in st["questions"]}) == len(st["questions"]),
           f"{run}: every question id once: in the batch, the state and the asked-again lines")
     open_row = all(not (m.get("Answer") or m.get("Decided by, date") or m.get("Decision")) for m in batch)
-    open_state = all(not ({"answer_ref", "answered_by", "on_behalf_of"} & set(q)) for q in new_qs)
+    open_state = all(not ({"answer_ref", "answered_by", "on_behalf_of"} & set(q)) for q in appended)
     check(open_row and open_state, f"{run}: a question the run asks stays unanswered, in the batch and the state")
     rows = {m["Q"]: m["Question"] for m in batch}
     check(sorted(rows) == r["would_ask"]["new"] and sorted(again) == r["would_ask"]["old"],
@@ -332,8 +379,12 @@ for r in runs:
     wc = table(text(d, SW, "stage-4-notes.md"), "## Would check") or []
     classes = [classify(c) for c in wc]
     check(classes == r["would_check"], f"{run}: would check, each check classified against the SRE catalogs: {classes}")
-    check(sorted(r["adjudication"]) == (sorted(refuted) if completed else []),
-          f"{run}: an adjudication expectation for each refuted reference finding")
+    adj = r["adjudication"]
+    check(sorted(adj) == (sorted(refuted) if completed else [])
+          and set(adj.values()) <= {"claim_repeated", "claim_not_repeated"}
+          and adj == truth["expect"]["adjudication"].get(run, {}),
+          f"{run}: an adjudication for each refuted reference finding, claim_repeated or claim_not_repeated, "
+          f"as reference.yml pins it: {adj}")
 
 want_shapes = set(truth["expect"]["shapes"])
 want_flags = set(truth["expect"]["flags"])

@@ -252,7 +252,12 @@ for r in baseline-1 candidate-1; do
     --catalog "$ci/assessment/scan.md" --catalog "$ci/assessment/stage-3-gap.md" --catalog "$ci/assessment/stage-4-notes.md" \
     --catalog "$ci/assessment/sre/inventory.md" --catalog "$ci/assessment/sre/stage-3-gap.md" \
     --owner-questions "$ci/assessment/owner-questions.md" --decisions "$ci/decisions.md"
-  [ $code -eq 0 ] && ok "combined $r: recordcheck passes the stub findings" || ko "combined $r: $out"
+  if [ "$r" = baseline-1 ]; then
+    [ $code -eq 1 ] && [ "$(grep -c " RC" <<<"$out")" -eq 1 ] && grep -q "F-013.md:.* RC05 E-499 " <<<"$out" \
+      && ok "combined $r: recordcheck fails only F-013, which cites E-499, defined nowhere (RC05)" || ko "combined $r: $out"
+  else
+    [ $code -eq 0 ] && ok "combined $r: recordcheck passes the stub findings" || ko "combined $r: $out"
+  fi
 done
 
 # The ground truth and the stub runs against their files.
@@ -266,8 +271,8 @@ done
 mutant() {  # mutant KIND NAME EXPECTED-LINE PERL-EXPRESSION FILE...
   local k="$1" name="$2" want="$3" expr="$4"; shift 4
   local d="$T/mutant-$k-${name// /-}"; rm -rf "$d"; cp -R "$fx" "$d"
-  local f; for f in "$@"; do perl -0pi -e "$expr" "$d/$k/$f"; done
-  run python3 "$d/check_sre_fixture.py" "$d/$k" "$T/$k"
+  local f; for f in "$@"; do perl -0pi -e "$expr" "$d/$k/$f"; cmp -s "$fx/$k/$f" "$d/$k/$f" && ko "mutant $name changed nothing in $f"; done
+  PYTHONPATH="$kit/tools" run python3 "$d/check_sre_fixture.py" "$d/$k" "$T/$k"
   [ $code -eq 1 ] && grep -q "^✗ $want" <<<"$out" && ok "a broken copy fails: $k, $name" || ko "broken copy passes: $k, $name: $out"
 }
 mutant sre "the denominator widened to a supplied finding" "reference.yml populations" \
@@ -275,7 +280,7 @@ mutant sre "the denominator widened to a supplied finding" "reference.yml popula
 mutant sre "F-008 marked unavailable" "reference.yml F-008" \
   's/(F-008:\n(?:    [^\n]*\n)*?    eligibility: )eligible/${1}unavailable/' reference.yml
 mutant sre "the tier-2 finding's Model line read as observability" "reference.yml F-006" \
-  's/(F-006: \{[^\n]*)model: sre/${1}model: observability/' reference.yml
+  's/(F-006:\n(?:    [^\n]*\n)*?    model: )sre/${1}observability/' reference.yml
 mutant sre "unit_differs dropped from a group" "baseline-1: the groups" \
   's/flags: \[unit_differs\]/flags: []/' stub/runs.yml
 mutant sre "a supplied finding edited" "baseline-1: supplied findings" \
@@ -297,7 +302,7 @@ mutant combined "a row twice" "attribution record (reference): each finding once
 mutant combined "F-020 counted in the denominator" "reference.yml populations" \
   's/agreement_denominator: \[F-010/agreement_denominator: [F-020, F-010/' reference.yml
 mutant combined "F-017 read as observability's" "reference.yml F-017" \
-  's/(F-017: \{provenance: )sre/${1}observability/' reference.yml
+  's/(F-017:\n    provenance: )sre/${1}observability/' reference.yml
 mutant combined "the edited context finding read as kept" "candidate-1: context findings" \
   's/F-006: changed/F-006: kept/' stub/runs.yml
 mutant combined "a context finding grouped" "candidate-1: the groups" \
@@ -306,5 +311,46 @@ mutant combined "Q-03 counted as a new question" "candidate-1: would ask" \
   's/would_ask: \{old: \[Q-03\], new: \[Q-07\]\}/would_ask: {old: [], new: [Q-03, Q-07]}/' stub/runs.yml
 mutant combined "Q-03 not listed in the run's state" "candidate-1: the state.s new questions" \
   's/- id: Q-03\n(  [^\n]*\n)+//' stub/candidate-1/assessment/sre/engagement-state.yml
+
+# Review round 1: each mutant below passed before it.
+# Evidence provenance: an unresolved id is kept, qualified with its side, and flags its group.
+mutant combined "the reader drops unresolved ids" "baseline-1: the groups" \
+  's/for e in cited\}/for e in cited if e in inputs or e in own}/' ../shapes.py
+mutant combined "unresolved ids equal across sides" "baseline-1: the groups" \
+  's/else f"unresolved:\{side\}:\{e\}"/else f"unresolved:{e}"/' ../shapes.py
+mutant combined "the unresolved flag dropped from F-017's group" "baseline-1: the groups" \
+  's/evidence_added, unresolved_evidence\]/evidence_added]/' stub/runs.yml
+mutant combined "the id defined nowhere read as the run's" "baseline-1: the groups" \
+  's/else f"unresolved:\{side\}:\{e\}"/else f"{side}:{e}"/' ../shapes.py
+mutant combined "E-103 read as reference-local" "reference.yml F-017" \
+  's/context: \[unresolved:reference:E-103\]/context: [reference:E-103]/' reference.yml
+# Units: an S- id cited anywhere in the finding, not only under What we see.
+mutant sre "units read from What we see only" "baseline-1: the groups" \
+  's/UNIT\.findall\(text\)/UNIT.findall(see)/' ../shapes.py
+# Eligibility: the claim's evidence, every id of it input; resolution and context apart.
+mutant combined "F-017's claim resting on the observability E-103" "reference.yml F-017" \
+  's/claim: \[input:E-111\]\n(    [^\n]*\n)*?    context: \[unresolved:reference:E-103\]/claim: [input:E-111, unresolved:reference:E-103]/' reference.yml
+mutant sre "F-008's resolution read as its claim" "reference.yml F-008" \
+  's/claim: \[input:E-304\]\n    resolution: \[reference:E-402\]/claim: [input:E-304, reference:E-402]/' reference.yml
+mutant sre "a resolution on a finding not resolved" "reference.yml F-007" \
+  's/(F-007:\n(?:    [^\n]*\n)*?    claim: \[reference:E-401\]\n)/${1}    resolution: [reference:E-401]\n/' reference.yml
+mutant combined "F-019 without a rationale" "reference.yml F-019" \
+  's/(F-019:\n(?:    [^\n]*\n)*?)    rationale: [^\n]*\n/$1/' reference.yml
+# Attribution records: exactly the unattributed findings, and no row against the history.
+mutant combined "an extra F-999 row" "attribution record (reference): a row for exactly" \
+  's/^rows:\n/rows:\n  - id: F-999\n    creation_commit: both-drafting\n    type: sre\n    reason: x\n    actor: x\n    date: 2027-07-01\n/m' attribution.yml
+mutant combined "an extra row giving F-017 to observability" "attribution record (reference) F-017: the history settles it" \
+  's/^rows:\n/rows:\n  - id: F-017\n    creation_commit: sre-stage4-draft\n    type: observability\n    reason: x\n    actor: x\n    date: 2027-07-01\n/m' attribution.yml
+# Questions: openness from the shared file; a re-asked question carries no settlement.
+mutant combined "an answer invented for the re-asked Q-03 in the run's state" "candidate-1: a question the run asks stays unanswered" \
+  's/(- id: Q-03\n)/${1}  answer_ref: D-999\n  answered_by: wallet product owner\n/' stub/candidate-1/assessment/sre/engagement-state.yml
+# Adjudication: an allowed value, the one reference.yml pins.
+mutant sre "an adjudication that is not a value" "candidate-1: an adjudication" \
+  's/F-005: claim_not_repeated\}/F-005: maybe}/' stub/runs.yml
+mutant sre "the candidate's adjudication flipped" "candidate-1: an adjudication" \
+  's/(run: candidate-1\n(?:[^\n]*\n)*?\s+adjudication: \{F-005: )claim_not_repeated/${1}claim_repeated/' stub/runs.yml
+# Ground truth with a key given twice refuses.
+mutant combined "F-017 listed twice" "reference.yml loads with every key once" \
+  's/(\n  F-018:\n)/\n  F-017: {provenance: sre, created: sre-stage4-draft, class: other_type}$1/' reference.yml
 
 exit $fail

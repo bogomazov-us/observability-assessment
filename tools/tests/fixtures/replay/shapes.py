@@ -12,13 +12,18 @@ are the only evidence both sides share. Every other E- id is qualified by where 
 amended architecture, "Evidence identity"). Prints one line per group: shape, reference ids,
 replay ids, flags.
 
+An id is input: when the input's catalogs define it, side-local (reference: or run:) only when
+that side's own stage 4 catalog defines it (`stage-4-notes.md` beside the findings folder), and
+otherwise unresolved: with its side, from the other type's catalogs or defined nowhere
+(architecture, "Evidence identity"). An unresolved id equals no other id on either side, so it
+never makes an edge, but it stays in the finding's evidence set, so it counts in the Jaccard
+union; the group is flagged unresolved_evidence.
+
 With --assessment sre (story 5.5) the shared catalogs are the SRE type's (`sre/inventory.md`,
-`sre/stage-3-gap.md`), the unit is an `S-` id that is a row of `sre/service-catalogue.md` at the
-input (an `S-` id not there gives no unit), and the flag is unit_differs. An E- id the
-observability type's catalogs define at the input (`scan.md`, `stage-3-gap.md`,
-`stage-4-notes.md`) and the SRE ones do not is `unresolved:` and joins nothing; it still makes
-the finding cite evidence, so it is not malformed. --exclude leaves findings out on both sides:
-the context and unresolved findings of a combined engagement, which are never grouped.
+`sre/stage-3-gap.md`), the side's stage 4 catalog `sre/stage-4-notes.md`, the unit an `S-` id
+cited anywhere in the finding that is a row of `sre/service-catalogue.md` at the input (an `S-`
+id not there gives no unit), and the flag unit_differs. --exclude leaves findings out on both
+sides: the context and unresolved findings of a combined engagement, which are never grouped.
 """
 import itertools
 import os
@@ -49,7 +54,20 @@ def shared(input_dir):
     return ids_in(input_dir, ("scan.md", "stage-3-gap.md"))
 
 
+def local(folder):
+    """E- ids the side's own stage 4 catalog defines: the notes beside its findings folder."""
+    notes = os.path.join(os.path.dirname(os.path.abspath(folder)), "sre" if SRE else "", "stage-4-notes.md")
+    return ids_in(os.path.dirname(notes), ("stage-4-notes.md",))
+
+
+def qualify(e, side, inputs, own):
+    if e in inputs:
+        return f"input:{e}"
+    return f"{side}:{e}" if e in own else f"unresolved:{side}:{e}"
+
+
 def read(folder, side, inputs, exclude=()):
+    own = local(folder)
     out = {}
     for name in sorted(os.listdir(folder)):
         if not re.fullmatch(r"F-\d+\.md", name) or name[:-3] in exclude:
@@ -60,8 +78,8 @@ def read(folder, side, inputs, exclude=()):
         model = re.search(r"\*\*Model:\*\*\s*(\w+)(.*)$", text, re.M)
         cited = E.findall(see)
         out[name[:-3]] = {
-            "functions": set(UNIT.findall(see)) & UNITS if SRE else set(FN.findall(see)),
-            "evidence": {f"input:{e}" if e in inputs else f"{side}:{e}" for e in cited if e not in OTHER},
+            "functions": set(UNIT.findall(text)) & UNITS if SRE else set(FN.findall(see)),
+            "evidence": {qualify(e, side, inputs, own) for e in cited},
             "cites": bool(cited),
             "severity": sev.group(1) if sev else None,
             "model": model.group(1) if model else None,
@@ -125,6 +143,9 @@ def groups(ref, run):
                 flags.append("evidence_missing")
             if side(rs, run, "evidence") - side(cs, ref, "evidence"):
                 flags.append("evidence_added")
+        members = [ref[c] for c in cs] + [run[r] for r in rs]
+        if any(e.startswith("unresolved:") for m in members for e in m["evidence"]):
+            flags.append("unresolved_evidence")
         out.append((shape, cs, rs, flags))
     return sorted(out, key=lambda g: (g[1] or ["~"], g[2]))
 
@@ -132,11 +153,10 @@ def groups(ref, run):
 SRE = False
 UNIT = re.compile(r"\bS-\d+\b")
 UNITS: set = set()          # S- ids that are rows of the SRE catalogue at the input
-OTHER: set = set()          # E- ids only the other type's catalogs define: unresolved, never joined
 
 
 def main():
-    global SRE, UNITS, OTHER
+    global SRE, UNITS
     args, exclude = sys.argv[1:], set()
     while args and args[0].startswith("--"):
         if args[0] == "--assessment" and args[1] == "sre":
@@ -150,7 +170,6 @@ def main():
     if SRE:
         cat = os.path.join(args[0], "sre/service-catalogue.md")
         UNITS = set(re.findall(r"^\| (S-\d+) \|", open(cat, encoding="utf-8").read(), re.M))
-        OTHER = ids_in(args[0], ("scan.md", "stage-3-gap.md", "stage-4-notes.md")) - inputs
     ref, run = read(args[1], "reference", inputs, exclude), read(args[2], "run", inputs, exclude)
     for shape, cs, rs, flags in groups(ref, run):
         print(f"{shape} reference={','.join(cs) or '-'} replay={','.join(rs) or '-'} flags={','.join(flags) or '-'}")

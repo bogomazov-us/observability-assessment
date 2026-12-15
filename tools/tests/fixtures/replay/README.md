@@ -192,7 +192,7 @@ compares), then:
 |---|---|---|
 | SRE type set up in sequence (D-12, D-13) | `sre-setup` | `scope.combined: true` in both state files from here |
 | SRE stages 1 to 3, as in the SRE engagement (D-14 to D-17; Q-05, Q-06) | `sre-input` at the stage 3 confirmation | The SRE input: F-001 and F-002 unattributed (a person, outside both stage 4s), F-003 to F-009 observability's, the observability stage 4 notes present |
-| SRE stage 4 drafted: F-010 to F-018 | `sre-stage4-draft` | SRE provenance; F-017 names observability dimension 8 and cites the observability E-103; F-018 has no Model line |
+| SRE stage 4 drafted: F-010 to F-018 | `sre-stage4-draft` | SRE provenance; F-017 names observability dimension 8, rests on the SRE pages export E-111 and names the observability E-103 as context; F-018 has no Model line |
 | Observability stage 4 re-opened (D-18) | `obs-stage4-reopened` | Both stage 4s drafting from here |
 | F-019 and F-020 added | `both-drafting` | Unattributed whatever their Model line |
 | Observability stage 4 confirmed again (D-19) | `obs-reconfirmed` | |
@@ -205,7 +205,10 @@ Attribution: `attribution-input.yml` gives F-001 and F-002 to observability, so 
 `attribution.yml` gives F-019 to SRE (a reference finding) and leaves F-020 `unresolved` (in
 neither population, listed apart). The SRE population at `sre-reference` is F-010 to F-019; the
 agreement denominator F-010, F-011, F-015, F-017, F-018 and F-019; F-012 refuted; F-014 and F-016
-unavailable; no supplied finding. The observability type replays from `input` to `reference`,
+unavailable; no supplied finding. Each claim says only what its SRE input shows: F-017 the time
+and route of every dock-gateway page (E-111), F-018 the absence of the service from one
+pipeline's export (E-109), F-019 the incident export's `detected_by` field (E-108) and the
+missing SLO (E-315); F-020's narrative reads the export's `cause` field. The observability type replays from `input` to `reference`,
 where its state does not yet declare `scope.combined`: its ground truth and stubs are the ones
 above.
 
@@ -217,10 +220,10 @@ At the SRE paths: `assessment/findings/`, `assessment/owner-questions.md`,
 
 | Engagement | Run | Outcome | Exercises |
 |---|---|---|---|
-| SRE | `baseline-1` | completed | One to one; split, one part joined by rule 1 alone (S-03 and E-103, overlap under half); the refuted F-005 matched; different services on the same evidence (rule 2, unit differs); new; missing; Q-03 new |
+| SRE | `baseline-1` | completed | One to one; split, one part joined by rule 1 alone (S-03 and E-103, overlap under half); the refuted F-005 matched, with S-02 named only under *Why it matters* (unit differs); different services on the same evidence (rule 2, unit differs); new; missing; Q-03 new |
 | SRE | `baseline-2` | blocked | `sre/exports/` unreadable; only the supplied findings |
 | SRE | `candidate-1` | completed | Ambiguous; merge with the Model line naming observability; malformed (B- rows only); a finding on S-07, not in the catalogue (no unit), new; the refuted claim not repeated; Q-02 asked again, Q-03 new; three checks: E-303, new, new |
-| Combined | `baseline-1` | completed | F-017 matched by a finding naming the SRE model (model differs), joined through E-111 while its E-103 is unresolved; every context finding kept |
+| Combined | `baseline-1` | completed | F-017 matched by a finding naming the SRE model (model differs), joined through S-03 and E-111 while E-103 is unresolved on both sides (`unresolved_evidence`); F-013 cites E-499, defined nowhere: kept in its set, its overlap with F-010 is 1/3 and it is new (dropping E-499 would make it 1/2 and join it); every context finding kept |
 | Combined | `candidate-1` | completed | Q-03, opened by observability, asked again and listed in the run's SRE state: not new; Q-07 new; the context F-006 edited to name the SRE model, still context (changed); F-019 merged with F-015; checks: E-314, and one only the observability catalog holds (new) |
 
 Across the SRE runs every shape and every flag appears, `unit_differs` in place of
@@ -234,10 +237,32 @@ stories that consume it may refine it:
 - **Evidence ids in the combined format.** The kit does not say whether `E-` blocks continue
   across types; the plan says SRE stage 4 continues `E-4xx`. The fixture continues every block,
   so no id is defined by both types' catalogs.
-- **The SRE unit.** An `S-` id under *What we see* that is a row of `sre/service-catalogue.md`
-  at the input; the flag is `unit_differs`. An `E-` id only the other type's catalogs define is
-  `unresolved:`, joins nothing and does not make a finding malformed.
-- **Attribution records.** Rows with `id`, `creation_commit`, `type`, `reason`, `actor`, `date`
+- **The SRE unit.** An `S-` id cited anywhere in the finding that is a row of
+  `sre/service-catalogue.md` at the input; the flag is `unit_differs`. The architecture's
+  Grouping section reads the unit from "the `S-` ids it cites that are rows of the frozen
+  `sre/service-catalogue.md`", and the evidence from "the `E-` ids under *What we see*": the
+  first is not limited to that paragraph.
+- **Evidence provenance.** `input:` when the SRE input catalogs define the id; `reference:` or
+  `run:` only when that side's own SRE stage 4 catalog (`assessment/sre/stage-4-notes.md`)
+  defines it; otherwise `unresolved:<side>:`, an id from the other type's catalogs or defined
+  nowhere. An unresolved id equals no other, so it makes no edge, but it stays in the set and
+  counts in the Jaccard union; its group is flagged `unresolved_evidence`. It does not make a
+  finding malformed.
+- **Eligibility.** The ground truth keeps a person's reading per finding: `claim` (the ids the
+  claim rests on), `resolution` (ids that record only a resolution, on a resolved finding),
+  `context`, and a `rationale`. Together they are exactly the finding's cited ids. A finding is
+  eligible when it has claim ids and every one is `input:`; a resolution or context id outside
+  the snapshot does not make it unavailable (F-008: the claim on E-304, E-402 the resolution).
+- **Attribution records** hold a row for exactly the findings the history leaves unattributed
+  (at the input, or new at the reference), and a row for a finding the history settles is
+  refused.
+- **Open questions** are read from the shared `assessment/owner-questions.md` alone: a row with
+  no answer, decider or decision is open. A question a run asks again carries no `answer_ref`,
+  `answered_by` or `on_behalf_of` in the run's state.
+- **Adjudication** is `claim_repeated` or `claim_not_repeated`, and `reference.yml` pins the
+  intended one per run under `expect.adjudication`.
+- **Ground truth** is read with the replay tool's loader, which refuses a key given twice.
+- **Attribution record rows** have `id`, `creation_commit`, `type`, `reason`, `actor`, `date`
   under `rows:`; `creation_commit` names a tag, which a test resolves before writing the record
   into its store, since the hashes depend on PyYAML.
 - **Combined or not** is read at the commit the finding is read at (the input or the reference);
