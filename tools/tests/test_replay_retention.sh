@@ -254,6 +254,11 @@ held, refusals = replay.check_retention(sys.argv[2], today=datetime.date(2027, 6
 sys.exit(0 if held is None and refusals else 1)
 PY2
 [ $code -eq 0 ] && ok "  ... and the check for sre refuses under it" || ko "  a malformed key authorized sre: $out"
+# a structure that contains itself through a YAML alias is a malformed field, never a crash
+tagged "assessments: &a [*a], a list inside itself" RT04 "assessments names an unknown type" 'assessments: &a [*a]'
+base; edit 's/^data_categories:[^\n]*/data_categories: &a {self: *a}/m'
+refuses "data_categories: &a {self: *a}, a mapping inside itself" RT04 "data_categories is a list"
+tagged "assessments: &a [*a, !!bool sre]" RT04 "assessments holds a value its YAML tag cannot hold" 'assessments: &a [*a, !!bool sre]'
 base; edit 's/^decision_ref:[^\n]*/decision_ref: !!timestamp D-14/m'
 refuses "decision_ref: !!timestamp D-14 is not the text D-14" RT04 "decision_ref holds a value its YAML tag cannot hold: !!timestamp 'D-14'"
 base; edit 's/^store:[^\n]*/store: !!timestamp \/srv\/replay-store\/tallowmere/m'

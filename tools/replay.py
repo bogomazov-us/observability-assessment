@@ -161,13 +161,19 @@ def _null(loader, node):
 
 
 def holds_malformed(v):
-    """True when v is, or a list or mapping in it holds, a Malformed value."""
-    if isinstance(v, Malformed):
-        return True
-    if isinstance(v, list):
-        return any(holds_malformed(x) for x in v)
-    if isinstance(v, dict):
-        return any(holds_malformed(k) or holds_malformed(x) for k, x in v.items())
+    """True when v is, or a list or mapping in it holds, a Malformed value. Iterative, and each
+    container is visited once: a YAML alias may make a structure contain itself (&a [*a]), and
+    such a field is then refused by its own check (RT04), never by a RecursionError."""
+    seen, todo = set(), [v]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, Malformed):
+            return True
+        if isinstance(x, (list, dict)):
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            todo.extend(x if isinstance(x, list) else [y for kv in x.items() for y in kv])
     return False
 
 
