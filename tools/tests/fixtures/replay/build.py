@@ -1267,13 +1267,14 @@ def c019(status, date):
 
 
 def c020(status, date):
-    finding("F-020", "A firmware update recorded as an incident's cause is not in the deploy export", status, date, "export", "tenant",
-            "P3, because a change that caused an incident is not counted as a deploy",
-            X("Service S-03, `dock-gateway`: the cause field of INC-205 records a dock firmware update (@e1.3), and "
-              "none of the 8 deploys from 2027-04-03 to 04-30 is a firmware update (@e1.4)."),
-            "Low: one incident; INC-205 is in March, outside the deploy export's window, and the firmware tool was not read.",
-            "Change failure would be understated once it is measured.",
-            "Record firmware updates as deploys. Owner: hardware team lead.",
+    finding("F-020", "An incident's recorded cause, a firmware update, cannot be traced to a deploy on record", status, date, "export", "tenant",
+            "P3, because a change that caused an incident has no deploy record to trace it to",
+            X("Service S-03, `dock-gateway`: the cause field of INC-205, on 2027-03-20, records a dock firmware update "
+              "(@e1.3). The deploy export covers 2027-04-03 to 04-30 only, after INC-205, and its 8 rows have no "
+              "field that names what kind of change a deploy was (@e1.4)."),
+            "Low: one incident; the export cannot show a March deploy, and the firmware tool was not read, so whether firmware updates are recorded anywhere is not shown.",
+            "Change failure would be understated once it is measured, if firmware updates are not recorded as deploys.",
+            "Find where firmware updates are recorded, and bring them into the deploy record. Owner: hardware team lead.",
             "sre, dimension 6", "The next firmware update is in the deploy export.", "G-02.")
 
 
@@ -1425,7 +1426,7 @@ COMBINED_VERDICTS = [
     ("F-017", "All 5 dock-gateway pages at night, to `hardware-oncall`, 2027-04-03 to 04-30", "@e1.6: reproduced", "confirmed"),
     ("F-018", "No rider-notifications deploy in the pipeline export, 2027-04-03 to 04-30", "@e1.4: reproduced", "confirmed"),
     ("F-019", "INC-204 detected by `wallet-api-5xx`; no wallet SLO defined", "@e1.3: reproduced", "confirmed"),
-    ("F-020", "INC-205's recorded cause, a firmware update, not in the deploy export", "@e1.3: reproduced", "confirmed"),
+    ("F-020", "INC-205's recorded cause, a firmware update; the deploy export holds no record that could trace it", "@e1.3, @e1.4: reproduced", "confirmed"),
 ]
 
 
@@ -1510,12 +1511,13 @@ Leave {i}, as the sponsor gave it in writing (the fields of a replay's retention
 
 
 def k14_review_conflict(snap):
-    """On a branch from the SRE verdict commit: the SRE stage 4 confirmation with one review file
-    both state files name (RS15). The main line names no file twice."""
+    """On the branch joint-review, from the SRE verdict commit: the SRE stage 4 confirmation with
+    one review file both state files name (RS23), tagged review-conflict. The branch and the tag
+    have different names, so the tag is never ambiguous. The main line names no file twice."""
     global LEAVE
     sha, saved = snap
     LEAVE = ""
-    git("checkout", "-q", "-b", "review-conflict", sha)
+    git("checkout", "-q", "-b", "joint-review", sha)
     STATE.clear(); STATE.update(saved[0])            # noqa: E702
     SRE.clear(); SRE.update(saved[1])                # noqa: E702
     REGISTER[:] = saved[2]

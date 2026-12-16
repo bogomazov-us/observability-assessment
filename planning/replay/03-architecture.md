@@ -64,7 +64,7 @@ without it, observability, as there. The type sets the default state file
 (`assessment/engagement-state.yml` or `assessment/sre/engagement-state.yml`); `--state` may still
 name another. The option chooses and the state file verifies: its `assessment` field (absent
 means observability, as `stagegate.py` reads it) must name the chosen type at the input and at the
-reference commit, or `snapshot` refuses (RS13). The type is recorded as `assessment:` in the
+reference commit, or `snapshot` refuses (RS21). The type is recorded as `assessment:` in the
 manifest and on every entry of the run ledger, and every consuming command checks it
 ([The manifest, version 2](#the-manifest-version-2)).
 
@@ -88,7 +88,7 @@ record therefore gains `cross_type_context` (true or false; absent means false):
 it true only when the leave's data categories cover the other type's findings shared in
 `findings/` and the other type's state-file metadata, read for context and attribution only. It
 does not authorize a replay of the other type. Shared context is covered when `assessments` lists
-both types or `cross_type_context` is true. In a combined engagement, `snapshot` refuses (RS17)
+both types or `cross_type_context` is true. In a combined engagement, `snapshot` refuses (RS25)
 before it reads the other type's state file or copies any finding, unless shared context is
 covered; so does every later command that reads those files. A value other than true or false
 refuses (RT04). An engagement of one type needs neither.
@@ -99,7 +99,7 @@ findings and owner questions in the working folder itself, shared by the types
 the state file's folder, and the **working folder** is the one that holds `findings/` and
 `owner-questions.md`. For observability they are one folder. For SRE the working folder is the
 type folder's parent, and the type folder must be named `sre`; `snapshot` refuses another
-layout (RS14), which the kit does not define.
+layout (RS22), which the kit does not define.
 
 **One retention record; a manifest, a ledger and a store folder per type.**
 
@@ -172,7 +172,7 @@ the risk register, which is not a stage 4 input, as in 2.2.
 any pattern is applied: the kit finds review files beside the state file or one folder up
 (`harness-metrics.py`), so an SRE review may sit in the shared working folder. The patterns then
 apply within the type folder. Ownership that conflicts refuses the snapshot, naming the file
-(RS15): both state files name it, or one names a file inside the other type's folder. Only this
+(RS23): both state files name it, or one names a file inside the other type's folder. Only this
 type's `stage_4_work` at the input refuses (RS04); the other type's stage 4 work is `other_type`,
 left out and listed by path.
 
@@ -199,7 +199,8 @@ Attribution follows the finding's original id and creation commit only. Later ed
 Model-line changes never move it.
 
 The class then follows. At the input: this type's, `supplied_finding`; the other type's,
-`context_finding`. New at the reference: this type's, `reference_finding`; the other type's,
+`context_finding`. In a combined engagement these replace story 2.2's declaration: `--supplied`
+stays for an engagement of one type at the input, and refuses in a combined one (RS26). New at the reference: this type's, `reference_finding`; the other type's,
 `other_type`, listed by path. An unattributed finding needs a person's attribution, at the time
 its part of the population requires (below). The manifest records each finding's original id,
 its creation commit and the provenance found.
@@ -222,7 +223,7 @@ reference population are settled at different times:
 
 - **Input attribution, before the manifest.** Input classification decides what the snapshot
   holds as supplied and as context, and the manifest is written once. So `snapshot` lists every
-  unattributed finding at the input with its creation commit and refuses (RS16) while any of them
+  unattributed finding at the input with its creation commit and refuses (RS24) while any of them
   has no row in `attribution-input.yml`. That file sits beside the type's store folder, not in it
   (`STORE/attribution-input.yml`, `STORE/sre/attribution-input.yml`), so the write-once rule of
   `stage-4/` holds. On the run that succeeds, its rows and hash go into the manifest, and
@@ -273,9 +274,11 @@ Story 2.2 writes `manifest: 1`, for observability alone. Story 2.5 writes `manif
   record.
 
 Every consuming command (`verify`, `eligibility`, `prepare`, `preflight`, `collect`, `group`,
-`report`, and `harness-metrics.py`) refuses a manifest that is not version 2, one whose
-`assessment` differs from `--assessment` or from the folder it was read from, and a run entry
-whose `assessment` differs from its ledger's. A version 1 manifest is not migrated: 0.24.0 carries
+`report`, and `harness-metrics.py`) refuses a manifest that is not version 2 (RM02), one whose
+`assessment` differs from `--assessment` (RM03) or from the folder it was read from (RM04), one
+whose store folders are not its type's (RM05), and a
+run entry whose `assessment` differs from its ledger's. Story 2.5 ships the shared reader,
+`read_manifest()`, with these refusals; each consuming story calls it. A version 1 manifest is not migrated: 0.24.0 carries
 stories 2.2 and 2.5 together, so none exists outside the tests, and one written on a combined
 engagement may have taken the other type's findings as supplied. The refusal says to snapshot
 again, after the person deletes the old one under the leave.

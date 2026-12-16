@@ -84,14 +84,45 @@ GitHub are taken from the section of the tagged version.
   finding at the input not declared, a declared one absent, or one changed while stage 4 had
   begun (an earlier run's finding left behind); an unsafe path, a symbolic link or a submodule
   in either tree; a file under `findings/` not named `F-NNN.md`; paths that differ only in case;
-  a register outside the repository; an SRE layout, which has no table yet; a store that does
-  not exist; `replay/` reached through a symbolic link; a second snapshot; an earlier one left
-  incomplete; a tree that cannot be read; and a failed write. Publication takes two steps (the
-  store's folder, then the manifest) with a marker between them: a failure removes what the run
-  made and names anything it could not remove, and an interrupted run is refused next time as
-  incomplete. Stage 4 drafts, notes, reviews and progress logs go nowhere. Tests:
+  a register outside the repository; a store that does not exist; `replay/` reached through a
+  symbolic link; a second snapshot; an earlier one left incomplete; a tree that cannot be read;
+  and a failed write. Publication takes two steps (the store's folder, then the manifest) with
+  a marker between them: a failure removes what the run made and names anything it could not
+  remove, and an interrupted run is refused next time as incomplete. Stage 4 drafts, notes,
+  reviews and progress logs go nowhere. Tests:
   `tools/tests/test_replay_snapshot.sh`; `test_replay_boundary.sh` now starts each run from an
   empty store and declares F-001 and F-002.
+- **Replay snapshot: both assessment types** (backlog 33, story 2.5): `replay.py snapshot` takes
+  `--assessment observability|sre` (default observability); the default state file follows it,
+  and the state file's `assessment` must name the type at both commits (RS21) and sit in the
+  type's folder (RS22). The SRE type has its own class table, from the SRE stage prompts and the
+  kit's path table, checked against them both ways, and writes to `STORE/sre/stage-4/` and
+  `replay/sre/manifest.yml`, apart from the observability type. In a combined engagement each
+  finding's provenance comes from its creation commit (the stage 4 drafting there alone, or
+  unattributed), never its Model line: the other type's findings are context, in the snapshot and
+  never supplied; the other type's files are `other_type`, left out; every reference candidate,
+  unattributed ones included, is stored and hashed. An unattributed finding at the input needs a
+  row in `STORE[/sre]/attribution-input.yml` (RS24, which also refuses a malformed row); a review
+  file both state files name, or a review entry naming a finding, a state file, a register or a
+  confirmed output, refuses (RS23); a leave that does not cover shared context refuses (RS25); `--supplied` stays
+  for an engagement of one type and refuses in a combined one (RS26). `scope.combined` is checked
+  against the other type's state file in each boundary's tree, before any of its content is
+  read: a missing, false or text marker beside it, or true without it, refuses (RS27); a
+  `--decisions` that names the other type's file refuses (RS28); a review file the other state
+  names is the other type's before the patterns, never before a protected file; an unreadable
+  state, a history that fails during provenance, an unusable or incomplete frozen attribution of
+  the other type (or one whose presence cannot be checked) and a linked `STORE/sre/` each refuse
+  before anything after them is read.
+  The manifest is version 2 (`schemas/replay-manifest.schema.yml`): the type, each finding's
+  original id, creation commit and provenance, the input's populations and attribution record.
+  `read_manifest()`, for every later command, refuses a version 1 manifest and one read with the
+  other type (RM01 to RM04), one reached through a link (RM01) and one naming another type's
+  store folders (RM05). The plan's proposed RS13 to RS17 were ids story 2.2 had already
+  given: the new refusals take RS21 to RS28, and the plan says so. Fixture: F-020's narrative now
+  claims only what its evidence shows, and the combined build's branch is `joint-review`, so the
+  tag `review-conflict` names one ref; the observability build is unchanged.
+  Tests: `tools/tests/test_replay_types.sh`, on the SRE and combined engagements; the snapshot
+  test covers version 2 and the SRE table.
 
 ## 0.23.0 — 2026-12-07
 

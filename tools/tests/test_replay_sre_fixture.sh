@@ -209,9 +209,14 @@ def review_files(repo, rev):
 both = lambda repo, rev: [p for p, t in review_files(repo, rev).items() if len(t) == 2]  # noqa: E731
 check(both(C, "review-conflict") == ["assessment/reviews/stage-4-joint.md"] and not both(C, "sre-reference")
       and confirmations(C, "sre-input", "review-conflict") == [sha(C, "review-conflict")],
-      "combined: at review-conflict, a reference candidate off the main line, both state files name one review file (RS15); never on main")
+      "combined: at review-conflict, a reference candidate off the main line, both state files name one review file (RS23); never on main")
 anc = subprocess.run(["git", "-C", C, "merge-base", "--is-ancestor", "review-conflict", "main"]).returncode
 check(anc != 0, "combined: review-conflict is on a branch of its own")
+def names(kind):
+    return set(subprocess.run(["git", "-C", C, "for-each-ref", "--format=%(refname:lstrip=2)", f"refs/{kind}"],
+                              capture_output=True, text=True, check=True).stdout.split())
+check(not names("heads") & names("tags") and "joint-review" in names("heads"),
+      "combined: no branch shares a tag's name (the branch is joint-review), so every tag names one ref")
 qs = {q["id"]: q for q in state(C, "sre-input", sre=False)["questions"]}
 check("answer_ref" not in qs["Q-03"] and [q["id"] for q in state(C, "sre-input")["questions"]] == ["Q-05", "Q-06"],
       "combined: Q-03, opened by observability, still open at sre-input; SRE questions continue the sequence (Q-05, Q-06)")
