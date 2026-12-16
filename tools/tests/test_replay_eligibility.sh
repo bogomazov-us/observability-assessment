@@ -20,17 +20,24 @@ kit="$here/../.."
 fx="$here/fixtures/replay"
 T="$(mktemp -d)"; trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 fail=0
-ok() { echo "✓ $*"; }
-ko() { echo "✗ $*"; fail=1; }
+ok() { local id="$1"; shift; LAST="$id"; echo "✓ [$id] $*"; }
+ko() { local id="$1"; shift; LAST="$id"; echo "✗ [$id] $*"; fail=1; }
 run() { set +e; out="$("$@" 2>&1)"; code=$?; set -e; }
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMMITTER_NAME="Replay Fixture" \
   GIT_COMMITTER_EMAIL=fixture@replay GIT_AUTHOR_DATE=2027-07-10T09:00:00+00:00 GIT_COMMITTER_DATE=2027-07-10T09:00:00+00:00
 # The driver of test_replay_verify.sh (its comment says what each log and DENY_ variable does), with
 # a fifth log: `WRITE PATH`, a file created (O_CREAT) or renamed into place in the store or the
-# repository; DENY_WRITE and DENY_RENAME make that fail with a permission error.
+# repository; DENY_WRITE and DENY_RENAME make that fail with a permission error. Here every DENY_
+# value is a glob (fnmatch) of the full path, and four more fail one call: DENY_FDWRITE (os.write
+# to a file whose path matches), DENY_FSYNC (os.fsync), DENY_UNLINK (os.unlink) and DENY_FLOCK
+# (any flock, with "operation not supported"). LOCK_WAIT sets replay.LOCK_WAIT (seconds). Two
+# handshakes make races deterministic, with no sleep standing in for an order: PAUSE=FUNCTION and
+# PAUSE_DIR stop the command when it calls replay.FUNCTION (inside the engagement's lock, after
+# its checks, before it publishes): it creates PAUSE_DIR/reached, then waits for PAUSE_DIR/go;
+# BUSY_FILE is created the first time the command finds the lock held by another.
 cat >"$T/drive.py" <<'PY'
-import builtins, datetime, errno, os, stat, subprocess, sys
+import builtins, datetime, errno, fcntl, fnmatch, os, stat, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
 import replay
 day = sys.argv[2]
@@ -52,7 +59,7 @@ def full(p, dir_fd=None):
 def under(p, top):
     return p == top or p.startswith(top + "/")
 def deny(var, p):
-    if os.environ.get(var) and p == os.environ[var]:
+    if os.environ.get(var) and fnmatch.fnmatchcase(p, os.environ[var]):
         raise PermissionError(errno.EACCES, "Permission denied", p)
 swap = (os.environ["SWAP"].split("|") + ["1", "open"])[:4] if os.environ.get("SWAP") else None
 if swap and len(os.environ["SWAP"].split("|")) == 3:
@@ -145,6 +152,49 @@ def o_fstat(fd):
     return real["fstat"](fd)
 os.open, os.listdir, os.scandir, os.lstat, os.stat, builtins.open = o_open, o_listdir, o_scandir, o_lstat, o_stat, b_open
 os.fstat = o_fstat
+for name, var in (("write", "DENY_FDWRITE"), ("fsync", "DENY_FSYNC")):
+    def fd_hook(fd, *a, _real=getattr(os, name), _var=var):
+        if os.environ.get(_var):
+            try:
+                p = fdpath(fd)
+            except OSError:
+                p = ""
+            deny(_var, p)
+        return _real(fd, *a)
+    setattr(os, name, fd_hook)
+real["unlink"] = os.unlink
+def o_unlink(p, *, dir_fd=None):
+    deny("DENY_UNLINK", full(p, dir_fd))
+    return real["unlink"](p, dir_fd=dir_fd)
+os.unlink = o_unlink
+if os.environ.get("LOCK_WAIT"):
+    replay.LOCK_WAIT = float(os.environ["LOCK_WAIT"])
+real["flock"] = fcntl.flock
+def o_flock(fd, op):
+    if os.environ.get("DENY_FLOCK"):
+        raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+    try:
+        return real["flock"](fd, op)
+    except BlockingIOError:
+        busy = os.environ.get("BUSY_FILE")
+        if busy and not os.path.exists(busy):
+            open(busy, "w").close()
+        raise
+fcntl.flock = o_flock
+def until(path, limit=60):  # a handshake: wait for path, bounded
+    end = time.monotonic() + limit
+    while not os.path.exists(path):
+        if time.monotonic() > end:
+            raise SystemExit(f"PAUSE: {path} did not appear within {limit} seconds")
+        time.sleep(0.01)
+if os.environ.get("PAUSE"):
+    paused = getattr(replay, os.environ["PAUSE"])
+    def pause(*a, **k):
+        d = os.environ["PAUSE_DIR"]
+        open(os.path.join(d, "reached"), "w").close()
+        until(os.path.join(d, "go"))
+        return paused(*a, **k)
+    setattr(replay, os.environ["PAUSE"], pause)
 real_run = subprocess.run
 def g_run(args, *a, **k):
     print("GIT " + " ".join(map(str, args[3:] if args[:2] == ["git", "-C"] else args)), file=sys.stderr)
@@ -163,6 +213,21 @@ cmd() {
   local c="$1" repo="$2" type="$3"; shift 3
   run python3 "$T/drive.py" "$kit/tools" "${DAY:-2027-07-16}" "$c" --repo "$repo" --assessment "$type" "$@"
 }
+# bgrun NAME DAY ARGS...: the driver in the background, its output in $T/NAME.out and its exit code,
+# when it ends, in $T/NAME.code; wait_for PATH [SECONDS]: a handshake, PATH waited for (default 60
+# seconds; 1 when it never appears); outcome NAME: $out and $code from a background run
+bgrun() {
+  local n="$1" day="$2"; shift 2
+  rm -f "$T/$n.out" "$T/$n.code"
+  { c=0; python3 "$T/drive.py" "$kit/tools" "$day" "$@" >"$T/$n.out" 2>&1 || c=$?; echo $c >"$T/$n.code"; } &
+}
+wait_for() {
+  local i=0 n=$(( ${2:-60} * 100 ))
+  while [ ! -e "$1" ]; do i=$((i + 1)); [ $i -lt $n ] || return 1; sleep 0.01; done
+}
+outcome() { wait_for "$T/$1.code" 120 || echo 9 >"$T/$1.code"; out="$(cat "$T/$1.out")"; code="$(cat "$T/$1.code")"; }
+# mode FILE: its permission bits, in octal
+mode() { python3 -c 'import os, stat, sys; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))' "$1"; }
 snapshot() {
   local repo="$1" type="$2" a="$3" b="$4"; shift 4
   run python3 "$T/drive.py" "$kit/tools" 2027-07-15 snapshot --repo "$repo" --assessment "$type" --input-commit "$a" \
@@ -174,7 +239,8 @@ only() {
   local got want
   got="$({ grep -oE ': R[TBSM][0-9]{2} ' <<<"$out" || true; } | tr -d ': ' | sort -u | tr '\n' ' ')"
   want="$(printf '%s\n' "$@" | sort -u | tr '\n' ' ')"
-  [ "$got" = "$want" ] && ok "  and no other reason" || ko "  reasons $got, expected $want: $out"
+  local id="$LAST/only"
+  [ "$got" = "$want" ] && ok "$id" "  and no other reason" || ko "$id" "  reasons $got, expected $want: $out"
 }
 # has RULE TEXT: exit 1 and a line holding `: RULE ` and TEXT
 has() { [ $code -eq 1 ] && grep -F ": $1 " <<<"$out" | grep -qF -- "$2"; }
@@ -256,13 +322,13 @@ PY
 
 # ---- the observability fixture ----
 E="$T/eng"
-run "$fx/build.sh" "$E"; [ $code -eq 0 ] || { ko "the fixture does not build: $out"; exit 1; }
+run "$fx/build.sh" "$E"; [ $code -eq 0 ] || { ko E-001 "the fixture does not build: $out"; exit 1; }
 mkdir -p "$E/replay" "$T/store"
 ST="$(cd "$T/store" && pwd -P)"; ER="$(cd "$E" && pwd -P)"
 export STORE_WATCH="$ST" REPO_WATCH="$ER"
 record "$E" D-14 "$ST"
 snapshot "$E" observability input reference --supplied F-001,F-002
-[ $code -eq 0 ] || { ko "the observability snapshot is not written: $out"; exit 1; }
+[ $code -eq 0 ] || { ko E-002 "the observability snapshot is not written: $out"; exit 1; }
 M="$E/replay/manifest.yml" S4="$ST/stage-4"; SH="$S4/eligibility.yml" AT="$S4/attribution.yml"
 cp -Rp "$ST" "$T/o-pristine"; cp "$M" "$T/o-manifest"
 # opristine: the store and the manifest as the snapshot wrote them
@@ -276,8 +342,8 @@ cmd eligibility "$E" observability
 [ $code -eq 0 ] && [ -f "$SH" ] && [ ! -e "$AT" ] && [ "$before" = "$(stored; shasum -a 256 "$M")" ] \
   && [ "$(grep '^WRITE ' <<<"$out")" = "WRITE $SH" ] \
   && python3 - "$SH" "$M" "$fx/reference.yml" <<'PY' \
-  && ok "observability: eligibility writes the sheet: every reference finding once (F-001 to F-009), the supplied ones marked, nothing filled; no reference attribution record for a reference of one type; nothing stored and not the manifest changed" \
-  || ko "observability: eligibility: $out"
+  && ok E-003 "observability: eligibility writes the sheet: every reference finding once (F-001 to F-009), the supplied ones marked, nothing filled; no reference attribution record for a reference of one type; nothing stored and not the manifest changed" \
+  || ko E-003 "observability: eligibility: $out"
 import sys, yaml
 sheet, m, truth = (yaml.safe_load(open(p)) for p in sys.argv[1:4])
 rows = sheet["findings"]
@@ -288,77 +354,77 @@ assert sheet["assessment"] == "observability" and sheet["reference_commit"] == m
 PY
 # Before it writes, every stored file is verified: each is hashed (CONTENT) before the WRITE.
 printf '%s\n' "$out" >"$T/out.log"
-python3 - "$T/out.log" <<'PY' && ok "  every stored file is verified (22 hashed) before the sheet is written" || ko "  order: $out"
+python3 - "$T/out.log" <<'PY' && ok E-004 "  every stored file is verified (22 hashed) before the sheet is written" || ko E-004 "  order: $out"
 import sys
 lines = open(sys.argv[1]).read().splitlines()
 content = [i for i, l in enumerate(lines) if l.startswith("CONTENT ") and ("/snapshot/" in l or "/reference/" in l)]
 write = [i for i, l in enumerate(lines) if l.startswith("WRITE ")]
 sys.exit(0 if len(content) == 22 and write and max(content) < min(write) else 1)
 PY
-schema_ok "$SH" replay-eligibility.schema.yml && ok "  the sheet eligibility writes validates against schemas/replay-eligibility.schema.yml" || ko "  schema: blank sheet"
+schema_ok "$SH" replay-eligibility.schema.yml && ok E-005 "  the sheet eligibility writes validates against schemas/replay-eligibility.schema.yml" || ko E-005 "  schema: blank sheet"
 cp "$SH" "$T/o-sheet-blank"
 
 cmd eligibility "$E" observability
-has RM20 "$SH: RM20 is already there" && unwritten && ok "observability: eligibility refuses to write over a sheet already there (RM20)" || ko "observability: second eligibility: $out"
+has RM20 "$SH: RM20 is already there" && unwritten && ok E-006 "observability: eligibility refuses to write over a sheet already there (RM20)" || ko E-006 "observability: second eligibility: $out"
 only RM20
 w "$SH"; mv "$SH" "$T/sheet-aside"
 DENY_LSTAT="$SH" cmd eligibility "$E" observability
 has RM09 "$SH: RM09 whether it is there cannot be checked" && unwritten \
-  && ok "observability: eligibility refuses when the sheet's presence cannot be checked (RM09), never taken for absent" || ko "observability: eligibility lstat: $out"
+  && ok E-007 "observability: eligibility refuses when the sheet's presence cannot be checked (RM09), never taken for absent" || ko E-007 "observability: eligibility lstat: $out"
 only RM09
 mv "$T/sheet-aside" "$SH"
 
 cmd prepare "$E" observability
 has RM15 "row 1 (F-003): eligibility is not filled" && unwritten && ! frozen_in "$M" \
-  && ok "observability: prepare refuses a sheet not filled (RM15) and freezes nothing" || ko "observability: blank sheet: $out"
+  && ok E-008 "observability: prepare refuses a sheet not filled (RM15) and freezes nothing" || ko E-008 "observability: blank sheet: $out"
 only RM15
 cmd group "$E" observability
-has RM19 "nothing is frozen" && sheetless && ok "observability: group refuses before the first prepare (RM19), reading neither file" || ko "observability: group before prepare: $out"
+has RM19 "nothing is frozen" && sheetless && ok E-009 "observability: group refuses before the first prepare (RM19), reading neither file" || ko E-009 "observability: group before prepare: $out"
 only RM19
 
 fill "$SH" "$fx/reference.yml"; cp "$SH" "$T/o-sheet-filled"
-schema_ok "$SH" replay-eligibility.schema.yml && ok "  the filled sheet validates against the schema" || ko "  schema: filled sheet"
+schema_ok "$SH" replay-eligibility.schema.yml && ok E-010 "  the filled sheet validates against the schema" || ko E-010 "  schema: filled sheet"
 # sheet_case NAME RULE TEXT PYTHON: the filled sheet changed by PYTHON, then prepare refuses with RULE
 # and TEXT, freezes nothing and writes nothing
 sheet_case() {
   cp "$T/o-sheet-filled" "$SH"; fill "$SH" "$fx/reference.yml" "$4"
   cmd prepare "$E" observability
-  has "$2" "$3" && unwritten && ! frozen_in "$M" && ok "observability: $1 refuses prepare ($2)" || ko "observability: $1: $out"
+  has "$2" "$3" && unwritten && ! frozen_in "$M" && ok "$ID" "observability: $1 refuses prepare ($2)" || ko "$ID" "observability: $1: $out"
   only "$2"
 }
-sheet_case "a missing row" RM14 "F-005 has no row" 'doc["findings"] = [r for r in rows if r["id"] != "F-005"]'
-sheet_case "a duplicate row" RM14 "row 10 (F-003): F-003 has a row already (row 1 (F-003))" 'rows.append(dict(rows[0]))'
-sheet_case "an unknown id" RM14 "row 10 (F-099): F-099 is an unknown id here" 'rows.append(dict(rows[0], id="F-099"))'
-sheet_case "a supplied finding marked not supplied" RM14 "supplied is false, but the manifest has F-001 supplied" \
+ID=E-011 sheet_case "a missing row" RM14 "F-005 has no row" 'doc["findings"] = [r for r in rows if r["id"] != "F-005"]'
+ID=E-012 sheet_case "a duplicate row" RM14 "row 10 (F-003): F-003 has a row already (row 1 (F-003))" 'rows.append(dict(rows[0]))'
+ID=E-013 sheet_case "an unknown id" RM14 "row 10 (F-099): F-099 is an unknown id here" 'rows.append(dict(rows[0], id="F-099"))'
+ID=E-014 sheet_case "a supplied finding marked not supplied" RM14 "supplied is false, but the manifest has F-001 supplied" \
   'next(r for r in rows if r["id"] == "F-001")["supplied"] = False'
-sheet_case "a finding marked supplied that is not" RM14 "supplied is true, but the manifest has F-003 not supplied" \
+ID=E-015 sheet_case "a finding marked supplied that is not" RM14 "supplied is true, but the manifest has F-003 not supplied" \
   'rows[0]["supplied"] = True'
-sheet_case "an eligibility other than D10's" RM15 "row 1 (F-003): eligibility is 'maybe'" 'rows[0]["eligibility"] = "maybe"'
-sheet_case "an eligibility written as a boolean" RM15 "row 1 (F-003): eligibility is True" 'rows[0]["eligibility"] = True'
-sheet_case "an unavailable finding with no reason" RM15 "(F-007): eligibility unavailable needs a reason" \
+ID=E-016 sheet_case "an eligibility other than D10's" RM15 "row 1 (F-003): eligibility is 'maybe'" 'rows[0]["eligibility"] = "maybe"'
+ID=E-017 sheet_case "an eligibility written as a boolean" RM15 "row 1 (F-003): eligibility is True" 'rows[0]["eligibility"] = True'
+ID=E-018 sheet_case "an unavailable finding with no reason" RM15 "(F-007): eligibility unavailable needs a reason" \
   'next(r for r in rows if r["id"] == "F-007")["reason"] = None'
-sheet_case "an uncertain finding with no reason" RM15 "row 1 (F-003): eligibility uncertain needs a reason" 'rows[0]["eligibility"] = "uncertain"'
-sheet_case "a reason that is not text" RM15 "row 1 (F-003): reason is text, or null for an eligible finding; not 5" 'rows[0]["reason"] = 5'
-sheet_case "a reason still a template placeholder" RM15 "(F-007): reason is text, or null for an eligible finding; not '[why]'" \
+ID=E-019 sheet_case "an uncertain finding with no reason" RM15 "row 1 (F-003): eligibility uncertain needs a reason" 'rows[0]["eligibility"] = "uncertain"'
+ID=E-020 sheet_case "a reason that is not text" RM15 "row 1 (F-003): reason is text, or null for an eligible finding; not 5" 'rows[0]["reason"] = 5'
+ID=E-021 sheet_case "a reason still a template placeholder" RM15 "(F-007): reason is text, or null for an eligible finding; not '[why]'" \
   'next(r for r in rows if r["id"] == "F-007")["reason"] = "[why]"'
-sheet_case "the other type's sheet" RM13 "the sheet's assessment is 'sre', not observability" 'doc["assessment"] = "sre"'
-sheet_case "a sheet of another reference commit" RM13 "the sheet's reference_commit is" 'doc["reference_commit"] = doc["reference_commit"][::-1]'
-sheet_case "a row with a field the form does not have" RM13 "row 1: 'verdict' is not one of its fields" 'rows[0]["verdict"] = "confirmed"'
-sheet_case "a row without its reason field" RM13 "row 1 has no reason" 'del rows[0]["reason"]'
-sheet_case "a row whose id is not F-NNN" RM13 "row 1: id is a finding id F-NNN, not 'f-3'" 'rows[0]["id"] = "f-3"'
-sheet_case "supplied written as text" RM13 "row 1 (F-003): supplied is true or false, not 'false'" 'rows[0]["supplied"] = "false"'
-sheet_case "findings not a list" RM13 "findings is not a list of rows" 'doc["findings"] = {}'
-sheet_case "a sheet with a key the form does not have" RM13 "the sheet: 'notes' is not one of its fields" 'doc["notes"] = "x"'
+ID=E-022 sheet_case "the other type's sheet" RM13 "the sheet's assessment is 'sre', not observability" 'doc["assessment"] = "sre"'
+ID=E-023 sheet_case "a sheet of another reference commit" RM13 "the sheet's reference_commit is" 'doc["reference_commit"] = doc["reference_commit"][::-1]'
+ID=E-024 sheet_case "a row with a field the form does not have" RM13 "row 1: 'verdict' is not one of its fields" 'rows[0]["verdict"] = "confirmed"'
+ID=E-025 sheet_case "a row without its reason field" RM13 "row 1 has no reason" 'del rows[0]["reason"]'
+ID=E-026 sheet_case "a row whose id is not F-NNN" RM13 "row 1: id is a finding id F-NNN, not 'f-3'" 'rows[0]["id"] = "f-3"'
+ID=E-027 sheet_case "supplied written as text" RM13 "row 1 (F-003): supplied is true or false, not 'false'" 'rows[0]["supplied"] = "false"'
+ID=E-028 sheet_case "findings not a list" RM13 "findings is not a list of rows" 'doc["findings"] = {}'
+ID=E-029 sheet_case "a sheet with a key the form does not have" RM13 "the sheet: 'notes' is not one of its fields" 'doc["notes"] = "x"'
 # raw_case NAME RULE TEXT CONTENT: the sheet replaced by CONTENT (printf format)
 raw_case() {
   w "$SH"; printf "$4" >"$SH"
   cmd prepare "$E" observability
-  has "$2" "$3" && unwritten && ! frozen_in "$M" && ok "observability: $1 refuses prepare ($2)" || ko "observability: $1: $out"
+  has "$2" "$3" && unwritten && ! frozen_in "$M" && ok "$ID" "observability: $1 refuses prepare ($2)" || ko "$ID" "observability: $1: $out"
   only "$2"
 }
-raw_case "a sheet with a key given twice" RM13 "assessment is given twice" 'assessment: observability\nassessment: observability\n'
-raw_case "a sheet that is not YAML" RM13 "the sheet is not YAML" 'findings: [unclosed\n'
-raw_case "a sheet that is not UTF-8" RM13 "the sheet cannot be read" '\377\376\n'
+ID=E-030 raw_case "a sheet with a key given twice" RM13 "assessment is given twice" 'assessment: observability\nassessment: observability\n'
+ID=E-031 raw_case "a sheet that is not YAML" RM13 "the sheet is not YAML" 'findings: [unclosed\n'
+ID=E-032 raw_case "a sheet that is not UTF-8" RM13 "the sheet cannot be read" '\377\376\n'
 w "$SH"; python3 - "$T/o-sheet-filled" >"$SH" <<'PY2'
 import sys
 t = open(sys.argv[1]).read()
@@ -367,34 +433,34 @@ sys.stdout.write(t.replace("eligibility: eligible", "eligibility: !!bool maybe",
 PY2
 cmd prepare "$E" observability
 has RM15 "row 1 (F-003): eligibility is !!bool 'maybe' (not a bool)" && unwritten && ! frozen_in "$M" \
-  && ok "observability: an eligibility its YAML tag cannot hold refuses prepare (RM15), never read as a value" || ko "observability: malformed tag: $out"
+  && ok E-033 "observability: an eligibility its YAML tag cannot hold refuses prepare (RM15), never read as a value" || ko E-033 "observability: malformed tag: $out"
 only RM15
 w "$SH"; rm "$SH"
 cmd prepare "$E" observability
-has RM13 "there is no eligibility sheet" && unwritten && ok "observability: no sheet refuses prepare (RM13)" || ko "observability: no sheet: $out"
+has RM13 "there is no eligibility sheet" && unwritten && ok E-034 "observability: no sheet refuses prepare (RM13)" || ko E-034 "observability: no sheet: $out"
 only RM13
 cp "$T/o-sheet-filled" "$T/sheet-elsewhere"; ln -s "$T/sheet-elsewhere" "$SH"
 cmd prepare "$E" observability
 has RM09 "$SH: RM09 is not a regular file (a symbolic link is never followed)" && ! grep -q "^CONTENT .*sheet-elsewhere" <<<"$out" && sheetless && unwritten \
-  && ok "observability: the sheet a symbolic link refuses (RM09); it is never followed" || ko "observability: sheet link: $out"
+  && ok E-035 "observability: the sheet a symbolic link refuses (RM09); it is never followed" || ko E-035 "observability: sheet link: $out"
 only RM09
 rm "$SH"; mkdir "$SH"
 cmd prepare "$E" observability
-has RM09 "$SH: RM09 is not a regular file" && unwritten && ok "observability: the sheet a folder refuses (RM09)" || ko "observability: sheet folder: $out"
+has RM09 "$SH: RM09 is not a regular file" && unwritten && ok E-036 "observability: the sheet a folder refuses (RM09)" || ko E-036 "observability: sheet folder: $out"
 only RM09
 rmdir "$SH"; cp "$T/o-sheet-filled" "$SH"
 DENY_LSTAT="$SH" cmd prepare "$E" observability
 has RM09 "$SH: RM09 whether it is there cannot be checked (Permission denied): never taken for absent" && sheetless && unwritten \
-  && ok "observability: a sheet whose presence cannot be checked refuses (RM09), never taken for missing" || ko "observability: sheet lstat: $out"
+  && ok E-037 "observability: a sheet whose presence cannot be checked refuses (RM09), never taken for missing" || ko E-037 "observability: sheet lstat: $out"
 only RM09
 DENY_OPEN="$SH" cmd prepare "$E" observability
 has RM09 "$SH: RM09 cannot be opened (Permission denied), though the check found it there" && unwritten \
-  && ok "observability: a sheet that cannot be opened refuses (RM09), never taken for missing" || ko "observability: sheet open: $out"
+  && ok E-038 "observability: a sheet that cannot be opened refuses (RM09), never taken for missing" || ko E-038 "observability: sheet open: $out"
 only RM09
 w "$AT"; printf 'rows: []\n' >"$AT"
 cmd prepare "$E" observability
 has RM16 "a reference attribution record is there, and the reference is of one type" && unwritten && ! frozen_in "$M" \
-  && ok "observability: a reference attribution record for a reference of one type refuses prepare (RM16)" || ko "observability: record in single: $out"
+  && ok E-039 "observability: a reference attribution record for a reference of one type refuses prepare (RM16)" || ko E-039 "observability: record in single: $out"
 only RM16
 rm -f "$AT"
 
@@ -404,7 +470,7 @@ cp "$T/o-sheet-filled" "$SH"; cp "$M" "$T/m-before-swap"
 SWAP="$SH|$M|1|stat" cmd prepare "$E" observability
 has RM21 "is not the manifest read (another file is there now)" && ! frozen_in "$M" && cmp -s "$M" "$T/m-before-swap" \
   && [ -z "$(find "$E/replay" -name '.freeze.*')" ] \
-  && ok "observability: a manifest swapped between verify and the freeze refuses prepare (RM21); it is left as it was" || ko "observability: manifest swap: $out"
+  && ok E-040 "observability: a manifest swapped between verify and the freeze refuses prepare (RM21); it is left as it was" || ko E-040 "observability: manifest swap: $out"
 only RM21
 rm -f "$M.swapped"; cp "$T/o-sheet-filled" "$SH"
 cmd prepare "$E" observability
@@ -412,8 +478,8 @@ cmd prepare "$E" observability
   && [ "$(grep '^WRITE ' <<<"$out" | grep -c "^WRITE $ER/replay/")" -eq 2 ] && [ "$(grep -c '^WRITE ' <<<"$out")" -eq 2 ] \
   && [ -z "$(find "$E/replay" -name '.freeze.*')" ] \
   && python3 - "$kit/tools" "$E" "$M" "$T/o-manifest" "$SH" <<'PY' \
-  && ok "observability: the first prepare freezes the sheet's hash in the manifest (no reference attribution record: one type); the rest of the manifest is the snapshot's, read_manifest() takes it whole, nothing is written in the store" \
-  || ko "observability: first prepare: $out"
+  && ok E-041 "observability: the first prepare freezes the sheet's hash in the manifest (no reference attribution record: one type); the rest of the manifest is the snapshot's, read_manifest() takes it whole, nothing is written in the store" \
+  || ko E-041 "observability: first prepare: $out"
 import hashlib, sys, yaml
 sys.path.insert(0, sys.argv[1])
 import replay
@@ -425,22 +491,22 @@ assert fz == {"date": "2027-07-16", "sheet": {"file": "stage-4/eligibility.yml",
 got, out = replay.read_manifest(sys.argv[2], "observability")
 assert got is not None and not out, out
 PY
-schema_ok "$M" replay-manifest.schema.yml && ok "  the frozen manifest validates against schemas/replay-manifest.schema.yml" || ko "  schema: frozen manifest"
+schema_ok "$M" replay-manifest.schema.yml && ok E-042 "  the frozen manifest validates against schemas/replay-manifest.schema.yml" || ko E-042 "  schema: frozen manifest"
 cp "$M" "$T/o-manifest-frozen"; cp -Rp "$ST" "$T/o-frozen-store"
 ofrozen() {
   chmod -R u+w "$ST"; rm -rf "$ST"; cp -Rp "$T/o-frozen-store" "$ST"; cp "$T/o-manifest-frozen" "$M"; record "$E" D-14 "$ST"
 }
 cmd verify "$E" observability
-[ $code -eq 0 ] && ok "  and verify still holds on the frozen manifest" || ko "  verify after the freeze: $out"
+[ $code -eq 0 ] && ok E-043 "  and verify still holds on the frozen manifest" || ko E-043 "  verify after the freeze: $out"
 cmd prepare "$E" observability
 [ $code -eq 0 ] && grep -qF "eligibility frozen on 2027-07-16: the sheet is the frozen one" <<<"$out" && unwritten && cmp -s "$M" "$T/o-manifest-frozen" \
-  && ok "observability: a later prepare runs under the frozen hash and writes nothing" || ko "observability: second prepare: $out"
+  && ok E-044 "observability: a later prepare runs under the frozen hash and writes nothing" || ko E-044 "observability: second prepare: $out"
 cmd group "$E" observability
 [ $code -eq 0 ] && grep -qF "group: the eligibility sheet is the one frozen on 2027-07-16" <<<"$out" && unwritten \
-  && ok "observability: group holds with the frozen sheet" || ko "observability: group: $out"
+  && ok E-045 "observability: group holds with the frozen sheet" || ko E-045 "observability: group: $out"
 cmd eligibility "$E" observability
 has RM20 "the sheet was frozen on 2027-07-16 by the first prepare" && unwritten && sheetless \
-  && ok "observability: eligibility refuses once the sheet is frozen (RM20)" || ko "observability: eligibility after freeze: $out"
+  && ok E-046 "observability: eligibility refuses once the sheet is frozen (RM20)" || ko E-046 "observability: eligibility after freeze: $out"
 only RM20
 # The edit after the first run.
 python3 - "$SH" <<'PY'
@@ -451,25 +517,25 @@ open(p, "w").write(yaml.safe_dump(doc, sort_keys=False))
 PY
 cmd group "$E" observability
 has RM18 "$SH: RM18 the eligibility sheet changed since the first prepare (2027-07-16)" && unwritten \
-  && ok "observability: an edit of the sheet after the first prepare makes group refuse (RM18)" || ko "observability: group after edit: $out"
+  && ok E-047 "observability: an edit of the sheet after the first prepare makes group refuse (RM18)" || ko E-047 "observability: group after edit: $out"
 only RM18
 cmd prepare "$E" observability
 has RM18 "the eligibility sheet changed since the first prepare" && unwritten && cmp -s "$M" "$T/o-manifest-frozen" \
-  && ok "  and prepare refuses too (RM18): both arms run under the frozen hash, never a new one" || ko "  prepare after edit: $out"
+  && ok E-048 "  and prepare refuses too (RM18): both arms run under the frozen hash, never a new one" || ko E-048 "  prepare after edit: $out"
 only RM18
 ofrozen
 w "$SH"; rm "$SH"
 cmd group "$E" observability
-has RM18 "the eligibility sheet frozen on 2027-07-16 is gone" && ok "observability: the frozen sheet deleted makes group refuse (RM18)" || ko "observability: sheet gone: $out"
+has RM18 "the eligibility sheet frozen on 2027-07-16 is gone" && ok E-049 "observability: the frozen sheet deleted makes group refuse (RM18)" || ko E-049 "observability: sheet gone: $out"
 only RM18
 ofrozen
 printf 'rows: []\n' >"$AT"
 cmd group "$E" observability
-has RM18 "the reference attribution record is there, and none was frozen" && ok "observability: a record added after a freeze of one type makes group refuse (RM18)" || ko "observability: record added: $out"
+has RM18 "the reference attribution record is there, and none was frozen" && ok E-050 "observability: a record added after a freeze of one type makes group refuse (RM18)" || ko E-050 "observability: record added: $out"
 only RM18
 ofrozen
 DENY_OPEN="$SH" cmd group "$E" observability
-has RM09 "$SH: RM09 cannot be opened (Permission denied)" && ok "observability: a frozen sheet that cannot be opened refuses group (RM09), never a pass" || ko "observability: group open denied: $out"
+has RM09 "$SH: RM09 cannot be opened (Permission denied)" && ok E-051 "observability: a frozen sheet that cannot be opened refuses group (RM09), never a pass" || ko E-051 "observability: group open denied: $out"
 only RM09
 # The stage-4 folder swapped after verify_store() checked it, before the frozen files are read: the
 # folder read is the one verified. The swap comes at the stage-4 folder's last open of a group
@@ -478,13 +544,13 @@ cmd group "$E" observability
 n="$(grep -c "^STAT $S4$" <<<"$out")"
 SWAP="$S4|$S4|$((n - 1))" cmd group "$E" observability
 has RM09 "$S4 changed while it was checked" && grep -qE "^$S4/(eligibility|attribution)\.yml: RM09 " <<<"$out" && ! grep -q ": RM18 " <<<"$out" \
-  && ok "observability: the stage-4 folder swapped between verify and the sheet's read refuses group (RM09)" || ko "observability: swap ($n): $out"
+  && ok E-052 "observability: the stage-4 folder swapped between verify and the sheet's read refuses group (RM09)" || ko E-052 "observability: swap ($n): $out"
 only RM09
 ofrozen
 # The sheet swapped for a copy (a new file) just after its check, before it is opened.
 SWAP="$SH|$SH|1|stat" cmd group "$E" observability
 has RM09 "$SH: RM09 is not the regular file the check found there" \
-  && ok "observability: the sheet swapped between its check and its open refuses group (RM09)" || ko "observability: sheet swap: $out"
+  && ok E-053 "observability: the sheet swapped between its check and its open refuses group (RM09)" || ko E-053 "observability: sheet swap: $out"
 only RM09
 ofrozen; rm -f "$SH.swapped"
 
@@ -499,56 +565,190 @@ exec(sys.argv[2])
 open(p, "w").write(yaml.safe_dump(m, sort_keys=False, allow_unicode=True, width=10000))
 PY
   cmd group "$E" observability
-  has "$2" "$3" && sheetless && ! grep -q "^CONTENT $S4/" <<<"$out" && ok "observability: $1 refuses ($2), before the store is read" || ko "observability: $1: $out"
+  has "$2" "$3" && sheetless && ! grep -q "^CONTENT $S4/" <<<"$out" && ok "$ID" "observability: $1 refuses ($2), before the store is read" || ko "$ID" "observability: $1: $out"
   only "$2"
 }
-frozen_case "a freeze that is not a mapping" RM06 "frozen is not a mapping of date, sheet, attribution" 'm["frozen"] = "yes"'
-frozen_case "a freeze with a field the form does not have" RM06 "frozen: 'by' is not one of its fields" 'fz["by"] = "x"'
-frozen_case "a freeze without its attribution field" RM06 "frozen has no attribution" 'del fz["attribution"]'
-frozen_case "a freeze date YAML reads as a date" RM06 "frozen.date is datetime.date(2027, 7, 16)" 'fz["date"] = datetime.date(2027, 7, 16)'
-frozen_case "a frozen sheet hash in uppercase" RM06 "frozen.sheet: sha256 is not a 64-character lowercase hex hash" 'fz["sheet"]["sha256"] = fz["sheet"]["sha256"].upper()'
-frozen_case "a frozen sheet of the other type" RM05 "frozen sheet file is 'sre/stage-4/eligibility.yml'" 'fz["sheet"]["file"] = "sre/stage-4/eligibility.yml"'
-frozen_case "a frozen record for a reference of one type" RM06 "frozen reference attribution is a record, but the reference is of one type" \
+ID=E-054 frozen_case "a freeze that is not a mapping" RM06 "frozen is not a mapping of date, sheet, attribution" 'm["frozen"] = "yes"'
+ID=E-055 frozen_case "a freeze with a field the form does not have" RM06 "frozen: 'by' is not one of its fields" 'fz["by"] = "x"'
+ID=E-056 frozen_case "a freeze without its attribution field" RM06 "frozen has no attribution" 'del fz["attribution"]'
+ID=E-057 frozen_case "a freeze date YAML reads as a date" RM06 "frozen.date is datetime.date(2027, 7, 16)" 'fz["date"] = datetime.date(2027, 7, 16)'
+ID=E-058 frozen_case "a frozen sheet hash in uppercase" RM06 "frozen.sheet: sha256 is not a 64-character lowercase hex hash" 'fz["sheet"]["sha256"] = fz["sheet"]["sha256"].upper()'
+ID=E-059 frozen_case "a frozen sheet of the other type" RM05 "frozen sheet file is 'sre/stage-4/eligibility.yml'" 'fz["sheet"]["file"] = "sre/stage-4/eligibility.yml"'
+ID=E-060 frozen_case "a frozen record for a reference of one type" RM06 "frozen reference attribution is a record, but the reference is of one type" \
   'fz["attribution"] = {"file": "stage-4/attribution.yml", "sha256": "a" * 64, "rows": []}'
-frozen_case "a frozen record file that is not the type's" RM05 "frozen attribution file is 'attribution-input.yml'" \
+ID=E-061 frozen_case "a frozen record file that is not the type's" RM05 "frozen attribution file is 'attribution-input.yml'" \
   'fz["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": []}'
 ofrozen
+
+# ---- one publication at a time: the engagement's lock (RM22, RS29) ----
+# The commands that publish take an exclusive flock on the engagement repository's top folder and
+# hold it from before the manifest is read until they publish. Races are made deterministic with the
+# driver's handshakes: A stops inside the lock, after its checks, before it publishes (PAUSE); B is
+# started then and found waiting for the lock (BUSY_FILE); only then is A let go.
+# race NAME: a fresh handshake folder $P
+race() { P="$T/race-$1"; rm -rf "$P"; mkdir -p "$P"; }
+opristine; cp "$T/o-sheet-filled" "$SH"
+race same
+PAUSE=replace_manifest PAUSE_DIR="$P" bgrun ra 2027-07-16 prepare --repo "$E" --assessment observability
+wait_for "$P/reached" || ko E-118 "observability: the first prepare never reached its publication"
+BUSY_FILE="$P/busy" bgrun rb 2027-07-16 prepare --repo "$E" --assessment observability
+busy=0; wait_for "$P/busy" 15 || busy=$?
+LOCK_WAIT=0.2 cmd prepare "$E" observability
+has RM22 "another replay command of this engagement holds its lock ($ER) and did not release it within 0.2 seconds" && unmanifested && unwritten \
+  && ok E-119 "observability: prepare while another holds the engagement's lock refuses after its bounded wait (RM22), before the manifest is read, writing nothing" \
+  || ko E-119 "observability: lock busy: $out"
+only RM22
+touch "$P/go"
+outcome ra; oa="$out" ca=$code; outcome rb; ob="$out" cb=$code
+[ $busy -eq 0 ] && [ $ca -eq 0 ] && [ $cb -eq 0 ] && grep -qF "eligibility frozen in replay/manifest.yml" <<<"$oa" \
+  && grep -qF "eligibility frozen on 2027-07-16: the sheet is the frozen one" <<<"$ob" && ! grep -q "^WRITE " <<<"$ob" \
+  && [ "$(printf '%s\n%s\n' "$oa" "$ob" | grep -c "^WRITE $ER/replay/manifest.yml$")" -eq 1 ] \
+  && python3 - "$M" "$SH" <<'PY' \
+  && ok E-120 "observability: two competing first prepares: the one that holds the lock freezes, the other waits for it, then runs under that freeze and writes nothing; one freeze" \
+  || ko E-120 "observability: competing first prepares (busy $busy): A $ca: $oa / B $cb: $ob"
+import hashlib, sys, yaml
+fz = yaml.safe_load(open(sys.argv[1]))["frozen"]
+assert fz["sheet"]["sha256"] == hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest(), fz
+PY
+[ "$(mode "$M")" = 0o644 ] && ok E-121 "  the frozen manifest keeps the snapshot's mode, 0644" || ko E-121 "  mode $(mode "$M")"
+
+opristine; cp "$T/o-sheet-filled" "$SH"; cp "$M" "$T/m-unfrozen"
+race edit
+PAUSE=replace_manifest PAUSE_DIR="$P" bgrun ra 2027-07-16 prepare --repo "$E" --assessment observability
+wait_for "$P/reached" || ko E-122 "observability: the first prepare never reached its publication"
+python3 - "$SH" <<'PY'
+import sys, yaml
+p = sys.argv[1]; doc = yaml.safe_load(open(p))
+r = next(r for r in doc["findings"] if r["id"] == "F-007"); r["eligibility"], r["reason"] = "eligible", None
+open(p, "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
+BUSY_FILE="$P/busy" bgrun rb 2027-07-16 prepare --repo "$E" --assessment observability
+busy=0; wait_for "$P/busy" 15 || busy=$?
+touch "$P/go"
+outcome ra; oa="$out" ca=$code; cp "$M" "$T/m-after-a"; outcome rb
+[ $busy -eq 0 ] && [ $ca -eq 0 ] && has RM18 "the eligibility sheet changed since the first prepare" && unwritten && cmp -s "$M" "$T/m-after-a" \
+  && python3 - "$M" "$T/o-sheet-filled" <<'PY' \
+  && ok E-123 "observability: a prepare with a different eligibility, waiting while the first freezes, refuses under that freeze (RM18); the freeze is the first one's, unchanged" \
+  || ko E-123 "observability: competing prepare, other eligibility (busy $busy): A $ca: $oa / B: $out"
+import hashlib, sys, yaml
+fz = yaml.safe_load(open(sys.argv[1]))["frozen"]
+assert fz["sheet"]["sha256"] == hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest(), fz
+PY
+only RM18
+
+opristine; cp "$T/o-sheet-filled" "$SH"
+DENY_FLOCK=1 cmd prepare "$E" observability
+has RM22 "cannot be locked (Operation not supported): flock is not supported there" && unmanifested && unwritten && ! frozen_in "$M" \
+  && ok E-124 "observability: where flock is not supported prepare refuses (RM22), never run unlocked" || ko E-124 "observability: no flock: $out"
+only RM22
+w "$SH"; rm "$SH"
+DENY_FLOCK=1 cmd eligibility "$E" observability
+has RM22 "flock is not supported there" && unmanifested && unwritten && [ ! -e "$SH" ] \
+  && ok E-125 "observability: and eligibility too (RM22)" || ko E-125 "observability: eligibility no flock: $out"
+only RM22
+cp "$T/o-sheet-filled" "$SH"
+DENY_FLOCK=1 cmd group "$E" observability
+has RM19 "nothing is frozen" && ok E-126 "observability: group, which publishes nothing, takes no lock" || ko E-126 "observability: group no flock: $out"
+only RM19
+cp "$M" "$T/m-keep"; chmod -R u+w "$ST"; mv "$ST" "$T/store-aside"; mkdir "$ST"; mv "$M" "$T/m-aside"
+DENY_FLOCK=1 snapshot "$E" observability input reference --supplied F-001,F-002
+has RS29 "flock is not supported there" && [ ! -e "$M" ] && [ -z "$(ls -A "$ST")" ] \
+  && ok E-127 "observability: where flock is not supported snapshot refuses (RS29) and writes nothing" || ko E-127 "observability: snapshot no flock: $out"
+only RS29
+chmod -R u+w "$ST"; rm -rf "$ST"; mv "$T/store-aside" "$ST"; rm -f "$M"; mv "$T/m-aside" "$M"
+
+# The manifest's mode: the freeze keeps it, never broadens it.
+opristine; cp "$T/o-sheet-filled" "$SH"; chmod 0640 "$M"
+cmd prepare "$E" observability
+[ $code -eq 0 ] && frozen_in "$M" && [ "$(mode "$M")" = 0o640 ] \
+  && ok E-128 "observability: the freeze keeps a mode a person narrowed (0640), never broadens it" || ko E-128 "observability: mode: $(mode "$M"): $out"
+
+# ---- the freeze cannot be written (RM21): the manifest is kept ----
+# wcase ID NAME VARS...: prepare with the driver's VARS (deny hooks); RM21, the manifest as it was,
+# no temporary file left
+wcase() {
+  local id="$1" name="$2"; shift 2
+  opristine; cp "$T/o-sheet-filled" "$SH"; cp "$M" "$T/m-before"
+  env "$@" python3 "$T/drive.py" "$kit/tools" 2027-07-16 prepare --repo "$E" --assessment observability >"$T/w.out" 2>&1 && code=0 || code=$?
+  out="$(cat "$T/w.out")"
+  has RM21 "the freeze cannot be written" && grep -qF "the manifest is as it was; its temporary file is removed" <<<"$out" \
+    && cmp -s "$M" "$T/m-before" && [ -z "$(find "$E/replay" -name '.freeze.*')" ] \
+    && ok "$id" "observability: $name: prepare refuses (RM21), exit 1, the manifest as it was, no temporary file left" || ko "$id" "observability: $name: $out"
+  only RM21
+}
+wcase E-129 "the temporary manifest cannot be created" DENY_WRITE="$ER/replay/.freeze.*"
+wcase E-130 "the temporary manifest cannot be written" DENY_FDWRITE="$ER/replay/.freeze.*"
+wcase E-131 "the temporary manifest cannot be flushed" DENY_FSYNC="$ER/replay/.freeze.*"
+wcase E-132 "the rename over the manifest fails" DENY_RENAME="$ER/replay/manifest.yml"
+# The manifest swapped for a copy just after the first identity check, while the temporary file is
+# written: the check just before the rename finds it (RM21). The swap point is the n-th look at the
+# manifest's path; the one that comes after the temporary file was made is searched for.
+caught=""
+for n in 1 2 3 4 5 6 7 8; do
+  opristine; cp "$T/o-sheet-filled" "$SH"; rm -f "$M.swapped"
+  SWAP="$ER/replay/manifest.yml|$ER/replay/manifest.yml|$n|stat" cmd prepare "$E" observability
+  if has RM21 "is not the manifest read (another file is there now)" && grep -q "^WRITE $ER/replay/\.freeze\." <<<"$out"; then caught=$n; break; fi
+done
+[ -n "$caught" ] && ! frozen_in "$M" && [ -z "$(find "$E/replay" -name '.freeze.*')" ] \
+  && ok E-149 "observability: a manifest swapped after the temporary file is made is found just before the rename (RM21); the copy is left as it was, no temporary file" \
+  || ko E-149 "observability: late swap not found: $out"
+only RM21
+rm -f "$M.swapped"
+# The temporary file cannot be removed after a failure: it is named, never a claim of a full rollback;
+# the next prepare (under the lock) refuses while it is there (RM07); verify and group ignore it.
+opristine; cp "$T/o-sheet-filled" "$SH"; cp "$M" "$T/m-before"
+DENY_RENAME="$ER/replay/manifest.yml" DENY_UNLINK="$ER/replay/.freeze.*" cmd prepare "$E" observability
+left="$(find "$ER/replay" -name '.freeze.*.partial')"
+has RM21 "its temporary file could not be removed and is left: $left: delete it" && [ -n "$left" ] && cmp -s "$M" "$T/m-before" \
+  && ! grep -qF "temporary file is removed" <<<"$out" \
+  && ok E-133 "observability: a temporary file that cannot be removed is reported as left (RM21), never as removed" || ko E-133 "observability: cleanup fails: $out"
+only RM21
+cmd prepare "$E" observability
+has RM07 "$left: RM07 a temporary file of a freeze that failed or was interrupted" && unwritten && ! frozen_in "$M" \
+  && ok E-134 "observability: the next prepare refuses while it is left (RM07)" || ko E-134 "observability: leftover: $out"
+only RM07
+cmd verify "$E" observability; c1=$code
+cmd group "$E" observability
+[ $c1 -eq 0 ] && has RM19 "nothing is frozen" && ok E-135 "  verify and group, which hold no lock, ignore it: the manifest beside it is the one that counts" || ko E-135 "  leftover, verify $c1 / group: $out"
+rm -f "$left"
+cmd prepare "$E" observability
+[ $code -eq 0 ] && frozen_in "$M" && ok E-136 "  deleted, prepare freezes" || ko E-136 "  after deleting: $out"
 
 # ---- first the retention check, then verify_store() ----
 for c in eligibility prepare group; do
   opristine; cp "$T/o-sheet-filled" "$SH"
   DAY=2027-11-01 cmd "$c" "$E" observability
   has RT09 "after delete_by" && untouched && unmanifested && unwritten \
-    && ok "observability: $c after delete_by refuses with the retention check (RT09) before the manifest or the store is read" || ko "observability: $c RT09: $out"
+    && ok "E-062-$c" "observability: $c after delete_by refuses with the retention check (RT09) before the manifest or the store is read" || ko "E-062-$c" "observability: $c RT09: $out"
   only RT09
   record "$E" D-14 "$ST" "assessments: [sre]"
   cmd "$c" "$E" observability
   has RT15 "the leave does not cover observability" && untouched && unmanifested && unwritten \
-    && ok "observability: $c under a leave for SRE alone refuses (RT15) before anything is read" || ko "observability: $c RT15: $out"
+    && ok "E-063-$c" "observability: $c under a leave for SRE alone refuses (RT15) before anything is read" || ko "E-063-$c" "observability: $c RT15: $out"
   only RT15
   record "$E" D-14 "$ST"
   w "$S4/snapshot/assessment/scan.md"; printf ' ' >>"$S4/snapshot/assessment/scan.md"
   cmd "$c" "$E" observability
   has RM11 "$S4/snapshot/assessment/scan.md: RM11 changed" && sheetless && unwritten \
-    && ok "observability: $c on a store whose snapshot changed refuses in verify_store() (RM11); the sheet is never read" || ko "observability: $c RM11: $out"
+    && ok "E-064-$c" "observability: $c on a store whose snapshot changed refuses in verify_store() (RM11); the sheet is never read" || ko "E-064-$c" "observability: $c RM11: $out"
   only RM11
 done
 opristine
 
 # ---- the SRE fixture ----
 S="$T/sre"
-run "$fx/build.sh" --engagement sre "$S"; [ $code -eq 0 ] || { ko "the SRE fixture does not build: $out"; exit 1; }
+run "$fx/build.sh" --engagement sre "$S"; [ $code -eq 0 ] || { ko E-065 "the SRE fixture does not build: $out"; exit 1; }
 mkdir -p "$S/replay" "$T/store-sre"
 SS="$(cd "$T/store-sre" && pwd -P)"; SR="$(cd "$S" && pwd -P)"
 export STORE_WATCH="$SS" REPO_WATCH="$SR"
 record "$S" D-11 "$SS" "assessments: [sre]"
 snapshot "$S" sre input reference --supplied F-001,F-002
-[ $code -eq 0 ] || { ko "the SRE snapshot is not written: $out"; exit 1; }
+[ $code -eq 0 ] || { ko E-066 "the SRE snapshot is not written: $out"; exit 1; }
 SM="$S/replay/sre/manifest.yml" SSH="$SS/sre/stage-4/eligibility.yml"
 cmd eligibility "$S" sre
 [ $code -eq 0 ] && [ "$(grep '^WRITE ' <<<"$out")" = "WRITE $SSH" ] && [ ! -e "$SS/sre/stage-4/attribution.yml" ] && [ ! -e "$SS/stage-4" ] \
   && python3 - "$SSH" "$fx/sre/reference.yml" <<'PY' \
-  && ok "sre: eligibility writes the SRE sheet in sre/stage-4/, every reference finding once, the supplied ones marked" || ko "sre: eligibility: $out"
+  && ok E-067 "sre: eligibility writes the SRE sheet in sre/stage-4/, every reference finding once, the supplied ones marked" || ko E-067 "sre: eligibility: $out"
 import sys, yaml
 sheet, truth = yaml.safe_load(open(sys.argv[1])), yaml.safe_load(open(sys.argv[2]))["findings"]
 rows = sheet["findings"]
@@ -558,34 +758,34 @@ PY
 cp "$SSH" "$T/s-blank"
 fill "$SSH" "$fx/sre/reference.yml" 'doc["findings"] = [r for r in rows if r["id"] != "F-004"]'
 cmd prepare "$S" sre
-has RM14 "F-004 has no row" && unwritten && ! frozen_in "$SM" && ok "sre: a missing row refuses prepare (RM14)" || ko "sre: missing row: $out"
+has RM14 "F-004 has no row" && unwritten && ! frozen_in "$SM" && ok E-068 "sre: a missing row refuses prepare (RM14)" || ko E-068 "sre: missing row: $out"
 only RM14
 cp "$T/s-blank" "$SSH"; fill "$SSH" "$fx/sre/reference.yml" 'rows.append(dict(rows[2]))'
 cmd prepare "$S" sre
-has RM14 "F-005 has a row already" && unwritten && ok "sre: a duplicate row refuses prepare (RM14)" || ko "sre: duplicate: $out"
+has RM14 "F-005 has a row already" && unwritten && ok E-069 "sre: a duplicate row refuses prepare (RM14)" || ko E-069 "sre: duplicate: $out"
 only RM14
 cp "$T/s-blank" "$SSH"; fill "$SSH" "$fx/sre/reference.yml" 'rows.append(dict(rows[0], id="F-077"))'
 cmd prepare "$S" sre
-has RM14 "F-077 is an unknown id here" && unwritten && ok "sre: an unknown id refuses prepare (RM14)" || ko "sre: unknown: $out"
+has RM14 "F-077 is an unknown id here" && unwritten && ok E-070 "sre: an unknown id refuses prepare (RM14)" || ko E-070 "sre: unknown: $out"
 only RM14
 cp "$T/s-blank" "$SSH"; fill "$SSH" "$fx/sre/reference.yml"
 cmd prepare "$S" sre
-[ $code -eq 0 ] && frozen_in "$SM" && python3 - "$SM" "$SSH" <<'PY' && ok "sre: the first prepare freezes the SRE sheet's hash in replay/sre/manifest.yml" || ko "sre: prepare: $out"
+[ $code -eq 0 ] && frozen_in "$SM" && python3 - "$SM" "$SSH" <<'PY' && ok E-071 "sre: the first prepare freezes the SRE sheet's hash in replay/sre/manifest.yml" || ko E-071 "sre: prepare: $out"
 import hashlib, sys, yaml
 fz = yaml.safe_load(open(sys.argv[1]))["frozen"]
 assert fz["sheet"] == {"file": "sre/stage-4/eligibility.yml", "sha256": hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()}
 assert fz["attribution"] is None
 PY
 cmd group "$S" sre
-[ $code -eq 0 ] && ok "sre: group holds with the frozen sheet" || ko "sre: group: $out"
+[ $code -eq 0 ] && ok E-072 "sre: group holds with the frozen sheet" || ko E-072 "sre: group: $out"
 printf '# a note added after the run\n' >>"$SSH"
 cmd group "$S" sre
-has RM18 "$SSH: RM18 the eligibility sheet changed since the first prepare" && ok "sre: an edit after the first prepare makes group refuse (RM18)" || ko "sre: edit: $out"
+has RM18 "$SSH: RM18 the eligibility sheet changed since the first prepare" && ok E-073 "sre: an edit after the first prepare makes group refuse (RM18)" || ko E-073 "sre: edit: $out"
 only RM18
 
 # ---- the combined engagement ----
 C="$T/combined"
-run "$fx/build.sh" --engagement combined "$C"; [ $code -eq 0 ] || { ko "the combined fixture does not build: $out"; exit 1; }
+run "$fx/build.sh" --engagement combined "$C"; [ $code -eq 0 ] || { ko E-074 "the combined fixture does not build: $out"; exit 1; }
 mkdir -p "$C/replay" "$T/store-combined/sre"
 CS="$(cd "$T/store-combined" && pwd -P)"; CR="$(cd "$C" && pwd -P)"
 export STORE_WATCH="$CS" REPO_WATCH="$CR"
@@ -600,9 +800,9 @@ for r in doc["rows"]:
 sys.stdout.write(yaml.safe_dump(doc, sort_keys=False))
 PY
 snapshot "$C" observability input reference --supplied F-001,F-002
-[ $code -eq 0 ] || { ko "combined: the observability snapshot is not written: $out"; exit 1; }
+[ $code -eq 0 ] || { ko E-075 "combined: the observability snapshot is not written: $out"; exit 1; }
 snapshot "$C" sre sre-input sre-reference
-[ $code -eq 0 ] || { ko "combined: the SRE snapshot is not written: $out"; exit 1; }
+[ $code -eq 0 ] || { ko E-076 "combined: the SRE snapshot is not written: $out"; exit 1; }
 CM="$C/replay/manifest.yml" CSM="$C/replay/sre/manifest.yml" C4="$CS/sre/stage-4"
 CSH="$C4/eligibility.yml" CAT="$C4/attribution.yml"
 BD="$(git -C "$C" rev-parse 'both-drafting^{commit}')" SI="$(git -C "$C" rev-parse 'sre-input^{commit}')"
@@ -611,8 +811,8 @@ cmd eligibility "$C" sre
 [ $code -eq 0 ] && [ "$(grep '^WRITE ' <<<"$out" | tr '\n' ' ')" = "WRITE $CSH WRITE $CAT " ] \
   && [ "$obs_before" = "$(fp "$CS/stage-4"; shasum -a 256 "$CM")" ] \
   && python3 - "$CSH" "$CAT" "$BD" <<'PY' \
-  && ok "combined: SRE eligibility writes the sheet (F-010 to F-018, then the unattributed F-019 and F-020) and the reference attribution record, a row for each unattributed finding new at the reference with its creation commit; the observability type's manifest and store folder are left as they were" \
-  || ko "combined: eligibility: $out"
+  && ok E-077 "combined: SRE eligibility writes the sheet (F-010 to F-018, then the unattributed F-019 and F-020) and the reference attribution record, a row for each unattributed finding new at the reference with its creation commit; the observability type's manifest and store folder are left as they were" \
+  || ko E-077 "combined: eligibility: $out"
 import sys, yaml
 sheet, rec = yaml.safe_load(open(sys.argv[1])), yaml.safe_load(open(sys.argv[2]))
 assert [r["id"] for r in sheet["findings"]] == [f"F-0{n}" for n in range(10, 21)], sheet
@@ -635,7 +835,7 @@ filled
 cp "$CSH" "$T/c-sheet-filled"; cp "$CAT" "$T/c-record-filled"
 cmd eligibility "$C" observability
 [ $code -eq 0 ] && [ "$(grep '^WRITE ' <<<"$out")" = "WRITE $CS/stage-4/eligibility.yml" ] && [ ! -e "$CS/stage-4/attribution.yml" ] \
-  && ok "combined: observability eligibility (its reference of one type) writes its sheet alone, in stage-4/" || ko "combined: obs eligibility: $out"
+  && ok E-078 "combined: observability eligibility (its reference of one type) writes its sheet alone, in stage-4/" || ko E-078 "combined: obs eligibility: $out"
 rm -f "$CS/stage-4/eligibility.yml"
 
 # The reference attribution record refuses on the input record's row checks (RM16).
@@ -643,46 +843,46 @@ rm -f "$CS/stage-4/eligibility.yml"
 record_case() {
   cp "$T/c-sheet-filled" "$CSH"; cp "$T/c-record-blank" "$CAT"; fill_record "$CAT" "$fx/combined/attribution.yml" "$3"
   cmd prepare "$C" sre
-  has RM16 "$2" && unwritten && ! frozen_in "$CSM" && ok "combined: a reference attribution record with $1 refuses prepare (RM16)" || ko "combined: record, $1: $out"
+  has RM16 "$2" && unwritten && ! frozen_in "$CSM" && ok "$ID" "combined: a reference attribution record with $1 refuses prepare (RM16)" || ko "$ID" "combined: record, $1: $out"
   only RM16
 }
-record_case "a duplicate row" "row 3 (F-019): F-019 has a row already: one row per finding" 'r.append(dict(r[0]))'
-record_case "an unknown id" "row 3 (F-099): F-099 is an unknown id here: it is not a finding new at the reference" 'r.append(dict(r[0], id="F-099"))'
-record_case "a row for a finding the history settles" "row 3 (F-010): F-010 is an unknown id here: its provenance is settled by the history" \
+ID=E-079 record_case "a duplicate row" "row 3 (F-019): F-019 has a row already: one row per finding" 'r.append(dict(r[0]))'
+ID=E-080 record_case "an unknown id" "row 3 (F-099): F-099 is an unknown id here: it is not a finding new at the reference" 'r.append(dict(r[0], id="F-099"))'
+ID=E-081 record_case "a row for a finding the history settles" "row 3 (F-010): F-010 is an unknown id here: its provenance is settled by the history" \
   'r.append(dict(r[0], id="F-010"))'
-record_case "a row for a context finding of the input" "row 3 (F-003): F-003 is an unknown id here: it is not a finding new at the reference" \
+ID=E-082 record_case "a row for a context finding of the input" "row 3 (F-003): F-003 is an unknown id here: it is not a finding new at the reference" \
   'r.append(dict(r[0], id="F-003"))'
-record_case "an invalid type" "row 1 (F-019): type 'both' is not one of observability, sre, unresolved" 'r[0]["type"] = "both"'
-record_case "a missing field" "row 2 (F-020): actor is missing or empty" 'del r[1]["actor"]'
-record_case "a field the row does not have" "row 1 (F-019): 'verdict' is not a field of a row" 'r[0]["verdict"] = "confirmed"'
-record_case "a creation commit that differs from the manifest's" "creation_commit '$SI' is not F-019's creation commit" "r[0]['creation_commit'] = '$SI'"
-record_case "a creation commit given as a tag" "creation_commit 'both-drafting' is not F-019's creation commit" 'r[0]["creation_commit"] = "both-drafting"'
-record_case "a missing row" "F-020 is unattributed at the reference (created at $BD" 'del r[1]'
-record_case "a date that is not a calendar date" "row 1 (F-019): reason and actor are text and date YYYY-MM-DD" 'r[0]["date"] = "2027-02-30"'
+ID=E-083 record_case "an invalid type" "row 1 (F-019): type 'both' is not one of observability, sre, unresolved" 'r[0]["type"] = "both"'
+ID=E-084 record_case "a missing field" "row 2 (F-020): actor is missing or empty" 'del r[1]["actor"]'
+ID=E-085 record_case "a field the row does not have" "row 1 (F-019): 'verdict' is not a field of a row" 'r[0]["verdict"] = "confirmed"'
+ID=E-086 record_case "a creation commit that differs from the manifest's" "creation_commit '$SI' is not F-019's creation commit" "r[0]['creation_commit'] = '$SI'"
+ID=E-087 record_case "a creation commit given as a tag" "creation_commit 'both-drafting' is not F-019's creation commit" 'r[0]["creation_commit"] = "both-drafting"'
+ID=E-088 record_case "a missing row" "F-020 is unattributed at the reference (created at $BD" 'del r[1]'
+ID=E-089 record_case "a date that is not a calendar date" "row 1 (F-019): reason and actor are text and date YYYY-MM-DD" 'r[0]["date"] = "2027-02-30"'
 cp "$T/c-sheet-filled" "$CSH"; printf 'rows:\n  - id: F-019\nrows: []\n' >"$CAT"
 cmd prepare "$C" sre
-has RM16 "rows is given twice" && unwritten && ok "combined: a reference attribution record with a key given twice refuses prepare (RM16)" || ko "combined: record key twice: $out"
+has RM16 "rows is given twice" && unwritten && ok E-090 "combined: a reference attribution record with a key given twice refuses prepare (RM16)" || ko E-090 "combined: record key twice: $out"
 only RM16
 printf 'rows: [unclosed\n' >"$CAT"
 cmd prepare "$C" sre
-has RM16 "the reference attribution record cannot be used: it is not YAML" && unwritten && ok "combined: a reference attribution record that is not YAML refuses prepare (RM16)" || ko "combined: record YAML: $out"
+has RM16 "the reference attribution record cannot be used: it is not YAML" && unwritten && ok E-091 "combined: a reference attribution record that is not YAML refuses prepare (RM16)" || ko E-091 "combined: record YAML: $out"
 only RM16
 rm "$CAT"
 cmd prepare "$C" sre
 has RM16 "there is no reference attribution record, and the reference is combined" && unwritten \
-  && ok "combined: no reference attribution record refuses prepare (RM16)" || ko "combined: no record: $out"
+  && ok E-092 "combined: no reference attribution record refuses prepare (RM16)" || ko E-092 "combined: no record: $out"
 only RM16
 cp "$T/c-record-filled" "$T/record-elsewhere"; ln -s "$T/record-elsewhere" "$CAT"
 cmd prepare "$C" sre
 has RM09 "$CAT: RM09 is not a regular file (a symbolic link is never followed)" && ! grep -q "^CONTENT .*record-elsewhere" <<<"$out" && unwritten \
-  && ok "combined: the reference attribution record a symbolic link refuses (RM09); it is never followed" || ko "combined: record link: $out"
+  && ok E-093 "combined: the reference attribution record a symbolic link refuses (RM09); it is never followed" || ko E-093 "combined: record link: $out"
 only RM09
 rm "$CAT"
 # Stop at the first phase that refuses: a bad record stops prepare before the sheet is checked.
 cp "$T/c-sheet-blank" "$CSH"; cp "$T/c-record-blank" "$CAT"
 cmd prepare "$C" sre
 has RM16 "row 1 (F-019): type is missing or empty" && ! grep -q ": RM15 " <<<"$out" && ! grep -q "^CONTROL open $CR/replay/manifest.yml$" <<<"$out" \
-  && ok "combined: a record not filled refuses (RM16) and stops there: the sheet, not filled either, is not checked" || ko "combined: phases: $out"
+  && ok E-094 "combined: a record not filled refuses (RM16) and stops there: the sheet, not filled either, is not checked" || ko E-094 "combined: phases: $out"
 only RM16
 
 # The sheet against the record: the population is the reference findings and the unattributed ones
@@ -693,17 +893,17 @@ csheet_case() {
   fill "$CSH" "$fx/combined/reference.yml" "$4"; fill_record "$CAT" "$fx/combined/attribution.yml" "${5:-pass}"
   cmd prepare "$C" sre
   has "$2" "$3" && unwritten && ! frozen_in "$CSM" && ! grep -q "^CONTROL open $CR/replay/manifest.yml$" <<<"$out" \
-    && ok "combined: $1 refuses prepare ($2); the other type's manifest is not read" || ko "combined: $1: $out"
+    && ok "$ID" "combined: $1 refuses prepare ($2); the other type's manifest is not read" || ko "$ID" "combined: $1: $out"
   only "$2"
 }
-csheet_case "a row kept for F-020, which the record leaves unresolved" RM14 \
+ID=E-095 csheet_case "a row kept for F-020, which the record leaves unresolved" RM14 \
   "F-020 is not in the sre reference population: the reference attribution record gives it to unresolved; delete its row" \
   'rows.append({"id": "F-020", "supplied": False, "eligibility": "eligible", "reason": None})'
-csheet_case "no row for F-019, which the record gives to SRE" RM14 "F-019 has no row" \
+ID=E-096 csheet_case "no row for F-019, which the record gives to SRE" RM14 "F-019 has no row" \
   'doc["findings"] = [x for x in rows if x["id"] != "F-019"]'
-csheet_case "a row for F-019 when the record gives it to observability" RM14 \
+ID=E-097 csheet_case "a row for F-019 when the record gives it to observability" RM14 \
   "F-019 is not in the sre reference population: the reference attribution record gives it to observability" "pass" 'r[0]["type"] = "observability"'
-csheet_case "a row for a context finding" RM14 "F-003 is an unknown id here" \
+ID=E-098 csheet_case "a row for a context finding" RM14 "F-003 is an unknown id here" \
   'rows.append({"id": "F-003", "supplied": False, "eligibility": "eligible", "reason": None})'
 
 # The first prepare freezes both.
@@ -712,8 +912,8 @@ cmd prepare "$C" sre
 [ $code -eq 0 ] && grep -qF "eligibility frozen in replay/sre/manifest.yml on 2027-07-16" <<<"$out" && grep -qF "F-019 sre, F-020 unresolved" <<<"$out" \
   && [ "$obs_before" = "$(fp "$CS/stage-4"; shasum -a 256 "$CM")" ] \
   && python3 - "$kit/tools" "$C" "$CSM" "$T/c-csm" "$CSH" "$CAT" "$BD" <<'PY' \
-  && ok "combined: the first SRE prepare freezes the sheet's and the reference attribution record's hashes, and the record's rows, in replay/sre/manifest.yml; the observability type is left as it was" \
-  || ko "combined: first prepare: $out"
+  && ok E-099 "combined: the first SRE prepare freezes the sheet's and the reference attribution record's hashes, and the record's rows, in replay/sre/manifest.yml; the observability type is left as it was" \
+  || ko E-099 "combined: first prepare: $out"
 import hashlib, sys, yaml
 sys.path.insert(0, sys.argv[1])
 import replay
@@ -729,7 +929,7 @@ assert [(r["id"], r["creation_commit"], r["type"], r["date"]) for r in att["rows
 got, out = replay.read_manifest(sys.argv[2], "sre")
 assert got is not None and not out, out
 PY
-schema_ok "$CSM" replay-manifest.schema.yml && ok "  the frozen SRE manifest validates against the schema" || ko "  schema: frozen SRE manifest"
+schema_ok "$CSM" replay-manifest.schema.yml && ok E-100 "  the frozen SRE manifest validates against the schema" || ko E-100 "  schema: frozen SRE manifest"
 cp "$CSM" "$T/c-csm-frozen"; cp -Rp "$CS" "$T/c-frozen-store"
 cfrozen() {
   chmod -R u+w "$CS"; rm -rf "$CS"; cp -Rp "$T/c-frozen-store" "$CS"; cp "$T/c-csm-frozen" "$CSM"; cp "$T/c-cm" "$CM"
@@ -737,29 +937,73 @@ cfrozen() {
 }
 cmd group "$C" sre
 [ $code -eq 0 ] && grep -qF "the eligibility sheet and the reference attribution record are the ones frozen on 2027-07-16" <<<"$out" \
-  && ok "combined: group holds with both files frozen" || ko "combined: group: $out"
+  && ok E-101 "combined: group holds with both files frozen" || ko E-101 "combined: group: $out"
 cmd verify "$C" sre
-[ $code -eq 0 ] && ok "  and verify still holds on the frozen SRE manifest" || ko "  verify: $out"
+[ $code -eq 0 ] && ok E-102 "  and verify still holds on the frozen SRE manifest" || ko E-102 "  verify: $out"
 fill_record "$CAT" "$fx/combined/attribution.yml" 'r[1]["type"] = "sre"'
 cmd group "$C" sre
 has RM18 "$CAT: RM18 the reference attribution record changed since the first prepare (2027-07-16)" && ! grep -q "$CSH: RM18" <<<"$out" \
-  && ok "combined: a change to the reference attribution record after the first prepare makes group refuse (RM18)" || ko "combined: record changed: $out"
+  && ok E-103 "combined: a change to the reference attribution record after the first prepare makes group refuse (RM18)" || ko E-103 "combined: record changed: $out"
 only RM18
 cmd prepare "$C" sre
 has RM18 "the reference attribution record changed since the first prepare" && unwritten && cmp -s "$CSM" "$T/c-csm-frozen" \
-  && ok "  and prepare refuses too (RM18)" || ko "  prepare after the record changed: $out"
+  && ok E-104 "  and prepare refuses too (RM18)" || ko E-104 "  prepare after the record changed: $out"
 only RM18
 cfrozen
 w "$CAT"; rm "$CAT"
 cmd group "$C" sre
-has RM18 "the reference attribution record frozen on 2027-07-16 is gone" && ok "combined: the frozen record deleted makes group refuse (RM18)" || ko "combined: record gone: $out"
+has RM18 "the reference attribution record frozen on 2027-07-16 is gone" && ok E-105 "combined: the frozen record deleted makes group refuse (RM18)" || ko E-105 "combined: record gone: $out"
 only RM18
 cfrozen
 fill "$CSH" "$fx/combined/reference.yml" 'rows[0]["eligibility"] = "unavailable"; rows[0]["reason"] = "on second thought"'
 cmd group "$C" sre
-has RM18 "$CSH: RM18 the eligibility sheet changed since the first prepare" && ok "combined: the SRE sheet edited after the first prepare makes group refuse (RM18)" || ko "combined: sheet changed: $out"
+has RM18 "$CSH: RM18 the eligibility sheet changed since the first prepare" && ok E-106 "combined: the SRE sheet edited after the first prepare makes group refuse (RM18)" || ko E-106 "combined: sheet changed: $out"
 only RM18
 cfrozen
+
+# ---- the frozen rows, the frozen record and the frozen sheet agree (RM23) ----
+# The other type reads the manifest's frozen rows alone; where the record file is there, its rows
+# must be those rows, and the frozen sheet must hold against them.
+# fzedit PYTHON: the frozen SRE manifest changed by PYTHON (m, fz, rows; h(path) a file's SHA-256)
+fzedit() {
+  python3 - "$CSM" "$1" "$CAT" <<'PY'
+import hashlib, sys, yaml
+p = sys.argv[1]; m = yaml.safe_load(open(p)); fz = m["frozen"]; rows = fz["attribution"]["rows"]
+h = lambda q: hashlib.sha256(open(q, "rb").read()).hexdigest()  # noqa: E731
+exec(sys.argv[2])
+open(p, "w").write(yaml.safe_dump(m, sort_keys=False, allow_unicode=True, width=10000))
+PY
+}
+cfrozen
+fzedit 'rows[1]["type"] = "sre"'
+cmd group "$C" sre
+has RM23 "$CAT: RM23 F-020: the manifest's frozen row is" && grep -qF "'type': 'sre'" <<<"$out" && grep -qF "'type': 'unresolved'" <<<"$out" \
+  && ok E-137 "combined: frozen rows that are not the frozen record file's make group refuse (RM23), naming the row" || ko E-137 "combined: rows vs record: $out"
+only RM23
+cmd prepare "$C" sre
+has RM23 "F-020: the manifest's frozen row is" && unwritten && ok E-138 "  and prepare refuses too (RM23)" || ko E-138 "  prepare: $out"
+only RM23
+cfrozen
+fill_record "$CAT" "$fx/combined/attribution.yml" 'r[1]["type"] = "sre"'
+fzedit 'rows[1]["type"] = "sre"; fz["attribution"]["sha256"] = h(sys.argv[3])'
+cmd group "$C" sre
+has RM23 "$CSH: RM23 the sheet frozen on 2027-07-16 does not hold against the frozen reference attribution (RM14): F-020 has no row" \
+  && ok E-139 "combined: a frozen sheet whose population disagrees with the frozen attribution makes group refuse (RM23)" || ko E-139 "combined: sheet vs rows: $out"
+only RM23
+cfrozen
+
+# ---- eligibility: the pair is written whole or not at all (RM21) ----
+cpristine; chmod -R u+w "$C4"; rm -f "$CSH" "$CAT"
+DENY_WRITE="$CAT" cmd eligibility "$C" sre
+has RM21 "the sheet cannot be written (Permission denied): what it had written is removed" && [ ! -e "$CSH" ] && [ ! -e "$CAT" ] \
+  && ok E-140 "combined: the record cannot be created after the sheet was: eligibility refuses (RM21), exit 1, and removes the sheet; no half pair is left" \
+  || ko E-140 "combined: eligibility, record not created: $out"
+only RM21
+DENY_WRITE="$CAT" DENY_UNLINK="$CSH" cmd eligibility "$C" sre
+has RM21 "these could not be removed and are left: $CSH" && [ -e "$CSH" ] && [ ! -e "$CAT" ] && ! grep -qF "what it had written is removed" <<<"$out" \
+  && ok E-141 "  the sheet cannot be removed either: it is named as left, never claimed removed" || ko E-141 "  left: $out"
+only RM21
+cpristine
 
 # ---- the other type's frozen records: both types' attributions must agree (RM17) ----
 # craft.py SRC MODE ID COMMIT TYPE: the observability manifest SRC (of one type, as snapshot wrote
@@ -820,41 +1064,133 @@ whole() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import replay
 contra() {  # contra NAME MODE TYPE RULE TEXT: the crafted observability manifest, then the SRE prepare
   cpristine; cp "$T/c-sheet-filled" "$CSH"; cp "$T/c-record-filled" "$CAT"
   python3 "$T/craft.py" "$T/c-cm" "$2" F-019 "$BD" "$3" >"$CM"
-  whole || { ko "combined: $1: the crafted observability manifest is not whole"; return; }
+  whole || { ko "$ID" "combined: $1: the crafted observability manifest is not whole"; return; }
   cmd prepare "$C" sre
   if [ -z "$4" ]; then
-    [ $code -eq 0 ] && frozen_in "$CSM" && ok "combined: $1: prepare freezes" || ko "combined: $1: $out"
+    [ $code -eq 0 ] && frozen_in "$CSM" && ok "$ID" "combined: $1: prepare freezes" || ko "$ID" "combined: $1: $out"
   else
-    has "$4" "$5" && unwritten && ! frozen_in "$CSM" && ok "combined: $1 refuses prepare ($4)" || ko "combined: $1: $out"
+    has "$4" "$5" && unwritten && ! frozen_in "$CSM" && ok "$ID" "combined: $1 refuses prepare ($4)" || ko "$ID" "combined: $1: $out"
     only "$4"
   fi
 }
-contra "a record that contradicts the observability type's frozen reference attribution record" reference observability RM17 \
+ID=E-110 contra "a record that contradicts the observability type's frozen reference attribution record" reference observability RM17 \
   "$CAT: RM17 F-019 is attributed sre here and observability in the observability manifest's reference attribution record: both types' records must agree"
-contra "a record that agrees with the observability type's frozen reference attribution record" reference sre "" ""
-contra "a record that contradicts the observability type's input attribution record" input observability RM17 \
+ID=E-111 contra "a record that agrees with the observability type's frozen reference attribution record" reference sre "" ""
+ID=E-112 contra "a record that contradicts the observability type's input attribution record" input observability RM17 \
   "F-019 is attributed sre here and observability in the observability manifest's input attribution record"
 cpristine; cp "$T/c-sheet-filled" "$CSH"; cp "$T/c-record-filled" "$CAT"; printf 'manifest: [unclosed\n' >"$CM"
 cmd prepare "$C" sre
 has RM17 "the observability manifest, whose input attribution must agree with this record, cannot be used (RM01)" && unwritten && ! frozen_in "$CSM" \
-  && ok "combined: an observability manifest that cannot be read refuses prepare (RM17), never read as nothing frozen" || ko "combined: other unreadable: $out"
+  && ok E-113 "combined: an observability manifest that cannot be read refuses prepare (RM17), never read as nothing frozen" || ko E-113 "combined: other unreadable: $out"
 only RM17
 cpristine; cp "$T/c-sheet-filled" "$CSH"; cp "$T/c-record-filled" "$CAT"; rm "$CM"
 cmd prepare "$C" sre
-[ $code -eq 0 ] && frozen_in "$CSM" && ok "combined: with no observability manifest (confirmed absent) nothing is frozen there, and prepare freezes" || ko "combined: other absent: $out"
+[ $code -eq 0 ] && frozen_in "$CSM" && ok E-114 "combined: with no observability manifest (confirmed absent) nothing is frozen there, and prepare freezes" || ko E-114 "combined: other absent: $out"
 cpristine
 
 # snapshot reads the other type's frozen reference record too: the SRE input record, which gives
 # F-001 to observability, against an observability freeze that gives it to SRE (RS24).
 I1="$(git -C "$C" rev-parse 'input^{commit}')"
 python3 "$T/craft.py" "$T/c-cm" moved F-001 "$I1" sre >"$CM"
-whole && ok "combined: the crafted observability manifest (F-001 new at its reference, frozen to SRE) is whole" || ko "combined: crafted F-001 not whole"
+whole && ok E-115 "combined: the crafted observability manifest (F-001 new at its reference, frozen to SRE) is whole" || ko E-115 "combined: crafted F-001 not whole"
 chmod -R u+w "$CS/sre/stage-4"; rm -rf "$CS/sre/stage-4" "$CSM"
 snapshot "$C" sre sre-input sre-reference
 has RS24 "F-001 is attributed observability here and sre in the observability manifest's reference attribution record" \
-  && [ ! -e "$CSM" ] && ok "combined: snapshot refuses an input record that contradicts the other type's frozen reference attribution record (RS24)" || ko "combined: snapshot vs frozen reference: $out"
+  && [ ! -e "$CSM" ] && ok E-116 "combined: snapshot refuses an input record that contradicts the other type's frozen reference attribution record (RS24)" || ko E-116 "combined: snapshot vs frozen reference: $out"
 only RS24
 cpristine
+
+# ---- both types publishing at once: one engagement lock (RM17, RS24) ----
+# An observability reference made combined (craft.py, unfrozen), its store made to match: the
+# candidate's file in reference/ with its real hash, a moved finding's snapshot file removed; then
+# its eligibility, the sheet filled (every row eligible, the candidate's kept when TYPE is
+# observability) and the record (TYPE).
+# obs_combined MODE ID COMMIT TYPE
+obs_combined() {
+  cpristine; chmod -R u+w "$CS/stage-4"
+  python3 "$T/craft.py" "$T/c-cm" "$1" "$2" "$3" "$4" >"$CM"
+  python3 - "$CM" "$CS/stage-4" "$1" "$2" <<'PY'
+import hashlib, os, sys, yaml
+p, s4, mode, fid = sys.argv[1:5]
+m = yaml.safe_load(open(p)); m.pop("frozen", None)
+path = f"assessment/findings/{fid}.md"
+f = os.path.join(s4, "reference", *path.split("/"))
+if not os.path.exists(f):
+    open(f, "w").write(f"# {fid}\n\nA finding new at the reference.\n")
+for e in m["reference_findings"]["files"]:
+    if e["id"] == fid:
+        e["sha256"] = hashlib.sha256(open(f, "rb").read()).hexdigest()
+if mode == "moved":
+    os.remove(os.path.join(s4, "snapshot", *path.split("/")))
+open(p, "w").write(yaml.safe_dump(m, sort_keys=False, allow_unicode=True, width=10000))
+PY
+  cmd eligibility "$C" observability || true
+  python3 - "$CS/stage-4/eligibility.yml" "$CS/stage-4/attribution.yml" "$2" "$4" <<'PY'
+import sys, yaml
+sheet, rec, fid, typ = sys.argv[1:5]
+d = yaml.safe_load(open(sheet))
+d["findings"] = [dict(r, eligibility="eligible", reason=None) for r in d["findings"] if r["id"] != fid or typ == "observability"]
+open(sheet, "w").write(yaml.safe_dump(d, sort_keys=False))
+d = yaml.safe_load(open(rec))
+for r in d["rows"]:
+    r.update(type=typ, reason="written by a person", actor="engagement lead", date="2027-07-02")
+open(rec, "w").write(yaml.safe_dump(d, sort_keys=False))
+PY
+}
+obs_combined reference F-019 "$BD" observability
+cmd verify "$C" observability; v=$code
+cmd prepare "$C" observability
+[ $v -eq 0 ] && [ $code -eq 0 ] && frozen_in "$CM" \
+  && ok E-142 "combined: the observability reference made combined (F-019 observability) verifies, and alone its prepare freezes" || ko E-142 "combined: crafted observability: verify $v: $out"
+# Two contradicting first prepares, SRE (F-019 sre) and observability (F-019 observability): the
+# first to hold the lock freezes; the other reads that freeze under the lock and refuses.
+obs_combined reference F-019 "$BD" observability; cp "$T/c-sheet-filled" "$CSH"; cp "$T/c-record-filled" "$CAT"
+race cross
+PAUSE=replace_manifest PAUSE_DIR="$P" bgrun ra 2027-07-16 prepare --repo "$C" --assessment sre
+wait_for "$P/reached" || ko E-143 "combined: the SRE prepare never reached its publication"
+BUSY_FILE="$P/busy" bgrun rb 2027-07-16 prepare --repo "$C" --assessment observability
+busy=0; wait_for "$P/busy" 15 || busy=$?
+touch "$P/go"
+outcome ra; oa="$out" ca=$code; outcome rb
+[ $busy -eq 0 ] && [ $ca -eq 0 ] && frozen_in "$CSM" \
+  && has RM17 "F-019 is attributed observability here and sre in the sre manifest's reference attribution record" && ! frozen_in "$CM" && unwritten \
+  && ok E-144 "combined: two contradicting first prepares of the two types: one freezes, the other, waiting for the lock, refuses on that freeze (RM17); never both" \
+  || ko E-144 "combined: contradicting prepares (busy $busy): SRE $ca: $oa / observability: $out"
+only RM17
+# A snapshot and a contradicting prepare of the other type, each order. F-001: new at the
+# observability reference (moved), its record giving it to SRE; the SRE input record gives it to
+# observability.
+I1="$(git -C "$C" rev-parse 'input^{commit}')"
+cross_snapshot() { chmod -R u+w "$CS/sre/stage-4"; rm -rf "$CS/sre/stage-4" "$CSM"; }
+obs_combined moved F-001 "$I1" sre; cross_snapshot
+race snap-waits
+PAUSE=replace_manifest PAUSE_DIR="$P" bgrun ra 2027-07-16 prepare --repo "$C" --assessment observability
+wait_for "$P/reached" || ko E-145 "combined: the observability prepare never reached its publication"
+BUSY_FILE="$P/busy" bgrun rb 2027-07-15 snapshot --repo "$C" --assessment sre --input-commit sre-input --reference-commit sre-reference \
+  --reason-input "the last commit before stage 4 began drafting" --reason-reference "the confirmation that closed that run"
+busy=0; wait_for "$P/busy" 15 || busy=$?
+touch "$P/go"
+outcome ra; oa="$out" ca=$code; outcome rb
+[ $busy -eq 0 ] && [ $ca -eq 0 ] && frozen_in "$CM" \
+  && has RS24 "F-001 is attributed observability here and sre in the observability manifest's reference attribution record" && [ ! -e "$CSM" ] \
+  && ok E-146 "combined: an SRE snapshot waiting while the observability prepare freezes F-001 to SRE refuses on that freeze (RS24) and publishes nothing" \
+  || ko E-146 "combined: prepare then snapshot (busy $busy): prepare $ca: $oa / snapshot: $out"
+only RS24
+obs_combined moved F-001 "$I1" sre; cross_snapshot
+race prepare-waits
+PAUSE=write_snapshot PAUSE_DIR="$P" bgrun ra 2027-07-15 snapshot --repo "$C" --assessment sre --input-commit sre-input --reference-commit sre-reference \
+  --reason-input "the last commit before stage 4 began drafting" --reason-reference "the confirmation that closed that run"
+wait_for "$P/reached" || ko E-147 "combined: the SRE snapshot never reached its publication"
+BUSY_FILE="$P/busy" bgrun rb 2027-07-16 prepare --repo "$C" --assessment observability
+busy=0; wait_for "$P/busy" 15 || busy=$?
+touch "$P/go"
+outcome ra; oa="$out" ca=$code; outcome rb
+[ $busy -eq 0 ] && [ $ca -eq 0 ] && [ -e "$CSM" ] \
+  && has RM17 "F-001 is attributed sre here and observability in the sre manifest's input attribution record" && ! frozen_in "$CM" && unwritten \
+  && ok E-148 "combined: an observability prepare waiting while the SRE snapshot publishes its input record refuses on it (RM17) and freezes nothing" \
+  || ko E-148 "combined: snapshot then prepare (busy $busy): snapshot $ca: $oa / prepare: $out"
+only RM17
+cpristine; cp "$T/c-cm" "$CM"
 
 # ---- the source repository absent ----
 # A repository with the control metadata alone (the record, the register, both manifests), at a
@@ -875,8 +1211,8 @@ IC="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["inp
   && grep -qF "F-019 sre, F-020 unresolved" <<<"$o2" && grep -q "^CONTROL open $NR/replay/manifest.yml$" <<<"$o2" \
   && [ "$(grep '^GIT ' <<<"$o1$o2$out" | sort -u)" = "GIT rev-parse --show-toplevel" ] \
   && frozen_in "$N/replay/sre/manifest.yml" \
-  && ok "combined: eligibility, prepare and group work with the source repository absent: the reference attribution is checked and frozen from the store and the manifests, the other type's read for its frozen records; git asked only for the root" \
-  || ko "combined: source absent: $o1 / $o2 / $out"
+  && ok E-117 "combined: eligibility, prepare and group work with the source repository absent: the reference attribution is checked and frozen from the store and the manifests, the other type's read for its frozen records; git asked only for the root" \
+  || ko E-117 "combined: source absent: $o1 / $o2 / $out"
 mv "$T/combined-away" "$C"; export REPO_WATCH="$CR"
 
 exit $fail

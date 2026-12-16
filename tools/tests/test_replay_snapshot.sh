@@ -281,7 +281,7 @@ else:
     Draft7Validator.check_schema(S_)
     errs = [e.message for e in Draft7Validator(S_).iter_errors(m)]
     check(not errs, f"the manifest validates against the schema {errs[:2]}")
-check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 29)}, "SNAPSHOT_RULES lists RS01 to RS28")
+check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 30)}, "SNAPSHOT_RULES lists RS01 to RS29")
 import re
 pat = re.compile(S_["definitions"]["path"]["pattern"])
 probe = ["a/b.md", "../a", "a/./b", "/a", "a//b", "a/", "a\\b", ".git/x", "x/.GIT", "x/.github/y", "a\x7fb", "a\x01b", ".hidden/x"]

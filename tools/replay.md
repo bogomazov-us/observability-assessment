@@ -537,11 +537,13 @@ workspace.
 | RS26 | `--supplied` is given and the input is in a combined engagement |
 | RS27 | At the input or the reference, `scope.combined` disagrees with the other type's state file being in the commit (true without it, absent or false with it), or is not `true` or `false`, or `scope` is not a mapping |
 | RS28 | `--decisions` names one of the other type's files, or a folder holding one |
+| RS29 | The engagement's replay lock cannot be taken: another command holds it past the wait, or this system cannot lock (story 2.4; "One publication at a time") |
 
 Every reason found is reported. RS21 to RS28 are story 2.5's (RS27 and RS28 came from its review): the plan first proposed RS13 to
 RS17 for the first five, ids story 2.2 had already given, so they took the next free numbers. The
-retention check runs first and the boundary checks second;
-either refusing stops `snapshot` before a file is read or the store is looked at, so a past
+retention check runs first, then the engagement's lock is taken (RS29; story 2.4, "One
+publication at a time"), held until `snapshot` returns, and the boundary checks run third; any of
+them refusing stops `snapshot` before a file is read or the store is looked at, so a past
 `delete_by` refuses with RT09 alone even when a snapshot exists. Exit 0 when the snapshot is
 written (it prints the checks that held, the counts by class, the supplied ids and the
 manifest's path), 1 refused, 2 on a usage error (a malformed `--supplied` among them).
@@ -721,8 +723,9 @@ measured on. Three commands carry it, each for one type (`--assessment`, default
   manifest. Every later `prepare` runs under the frozen hashes: it refuses when either file
   changed (RM18), and writes nothing. In this version that is all `prepare` does; the workspace,
   the run id and the ledger come with story 3.1.
-- `group` refuses before the first `prepare` (RM19) and when the sheet or the record is not the
-  file frozen (RM18). In this version that check is all it does; grouping comes with story 4.2.
+- `group` refuses before the first `prepare` (RM19), when the sheet or the record is not the
+  file frozen (RM18), and when the frozen rows, the record and the sheet disagree (RM23). In this
+  version that check is all it does; grouping comes with story 4.2.
 
 ```yaml
 # STORE/sre/stage-4/eligibility.yml, filled
@@ -752,14 +755,16 @@ outside this type's population, and `unresolved` keeps it out of both.
 **Each command starts the same way**, in this order, and a step that refuses stops it:
 
 1. The retention check, for the type (RT, RT15 included), before the manifest or the store is read.
-2. `verify_store()` whole: the publication, the manifest through `read_manifest()`, shared context
+2. For `eligibility` and `prepare`, which publish, the engagement's lock (below; RM22 when it
+   cannot be taken), held until the command returns. `group` publishes nothing and takes none.
+3. `verify_store()` whole: the publication, the manifest through `read_manifest()`, shared context
    for a combined manifest, the inventory and every hash (RM01 to RM12). Each consumer reuses
    `verify_store()` rather than calling `read_manifest()` itself: the sheet is generated from the
    reference candidates and checked against their identities, so the stored candidates must be
    the ones the manifest lists before either is trusted, and the identities verify recorded for
    the store's folders and the manifest are kept and checked again when the stage-4 folder is
    opened to read or write the sheet, and when the manifest is replaced for the freeze.
-3. The sheet and the record are read from the type's stage-4 folder, opened from the store down,
+4. The sheet and the record are read from the type's stage-4 folder, opened from the store down,
    never through a link, each folder the one `verify_store()` checked (RM09 otherwise). A file is
    missing only on a confirmed not-found error; one whose presence cannot be checked, that cannot
    be opened, a link, a folder or a special file refuses (RM09), never a pass.
@@ -777,9 +782,16 @@ outside this type's population, and `unresolved` keeps it out of both.
 4. The record against the other type's frozen records (RM17): its manifest's input attribution
    and, once its first `prepare` froze one, its reference attribution record. The other type's
    manifest is read whole, through `read_manifest()`; only one confirmed absent freezes nothing.
-5. The freeze: `frozen` is added to the manifest (below), which is replaced at once, from a
-   temporary file in the same folder, renamed over it. The manifest must still be the file
-   `verify_store()` read (RM21 otherwise); a failure leaves it as it was.
+5. The freeze: `frozen` is added to the manifest (below), which is replaced at once: a temporary
+   file `.freeze.*.partial` in the manifest's folder, made `0600` and given the manifest's own
+   permission bits (`snapshot` writes it `0644`; a mode a person narrowed stays narrow, never
+   broadened), written and flushed (`fsync`), then renamed over the manifest. The manifest must
+   still be the file `verify_store()` read, checked before the temporary file is made and again
+   just before the rename (RM21 otherwise). A failure leaves the manifest as it was and removes
+   the temporary file; one that cannot be removed is named in the refusal, never reported as
+   removed, and the next `eligibility` or `prepare` refuses while it is there (RM07) until a
+   person deletes it. `verify` and `group`, which hold no lock, do not look at it: the manifest is
+   replaced by a rename, so a temporary file is never read as the manifest.
 
 ```yaml
 frozen:                            # the last field of the manifest, written by the first prepare
@@ -795,6 +807,40 @@ The rest of the manifest stays as `snapshot` wrote it. The rows go into the mani
 hash, as the input record's do, so the other type's `snapshot` and `prepare` read them from the
 manifest alone.
 
+**After the freeze** (`group`, and every later `prepare`) the files are checked against it in
+phases, each stopping at its first refusal: nothing frozen (RM19); the bytes, each file's hash the
+frozen one (RM18); then, where the record is there, its rows read as the first `prepare` read them
+are the manifest's frozen rows, row for row (RM23), since the other type reads those rows alone;
+then the frozen sheet holds against those rows, its population the type's reference findings and
+the candidates the rows give it (RM23). The other type's store is never needed: its manifest is
+read alone.
+
+### One publication at a time
+
+The commands that publish attribution or a freeze, `snapshot`, `eligibility` and `prepare` for
+either type, take one lock for the engagement: an exclusive advisory lock (`flock`) on the
+engagement repository's top folder, the folder `git rev-parse --show-toplevel` gives, opened as a
+folder and never through a link. It is the same folder for both types, and it is not a file the
+tool makes: nothing is written for it, and nothing is left when a command ends. A command takes
+it after the retention check and before it reads any manifest, and holds it until it returns, so
+that reading the manifests, checking for a freeze, checking (the other type's frozen records
+included) and publishing are one step: of two commands that would publish contradicting
+attributions, or two first `prepare`s of one type, the second reads what the first published and
+refuses, or runs under the first one's freeze (RM17, RM18, RS24). The lock is released when the
+command returns, and by the system when its process ends, however it ends.
+
+- **Bounded wait.** A command waits up to 60 seconds for the lock, then refuses (RM22; RS29 for
+  `snapshot`) and reads nothing: run it again when the other has finished.
+- **Fail closed.** Where `flock` does not exist, or the file system does not support it, the
+  command refuses (RM22, RS29); it never runs unlocked. A file system that accepts `flock` but
+  does not hold it between machines (some network file systems) is not supported: run the
+  commands of one engagement on one machine.
+- **Advisory.** The lock orders the tool's own commands. A person editing the sheet, the record or
+  a manifest by hand is not stopped by it; the freeze checks (RM18, RM23) and the manifest's
+  identity check (RM21) are what catch that.
+- `verify` and `group` publish nothing and take no lock: a manifest is replaced by a rename, so
+  they read either the old one or the new one, whole.
+
 | ID | Refuses when |
 |---|---|
 | RM13 | The sheet is missing (at `prepare`), is not YAML or cannot be decoded as text, has a key twice, or is not its form: exactly `assessment` (the type), `reference_commit` (the manifest's) and `findings`, a list of rows, each exactly `id` (`F-NNN`), `supplied` (`true` or `false`), `eligibility` and `reason` |
@@ -805,7 +851,13 @@ manifest alone.
 | RM18 | After the first `prepare` (`prepare` and `group`): the sheet's or the record's `sha256` hash is not the frozen one, a frozen file is gone, or a record is there and none was frozen |
 | RM19 | `group` runs before the first `prepare`: nothing is frozen |
 | RM20 | `eligibility` runs when the sheet or the record is already there, or the sheet is frozen |
-| RM21 | A file cannot be written: the sheet or record (what was written is removed), or the freeze (the manifest is left as it was, and it is replaced only when it is still the file read) |
+| RM21 | A file cannot be written: the sheet or record (what was written is removed; what could not be is named as left), or the freeze (the manifest is left as it was, and it is replaced only when it is still the file read; a temporary file that could not be removed is named as left) |
+| RM22 | The engagement's replay lock cannot be taken (`eligibility`, `prepare`): another command holds it past the 60-second wait, or this system cannot lock |
+| RM23 | After the freeze: the reference attribution record, whose hash is the frozen one, does not give the manifest's frozen rows, row for row; or the frozen sheet does not hold against the frozen rows (its population) |
+
+RM07 (in `verify_store()`) also refuses, for `eligibility` and `prepare`, which run under the
+lock, a temporary `.freeze.*.partial` beside the manifest: a freeze that failed or was interrupted
+left it.
 
 Exit 0 when the sheet is written, frozen or found unchanged; 1 refused (one line per reason,
 `where: RULE message`, on standard error); 2 on a usage error.
@@ -891,4 +943,11 @@ Story 2.4 (`eligibility`, `prepare`, `group`) takes these:
   text.
 - **Stop at the first phase that refuses.** A record that does not hold stops `prepare` before the
   sheet is checked; a sheet that does not hold stops it before the other type's manifest is read.
+- **One lock for the engagement** (from the review of story 2.4): checking and publishing are one
+  step across both types, not only within one, so the lock is the engagement's, on the
+  repository's top folder, which exists for every command and is never a file the tool makes.
+  `snapshot` takes it too (RS29), since it reads the other type's frozen records and publishes an
+  input record. RM22, RM23 and RS29 are the next free ids.
+- **Frozen rows and the record agree** (RM23): the hash says the file is the one frozen; the row
+  check says the manifest's rows, which the other type reads alone, are that file's.
 

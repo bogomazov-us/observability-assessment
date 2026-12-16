@@ -171,8 +171,14 @@ GitHub are taken from the section of the tagged version.
   the other type's frozen records (RM17); its first run then freezes both hashes, and the record's
   rows, in the manifest (`frozen`), and every later run refuses a change (RM18). `replay.py group`,
   in this version only its first check (grouping is story 4.2), refuses before the freeze (RM19)
-  and when either file changed since (RM18). `eligibility` writes once (RM20); a write that fails
-  is undone (RM21). Each command runs the retention check for its type and `verify_store()`
+  and when either file changed since (RM18), or when the frozen rows, the record and the sheet
+  disagree (RM23). `eligibility` writes once (RM20); a write that fails is undone, and what could
+  not be removed is named (RM21); the freeze keeps the manifest's mode. `snapshot`,
+  `eligibility` and `prepare` hold one engagement lock (an exclusive `flock` on the repository's
+  top folder, a bounded wait, refusing where it cannot be held: RM22, RS29) from before they read
+  a manifest until they publish, so a freeze is written once and both types' attributions are
+  checked and published one at a time; a temporary file a failed freeze left refuses the next
+  `prepare` (RM07). Each command runs the retention check for its type and `verify_store()`
   first, works from the store with the source repository absent, and reads the sheet and the
   record from folders held to the identities verify checked (RM09). `read_manifest()` takes the
   `frozen` field, checked whole (RM05, RM06), and `snapshot` now compares an input record with the

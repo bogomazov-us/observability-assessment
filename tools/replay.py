@@ -49,7 +49,11 @@
         type's frozen records, and the sheet covers the type's reference population once, filled;
         its first run freezes both hashes in the manifest (frozen), and a later run refuses a
         change. group, in this version its first check only, refuses before the freeze and when
-        either file changed since
+        either file changed since, or the frozen rows, the record and the sheet disagree
+
+snapshot, eligibility and prepare, which publish, hold the engagement's lock (an exclusive flock
+on the repository's top folder; engagement_lock()) from after the retention check until they
+return, so that reading the manifests, checking and publishing are one step across both types.
 
 Every subcommand that processes client data calls require_retention() first; a refusal stops it
 and there is no override. "Today" is always the UTC date of the clock: only a caller in Python
@@ -61,6 +65,7 @@ error), 2 usage. Rules: tools/replay.md.
 """
 import argparse
 import datetime
+import errno
 import hashlib
 import os
 import posixpath
@@ -70,6 +75,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 
 try:
@@ -77,6 +83,10 @@ try:
 except ImportError:
     print("replay.py: PyYAML is required (pip install pyyaml)", file=sys.stderr)
     sys.exit(2)
+try:
+    import fcntl
+except ImportError:  # no flock on this system: every command that publishes refuses (fail closed)
+    fcntl = None
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stagegate import STAGES, Report, confirmation_gaps, is_placeholder, is_text, parse_decisions  # noqa: E402
@@ -1054,6 +1064,7 @@ SNAPSHOT_RULES = {
     "RS26": "--supplied is given in a combined engagement",
     "RS27": "the combined marker disagrees with the other type's state file, or is malformed",
     "RS28": "the decision register is one of the other type's files",
+    "RS29": "the engagement's replay lock cannot be taken",
 }
 # The reasons a command that reads a manifest refuses it (tools/replay.md, "The manifest"): story
 # 2.3's verify and every later consumer call read_manifest().
@@ -1083,6 +1094,8 @@ MANIFEST_RULES = {
     "RM19": "nothing is frozen yet: the first prepare freezes the sheet",
     "RM20": "the eligibility sheet or the reference attribution record is already written, or frozen",
     "RM21": "a file cannot be written",
+    "RM22": "the engagement's replay lock cannot be taken",
+    "RM23": "the frozen rows, the frozen reference attribution record and the frozen sheet disagree",
 }
 
 
@@ -1506,6 +1519,44 @@ def attribution_refusals(rows, unattributed, at_input, where, rule="RS24", at="a
             continue
         good[fid] = ok
     return out, good
+
+
+LOCK_WAIT = 60.0  # seconds a command waits for the engagement's replay lock before it refuses
+LOCK_POLL = 0.05
+
+
+def engagement_lock(root, seen=None):
+    """The engagement's replay transaction (tools/replay.md, "One publication at a time"): an
+    exclusive advisory lock (flock) on the engagement repository's top folder, one folder for both
+    types, opened with O_DIRECTORY and O_NOFOLLOW (open_folder(); its identity goes into seen). The
+    commands that publish attribution or a freeze (snapshot, eligibility, prepare) take it before
+    they read a manifest and hold it until they return, so that reading the manifests, checking
+    for a freeze, validating (the other type's records included) and publishing are one step;
+    verify and group publish nothing and do not take it. It waits at most LOCK_WAIT seconds.
+    (descriptor, None): held until the descriptor is closed or the process ends, however it ends;
+    or (None, why): another command holds it, or this system cannot lock (no flock, or flock not
+    supported on that file system). A command never runs unlocked."""
+    if fcntl is None or not hasattr(fcntl, "flock"):
+        return None, "this system has no flock, so the engagement's replay lock cannot be held"
+    fd, why = open_folder(root, None, root, seen)
+    if why:
+        return None, f"{why}: the engagement's replay lock is held on that folder"
+    wait = LOCK_WAIT
+    limit = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd, None
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                os.close(fd)
+                return None, (f"{root} cannot be locked ({e.strerror or e}): flock is not supported there, so the "
+                              "engagement's replay lock cannot be held")
+        if time.monotonic() >= limit:
+            os.close(fd)
+            return None, (f"another replay command of this engagement holds its lock ({root}) and did not release "
+                          f"it within {wait:g} seconds: run this again when it has finished")
+        time.sleep(LOCK_POLL)
 
 
 def attribution_folder_refusals(store, assessment):
@@ -2816,9 +2867,23 @@ def write_snapshot(store, root, snap, text):
 
 
 def cmd_snapshot(a, today=None):
+    """snapshot: the retention check, then the engagement's lock (RS29 when it cannot be taken),
+    held while the other type's manifest is read (its frozen records, RS24) and the snapshot is
+    published, so that no prepare of the other type freezes in between."""
+    retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
+    lock, why = engagement_lock(retention.root)
+    if why:
+        print(Refusal("snapshot", "RS29", why), file=sys.stderr)
+        return 1
+    try:
+        return snapshot_locked(a, today, retention)
+    finally:
+        release(lock)
+
+
+def snapshot_locked(a, today, retention):
     assessment = a.assessment
     state = a.state or STATES[assessment]
-    retention = require_retention(a.repo, a.decisions, None, today, assessment=assessment)
     held, refusals = check_boundaries(a.repo, a.input_commit, a.reference_commit, a.reason_input,
                                       a.reason_reference, state)
     if refusals:
@@ -2916,7 +2981,7 @@ def shown_path(p):
     return p.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
-def publication_refusals(store, root, assessment, seen):
+def publication_refusals(store, root, assessment, seen, locked=False):
     """RM07 and RM09, before anything of the type's snapshot is read: its publication is complete.
     Every folder is opened as a handle, from the store and the repository root down (open_folder(),
     sub_folder()), never through a link, and its identity goes into seen ({path: (device, inode)}),
@@ -2924,7 +2989,11 @@ def publication_refusals(store, root, assessment, seen):
     type's folders in the store and under replay/ are real folders when present (RM09); then the
     marker stage-4/.incomplete, a temporary .stage-4.*.partial or .manifest.*.partial (story 2.2's
     two-step publication), or the stage-4 folder without the manifest or the manifest without the
-    folder refuse (RM07). Entries are checked and folders listed from their folder's handle; no
+    folder refuse (RM07). Under the engagement's lock (locked: eligibility and prepare), a
+    temporary .freeze.*.partial beside the manifest refuses too (RM07): no other freeze can be
+    under way then, so it is what an interrupted or failed freeze left. Without the lock (verify,
+    group) it is not looked at: the manifest is replaced by a rename, so a temporary file is never
+    read as the manifest. Entries are checked and folders listed from their folder's handle; no
     file is opened. A presence that cannot be checked is never taken for an absence (RM09)."""
     t = assessment
     if not DIR_FD:
@@ -2993,7 +3062,8 @@ def publication_refusals(store, root, assessment, seen):
             out.append(Refusal("verify", "RM07", f"{half} is there and {other} is not: the snapshot was left "
                                                  "incomplete; delete what is there under the leave, then snapshot "
                                                  "again"))
-        for top_fd, top, prefix in ((tfd, tpath, f".{STORE_STAGE}."), (mfd, mpath, ".manifest.")):
+        tops = [(tfd, tpath, (f".{STORE_STAGE}.",)), (mfd, mpath, (".manifest.", ".freeze.") if locked else (".manifest.",))]
+        for top_fd, top, prefixes in tops:
             if top_fd is None:
                 continue  # confirmed absent: it holds none
             try:
@@ -3003,7 +3073,14 @@ def publication_refusals(store, root, assessment, seen):
                                                      "snapshot was left incomplete cannot be checked"))
                 continue
             for n in sorted(names):
-                if n.startswith(prefix) and n.endswith(".partial"):
+                if not n.endswith(".partial"):
+                    continue
+                if n.startswith(".freeze.") and ".freeze." in prefixes:
+                    out.append(Refusal(os.path.join(top, n), "RM07", "a temporary file of a freeze that failed or was "
+                                                                     "interrupted: the manifest beside it is the one "
+                                                                     "that counts; delete the temporary file, then run "
+                                                                     "this again"))
+                elif any(n.startswith(x) for x in prefixes if x != ".freeze."):
                     out.append(Refusal(os.path.join(top, n), "RM07", "a temporary file of an interrupted snapshot: the "
                                                                      "publication is incomplete; delete it, the type's "
                                                                      "stage-4 folder and its manifest under the leave, "
@@ -3104,7 +3181,7 @@ def stored_hash(dir_fd, name, ident):
         os.close(fd)
 
 
-def verify_store(retention, assessment, seen=None):
+def verify_store(retention, assessment, seen=None, locked=False):
     """Story 2.3, FR6: the type's snapshot in the store against its manifest, from the store
     alone; no git, and nothing of the source repository is read. (the manifest or None, counts,
     refusals). Run after the retention check, and in this order; a step that refuses stops verify
@@ -3122,10 +3199,11 @@ def verify_store(retention, assessment, seen=None):
     Every folder is opened from the one above it, from the store down, never through a link, and
     must be the folder checked before (device and inode, from step 1 on): another refuses (RM09).
     seen ({path: (device, inode)}), when a consumer gives it, keeps those identities after it
-    returns: the consumer reads the type's stage-4 folder, and the manifest, as verify checked them."""
+    returns: the consumer reads the type's stage-4 folder, and the manifest, as verify checked them.
+    locked: the caller holds the engagement's lock (publication_refusals())."""
     root, store = retention.root, retention.store
     seen = {} if seen is None else seen
-    out = publication_refusals(store, root, assessment, seen)
+    out = publication_refusals(store, root, assessment, seen, locked)
     if out:
         return None, {}, out
     m, out = read_manifest(root, assessment, seen=seen)
@@ -3439,16 +3517,24 @@ def contradiction_refusals(root, assessment, good, where):
 
 def frozen_check(retention, assessment, m, seen):
     """What group (story 4.2), and every prepare after the first, runs after verify_store(): the
-    sheet and the reference attribution record are the files the first prepare froze. RM19 when
-    nothing is frozen; RM18 when the sheet's or the record's SHA-256 is not the frozen one, when
-    one is gone, or when a record is there and none was frozen; RM09 when one cannot be checked
-    or read. [Refusal]."""
+    sheet and the reference attribution record are the files the first prepare froze, and agree
+    with what the manifest froze. In phases; a phase that refuses stops it:
+    1. RM19 when nothing is frozen;
+    2. the bytes: RM18 when the sheet's or the record's SHA-256 is not the frozen one, when one is
+       gone, or when a record is there and none was frozen; RM09 when one cannot be checked or read;
+    3. the record's rows (RM23): the record file, read as the first prepare read it (its rows as
+       reference_record_refusals() gives them), is the manifest's frozen rows, row for row; the
+       other type reads those rows alone, so they must be the file's;
+    4. the sheet's population (RM23): the frozen sheet holds against the frozen rows as
+       sheet_refusals() checks it (every finding of the type's population once, the candidates the
+       rows give to the type included, no other id).
+    The other type's store is never read. [Refusal]."""
     where = os.path.join(retention.root, *MANIFESTS[assessment].split("/"))
     fz = m.get("frozen")
     if fz is None:
         return [Refusal(where, "RM19", "nothing is frozen: the first prepare checks the eligibility sheet and freezes "
                                        "its hash (and, combined, the reference attribution record's) before any run")]
-    out = []
+    out, got = [], {}
     for name, want, what in ((ELIGIBILITY, fz["sheet"]["sha256"], "the eligibility sheet"),
                              (ATTRIBUTION_REFERENCE, (fz["attribution"] or {}).get("sha256"),
                               "the reference attribution record")):
@@ -3466,7 +3552,30 @@ def frozen_check(retention, assessment, m, seen):
             out.append(Refusal(path, "RM18", f"{what} changed since the first prepare ({fz['date']}): its SHA-256 is "
                                              f"{sha256(data)}, the frozen {want}; eligibility is never adjusted after "
                                              "a run"))
-    return out
+        got[name] = (path, data)
+    if out:
+        return out
+    frozen_rows = (fz["attribution"] or {}).get("rows", [])
+    if fz["attribution"] is not None:
+        path, data = got[ATTRIBUTION_REFERENCE]
+        bad, good = reference_record_refusals(data, m, path)
+        if bad:
+            return [Refusal(path, "RM23", f"the reference attribution record frozen on {fz['date']} does not hold "
+                                          f"against the manifest ({r.rule}): {r.message}") for r in bad]
+        rows = [good[k] for k in sorted(good)]
+        if rows != frozen_rows:
+            by_file, by_manifest = {r["id"]: r for r in rows}, {r["id"]: r for r in frozen_rows}
+            for fid in sorted(set(by_file) | set(by_manifest)):
+                f, g = by_file.get(fid), by_manifest.get(fid)
+                if f != g:
+                    out.append(Refusal(path, "RM23", f"{fid}: the manifest's frozen row is {g!r}, the record's "
+                                                     f"{f!r}: the rows the manifest froze are the record's, and the "
+                                                     "other type reads them alone"))
+            return out
+    path, data = got[ELIGIBILITY]
+    bad = sheet_refusals(data, m, assessment, {r["id"]: r["type"] for r in frozen_rows}, path)
+    return [Refusal(path, "RM23", f"the sheet frozen on {fz['date']} does not hold against the frozen reference "
+                                  f"attribution ({r.rule}): {r.message}") for r in bad]
 
 
 def eligibility_gate(retention, assessment, m, seen):
@@ -3513,43 +3622,66 @@ def eligibility_gate(retention, assessment, m, seen):
 
 
 def replace_manifest(root, assessment, text, seen):
-    """The manifest replaced by text, once, for the freeze: written to a fresh temporary file in the
-    type's replay/ folder, opened from the root down and held to the identities verify_store()
-    recorded, flushed, and renamed over the manifest, which must still be the file read. A failure
-    removes the temporary file and raises OSError."""
+    """The manifest replaced by text, once, for the freeze, under the engagement's lock: written to
+    a fresh temporary file (.freeze.*.partial) in the type's replay/ folder, opened from the root
+    down and held to the identities verify_store() recorded, given the manifest's own permission
+    bits (snapshot writes it 0644; a mode a person narrowed stays narrow), written, flushed
+    (fsync), and renamed over the manifest, which must still be the file read, checked before the
+    temporary file is made and again just before the rename. A failure removes the temporary file
+    and raises PublishError, with the temporary file when it could not be removed (residual)."""
     rel = MANIFESTS[assessment]
     name = posixpath.basename(rel)
     where = os.path.join(root, *rel.split("/"))
+    folder = os.path.dirname(where)
     fd, why = open_folders(root, posixpath.dirname(rel), seen)
     if why:
-        raise OSError(why)
-    tmp = None
-    try:
+        raise PublishError(why, [])
+
+    def same():
         st = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if not stat.S_ISREG(st.st_mode) or seen.get(where) != (st.st_dev, st.st_ino):
             raise OSError(f"{where} is not the manifest read (another file is there now)")
-        for _ in range(100):
-            cand = f".freeze.{os.getpid()}.{os.urandom(6).hex()}.partial"
+        return st
+
+    tmp = None
+    try:
+        try:
+            mode = stat.S_IMODE(same().st_mode)
+            for _ in range(100):
+                cand = f".freeze.{os.getpid()}.{os.urandom(6).hex()}.partial"
+                try:
+                    tfd = os.open(cand, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                except FileExistsError:
+                    continue
+                tmp = cand
+                break
+            else:
+                raise OSError("no temporary name could be made")
             try:
-                tfd = os.open(cand, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
-            except FileExistsError:
-                continue
-            tmp = cand
-            break
-        else:
-            raise OSError("no temporary name could be made")
-        with os.fdopen(tfd, "wb") as f:
-            f.write(text.encode("utf-8"))
-            f.flush()
-            os.fsync(f.fileno())
-        os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
-        tmp = None
+                os.fchmod(tfd, mode)
+                view = memoryview(text.encode("utf-8"))
+                while view:
+                    n = os.write(tfd, view)
+                    if n <= 0:
+                        raise OSError("nothing could be written")
+                    view = view[n:]
+                os.fsync(tfd)
+            finally:
+                os.close(tfd)
+            same()
+            os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+            tmp = None
+        except OSError as e:
+            left = []
+            if tmp is not None:
+                try:
+                    os.unlink(tmp, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    left.append(os.path.join(folder, tmp))
+            raise PublishError(e.strerror or str(e), left) from e
     finally:
-        if tmp is not None:
-            try:
-                os.unlink(tmp, dir_fd=fd)
-            except OSError:
-                pass
         os.close(fd)
 
 
@@ -3610,24 +3742,45 @@ def record_text(m, assessment):
     return "".join(lines)
 
 
-def consumer(a, today):
-    """The start every story 2.4 command shares: the retention check for the type, then
-    verify_store() (the publication, the manifest through read_manifest(), shared context, the
-    inventory, every hash), before any file of the type's stage-4 folder is read. (retention,
-    manifest, seen) or the refusals printed and exit 1."""
+def consumer(a, today, lock=False):
+    """The start every story 2.4 command shares: the retention check for the type; then, for a
+    command that publishes (lock: eligibility, prepare), the engagement's lock (engagement_lock();
+    RM22 when it cannot be taken); then verify_store() (the publication, the manifest through
+    read_manifest(), shared context, the inventory, every hash), before any file of the type's
+    stage-4 folder is read. (retention, manifest, seen, the lock's descriptor or None) or the
+    refusals printed and exit 1 (the lock is released as the process ends)."""
     retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
-    seen = {}
-    m, _, rs = verify_store(retention, a.assessment, seen)
+    seen, held = {}, None
+    if lock:
+        held, why = engagement_lock(retention.root, seen)
+        if why:
+            print(Refusal(retention.root, "RM22", why), file=sys.stderr)
+            sys.exit(1)
+    m, _, rs = verify_store(retention, a.assessment, seen, locked=lock)
     if rs:
         for r in rs:
             print(r, file=sys.stderr)
         sys.exit(1)
-    return retention, m, seen
+    return retention, m, seen, held
+
+
+def release(held):
+    """The engagement's lock, released (closing its descriptor drops the flock)."""
+    if held is not None:
+        os.close(held)
 
 
 def cmd_eligibility(a, today=None):
-    retention, m, seen = consumer(a, today)
-    t = a.assessment
+    retention, m, seen, held = consumer(a, today, lock=True)
+    try:
+        return eligibility_write(retention, m, seen, a.assessment)
+    finally:
+        release(held)
+
+
+def eligibility_write(retention, m, seen, t):
+    """eligibility, under the engagement's lock: the sheet, and for a combined reference the
+    reference attribution record, each a new file, written once."""
     folder = os.path.join(retention.store, *store_folder(t).split("/"))
     combined = m["combined"]["reference"]
     if m.get("frozen") is not None:
@@ -3668,10 +3821,13 @@ def cmd_eligibility(a, today=None):
             for name in made:
                 try:
                     os.unlink(name, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
                 except OSError:
                     left.append(os.path.join(folder, name))
             print(Refusal(folder, "RM21", f"the sheet cannot be written ({e.strerror or e}): "
-                                          + (f"these are left: {', '.join(left)}" if left else
+                                          + (f"these could not be removed and are left: {', '.join(left)}; delete "
+                                             "them, then run eligibility again" if left else
                                              "what it had written is removed")), file=sys.stderr)
             return 1
     finally:
@@ -3688,8 +3844,18 @@ def cmd_eligibility(a, today=None):
 
 
 def cmd_prepare(a, today=None):
-    retention, m, seen = consumer(a, today)
-    t = a.assessment
+    retention, m, seen, held = consumer(a, today, lock=True)
+    try:
+        return prepare_locked(retention, m, seen, a.assessment, today)
+    finally:
+        release(held)
+
+
+def prepare_locked(retention, m, seen, t, today):
+    """prepare, under the engagement's lock, after verify_store() read the manifest: frozen, the
+    files against the freeze (frozen_check()); else the first prepare's check
+    (eligibility_gate(), the other type's frozen records read now, under the lock), then the freeze,
+    published once."""
     target = os.path.join(retention.root, *MANIFESTS[t].split("/"))
     if m.get("frozen") is not None:
         out = frozen_check(retention, t, m, seen)
@@ -3721,8 +3887,10 @@ def cmd_prepare(a, today=None):
     text = MANIFEST_HEAD + yaml.safe_dump(new, sort_keys=False, allow_unicode=True, width=10000)
     try:
         replace_manifest(retention.root, t, text, seen)
-    except OSError as e:
-        print(Refusal(target, "RM21", f"the freeze cannot be written ({e.strerror or e}): the manifest is as it was"),
+    except PublishError as e:
+        left = (f"; its temporary file could not be removed and is left: {', '.join(e.residual)}: delete it (the next "
+                "prepare refuses while it is there, RM07)" if e.residual else "; its temporary file is removed")
+        print(Refusal(target, "RM21", f"the freeze cannot be written ({e}): the manifest is as it was{left}"),
               file=sys.stderr)
         return 1
     mine, _, _ = population(m)
@@ -3738,7 +3906,7 @@ def cmd_prepare(a, today=None):
 
 
 def cmd_group(a, today=None):
-    retention, m, seen = consumer(a, today)
+    retention, m, seen, _ = consumer(a, today)
     out = frozen_check(retention, a.assessment, m, seen)
     if out:
         for r in out:
