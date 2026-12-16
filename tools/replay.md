@@ -632,8 +632,8 @@ the manifest and the whole inventory hold. The refusals of one step are all repo
 1. The retention check, for the type (RT, RT15 included).
 2. The publication is complete (RM07): no marker `stage-4/.incomplete`, no temporary
    `.stage-4.*.partial` in the type's store folder or `.manifest.*.partial` beside the manifest,
-   and not the manifest without the stage-4 folder or the folder without the manifest. Only names
-   are looked at here (`lstat`, `listdir`).
+   and not the manifest without the stage-4 folder or the folder without the manifest. No file is
+   opened here: the folders are opened as handles, entries checked and folders listed from them.
 3. The manifest, through `read_manifest()` (RM01 to RM06).
 4. A combined manifest (either `combined` flag true) holds the other type's findings as context:
    the leave must cover shared context, as for `snapshot` (RM08).
@@ -647,12 +647,21 @@ the manifest and the whole inventory hold. The refusals of one step are all repo
 6. Only when the inventory holds, each listed file is opened, without following a link, checked
    to be the file the walk saw (device and inode), and hashed (RM11).
 
-Every folder is opened from the one above it (`dir_fd`), from the store down, with `O_NOFOLLOW`
-and `O_DIRECTORY`, and each entry is checked from its folder without following a link; a file is
-opened from its folder. A folder must stay the one checked (device and inode), from the
-publication check to the last file hashed: a folder swapped during `verify`, even for an
-identical copy, refuses (RM09). Where the system cannot open that way, nothing is read (RM09):
-there is no weaker mode.
+Every folder is opened as a handle from the one above it (`dir_fd`), from the store and the
+repository root down, the root and the store included, with `O_NOFOLLOW` and `O_DIRECTORY`; each
+entry is checked from its folder without following a link, and a file is opened from its folder.
+The publication check (step 2) records the identity (device and inode) of every folder it opens
+and of the manifest file; the manifest reader and the inventory take those identities over, and
+the walk records each folder below. From then until the last file is hashed, a folder or the
+manifest that is no longer the one checked, even an identical copy, refuses (RM09). The walk keeps
+a worklist of folder handles, one open per level, and refuses a folder nested more than 100 deep
+(RM09). A folder whose metadata cannot be read refuses (RM09, RM01 for the manifest), its handle
+closed. Where the system cannot open that way, nothing is read (RM09): there is no weaker mode.
+
+What `verify` guarantees is the store's integrity while it runs: every file it hashed was the
+file listed, in the folders it checked, at the time it read it. It does not make the store
+immutable after it returns. A later consumer that reads the store calls `verify_store()` itself
+before it reads.
 
 The input attribution record the manifest names (`STORE/attribution-input.yml`,
 `STORE/sre/attribution-input.yml`), beside the stage-4 folder, is verified the same way: missing

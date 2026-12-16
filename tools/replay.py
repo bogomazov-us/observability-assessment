@@ -1913,36 +1913,81 @@ def entry_why(name, dir_fd, e):
     return f"cannot be opened ({e.strerror or e})"
 
 
+CHANGED = "changed while it was checked (another folder is there now)"
+
+
+class Refused(Exception):
+    """A check that refuses and ends the step it is in."""
+    def __init__(self, refusal):
+        super().__init__(str(refusal))
+        self.refusal = refusal
+
+
+def open_folder(name, dir_fd, path, seen=None, ident=None):
+    """The folder name, opened from the folder dir_fd (None: name is a path, the canonical base)
+    with O_NOFOLLOW and O_DIRECTORY, never through a symbolic link: (descriptor, None) or (None,
+    why). path is its full path, the key of seen ({path: (device, inode)}): a folder seen before
+    must be that one (another refuses, CHANGED), one not seen is recorded; ident, when given, is
+    what a check of the entry found. The descriptor is closed on every refusal."""
+    try:
+        fd = os.open(name, FOLDER_FLAGS, dir_fd=dir_fd)
+    except OSError as e:
+        return None, f"{path} {entry_why(name, dir_fd, e)}"
+    try:
+        st = os.fstat(fd)
+    except OSError as e:
+        os.close(fd)
+        return None, f"{path} cannot be checked ({e.strerror or e})"
+    now = (st.st_dev, st.st_ino)
+    if (ident is not None and ident != now) or (seen is not None and seen.setdefault(path, now) != now):
+        os.close(fd)
+        return None, f"{path} {CHANGED}"
+    return fd, None
+
+
 def open_folders(base, rel, seen=None):
-    """base, then each folder of rel below it, each opened from the one before it (dir_fd), never
-    through a symbolic link: (a descriptor of the last, None) or (None, why). base itself is
-    canonical already. seen, {path: (device, inode)}, holds the folders checked before: a folder
-    seen before must be the same one now (another there refuses), and one not seen is recorded.
-    Where the system cannot open this way nothing is opened (why)."""
+    """base, then each folder of rel below it, each opened from the one before it (open_folder()),
+    never through a symbolic link: (a descriptor of the last, None) or (None, why). seen holds
+    the folders checked before, from verify's publication check on: each must still be the one
+    checked. Where the system cannot open this way nothing is opened (why)."""
     if not DIR_FD:
         return None, ("this system cannot open a folder without following a symbolic link (O_NOFOLLOW, "
                       "O_DIRECTORY and dir_fd), so nothing is read")
+    fd, why = open_folder(base, None, base, seen)
     path = base
-    try:
-        fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
-    except OSError as e:
-        return None, f"{base} cannot be opened as a folder ({e.strerror or e})"
-    for part in [x for x in rel.split("/") if x] + [None]:
-        st = os.fstat(fd)
-        if seen is not None and seen.setdefault(path, (st.st_dev, st.st_ino)) != (st.st_dev, st.st_ino):
-            os.close(fd)
-            return None, f"{path} changed while it was checked (another folder is there now)"
-        if part is None:
-            return fd, None
+    for part in [x for x in rel.split("/") if x]:
+        if why:
+            break
         path = os.path.join(path, part)
-        try:
-            child = os.open(part, FOLDER_FLAGS, dir_fd=fd)
-        except OSError as e:
-            why = entry_why(part, fd, e)
-            os.close(fd)
-            return None, f"{path} {why}"
+        child, why = open_folder(part, fd, path, seen)
         os.close(fd)
         fd = child
+    return (None, why) if why else (fd, None)
+
+
+def entry_in(dir_fd, name):
+    """The entry name in the folder dir_fd, checked without following a link: ((device, inode,
+    mode) or None when confirmed absent, None) or (None, why it cannot be checked)."""
+    try:
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        return None, f"whether it is there cannot be checked ({e.strerror or e}): never taken for absent"
+    return (st.st_dev, st.st_ino, st.st_mode), None
+
+
+def sub_folder(dir_fd, name, path, seen):
+    """The folder name in dir_fd, when there: (descriptor, None), (None, None) when confirmed
+    absent, or (None, why): a link, not a folder, unchecked, or not the folder its check found."""
+    got, why = entry_in(dir_fd, name)
+    if why or got is None:
+        return None, why and f"{path}: {why}"
+    if stat.S_ISLNK(got[2]):
+        return None, f"{path} is a symbolic link"
+    if not stat.S_ISDIR(got[2]):
+        return None, f"{path} is not a folder"
+    return open_folder(name, dir_fd, path, seen, got[:2])
 
 
 def type_dirs(store, root, assessment):
@@ -2062,7 +2107,7 @@ MANIFEST_HEAD = ("# Replay manifest, written once by tools/replay.py snapshot (t
                  "# Paths, classes, SHA-256 and source commits of the files in the store; no file content.\n")
 
 
-def read_manifest(root, assessment, path=None):
+def read_manifest(root, assessment, path=None, seen=None):
     """The type's manifest for a consuming command (verify, eligibility, prepare, preflight,
     collect, group, report): (the manifest or None, refusals). path is the manifest from the
     root, the type's own by default. It refuses a manifest it cannot read (RM01), one that is not
@@ -2070,23 +2115,29 @@ def read_manifest(root, assessment, path=None):
     is not the command's (RM03) or not the type whose folder it was read from (RM04), or whose
     store folders or input attribution record are not its type's (RM05), or that is not a whole
     record of its form (RM06, manifest_refusals(), checked once RM02 to RM05 hold); its folder and
-    file are never read through a link (RM01)."""
+    file are never read through a link (RM01). seen ({path: (device, inode)}) holds what verify's
+    publication check found: each folder on the way, and the manifest file, must still be that one
+    (RM09), so the manifest read is the one checked."""
     if assessment not in TYPES:
         raise ValueError(f"assessment is one of {', '.join(TYPES)}, not {assessment!r}")
     rel = path or MANIFESTS[assessment]
     where = os.path.join(root, *rel.split("/"))
     # Each folder on the way is opened from the one before it (open_folders()), and the file from
     # the last, never through a link; the file read is the one checked (device and inode).
-    fd, why = open_folders(root, posixpath.dirname(rel))
+    fd, why = open_folders(root, posixpath.dirname(rel), seen)
     if why:
-        return None, [Refusal(where, "RM01", f"the manifest cannot be read: {why}; it is read in the "
-                                             "engagement repository's own replay/ folder, never through a link")]
+        return None, [Refusal(where, "RM09" if why.endswith(CHANGED) else "RM01",
+                              f"the manifest cannot be read: {why}; it is read in the engagement repository's own "
+                              "replay/ folder, never through a link")]
     name = posixpath.basename(rel)
     try:
         st = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
             return None, [Refusal(where, "RM01", "the manifest is not a regular file (a symbolic link is never "
                                                  "followed)")]
+        if seen is not None and seen.get(where, (st.st_dev, st.st_ino)) != (st.st_dev, st.st_ino):
+            return None, [Refusal(where, "RM09", "the manifest is not the file the publication check found there "
+                                                 "(another file is there now)")]
         ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         with os.fdopen(ffd, encoding="utf-8") as f:
             now = os.fstat(f.fileno())
@@ -2734,96 +2785,127 @@ def shown_path(p):
     return p.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
-def publication_refusals(store, root, assessment, seen=None):
+def publication_refusals(store, root, assessment, seen):
     """RM07 and RM09, before anything of the type's snapshot is read: its publication is complete.
-    The type's folders in the store and under replay/ are real folders when present (RM09); then
-    the marker stage-4/.incomplete, a temporary .stage-4.*.partial or .manifest.*.partial (story
-    2.2's two-step publication), or the stage-4 folder without the manifest or the manifest without
-    the folder refuse (RM07). Only lstat and listdir are used: no file is opened. A presence that
-    cannot be checked is never taken for an absence (RM09). seen ({path: (device, inode)}) records
-    the store and the stage-4 folder as checked here: verify opens them later as these folders."""
-    out = []
+    Every folder is opened as a handle, from the store and the repository root down (open_folder(),
+    sub_folder()), never through a link, and its identity goes into seen ({path: (device, inode)}),
+    with the manifest file's: from here on verify reads only these folders and that file. The
+    type's folders in the store and under replay/ are real folders when present (RM09); then the
+    marker stage-4/.incomplete, a temporary .stage-4.*.partial or .manifest.*.partial (story 2.2's
+    two-step publication), or the stage-4 folder without the manifest or the manifest without the
+    folder refuse (RM07). Entries are checked and folders listed from their folder's handle; no
+    file is opened. A presence that cannot be checked is never taken for an absence (RM09)."""
     t = assessment
-    seen = {} if seen is None else seen
+    if not DIR_FD:
+        return [Refusal("verify", "RM09", "this system cannot open a folder without following a symbolic link "
+                                          "(O_NOFOLLOW, O_DIRECTORY and dir_fd), so nothing is read")]
+    fds = []
+
+    def folder(dir_fd, name, path, what):
+        fd, why = (open_folder(path, None, path, seen) if dir_fd is None else sub_folder(dir_fd, name, path, seen))
+        if fd is not None:
+            fds.append(fd)
+        if why:
+            raise Refused(Refusal(path, "RM09", f"{why}: the {what} is a real folder, never a link; nothing in it is "
+                                                "read"))
+        return fd
+
     try:
-        st = os.lstat(store)
-        if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
-            out.append(Refusal(store, "RM09", "the store is not a folder"))
-        seen[store] = (st.st_dev, st.st_ino)
-    except OSError as e:
-        out.append(Refusal(store, "RM09", f"the store cannot be checked ({e.strerror or e})"))
-    if out:
+        sfd = folder(None, store, store, "store")
+        rfd = folder(None, root, root, "engagement repository")
+        tdir = TYPE_DIRS[t]
+        tpath = os.path.join(store, tdir) if tdir else store
+        tfd = folder(sfd, tdir, tpath, f"{t} type's store folder") if tdir else sfd
+        mrel = posixpath.dirname(MANIFESTS[t])  # replay or replay/sre
+        mpath, mfd = root, rfd
+        for part in mrel.split("/"):
+            if mfd is None:
+                break
+            mpath = os.path.join(mpath, part)
+            mfd = folder(mfd, part, mpath, f"{t} type's manifest folder")
+        folder_path = os.path.join(tpath, STORE_STAGE)
+        target = os.path.join(mpath, posixpath.basename(MANIFESTS[t]))
+        out, there = [], {}
+        for name, dir_fd, path in (("folder", tfd, folder_path), ("manifest", mfd, target)):
+            got, why = entry_in(dir_fd, posixpath.basename(path)) if dir_fd is not None else (None, None)
+            if why:
+                out.append(Refusal(path, "RM09", why))
+            there[name] = got
+        if out:
+            return out
+        s4 = None
+        if there["folder"] is not None:
+            s4 = folder(tfd, STORE_STAGE, folder_path, "type's stage-4 folder")
+        if there["manifest"] is not None:
+            seen[target] = there["manifest"][:2]  # read_manifest() reads this file, or refuses
+        if s4 is not None:
+            got, why = entry_in(s4, INCOMPLETE)
+            if why:
+                out.append(Refusal(folder_path, "RM09", f"its marker {INCOMPLETE}: {why}"))
+            elif got is not None:
+                out.append(Refusal(folder_path, "RM07", f"its marker {INCOMPLETE} is still in place: the snapshot was "
+                                                        "left incomplete; delete the folder and the manifest under the "
+                                                        "leave, then snapshot again"))
+        if (there["folder"] is None) != (there["manifest"] is None):
+            half, other = (folder_path, target) if there["folder"] is not None else (target, folder_path)
+            out.append(Refusal("verify", "RM07", f"{half} is there and {other} is not: the snapshot was left "
+                                                 "incomplete; delete what is there under the leave, then snapshot "
+                                                 "again"))
+        for top_fd, top, prefix in ((tfd, tpath, f".{STORE_STAGE}."), (mfd, mpath, ".manifest.")):
+            if top_fd is None:
+                continue  # confirmed absent: it holds none
+            try:
+                names = os.listdir(top_fd)
+            except OSError as e:
+                out.append(Refusal("verify", "RM09", f"{top} cannot be listed ({e.strerror or e}): whether the "
+                                                     "snapshot was left incomplete cannot be checked"))
+                continue
+            for n in sorted(names):
+                if n.startswith(prefix) and n.endswith(".partial"):
+                    out.append(Refusal(os.path.join(top, n), "RM07", "a temporary file of an interrupted snapshot: the "
+                                                                     "publication is incomplete; delete it, the type's "
+                                                                     "stage-4 folder and its manifest under the leave, "
+                                                                     "then snapshot again"))
         return out
-    for base, rel, what in ((store, TYPE_DIRS[t], "store folder"), (root, posixpath.join("replay", TYPE_DIRS[t]),
-                                                                    "manifest folder")):
-        rel = rel.rstrip("/")
-        bad = real_folders(base, rel) if rel else []
-        if bad and not bad[0].endswith(" does not exist"):
-            out.append(Refusal("verify", "RM09", f"{bad[0]}: the {t} type's {what} is a real folder, never a link; "
-                                                  "nothing in it is read"))
-    if out:
-        return out
-    folder = os.path.join(store, *store_folder(t).split("/"))
-    target = os.path.join(root, *MANIFESTS[t].split("/"))
-    there = {}
-    for name, path in (("folder", folder), ("manifest", target)):
-        try:
-            st = os.lstat(path)
-            there[name] = True
-            if name == "folder":
-                seen[folder] = (st.st_dev, st.st_ino)
-        except FileNotFoundError:
-            there[name] = False
-        except OSError as e:
-            out.append(Refusal(path, "RM09", f"whether it is there cannot be checked ({e.strerror or e}): never taken "
-                                             "for absent"))
-    bad = real_folders(store, store_folder(t)) if there.get("folder") else []
-    if bad:
-        out.append(Refusal(folder, "RM09", f"{bad[0]}: the type's stage-4 folder is a real folder, never a link"))
-    if out:
-        return out
-    if there["folder"]:
-        try:
-            os.lstat(os.path.join(folder, INCOMPLETE))
-            out.append(Refusal(folder, "RM07", f"its marker {INCOMPLETE} is still in place: the snapshot was left "
-                                               "incomplete; delete the folder and the manifest under the leave, then "
-                                               "snapshot again"))
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            out.append(Refusal(folder, "RM09", f"whether its marker {INCOMPLETE} is there cannot be checked "
-                                               f"({e.strerror or e})"))
-    if there["folder"] != there["manifest"]:
-        half, other = (folder, target) if there["folder"] else (target, folder)
-        out.append(Refusal("verify", "RM07", f"{half} is there and {other} is not: the snapshot was left incomplete; "
-                                             "delete what is there under the leave, then snapshot again"))
-    rest, unlisted = leftovers(store, root, t)
-    for why in unlisted:
-        out.append(Refusal("verify", "RM09", f"{why}: whether the snapshot was left incomplete cannot be checked"))
-    for p in rest:
-        out.append(Refusal(p, "RM07", "a temporary file of an interrupted snapshot: the publication is incomplete; "
-                                      "delete it, the type's stage-4 folder and its manifest under the leave, then "
-                                      "snapshot again"))
-    return out
+    except Refused as e:
+        return [e.refusal]
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+MAX_DEPTH = 100  # folders below snapshot/ or reference/: deeper is refused (RM09), never walked
 
 
 def walk_store(fd, base, seen):
-    """Everything under the folder open as fd (base, its path), each folder opened from its parent
-    and never through a link, each entry checked without following one: (files {path: (device,
-    inode)}, folders {path}, problems {path: why}), with paths from base. Each folder's identity
-    goes into seen. A link, or anything that is neither a folder nor a regular file, is a problem;
-    so is a folder that cannot be listed or opened, an entry that cannot be checked, or a folder
-    that is not the one checked: never taken for absent."""
+    """Everything under the folder open as fd (base, its path), walked with a worklist of folder
+    handles, each folder opened from its parent (open_folder()) and never through a link, each
+    entry checked without following one: (files {path: (device, inode)}, folders {path}, problems
+    {path: why}), with paths from base. Each folder's identity goes into seen. A link, or anything
+    that is neither a folder nor a regular file, is a problem; so is a folder that cannot be listed,
+    opened or checked, one that is not the folder its entry's check found, an entry that cannot be
+    checked, and a folder nested deeper than MAX_DEPTH: never taken for absent. Only the open
+    folders on the current path hold a descriptor, and every one is closed."""
     files, folders, problems = {}, set(), {}
+    stack = []  # [descriptor, rel, names left], the first the caller's
 
-    def walk(dfd, rel):
+    def listed(dfd, rel):
         try:
             with os.scandir(dfd) as it:
-                names = sorted(d.name for d in it)
+                return sorted(d.name for d in it)
         except OSError as e:
             problems[rel or "."] = f"cannot be listed ({e.strerror or e})"
-            return
-        for name in names:
+            return []
+    stack.append([fd, "", listed(fd, "")])
+    try:
+        while stack:
+            dfd, rel, names = stack[-1]
+            if not names:
+                stack.pop()
+                if stack:
+                    os.close(dfd)
+                continue
+            name = names.pop(0)
             r = posixpath.join(rel, name) if rel else name
             try:
                 st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
@@ -2836,23 +2918,20 @@ def walk_store(fd, base, seen):
                 files[r] = (st.st_dev, st.st_ino)
             elif not stat.S_ISDIR(st.st_mode):
                 problems[r] = "is neither a folder nor a regular file"
+            elif len(stack) > MAX_DEPTH:
+                folders.add(r)
+                problems[r] = f"is nested deeper than {MAX_DEPTH} folders: not walked"
             else:
                 folders.add(r)
-                try:
-                    child = os.open(name, FOLDER_FLAGS, dir_fd=dfd)
-                except OSError as e:
-                    problems[r] = f"cannot be opened as the folder checked ({e.strerror or e})"
+                path = os.path.join(base, *r.split("/"))
+                child, why = open_folder(name, dfd, path, seen, (st.st_dev, st.st_ino))
+                if why:
+                    problems[r] = why[len(path) + 1:]
                     continue
-                try:
-                    now = os.fstat(child)
-                    if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
-                        problems[r] = "changed while it was checked (another folder is there now)"
-                        continue
-                    seen[os.path.join(base, *r.split("/"))] = (st.st_dev, st.st_ino)
-                    walk(child, r)
-                finally:
-                    os.close(child)
-    walk(fd, "")
+                stack.append([child, r, listed(child, r)])
+    finally:
+        for dfd, _, _ in stack[1:]:
+            os.close(dfd)
     return files, folders, problems
 
 
@@ -2905,7 +2984,7 @@ def verify_store(retention, assessment):
     out = publication_refusals(store, root, assessment, seen)
     if out:
         return None, {}, out
-    m, out = read_manifest(root, assessment)
+    m, out = read_manifest(root, assessment, seen=seen)
     if out:
         return None, {}, out
     if any(m["combined"].values()) and not retention.shared_context:

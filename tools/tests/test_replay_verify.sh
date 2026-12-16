@@ -31,10 +31,10 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # entry's metadata checked (lstat, stat without following a link) or a folder opened as a handle,
 # `LIST PATH`, a folder listed, and `CONTENT PATH`, a stored file opened for its content. A call
 # made from a folder handle (dir_fd) is logged at its full path. The operations named in
-# DENY_OPEN, DENY_LIST, DENY_SCANDIR and DENY_LSTAT (lstat, and stat without following a link)
-# fail with a permission error, which the driver raises itself whatever the privileges of the
-# process. SWAP="WHEN|TARGET" swaps TARGET just before WHEN (a file or folder of the store or the
-# repository) is first opened: a folder for a new one holding hard links to the same files (the same
+# DENY_OPEN, DENY_LIST, DENY_SCANDIR, DENY_LSTAT (lstat, and stat without following a link) and
+# DENY_FSTAT (fstat of a descriptor open on that path) fail with a permission error, which the
+# driver raises itself whatever the privileges of the process. SWAP="WHEN|TARGET[|N]" swaps TARGET
+# just before WHEN (a file or folder of the store or the repository) is opened the Nth time (1): a folder for a new one holding hard links to the same files (the same
 # inodes, so only the folder's identity changes), a file for a copy (the same bytes, a new inode).
 # Every git command is recorded too (`GIT args`).
 cat >"$T/drive.py" <<'PY'
@@ -62,7 +62,8 @@ def under(p, top):
 def deny(var, p):
     if os.environ.get(var) and p == os.environ[var]:
         raise PermissionError(errno.EACCES, "Permission denied", p)
-swap = os.environ["SWAP"].split("|") if os.environ.get("SWAP") else None
+swap = (os.environ["SWAP"].split("|") + ["1"])[:3] if os.environ.get("SWAP") else None
+opens = {}
 real = {"open": os.open, "listdir": os.listdir, "scandir": os.scandir, "lstat": os.lstat, "stat": os.stat,
         "bopen": builtins.open}
 def relink(a, b):  # b a new folder holding hard links to a's files, folder by folder
@@ -74,7 +75,8 @@ def relink(a, b):  # b a new folder holding hard links to a's files, folder by f
             os.link(os.path.join(a, n), os.path.join(b, n))
 def swapped(p):
     global swap
-    if swap and p == swap[0]:
+    opens[p] = opens.get(p, 0) + 1
+    if swap and p == swap[0] and opens[p] == int(swap[2]):
         target, swap = swap[1], None
         os.rename(target, target + ".swapped")
         if stat.S_ISDIR(real["lstat"](target + ".swapped").st_mode):
@@ -124,7 +126,12 @@ def o_stat(p, *a, dir_fd=None, follow_symlinks=True, **k):
         if not follow_symlinks:
             deny("DENY_LSTAT", f)
     return real["stat"](p, *a, dir_fd=dir_fd, follow_symlinks=follow_symlinks, **k)
+real["fstat"] = os.fstat
+def o_fstat(fd):
+    deny("DENY_FSTAT", fdpath(fd))
+    return real["fstat"](fd)
 os.open, os.listdir, os.scandir, os.lstat, os.stat, builtins.open = o_open, o_listdir, o_scandir, o_lstat, o_stat, b_open
+os.fstat = o_fstat
 real_run = subprocess.run
 def g_run(args, *a, **k):
     print("GIT " + " ".join(map(str, args[3:] if args[:2] == ["git", "-C"] else args)), file=sys.stderr)
@@ -328,7 +335,7 @@ has RM09 "$ST cannot be listed (Permission denied): whether the snapshot was lef
   && ok "a store folder that cannot be listed for leftovers refuses (RM09), never taken for empty" || ko "leftover listing denied: $out"
 only RM09
 DENY_LSTAT="$S4/.incomplete" verify "$E" observability
-has RM09 "whether its marker .incomplete is there cannot be checked" && unlisted \
+has RM09 "its marker .incomplete: whether it is there cannot be checked" && unlisted \
   && ok "a marker whose presence cannot be checked refuses (RM09), never taken for absent" || ko "marker lstat denied: $out"
 only RM09
 DENY_LSTAT="$S4" verify "$E" observability
@@ -422,8 +429,9 @@ PY
 has RM09 "$SN/$F1: RM09 cannot be opened" && ok "a file swapped for a link after the walk is never read through it (RM09)" || ko "swap: $out"
 only RM09
 pristine; rm -f "$T/F-001.swap"
-DENY_LSTAT="$ST" verify "$E" observability
-has RM09 "the store cannot be checked (Permission denied)" && unlisted && ok "a store that cannot be checked refuses (RM09)" || ko "store lstat denied: $out"
+DENY_OPEN="$ST" verify "$E" observability
+has RM09 "$ST: RM09 $ST cannot be opened (Permission denied): the store is a real folder" && unlisted && unmanifested \
+  && ok "a store that cannot be opened as a folder refuses (RM09)" || ko "store open denied: $out"
 only RM09
 # Every folder is opened from the one above it and must stay the folder checked, from the
 # publication check to the last file hashed. Each swap below puts a new folder holding the very same
@@ -449,25 +457,83 @@ has RM01 "the manifest changed while it was read" && unlisted \
   && ok "the manifest swapped for a copy between its check and its opening refuses (RM01)" || ko "manifest swap: $out"
 only RM01
 pristine
+# The publication check opens every folder as a handle and records it; the manifest reader and the
+# inventory take those identities over.
+SWAP="$S4|$S4" verify "$E" observability
+has RM09 "$S4: RM09 $S4 changed while it was checked" && unlisted && unmanifested \
+  && ok "the stage-4 folder swapped between its check and its opening in the publication check refuses (RM09); the manifest is not read" \
+  || ko "folder swap, publication: $out"
+only RM09
+pristine
+SWAP="$ER|$ER/replay|2" verify "$E" observability
+has RM09 "$ER/replay changed while it was checked" && unlisted && unmanifested \
+  && ok "replay/ swapped after the publication check, before the manifest reader opens it, refuses (RM09)" || ko "folder swap, handoff: $out"
+only RM09
+pristine
+SWAP="$ER|$ER/replay/manifest.yml|2" verify "$E" observability
+has RM09 "the manifest is not the file the publication check found there" && unlisted \
+  && ok "the manifest swapped for a copy after the publication check refuses (RM09): the reader reads the file checked" || ko "manifest swap, handoff: $out"
+only RM09
+pristine
+# The store and the repository root are opened without following a link too.
+mkdir -p "$T/links"; ln -s "$ST" "$T/links/store"
+run python3 - "$kit/tools" "$T/links/store" "$ER" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import replay
+for r in replay.publication_refusals(sys.argv[2], sys.argv[3], "observability", {}):
+    print(r)
+PY
+grep -qF "$T/links/store: RM09 $T/links/store is a symbolic link" <<<"$out" \
+  && ok "the store given through a symbolic link is never opened through it (RM09)" || ko "store link: $out"
+rm -rf "$T/links"
+# A descriptor whose metadata cannot be read refuses, named, and is closed: never a traceback.
+DENY_FSTAT="$S4" verify "$E" observability
+has RM09 "$S4 cannot be checked (Permission denied)" && unmanifested && ! grep -q Traceback <<<"$out" \
+  && ok "fstat failing on a folder in the publication check refuses (RM09)" || ko "fstat, publication: $out"
+only RM09
+DENY_FSTAT="$ER/replay/manifest.yml" verify "$E" observability
+has RM01 "the manifest cannot be read" && unlisted && ! grep -q Traceback <<<"$out" \
+  && ok "fstat failing on the manifest refuses (RM01)" || ko "fstat, manifest: $out"
+only RM01
+DENY_FSTAT="$SN" verify "$E" observability
+has RM09 "$SN cannot be checked (Permission denied)" && unread && ! grep -q Traceback <<<"$out" \
+  && ok "fstat failing on snapshot/ in the inventory refuses (RM09)" || ko "fstat, inventory: $out"
+only RM09
+DENY_FSTAT="$SN/assessment" verify "$E" observability
+has RM09 "$SN/assessment: RM09 cannot be checked (Permission denied)" && unread && ! grep -q Traceback <<<"$out" \
+  && ok "fstat failing on a folder in the walk refuses (RM09)" || ko "fstat, walk: $out"
+only RM09
+# Nesting deeper than the walk goes is refused, named; the walk keeps one descriptor per level.
+d="$SN/deep"; for _ in $(seq 1 105); do d="$d/d"; done; w "$SN/deep"; mkdir -p "$d"
+verify "$E" observability
+has RM09 "is nested deeper than 100 folders: not walked" && unread && ! grep -q Traceback <<<"$out" \
+  && ok "a folder nested more than 100 deep refuses (RM09), never a traceback" || ko "deep nesting: $out"
+only RM09 RM12
+pristine
 # Without opening from a folder handle and without following a link, nothing is read: no degraded mode.
 cat >"$T/no-dir-fd.py" <<'PY'
 import datetime, os, sys
 sys.path.insert(0, sys.argv[1])
 import replay
-if sys.argv[3] == "after-manifest":  # the manifest read, then the store
-    read = replay.read_manifest
+if sys.argv[3] != "all":  # the support goes after the publication check, or after the manifest
+    step = replay.publication_refusals if sys.argv[3] == "after-publication" else replay.read_manifest
     def late(*a, **k):
-        got = read(*a, **k)
+        got = step(*a, **k)
         replay.DIR_FD = False
         return got
-    replay.read_manifest = late
+    setattr(replay, step.__name__, late)
 else:
     replay.DIR_FD = False
 sys.exit(replay.main(["verify", "--repo", sys.argv[2]], today=datetime.date(2027, 7, 15)))
 PY
 run python3 "$T/no-dir-fd.py" "$kit/tools" "$E" all
+has RM09 "this system cannot open a folder without following a symbolic link" \
+  && ok "without O_NOFOLLOW, O_DIRECTORY and dir_fd the publication is not checked: nothing is read (RM09)" || ko "no dir_fd: $out"
+only RM09
+run python3 "$T/no-dir-fd.py" "$kit/tools" "$E" after-publication
 has RM01 "this system cannot open a folder without following a symbolic link" \
-  && ok "without O_NOFOLLOW, O_DIRECTORY and dir_fd the manifest is not read (RM01)" || ko "no dir_fd, manifest: $out"
+  && ok "  nor the manifest (RM01)" || ko "no dir_fd, manifest: $out"
 only RM01
 run python3 "$T/no-dir-fd.py" "$kit/tools" "$E" after-manifest
 has RM09 "this system cannot open a folder without following a symbolic link" \
@@ -864,6 +930,11 @@ verify "$C" sre
 has RM09 "$CS/sre is a symbolic link" && unlisted && ! grep -q "^LIST $CS/sre" <<<"$out" && ok "combined: STORE/sre a symbolic link refuses (RM09) before anything in it is listed or opened" || ko "combined: sre link: $out"
 only RM09
 rm "$CS/sre"; mv "$T/sre-away" "$CS/sre"; cpristine
+SWAP="$CS/sre|$CS/sre" verify "$C" sre
+has RM09 "$CS/sre changed while it was checked" && unlisted && unmanifested \
+  && ok "combined: STORE/sre swapped between its check and its opening in the publication check refuses (RM09)" || ko "combined: sre swap: $out"
+only RM09
+cpristine
 # STORE/sre a link to a folder without the stage-4 folder: never listed through the link for leftovers.
 mkdir "$T/sre-elsewhere"; cp "$AI" "$T/sre-elsewhere/"; chmod -R u+w "$CS/sre"; rm -rf "$CS/sre"; ln -s "$T/sre-elsewhere" "$CS/sre"
 verify "$C" sre
