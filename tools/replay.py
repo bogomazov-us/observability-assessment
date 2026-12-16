@@ -30,11 +30,20 @@
         STORE[/sre]/attribution-input.yml, and --supplied refuses. A store that already holds the
         type's snapshot, or a half-written one, refuses
 
+    tools/replay.py verify [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+        after the retention check, for the leave and the type, check the type's snapshot in the
+        store against its manifest (story 2.3, FR6), from the store alone: the publication
+        complete (no marker, no temporary file, both halves), the manifest read whole with
+        read_manifest(), shared context covered for a combined one, every stored path a real
+        folder or regular file, never through a link; then every hash recomputed. A missing,
+        changed or extra file refuses. No git history and no source path is read; nothing is
+        written
+
 Every subcommand that processes client data calls require_retention() first; a refusal stops it
 and there is no override. "Today" is always the UTC date of the clock: only a caller in Python
 (the tests) can pass another one, never the command line or the environment.
 
-Exit: 0 the record holds or the snapshot is written, 1 refused (one line per reason, `file: RULE message`, on standard
+Exit: 0 the record holds, the snapshot is written or verified, 1 refused (one line per reason, `file: RULE message`, on standard
 error), 2 usage. Rules: tools/replay.md.
 """
 import argparse
@@ -1022,6 +1031,15 @@ MANIFEST_RULES = {
     "RM03": "the manifest's assessment is not the command's",
     "RM04": "the manifest's assessment is not its folder's",
     "RM05": "the manifest's store folders are not its type's",
+    "RM06": "the manifest is not a whole record of its form",
+    # Story 2.3: the store the manifest describes, checked by verify_store() before a consumer
+    # reads a stored file.
+    "RM07": "the type's snapshot was left incomplete",
+    "RM08": "the leave does not cover the other type's shared context the snapshot holds",
+    "RM09": "a store folder or file is not a real folder or regular file, or cannot be checked",
+    "RM10": "a file the manifest lists is missing from the store",
+    "RM11": "a stored file changed",
+    "RM12": "the store holds a file or folder the manifest does not list",
 }
 
 
@@ -1446,10 +1464,10 @@ def other_attribution(root, assessment):
     """The other type's frozen input attribution: ({(id, creation commit): type}, refusals). Only a
     manifest confirmed absent (its folder or file not found) freezes nothing. One that is there,
     or whose presence cannot be checked, is read with read_manifest(), as strictly as any consumer
-    reads it, and its input attribution checked whole, as the schema has it: present, null (no
-    unattributed finding at its input) or a mapping of exactly file (its type's record), sha256
-    and rows, each row as attribution_row() checks an input record's, one per finding. Anything
-    else refuses (RS24), never read as nothing frozen."""
+    reads it: the whole record (RM06), its input attribution included (attribution_record_refusals():
+    present, null or exactly file, the type's record, sha256 and rows, each row as
+    attribution_row() checks an input record's, one per finding). Anything else refuses (RS24),
+    never read as nothing frozen."""
     other = OTHER[assessment]
     rel = MANIFESTS[other]
     where = os.path.join(root, *rel.split("/"))
@@ -1468,40 +1486,9 @@ def other_attribution(root, assessment):
     if out:
         return {}, [Refusal(where, "RS24", f"the {other} manifest, whose input attribution must agree with this "
                                            f"record, cannot be used ({r.rule}): {r.message}") for r in out]
-    say = f"the {other} manifest's input attribution"
-    inp = m.get("input")
-    if not isinstance(inp, dict) or "attribution" not in inp:
-        return {}, [Refusal(where, "RS24", f"{say} is missing: it is null or the record's file, sha256 and rows")]
-    att = inp["attribution"]
-    if att is None:
-        return {}, []
-    fields = ("file", "sha256", "rows")
-    if not isinstance(att, dict):
-        return {}, [Refusal(where, "RS24", f"{say} is neither null nor a mapping of {', '.join(fields)}")]
-    refusals = [Refusal(where, "RS24", f"{say} has no {k}") for k in fields if k not in att]
-    refusals += [Refusal(where, "RS24", f"{say}: {k!r} is not one of its fields ({', '.join(fields)})")
-                 for k in att if k not in fields]
-    if "file" in att and att["file"] != attribution_input(other):
-        refusals.append(Refusal(where, "RS24", f"{say}: file is {att['file']!r}, not {attribution_input(other)}"))
-    if "sha256" in att and not (is_text(att["sha256"]) and re.fullmatch(r"[0-9a-f]{64}", att["sha256"])):
-        refusals.append(Refusal(where, "RS24", f"{say}: sha256 is not a 64-character lowercase hex hash"))
-    rows = att.get("rows")
-    if "rows" in att and not isinstance(rows, list):
-        refusals.append(Refusal(where, "RS24", f"{say}: rows is not a list"))
-    frozen = {}
-    for i, r in enumerate(rows if isinstance(rows, list) else [], 1):
-        bad, ok = attribution_row(r, f"{say}, row {i}", where)
-        refusals += bad
-        if ok is None:
-            continue
-        if not (is_text(ok["creation_commit"]) and COMMIT_ID.fullmatch(ok["creation_commit"])):
-            refusals.append(Refusal(where, "RS24", f"{say}, row {i} ({ok['id']}): creation_commit is not a full "
-                                                   "commit id"))
-        elif any(k[0] == ok["id"] for k in frozen):
-            refusals.append(Refusal(where, "RS24", f"{say} gives {ok['id']} more than one row"))
-        else:
-            frozen[(ok["id"], ok["creation_commit"])] = ok["type"]
-    return ({}, refusals) if refusals else (frozen, [])
+    # read_manifest() has checked its input attribution whole (attribution_record_refusals()).
+    _, rows = attribution_record_refusals(m["input"]["attribution"], other, "input attribution")
+    return {(r["id"], r["creation_commit"]): r["type"] for r in rows.values()}, []
 
 
 def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(False, False), store=None):
@@ -1910,16 +1897,20 @@ def type_dirs(store, root, assessment):
 
 
 def leftovers(store, root, assessment):
-    """Temporary files and folders an interrupted snapshot of the type left: in the type's
-    folder in the store and under replay/."""
-    found = []
+    """Temporary files and folders an interrupted snapshot of the type left, in the type's folder
+    in the store and under replay/: (found, problems). A folder confirmed not found holds none; one
+    that cannot be listed (an access error, not a folder) is a problem, never taken for empty."""
+    found, problems = [], []
     for top, prefix in zip(type_dirs(store, root, assessment), (f".{STORE_STAGE}.", ".manifest.")):
         try:
             names = os.listdir(top)
-        except OSError:
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            problems.append(f"{top} cannot be listed ({e.strerror or e})")
             continue
         found += [os.path.join(top, n) for n in sorted(names) if n.startswith(prefix) and n.endswith(".partial")]
-    return found
+    return found, problems
 
 
 def store_refusals(store, root, assessment=DEFAULT_TYPE):
@@ -1954,7 +1945,10 @@ def store_refusals(store, root, assessment=DEFAULT_TYPE):
                                                 "snapshot is written once; to write another, delete it and the "
                                                 f"store's {store_folder(assessment)} folder, under the leave"))
     marker = os.path.lexists(os.path.join(folder, INCOMPLETE))
-    rest = leftovers(store, root, assessment)
+    rest, unlisted = leftovers(store, root, assessment)
+    for why in unlisted:
+        out.append(Refusal("snapshot", "RS18", f"{why}: whether an earlier snapshot was left incomplete cannot be "
+                                                "checked, so it is not taken for complete"))
     if marker or has_folder != has_manifest or rest:
         what = [p for p, there in ((folder, has_folder), (target, has_manifest)) if there] + rest
         out.append(Refusal("snapshot", "RS18", "an earlier snapshot was left incomplete "
@@ -2017,7 +2011,9 @@ def read_manifest(root, assessment, path=None):
     root, the type's own by default. It refuses a manifest it cannot read (RM01), one that is not
     version 2 (RM02: a version 1 manifest is never migrated; snapshot again), one whose assessment
     is not the command's (RM03) or not the type whose folder it was read from (RM04), or whose
-    store folders are not its type's (RM05); its folder and file are never read through a link (RM01)."""
+    store folders or input attribution record are not its type's (RM05), or that is not a whole
+    record of its form (RM06, manifest_refusals(), checked once RM02 to RM05 hold); its folder and
+    file are never read through a link (RM01)."""
     if assessment not in TYPES:
         raise ValueError(f"assessment is one of {', '.join(TYPES)}, not {assessment!r}")
     rel = path or MANIFESTS[assessment]
@@ -2042,7 +2038,7 @@ def read_manifest(root, assessment, path=None):
     if not isinstance(m, dict):
         return None, [Refusal(where, "RM01", "the manifest is not a mapping")]
     out = []
-    if m.get("manifest") != MANIFEST_VERSION:
+    if not (type(m.get("manifest")) is int and m.get("manifest") == MANIFEST_VERSION):
         out.append(Refusal(where, "RM02", f"the manifest is version {m.get('manifest')!r}, not {MANIFEST_VERSION}: a "
                                           "version 1 manifest is not migrated (it may have taken the other type's "
                                           "findings as supplied); delete it and its store folder under the leave, "
@@ -2062,7 +2058,306 @@ def read_manifest(root, assessment, path=None):
         if got != want:
             out.append(Refusal(where, "RM05", f"{part}.folder is {got!r}, not {want}, the {assessment} type's "
                                               "store folder"))
+    if not out:
+        # The whole record, once its version, type and folders are the requested ones: a
+        # consumer never reads a field the form does not define, a value of the wrong type
+        # coerced, or a stored path outside its folder.
+        out = [Refusal(where, rule, msg) for rule, msg in manifest_refusals(m, assessment)]
     return (None, out) if out else (m, [])
+
+
+SHA256 = re.compile(r"[0-9a-f]{64}")
+CHECK_RULE = re.compile(r"R[BS][0-9]{2}")
+FINDING_CLASSES = ("supplied_finding", "context_finding", "unattributed_finding")
+# The manifest's form, version 2, as schemas/replay-manifest.schema.yml gives it: each record's
+# required fields, then the fields it may also have. Nothing else is a field.
+MANIFEST_FIELDS = ("manifest", "stage", "assessment", "written_on", "decision_ref", "state", "combined", "input",
+                   "reference", "checks", "snapshot", "reference_findings", "left_out")
+INPUT_FIELDS = ("commit", "reason", "supplied_by", "supplied", "context", "unresolved", "attribution")
+ENTRY_FORMS = {  # part: (required, optional, classes)
+    "snapshot.files": (("path", "class", "sha256", "commit"), ("id", "creation_commit", "provenance", "attribution"),
+                       SNAPSHOT_CLASSES),
+    "reference_findings.files": (("path", "class", "id", "supplied", "creation_commit", "provenance", "sha256",
+                                  "commit"), ("attribution",), REFERENCE_CLASSES),
+    "reference_findings.left_out": (("path", "class", "id", "creation_commit", "provenance"), ("attribution",),
+                                    REFERENCE_LEFT_OUT_CLASSES),
+    "left_out": (("path", "class"), (), LEFT_OUT_CLASSES),
+}
+
+
+def is_git_path(v):
+    """A path as the manifest may name one: text that unsafe() accepts (relative, no empty, . or ..
+    component, no .git, no control character, no backslash)."""
+    if not isinstance(v, str):
+        return False
+    try:
+        return unsafe(v.encode("utf-8"))[1] is None
+    except UnicodeError:
+        return False
+
+
+def fields_refusals(doc, label, required, optional=()):
+    """[messages] when doc is not a mapping of exactly the required fields and some optional ones."""
+    if not isinstance(doc, dict):
+        return [f"{label} is not a mapping of {', '.join(required)}"]
+    out = [f"{label} has no {k}" for k in required if k not in doc]
+    out += [f"{label}: {k!r} is not one of its fields ({', '.join(required + optional)})" for k in doc
+            if k not in required + optional]
+    return out
+
+
+def attribution_record_refusals(att, assessment, say):
+    """The input attribution of a manifest of the type, checked whole, as the schema has it:
+    [(rule, message)], ({id: row} or None). null (no record read), or a mapping of exactly file
+    (the type's record, RM05: a typed store path), sha256 (64 lowercase hex) and rows, each row as
+    attribution_row() checks an input record's, with a full creation commit, a date written as
+    text, and one row per finding."""
+    if att is None:
+        return [], {}
+    fields = ("file", "sha256", "rows")
+    if not isinstance(att, dict):
+        return [("RM06", f"{say} is neither null nor a mapping of {', '.join(fields)}")], None
+    out = [("RM06", f"{say} has no {k}") for k in fields if k not in att]
+    out += [("RM06", f"{say}: {k!r} is not one of its fields ({', '.join(fields)})") for k in att if k not in fields]
+    if "file" in att and att["file"] != attribution_input(assessment):
+        out.append(("RM05", f"{say} file is {att['file']!r}, not {attribution_input(assessment)}, the {assessment} "
+                            "type's record in the store"))
+    if "sha256" in att and not (isinstance(att["sha256"], str) and SHA256.fullmatch(att["sha256"])):
+        out.append(("RM06", f"{say}: sha256 is not a 64-character lowercase hex hash"))
+    rows = att.get("rows")
+    if "rows" in att and not isinstance(rows, list):
+        out.append(("RM06", f"{say}: rows is not a list"))
+    good = {}
+    for i, r in enumerate(rows if isinstance(rows, list) else [], 1):
+        bad, ok = attribution_row(r, f"{say}, row {i}", "")
+        out += [("RM06", b.message) for b in bad]
+        if ok is None:
+            continue
+        if not (isinstance(r["creation_commit"], str) and COMMIT_ID.fullmatch(r["creation_commit"])):
+            out.append(("RM06", f"{say}, row {i} ({ok['id']}): creation_commit is not a full commit id"))
+        elif not isinstance(r["date"], str) or r["id"] != ok["id"]:
+            out.append(("RM06", f"{say}, row {i} ({ok['id']}): id and date are written as text, exactly"))
+        elif ok["id"] in good:
+            out.append(("RM06", f"{say} gives {ok['id']} more than one row"))
+        else:
+            good[ok["id"]] = ok
+    return out, (None if out else good)
+
+
+def manifest_refusals(m, assessment):
+    """RM06 (and RM05 for the input attribution's file): the manifest checked whole against its
+    form, version 2 (schemas/replay-manifest.schema.yml), and the invariants snapshot writes it
+    with. [(rule, message)]. A value of the wrong type is refused, never coerced: the text "true"
+    is not a boolean, 2.0 not a version, a date YAML read unquoted not text.
+    - Every record has exactly its fields; every path is a safe git path, every commit a full id,
+      every sha256 64 lowercase hex characters, every id F-NNN, every class and provenance one of
+      the form's.
+    - Each stored file was read at its boundary: snapshot files at the input commit, reference
+      files at the reference commit, which differ.
+    - Each path is listed once at its boundary (snapshot files and left_out at the input;
+      reference files and their left_out at the reference), and two stored paths never differ
+      only in case or Unicode form, which one store could not hold apart.
+    - A finding entry has its id (the file's name), creation commit and provenance; another file
+      has none. Each finding id is listed once at its boundary.
+    - The input's populations are its snapshot classes: supplied the supplied_finding ids,
+      context the context_finding ids, unresolved the unattributed_finding ids; a reference
+      finding is supplied exactly when its id is.
+    - Combined or not: a manifest whose combined flags are both false holds no sign of the other
+      type's data (no context, unattributed or other_type entry, every provenance single, supplied
+      by declaration); a combined input is supplied by provenance and has no provenance single.
+      An entry's attribution has its row in the input attribution, with the same creation commit
+      and type."""
+    out = []
+
+    def bad(msg):
+        out.append(("RM06", msg))
+
+    for msg in fields_refusals(m, "the manifest", MANIFEST_FIELDS):
+        bad(msg)
+    if not (type(m.get("stage")) is int and m.get("stage") == REPLAYED):
+        bad(f"stage is {m.get('stage')!r}, not {REPLAYED}")
+    w = m.get("written_on")
+    if not (isinstance(w, str) and as_day(w) is not None):
+        bad(f"written_on is {w!r}, not a date written as text YYYY-MM-DD")
+    if not (is_text(m.get("decision_ref")) and not holds_malformed(m.get("decision_ref"))):
+        bad("decision_ref is not text")
+    if not is_git_path(m.get("state")):
+        bad(f"state is {m.get('state')!r}, not a safe path from the repository root")
+    comb = m.get("combined")
+    combined = (False, False)
+    msgs = fields_refusals(comb, "combined", ("input", "reference"))
+    if not msgs and not all(type(comb[k]) is bool for k in ("input", "reference")):
+        msgs = [f"combined is {comb!r}: input and reference are each true or false, never text"]
+    for msg in msgs:
+        bad(msg)
+    msgs_combined = msgs
+    if not msgs:
+        combined = (comb["input"], comb["reference"])
+    inp = m.get("input")
+    for msg in fields_refusals(inp, "input", INPUT_FIELDS):
+        bad(msg)
+    inp = inp if isinstance(inp, dict) else {}
+    ref = m.get("reference")
+    for msg in fields_refusals(ref, "reference", ("commit", "reason")):
+        bad(msg)
+    ref = ref if isinstance(ref, dict) else {}
+    commits = {}
+    for label, doc in (("input", inp), ("reference", ref)):
+        c = doc.get("commit")
+        if not (isinstance(c, str) and COMMIT_ID.fullmatch(c)):
+            bad(f"{label}.commit is {c!r}, not a full commit id")
+        else:
+            commits[label] = c
+        if not is_text(doc.get("reason")):
+            bad(f"{label}.reason is not text")
+    if len(commits) == 2 and commits["input"] == commits["reference"]:
+        bad("input.commit and reference.commit are the same commit")
+    if inp.get("supplied_by") not in ("declaration", "provenance") or not isinstance(inp.get("supplied_by"), str):
+        bad(f"input.supplied_by is {inp.get('supplied_by')!r}, not declaration or provenance")
+    pops = {}
+    for k in ("supplied", "context", "unresolved"):
+        v = inp.get(k)
+        if not (isinstance(v, list) and all(isinstance(x, str) and FINDING_ID.fullmatch(x) for x in v)):
+            bad(f"input.{k} is not a list of finding ids F-NNN")
+        elif len(set(v)) != len(v):
+            bad(f"input.{k} lists an id more than once")
+        else:
+            pops[k] = set(v)
+    if "attribution" not in inp:
+        bad("input attribution is missing: it is null or the record's file, sha256 and rows")
+        rows = None
+    else:
+        msgs, rows = attribution_record_refusals(inp["attribution"], assessment, "input attribution")
+        out.extend(msgs)
+    checks = m.get("checks")
+    if not (isinstance(checks, list) and checks):
+        bad("checks is not a list of the checks that held, at least one")
+    else:
+        for i, c in enumerate(checks, 1):
+            msgs = fields_refusals(c, f"checks[{i}]", ("rule", "held"))
+            if not msgs and not (isinstance(c["rule"], str) and CHECK_RULE.fullmatch(c["rule"]) and is_text(c["held"])):
+                msgs = [f"checks[{i}] is not a rule RB or RS with text"]
+            for msg in msgs:
+                bad(msg)
+
+    def entries(part):
+        top, _, key = part.rpartition(".")
+        doc = m.get(top) if top else m
+        v = doc.get(key) if isinstance(doc, dict) else None
+        if not isinstance(v, list):
+            bad(f"{part} is not a list")
+            return []
+        return v
+    for part, fields in (("snapshot", ("folder", "files")), ("reference_findings", ("folder", "files", "left_out"))):
+        for msg in fields_refusals(m.get(part), part, fields):
+            bad(msg)
+    good = {}
+    for part, (required, optional, classes) in ENTRY_FORMS.items():
+        good[part] = []
+        for i, e in enumerate(entries(part), 1):
+            label = f"{part}[{i}]" + (f" ({e['path']})" if isinstance(e, dict) and is_git_path(e.get("path")) else "")
+            msgs = fields_refusals(e, label, required, optional)
+            if msgs:
+                for msg in msgs:
+                    bad(msg)
+                continue
+            n = len(out)
+            if not is_git_path(e["path"]):
+                bad(f"{label}: path {e['path']!r} is not a safe path from the repository root")
+            if not (isinstance(e["class"], str) and e["class"] in classes):
+                bad(f"{label}: class {e['class']!r} is not one of {', '.join(classes)}")
+            if "sha256" in e and not (isinstance(e["sha256"], str) and SHA256.fullmatch(e["sha256"])):
+                bad(f"{label}: sha256 is not a 64-character lowercase hex hash")
+            for k in ("commit", "creation_commit"):
+                if k in e and not (isinstance(e[k], str) and COMMIT_ID.fullmatch(e[k])):
+                    bad(f"{label}: {k} is not a full commit id")
+            if "id" in e and not (isinstance(e["id"], str) and FINDING_ID.fullmatch(e["id"])):
+                bad(f"{label}: id {e['id']!r} is not a finding id F-NNN")
+            if "provenance" in e and not (isinstance(e["provenance"], str) and e["provenance"] in PROVENANCES):
+                bad(f"{label}: provenance {e['provenance']!r} is not one of {', '.join(PROVENANCES)}")
+            if "supplied" in e and type(e["supplied"]) is not bool:
+                bad(f"{label}: supplied is {e['supplied']!r}, not true or false")
+            if "attribution" in e:
+                for msg in fields_refusals(e["attribution"], f"{label}: attribution", ("record", "type")):
+                    bad(msg)
+                a = e["attribution"]
+                if isinstance(a, dict) and set(a) == {"record", "type"} and not (
+                        a["record"] == "input" and isinstance(a["type"], str) and a["type"] in ATTRIBUTION_TYPES):
+                    bad(f"{label}: attribution is {a!r}: record input, type one of {', '.join(ATTRIBUTION_TYPES)}")
+            if len(out) == n:
+                good[part].append((label, e))
+    snap, refs = good["snapshot.files"], good["reference_findings.files"]
+    for label, e in snap:
+        if "input" in commits and e["commit"] != commits["input"]:
+            bad(f"{label}: commit {e['commit']} is not the input commit: a snapshot file is read at the input")
+    for label, e in refs:
+        if "reference" in commits and e["commit"] != commits["reference"]:
+            bad(f"{label}: commit {e['commit']} is not the reference commit: a reference file is read there")
+    for at, parts in (("the input", ("snapshot.files", "left_out")),
+                      ("the reference", ("reference_findings.files", "reference_findings.left_out"))):
+        seen = {}
+        for part in parts:
+            for label, e in good[part]:
+                if e["path"] in seen:
+                    bad(f"{label}: {e['path']} is listed at {at} already, in {seen[e['path']]}: each file once")
+                seen.setdefault(e["path"], label)
+        ids = {}
+        for part in parts:
+            for label, e in good[part]:
+                if "id" in e:
+                    if e["id"] in ids:
+                        bad(f"{label}: {e['id']} is listed at {at} already, in {ids[e['id']]}: each finding once")
+                    ids.setdefault(e["id"], label)
+    for part in ("snapshot.files", "reference_findings.files"):
+        folded = {}
+        for label, e in good[part]:
+            k = unicodedata.normalize("NFC", e["path"]).casefold()
+            if k in folded and folded[k] != e["path"]:
+                bad(f"{label}: {e['path']} and {folded[k]} differ only in case or Unicode form: one store cannot "
+                    "hold both")
+            folded.setdefault(k, e["path"])
+    finding_parts = ("reference_findings.files", "reference_findings.left_out")
+    for part in ("snapshot.files",) + finding_parts:
+        for label, e in good[part]:
+            finding = part in finding_parts or e["class"] in FINDING_CLASSES
+            if finding:
+                missing = [k for k in ("id", "creation_commit", "provenance") if k not in e]
+                if missing:
+                    bad(f"{label}: a finding has {', '.join(missing)} too")
+                elif posixpath.basename(e["path"]) != f"{e['id']}.md":
+                    bad(f"{label}: id {e['id']} is not the file's name")
+            elif any(k in e for k in ("id", "creation_commit", "provenance", "attribution")):
+                bad(f"{label}: only a finding has an id, a creation commit, a provenance or an attribution")
+            a = e.get("attribution")
+            if isinstance(a, dict) and rows is not None:
+                row = rows.get(e.get("id"))
+                if row is None or row["type"] != a.get("type") or row["creation_commit"] != e.get("creation_commit"):
+                    bad(f"{label}: its attribution has no row with its id, creation commit and type in the input "
+                        "attribution")
+    by_class = {c: {e.get("id") for _, e in snap if e["class"] == c} for c in FINDING_CLASSES}
+    for k, c in (("supplied", "supplied_finding"), ("context", "context_finding"), ("unresolved", "unattributed_finding")):
+        if k in pops and pops[k] != by_class[c]:
+            bad(f"input.{k} ({', '.join(sorted(pops[k])) or 'none'}) is not the snapshot's {c} ids "
+                f"({', '.join(sorted(x for x in by_class[c] if x)) or 'none'})")
+    for label, e in refs:
+        if "supplied" in pops and e["supplied"] != (e["id"] in pops["supplied"]):
+            bad(f"{label}: supplied is {e['supplied']}, but {e['id']} is {'' if e['id'] in pops['supplied'] else 'not '}"
+                "in input.supplied")
+    if not any(combined) and not msgs_combined:
+        signs = [label for part in good for label, e in good[part]
+                 if e["class"] in ("context_finding", "unattributed_finding", "other_type")
+                 or e.get("provenance", "single") != "single" or "attribution" in e]
+        if inp.get("supplied_by") == "provenance":
+            signs.append("input.supplied_by provenance")
+        for s_ in signs:
+            bad(f"{s_}: the other type's data in a manifest whose combined flags are both false")
+    if combined[0]:
+        if inp.get("supplied_by") == "declaration":
+            bad("input.supplied_by is declaration, but the input is combined: provenance decides there")
+        for label, e in snap:
+            if e.get("provenance") == "single":
+                bad(f"{label}: provenance single at a combined input")
+    return out
 
 
 def write_file(path, data, mode):
@@ -2254,6 +2549,256 @@ def cmd_snapshot(a, today=None):
     return 0
 
 
+# ---- verify (story 2.3) ----
+
+def shown_path(p):
+    """A path from the filesystem as a person can read it, whatever bytes its name holds."""
+    return p.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+
+
+def publication_refusals(store, root, assessment):
+    """RM07 and RM09, before anything of the type's snapshot is read: its publication is complete.
+    The type's folders in the store and under replay/ are real folders when present (RM09); then
+    the marker stage-4/.incomplete, a temporary .stage-4.*.partial or .manifest.*.partial (story
+    2.2's two-step publication), or the stage-4 folder without the manifest or the manifest without
+    the folder refuse (RM07). Only lstat and listdir are used: no file is opened. A presence that
+    cannot be checked is never taken for an absence (RM09)."""
+    out = []
+    t = assessment
+    try:
+        st = os.lstat(store)
+        if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
+            out.append(Refusal(store, "RM09", "the store is not a folder"))
+    except OSError as e:
+        out.append(Refusal(store, "RM09", f"the store cannot be checked ({e.strerror or e})"))
+    if out:
+        return out
+    for base, rel, what in ((store, TYPE_DIRS[t], "store folder"), (root, posixpath.join("replay", TYPE_DIRS[t]),
+                                                                    "manifest folder")):
+        rel = rel.rstrip("/")
+        bad = real_folders(base, rel) if rel else []
+        if bad and not bad[0].endswith(" does not exist"):
+            out.append(Refusal("verify", "RM09", f"{bad[0]}: the {t} type's {what} is a real folder, never a link; "
+                                                  "nothing in it is read"))
+    if out:
+        return out
+    folder = os.path.join(store, *store_folder(t).split("/"))
+    target = os.path.join(root, *MANIFESTS[t].split("/"))
+    there = {}
+    for name, path in (("folder", folder), ("manifest", target)):
+        try:
+            os.lstat(path)
+            there[name] = True
+        except FileNotFoundError:
+            there[name] = False
+        except OSError as e:
+            out.append(Refusal(path, "RM09", f"whether it is there cannot be checked ({e.strerror or e}): never taken "
+                                             "for absent"))
+    bad = real_folders(store, store_folder(t)) if there.get("folder") else []
+    if bad:
+        out.append(Refusal(folder, "RM09", f"{bad[0]}: the type's stage-4 folder is a real folder, never a link"))
+    if out:
+        return out
+    if there["folder"]:
+        try:
+            os.lstat(os.path.join(folder, INCOMPLETE))
+            out.append(Refusal(folder, "RM07", f"its marker {INCOMPLETE} is still in place: the snapshot was left "
+                                               "incomplete; delete the folder and the manifest under the leave, then "
+                                               "snapshot again"))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            out.append(Refusal(folder, "RM09", f"whether its marker {INCOMPLETE} is there cannot be checked "
+                                               f"({e.strerror or e})"))
+    if there["folder"] != there["manifest"]:
+        half, other = (folder, target) if there["folder"] else (target, folder)
+        out.append(Refusal("verify", "RM07", f"{half} is there and {other} is not: the snapshot was left incomplete; "
+                                             "delete what is there under the leave, then snapshot again"))
+    rest, unlisted = leftovers(store, root, t)
+    for why in unlisted:
+        out.append(Refusal("verify", "RM09", f"{why}: whether the snapshot was left incomplete cannot be checked"))
+    for p in rest:
+        out.append(Refusal(p, "RM07", "a temporary file of an interrupted snapshot: the publication is incomplete; "
+                                      "delete it, the type's stage-4 folder and its manifest under the leave, then "
+                                      "snapshot again"))
+    return out
+
+
+def walk_store(base):
+    """Everything under the folder base (a real folder, checked by the caller), never following a
+    link: (files {path: (device, inode)}, folders {path}, problems {path: why}), with paths from
+    base. A link, or anything that is neither a folder nor a regular file, is a problem; so is a
+    folder that cannot be listed or an entry that cannot be checked: never taken for absent."""
+    files, folders, problems = {}, set(), {}
+    todo = [""]
+    while todo:
+        rel = todo.pop()
+        path = os.path.join(base, *rel.split("/")) if rel else base
+        try:
+            with os.scandir(path) as it:
+                found = sorted(it, key=lambda d: d.name)
+        except OSError as e:
+            problems[rel or "."] = f"cannot be listed ({e.strerror or e})"
+            continue
+        for d in found:
+            r = posixpath.join(rel, d.name) if rel else d.name
+            try:
+                st = os.lstat(os.path.join(path, d.name))
+            except OSError as e:
+                problems[r] = f"cannot be checked ({e.strerror or e})"
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                problems[r] = "is a symbolic link, never followed"
+            elif stat.S_ISDIR(st.st_mode):
+                folders.add(r)
+                todo.append(r)
+            elif stat.S_ISREG(st.st_mode):
+                files[r] = (st.st_dev, st.st_ino)
+            else:
+                problems[r] = "is neither a folder nor a regular file"
+    return files, folders, problems
+
+
+def stored_hash(path, ident):
+    """The SHA-256 of the regular file at path, opened without following a link and checked to be
+    the file the walk saw (device and inode): (hash, None) or (None, why)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError as e:
+        return None, f"cannot be opened ({e.strerror or e})"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != ident:
+            return None, "is not the regular file the check found there"
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+        return h.hexdigest(), None
+    except OSError as e:
+        return None, f"cannot be read ({e.strerror or e})"
+    finally:
+        os.close(fd)
+
+
+def verify_store(retention, assessment):
+    """Story 2.3, FR6: the type's snapshot in the store against its manifest, from the store
+    alone; no git, and nothing of the source repository is read. (the manifest or None, counts,
+    refusals). Run after the retention check, and in this order, each step only when the ones
+    before it hold, so that no stored file is opened before its publication, the manifest, the
+    leave and the containment of every path are established:
+    1. the publication is complete (RM07; RM09 when that cannot be checked);
+    2. the manifest, through read_manifest() (RM01 to RM06);
+    3. a combined manifest (other type's data in the snapshot) needs the leave to cover shared
+       context (RM08);
+    4. the type's snapshot/ and reference/ folders, and every entry under them, are real folders
+       and regular files (RM09); a listed file not there (RM10) and an entry not listed (RM12);
+       the input attribution record the manifest names, beside the stage-4 folder;
+    5. only then each listed file is opened and hashed (RM11)."""
+    root, store = retention.root, retention.store
+    out = publication_refusals(store, root, assessment)
+    m, bad = read_manifest(root, assessment)
+    out += bad
+    if out:
+        return None, {}, out
+    if any(m["combined"].values()) and not retention.shared_context:
+        return None, {}, [Refusal("verify", "RM08", "the manifest is combined (" + ", ".join(
+            k for k, v in m["combined"].items() if v) + "): its snapshot holds the other type's findings as "
+            "context, and the leave does not cover shared context; the record lists both types in assessments, "
+            "or sets cross_type_context: true when the leave covers them")]
+    folder = store_folder(assessment)
+    todo = []  # (full path, (device, inode), sha256)
+    counts = {}
+    for part, sub in (("snapshot", SNAPSHOT_DIR), ("reference_findings", REFERENCE_DIR)):
+        base = os.path.join(store, *folder.split("/"), sub)
+        listed = {e["path"]: e for e in m[part]["files"]}
+        counts[part] = len(listed)
+        bad = real_folders(store, f"{folder}/{sub}")
+        if bad and bad[0].endswith(" does not exist"):
+            out += [Refusal(f"{base}/{p}", "RM10", f"missing: {folder}/{sub} is not in the store")
+                    for p in sorted(listed)]
+            continue
+        if bad:
+            out.append(Refusal(base, "RM09", f"{bad[0]}: the type's {sub} folder is a real folder, never a link"))
+            continue
+        files, folders, problems = walk_store(base)
+        for p, why in sorted(problems.items()):
+            out.append(Refusal(os.path.join(base, shown_path(p)), "RM09", why))
+        parents = set()
+        for p in listed:
+            d = posixpath.dirname(p)
+            while d and d not in parents:
+                parents.add(d)
+                d = posixpath.dirname(d)
+        for p in sorted(listed):
+            full = os.path.join(base, *p.split("/"))
+            if p in files:
+                todo.append((full, files[p], listed[p]["sha256"]))
+            elif any(x == "." or under(p, x) for x in problems):
+                continue  # reported above (RM09), never taken for missing
+            elif p in folders:
+                out.append(Refusal(full, "RM09", "is a folder, not the file the manifest lists"))
+            else:
+                out.append(Refusal(full, "RM10", "missing: the manifest lists it and the store does not hold it"))
+        for p in sorted(set(files) - set(listed)):
+            out.append(Refusal(os.path.join(base, shown_path(p)), "RM12", "the store holds a file the manifest does "
+                                                                          "not list"))
+        for p in sorted(folders - parents - set(listed)):
+            out.append(Refusal(os.path.join(base, shown_path(p)), "RM12", "the store holds a folder that holds no "
+                                                                          "file the manifest lists"))
+    att = m["input"]["attribution"]
+    if att is not None:
+        # Its folder (the store, or STORE/sre, a real folder) was checked with the publication.
+        full = os.path.join(store, *attribution_input(assessment).split("/"))
+        try:
+            st = os.lstat(full)
+        except FileNotFoundError:
+            out.append(Refusal(full, "RM10", "missing: the manifest's input attribution names it"))
+        except OSError as e:
+            out.append(Refusal(full, "RM09", f"cannot be checked ({e.strerror or e}): never taken for absent"))
+        else:
+            if stat.S_ISREG(st.st_mode):
+                todo.append((full, (st.st_dev, st.st_ino), att["sha256"]))
+            else:
+                out.append(Refusal(full, "RM09", "the input attribution record is not a regular file (a "
+                                                 "symbolic link is never followed)"))
+        counts["attribution"] = 1
+    if any(r.rule == "RM09" for r in out):
+        return None, counts, out  # containment does not hold: no stored file is opened
+    for full, ident, want in todo:
+        got, why = stored_hash(full, ident)
+        if why == "missing":
+            out.append(Refusal(full, "RM10", "missing: it went while the store was checked"))
+        elif why:
+            out.append(Refusal(full, "RM09", why))
+        elif got != want:
+            out.append(Refusal(full, "RM11", f"changed: its SHA-256 is {got}, the manifest's {want}"))
+    return (None if out else m), counts, out
+
+
+def cmd_verify(a, today=None):
+    assessment = a.assessment
+    retention = require_retention(a.repo, a.decisions, None, today, assessment=assessment)
+    m, counts, refusals = verify_store(retention, assessment)
+    if refusals:
+        for r in refusals:
+            print(r, file=sys.stderr)
+        return 1
+    folder = os.path.join(retention.store, *store_folder(assessment).split("/"))
+    print(f"verify holds: the {assessment} snapshot in {folder} is the one {MANIFESTS[assessment]} lists")
+    print(f"  snapshot: {counts['snapshot']} files, each hash matches; no file missing or extra")
+    print(f"  reference: {counts['reference_findings']} files, each hash matches; no file missing or extra")
+    if counts.get("attribution"):
+        print(f"  input attribution record: {attribution_input(assessment)}, its hash matches")
+    print(f"  input {m['input']['commit']}, reference {m['reference']['commit']} (not read: verify needs no "
+          "source repository)")
+    return 0
+
+
 def main(argv=None, today=None):
     """The command line. today is not an option: only a Python caller (the tests) passes it."""
     ap = argparse.ArgumentParser(prog="replay.py", description="Replay a confirmed stage 4 under a retention record.")
@@ -2279,12 +2824,19 @@ def main(argv=None, today=None):
     sn.add_argument("--supplied", type=supplied_arg, metavar="IDS",
                     help="the findings a person wrote before stage 4, F-001,F-002, or none; required when "
                          "findings are at the input of an engagement of one type, refused in a combined one")
+    v = sub.add_parser("verify", help="check the type's snapshot in the store against its manifest")
+    v.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
+    v.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
+    v.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE,
+                   help=f"the assessment type whose snapshot is verified (default: {DEFAULT_TYPE})")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.repo):
         print(f"replay.py: {a.repo} is not a folder", file=sys.stderr)
         return 2
     if a.cmd == "snapshot":
         return cmd_snapshot(a, today)
+    if a.cmd == "verify":
+        return cmd_verify(a, today)
     return cmd_retention(a, today)
 
 

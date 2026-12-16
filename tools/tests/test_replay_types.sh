@@ -327,8 +327,9 @@ PY
 
 # The reference keeps every candidate: attributing an unattributed reference finding later changes
 # no stored file and needs no source repository. A throwaway copy of the repository gives up only
-# its manifest and is then deleted, so no source repository exists while the candidates are
-# selected, whatever the privileges of the process; the original is moved away from its path.
+# its manifest and is then deleted, and the original is moved away from its path, so the original
+# source paths are unavailable while the candidates are selected, whatever the privileges of the
+# process.
 ref_before="$(fp "$CS/sre/stage-4")"
 cp -R "$C" "$T/throwaway"
 cp "$T/throwaway/replay/sre/manifest.yml" "$T/sre-manifest-copy.yml"
@@ -345,7 +346,8 @@ def check(cond, m):
     bad |= not cond
 unreadable = subprocess.run(["git", "-C", away, "rev-parse", "HEAD"], capture_output=True).returncode != 0
 check(unreadable and not os.path.lexists(away) and not os.path.lexists(original),
-      "no source repository is at the copy's path or the original's while the candidates are selected")
+      "the original source paths are unavailable (neither the copy's nor the original's path holds a repository) "
+      "while the candidates are selected")
 m = yaml.safe_load(open(manifest))
 # The reference attribution record as the fixture gives it (F-019 to SRE, F-020 unresolved),
 # applied to the stored candidates alone.
@@ -529,7 +531,8 @@ check(m is None and rules(out) == ["RM01"] and "symbolic link" in str(out[0]), f
 os.unlink(os.path.join(C, "replay", "linked.yml"))
 m, out = replay.read_manifest(S, "observability")
 check(m is None and rules(out) == ["RM01"], f"an absent manifest refuses (RM01) {[str(r) for r in out]}")
-check(set(replay.MANIFEST_RULES) == {"RM01", "RM02", "RM03", "RM04", "RM05"}, "MANIFEST_RULES lists RM01 to RM05")
+check(set(replay.MANIFEST_RULES) == {f"RM{n:02d}" for n in range(1, 13)},
+      "MANIFEST_RULES lists RM01 to RM12 (RM06 to RM12 are story 2.3's)")
 sys.exit(bad)
 PY
 

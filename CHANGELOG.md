@@ -123,6 +123,26 @@ GitHub are taken from the section of the tagged version.
   tag `review-conflict` names one ref; the observability build is unchanged.
   Tests: `tools/tests/test_replay_types.sh`, on the SRE and combined engagements; the snapshot
   test covers version 2 and the SRE table.
+- **Replay verify** (backlog 33, story 2.3): `replay.py verify [--assessment observability|sre]`
+  checks one type's snapshot in the store against that type's manifest, from the store alone (no
+  git history, no source path), and writes nothing. It recomputes every hash: a file missing
+  (RM10), changed (RM11) or extra (RM12), under `snapshot/` or `reference/`, or the input
+  attribution record the manifest names, refuses, named. Before any stored file is opened it runs
+  the retention check for the type, refuses an incomplete publication (RM07: the marker, a
+  temporary file, one half without the other), reads the manifest through `read_manifest()`,
+  refuses a combined manifest when the leave does not cover shared context (RM08), and walks the
+  store without following a link: a link, a special file, a folder at a file's path, or anything
+  that cannot be checked, listed or opened refuses (RM09), never taken for missing. In a combined
+  engagement a change in one type's store folder refuses that type only. `read_manifest()` now
+  checks the whole record (RM06): exact fields, formats (full commits, lowercase 64-hex hashes,
+  safe paths), no value coerced (`"true"`, `2.0`, an unquoted date), each path and finding once,
+  files at their boundary's commit, populations that match the classes, no sign of the other
+  type's data in a manifest whose `combined` flags are false, and the input attribution's file the
+  type's record (RM05); `snapshot` reads the other type's frozen attribution through it. A
+  `snapshot` whose store or `replay/` folder cannot be listed for leftovers now refuses (RS18)
+  instead of taking it for empty. Tests: `tools/tests/test_replay_verify.sh`, on the
+  observability and combined engagements, with a driver that records every file opened and
+  folder listed in the store.
 
 ## 0.23.0 — 2026-12-07
 

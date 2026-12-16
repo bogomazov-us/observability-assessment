@@ -276,9 +276,11 @@ Story 2.2 writes `manifest: 1`, for observability alone. Story 2.5 writes `manif
 Every consuming command (`verify`, `eligibility`, `prepare`, `preflight`, `collect`, `group`,
 `report`, and `harness-metrics.py`) refuses a manifest that is not version 2 (RM02), one whose
 `assessment` differs from `--assessment` (RM03) or from the folder it was read from (RM04), one
-whose store folders are not its type's (RM05), and a
+whose store folders are not its type's (RM05), one that is not a whole record of its form
+(RM06, story 2.3), and a
 run entry whose `assessment` differs from its ledger's. Story 2.5 ships the shared reader,
-`read_manifest()`, with these refusals; each consuming story calls it. A version 1 manifest is not migrated: 0.24.0 carries
+`read_manifest()`, with these refusals; each consuming story calls it, and checks the store with
+story 2.3's `verify_store()` (RM07 to RM12) before it reads a stored file. A version 1 manifest is not migrated: 0.24.0 carries
 stories 2.2 and 2.5 together, so none exists outside the tests, and one written on a combined
 engagement may have taken the other type's findings as supplied. The refusal says to snapshot
 again, after the person deletes the old one under the leave.
@@ -358,7 +360,10 @@ commit (the boundary was named too late) stops the snapshot and names the file. 
 records both commits and both reasons.
 
 `verify` recomputes each hash from the store and compares the file list with the manifest: a
-missing, changed or extra file stops the run. It does not need the original repository.
+missing, changed or extra file stops the run (RM10 to RM12). It does not need the original repository.
+Before it opens a stored file it checks the publication is complete (RM07), reads the manifest
+whole (RM01 to RM06), the leave's shared context for a combined one (RM08) and that every stored
+path is a real folder or regular file, never a link (RM09).
 
 `eligibility` writes a sheet listing every reference finding; the person fills it: eligible,
 unavailable or uncertain (D10), with a reason for each not eligible. `prepare` refuses until the
