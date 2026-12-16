@@ -123,6 +123,41 @@ GitHub are taken from the section of the tagged version.
   tag `review-conflict` names one ref; the observability build is unchanged.
   Tests: `tools/tests/test_replay_types.sh`, on the SRE and combined engagements; the snapshot
   test covers version 2 and the SRE table.
+- **Replay verify** (backlog 33, story 2.3): `replay.py verify [--assessment observability|sre]`
+  checks one type's snapshot in the store against that type's manifest, from the store alone (no
+  git history, no source path), and writes nothing. It recomputes every hash: a file missing
+  (RM10), changed (RM11) or extra (RM12), under `snapshot/` or `reference/`, or the input
+  attribution record the manifest names, refuses, named. Before any stored file is opened it runs
+  the retention check for the type, refuses an incomplete publication (RM07: the marker, a
+  temporary file, one half without the other), reads the manifest through `read_manifest()`,
+  refuses a combined manifest when the leave does not cover shared context (RM08), and takes the
+  store's inventory without following a link: a link, a special file, a folder at a file's path, or
+  anything that cannot be checked, listed or opened refuses (RM09), never taken for missing; both
+  `snapshot/` and `reference/` must be there, empty or not (RM10). A step that refuses stops
+  `verify`: no manifest read after RM07, no file hashed after RM09, RM10 or RM12. Every folder is
+  opened from the one above it (`dir_fd`, `O_NOFOLLOW`, `O_DIRECTORY`), each file from its folder,
+  and a folder that is no longer the one checked refuses (RM09); without that support nothing is
+  read. The publication check opens the folders as handles too and records every folder's and the
+  manifest's identity, which the manifest reader and the inventory take over and check again at
+  each open or read (the stage-4 folder is opened against its one look); the walk uses a
+  worklist of folder handles and refuses nesting deeper than 100 folders (RM09); a folder whose
+  metadata cannot be read refuses, named. `verify` checks the store's integrity while it runs, not
+  its immutability after it returns. In a combined engagement a change in one type's store folder refuses that type only. `read_manifest()` now
+  checks the whole record (RM06): exact fields, formats (full commits, lowercase 64-hex hashes,
+  safe paths), no value coerced (`"true"`, `2.0`, an unquoted date), each path and finding once,
+  files at their boundary's commit, populations that match the classes, each boundary as its
+  `combined` flag says (an input of one type has no input attribution record), each finding's
+  identity kept across the boundaries (no context or unresolved finding of the input stored at the
+  reference), and the input attribution's rows one to one with the findings the history leaves
+  unattributed, their type agreeing with the class; the input attribution's file is a typed path
+  (RM05), checked before the whole record. The manifest itself is read through folder handles
+  too. `snapshot` reads the other type's frozen attribution through it. A
+  `snapshot` whose store or `replay/` folder cannot be listed for leftovers now refuses (RS18)
+  instead of taking it for empty. Tests: `tools/tests/test_replay_verify.sh`, on the
+  observability and combined engagements, with a driver that logs apart the control metadata
+  opened in the engagement repository and, in the store, the metadata checked, the folders listed
+  and the files opened for their content; its RM06 battery (103 cases: 45 the schema refuses too,
+  58 invariants beyond it, each from a valid manifest) requires jsonschema in CI.
 
 ## 0.23.0 — 2026-12-07
 

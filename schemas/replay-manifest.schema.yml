@@ -5,9 +5,12 @@
 # it. It records what the store holds, by path, artifact class, SHA-256 and source commit, with
 # both boundaries, their reasons, each finding's original id, creation commit and provenance, the
 # input attribution record's rows and hash, and the checks that held. It holds no file content:
-# no field here takes a file's text. tools/replay.md, "Snapshot", is the authority;
+# no field here takes a file's text. tools/replay.md, "Snapshot" and "Reading a manifest", is the
+# authority: read_manifest() checks every manifest a command reads against this form and the
+# invariants it cannot state (RM06), and verify (story 2.3) checks the store against it.
 # tools/tests/test_replay_snapshot.sh and test_replay_types.sh validate the manifests the
-# fixtures give against it.
+# fixtures give against it; test_replay_verify.sh checks that what it refuses, read_manifest()
+# refuses too.
 $schema: http://json-schema.org/draft-07/schema#
 title: Replay manifest
 type: object

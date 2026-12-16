@@ -63,6 +63,9 @@ late boundary names the offending file.
 manifest at a time, the type's (`--assessment`).
 *Done when:* each of the three cases refuses; verification works with the source repository
 absent; on the combined fixture, a file changed in one type's store folder refuses that type only.
+Ids: the plan named none; `verify` continues the consumers' RM series, RM06 for the manifest
+checked whole in `read_manifest()`, RM07 to RM12 for the store (incomplete publication, shared
+context, containment, missing, changed, extra), checked before a stored file is opened.
 
 **2.4 Eligibility sheet (S).** Generate the sheet from the type's reference, and in a combined
 engagement the reference attribution record (`attribution.yml`) with a row for each

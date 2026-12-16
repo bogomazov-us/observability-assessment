@@ -327,8 +327,9 @@ PY
 
 # The reference keeps every candidate: attributing an unattributed reference finding later changes
 # no stored file and needs no source repository. A throwaway copy of the repository gives up only
-# its manifest and is then deleted, so no source repository exists while the candidates are
-# selected, whatever the privileges of the process; the original is moved away from its path.
+# its manifest and is then deleted, and the original is moved away from its path, so the original
+# source paths are unavailable while the candidates are selected, whatever the privileges of the
+# process.
 ref_before="$(fp "$CS/sre/stage-4")"
 cp -R "$C" "$T/throwaway"
 cp "$T/throwaway/replay/sre/manifest.yml" "$T/sre-manifest-copy.yml"
@@ -345,7 +346,8 @@ def check(cond, m):
     bad |= not cond
 unreadable = subprocess.run(["git", "-C", away, "rev-parse", "HEAD"], capture_output=True).returncode != 0
 check(unreadable and not os.path.lexists(away) and not os.path.lexists(original),
-      "no source repository is at the copy's path or the original's while the candidates are selected")
+      "the original source paths are unavailable (neither the copy's nor the original's path holds a repository) "
+      "while the candidates are selected")
 m = yaml.safe_load(open(manifest))
 # The reference attribution record as the fixture gives it (F-019 to SRE, F-020 unresolved),
 # applied to the stored candidates alone.
@@ -361,6 +363,50 @@ PY
 mv "$T/original-away" "$C"
 [ "$ref_before" = "$(fp "$CS/sre/stage-4")" ] && ok "combined: attribution changed no stored file" || ko "combined: the store changed"
 obs_manifest="$(cat "$C/replay/manifest.yml")"
+# combine SRC [PYTHON]: the observability manifest SRC (of one type: the snapshot before SRE was set
+# up) rewritten as a valid whole combined one, as snapshot writes it when both boundaries are
+# combined: F-001 and F-002, which the history leaves unattributed, attributed observability by
+# their rows; every other finding observability's. PYTHON then changes it, with retype(ID, TYPE)
+# moving a finding to the row's type consistently (class, populations, the reference). The manifest
+# is read with read_manifest() only, never verified against a store.
+cat >"$T/combine.py" <<'PY'
+import sys, yaml
+m = yaml.safe_load(open(sys.argv[1]))
+m["combined"] = {"input": True, "reference": True}
+inp, ref = m["input"], m["reference_findings"]
+inp["supplied_by"] = "provenance"
+rows = []
+for e in m["snapshot"]["files"] + ref["files"]:
+    if "provenance" not in e:
+        continue
+    if e["id"] in ("F-001", "F-002"):
+        e["provenance"], e["attribution"] = "unattributed", {"record": "input", "type": "observability"}
+        if e in m["snapshot"]["files"]:
+            rows.append({"id": e["id"], "creation_commit": e["creation_commit"], "type": "observability",
+                         "reason": "written by a person", "actor": "engagement lead", "date": "2027-07-02"})
+    else:
+        e["provenance"] = "observability"
+inp["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": rows}
+def retype(fid, t):
+    next(r for r in rows if r["id"] == fid)["type"] = t
+    e = next(f for f in m["snapshot"]["files"] if f.get("id") == fid)
+    e["attribution"]["type"] = t
+    cls = {"observability": "supplied_finding", "sre": "context_finding", "unresolved": "unattributed_finding"}[t]
+    e["class"] = cls
+    for k in ("supplied", "context", "unresolved"):
+        inp[k] = [x for x in inp[k] if x != fid]
+    inp[{"supplied_finding": "supplied", "context_finding": "context", "unattributed_finding": "unresolved"}[cls]].append(fid)
+    r = next(f for f in ref["files"] if f["id"] == fid)
+    r["attribution"]["type"] = t
+    if cls != "supplied_finding":
+        ref["files"].remove(r)
+        ref["left_out"].append({k: v for k, v in r.items() if k not in ("supplied", "sha256", "commit")} | {"class": cls})
+if len(sys.argv) > 2:
+    exec(sys.argv[2])
+sys.stdout.write(yaml.safe_dump(m, sort_keys=False, allow_unicode=True, width=10000))
+PY
+printf '%s\n' "$obs_manifest" >"$T/obs-manifest-single.yml"
+python3 "$T/combine.py" "$T/obs-manifest-single.yml" >"$T/obs-combined.yml"
 
 # ---- the input attribution record, refused row by row (RS24) ----
 SHI="$(G "$C" rev-parse 'sre-input^{commit}')"
@@ -406,17 +452,13 @@ assert f2["class"] == "unattributed_finding" and f2["attribution"] == {"record":
 assert r2 and r2[0]["class"] == "unattributed_finding" and "F-002" not in [f["id"] for f in m["reference_findings"]["files"]]
 PY
 
-# The other type's frozen record must agree.
+# The other type's frozen record must agree: a valid whole combined observability manifest whose
+# row gives F-001 (created at the input, as in the SRE record) to sre.
 sre_clean "$CS" "$C"; cp "$T/attribution-input.yml" "$AI"
-python3 - "$C" "$I1" <<'PY'
-import sys, yaml
-p = sys.argv[1] + "/replay/manifest.yml"
-m = yaml.safe_load(open(p))
-m["input"]["attribution"] = {"file": "attribution-input.yml", "sha256": "0" * 64,
-                             "rows": [{"id": "F-001", "creation_commit": sys.argv[2], "type": "sre", "reason": "r",
-                                       "actor": "a", "date": "2027-07-02"}]}
-open(p, "w").write(yaml.safe_dump(m, sort_keys=False))
-PY
+python3 "$T/combine.py" "$T/obs-manifest-single.yml" 'retype("F-001", "sre")
+assert next(r for r in rows if r["id"] == "F-001")["creation_commit"] == "'"$I1"'"' >"$C/replay/manifest.yml"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import replay; m, out = replay.read_manifest(sys.argv[2], "observability"); sys.exit(1 if out else 0)' "$kit/tools" "$C" \
+  && ok "combined: the frozen observability manifest, retyped, is a valid whole manifest (read_manifest)" || ko "combined: retyped manifest invalid"
 snapshot "$C" sre sre-input sre-reference
 has RS24 "F-001 is attributed observability here and sre in the observability manifest's input attribution record" && sre_none "$CS" "$C" \
   && ok "combined: a record that contradicts the other type's frozen one refuses (RS24)" || ko "combined: contradiction: $out"
@@ -484,8 +526,8 @@ for t in ("observability", "sre"):
     m, out = replay.read_manifest(C, t)
     check(m is not None and not out and m["assessment"] == t, f"read_manifest: the combined {t} manifest reads with --assessment {t}")
 m, out = replay.read_manifest(C, "observability", "replay/sre/manifest.yml")
-check(m is None and rules(out) == ["RM03", "RM05", "RM05"],
-      f"the SRE manifest read with observability refuses (RM03), its SRE store folders too (RM05) {[str(r) for r in out]}")
+check(m is None and rules(out) == ["RM03", "RM05", "RM05", "RM05"],
+      f"the SRE manifest read with observability refuses (RM03), its SRE store folders and input attribution record too (RM05) {[str(r) for r in out]}")
 m, out = replay.read_manifest(C, "sre", "replay/manifest.yml")
 check(m is None and rules(out) == ["RM03", "RM05", "RM05"],
       f"the observability manifest read with sre refuses (RM03, RM05) {[str(r) for r in out]}")
@@ -519,7 +561,8 @@ real_open = replay.os.open
 replay.os.open = lambda *a, **k: (opened.append(a[0]), real_open(*a, **k))[1]
 m, out = replay.read_manifest(C, "sre")
 replay.os.open = real_open
-check(m is None and rules(out) == ["RM01"] and "is a symbolic link" in str(out[0]) and not opened,
+check(m is None and rules(out) == ["RM01"] and "is a symbolic link" in str(out[0])
+      and not [p for p in opened if str(p).endswith("manifest.yml")],
       f"replay/sre/ a symbolic link: RM01 before the manifest is opened {[str(r) for r in out]} {opened}")
 os.unlink(sre_dir)
 shutil.move(away, sre_dir)
@@ -529,7 +572,8 @@ check(m is None and rules(out) == ["RM01"] and "symbolic link" in str(out[0]), f
 os.unlink(os.path.join(C, "replay", "linked.yml"))
 m, out = replay.read_manifest(S, "observability")
 check(m is None and rules(out) == ["RM01"], f"an absent manifest refuses (RM01) {[str(r) for r in out]}")
-check(set(replay.MANIFEST_RULES) == {"RM01", "RM02", "RM03", "RM04", "RM05"}, "MANIFEST_RULES lists RM01 to RM05")
+check(set(replay.MANIFEST_RULES) == {f"RM{n:02d}" for n in range(1, 13)},
+      "MANIFEST_RULES lists RM01 to RM12 (RM06 to RM12 are story 2.3's)")
 sys.exit(bad)
 PY
 
@@ -639,30 +683,27 @@ has RS11 "the provenance of the findings cannot be read" && ! grep -q "Traceback
   && ok "combined: the observability state at a creation commit missing: RS11, no traceback" || ko "combined: RS11 provenance: $out"
 only RS11
 
-# R1-05: the other type's frozen attribution, read strictly.
+# R1-05: the other type's frozen attribution, read strictly. The frozen manifest is the valid whole
+# combined observability manifest (combine), its input attribution replaced, one change at a time.
 cp "$C/replay/manifest.yml" "$T/obs-manifest.keep"
-frozen() {  # frozen NAME TEXT REPLACEMENT: the observability manifest's attribution replaced, then the SRE snapshot
+python3 -c 'import sys, yaml
+m = yaml.safe_load(open(sys.argv[1])); m["input"]["attribution"] = "@ATT@"
+sys.stdout.write(yaml.safe_dump(m, sort_keys=False, allow_unicode=True, width=10000))' "$T/obs-combined.yml" >"$T/obs-frozen-base.yml"
+frozen() {  # frozen NAME TEXT REPLACEMENT: the frozen manifest's input attribution replaced, then the SRE snapshot
   sre_clean "$CS" "$C"
-  python3 - "$T/obs-manifest.keep" "$3" >"$C/replay/manifest.yml" <<'PY'
+  python3 - "$T/obs-frozen-base.yml" "$3" >"$C/replay/manifest.yml" <<'PY'
 import sys
 text = open(sys.argv[1]).read()
-assert "  attribution: null\n" in text
-sys.stdout.write(text.replace("  attribution: null\n", sys.argv[2]))
+assert text.count("  attribution: '@ATT@'\n") == 1
+sys.stdout.write(text.replace("  attribution: '@ATT@'\n", sys.argv[2]))
 PY
   snapshot "$C" sre sre-input sre-reference
   has RS24 "$2" && sre_none "$CS" "$C" && ok "combined: $1 refuses (RS24)" || ko "combined: $1: $out"
   only RS24
 }
-row="    - id: F-001
-      creation_commit: $I1
-      type: observability
-      reason: r
-      actor: a
-      date: '2027-07-02'
-"
 frozen "a frozen attribution row with a key given twice" "cannot be used (RM01)" "  attribution:
     file: attribution-input.yml
-    sha256: $(printf '0%.0s' {1..64})
+    sha256: $(printf 'a%.0s' {1..64})
     rows:
     - id: F-001
       creation_commit: $I1
@@ -671,19 +712,9 @@ frozen "a frozen attribution row with a key given twice" "cannot be used (RM01)"
       reason: r
       actor: a
       date: '2027-07-02'
+    - {id: F-002, creation_commit: $I1, type: observability, reason: r, actor: a, date: '2027-07-02'}
 "
-frozen "a frozen attribution with two rows for one finding" "gives F-001 more than one row" "  attribution:
-    file: attribution-input.yml
-    sha256: $(printf '0%.0s' {1..64})
-    rows:
-$row$row"
 frozen "an unreadable other-type manifest" "cannot be used (RM01)" "  attribution: [unclosed
-"
-frozen "a frozen attribution row that is malformed" "input attribution, row 1 (F-001): creation_commit is missing or empty" "  attribution:
-    file: attribution-input.yml
-    sha256: $(printf '0%.0s' {1..64})
-    rows:
-    - {id: F-001, type: observability}
 "
 cp "$T/obs-manifest.keep" "$C/replay/manifest.yml"
 
@@ -724,16 +755,14 @@ rm "$CS/sre"; mv "$T/sre-elsewhere" "$CS/sre"
 
 # ---- round 2 regressions ----
 # R2-01: the other type's frozen attribution is checked whole.
-cp "$T/obs-manifest.keep" "$C/replay/manifest.yml"
 frozen "a frozen manifest with no input.attribution" "input attribution is missing" ""
-# One rule at a time: a valid frozen record, then each case changes one thing (PYTHON on att).
+# One rule at a time: the valid frozen record (rows F-001 and F-002, both observability), then each
+# case changes one thing (PYTHON on att, its first row row).
 frozen_case() {  # frozen_case NAME TEXT PYTHON
   local text
-  text="$(python3 - "$I1" "$3" <<'PY'
+  text="$(python3 - "$T/obs-combined.yml" "$3" <<'PY'
 import sys, yaml
-att = {"file": "attribution-input.yml", "sha256": "a" * 64,
-       "rows": [{"id": "F-001", "creation_commit": sys.argv[1], "type": "observability",
-                 "reason": "written by a person", "actor": "engagement lead", "date": "2027-07-02"}]}
+att = yaml.safe_load(open(sys.argv[1]))["input"]["attribution"]
 row = att["rows"][0]
 exec(sys.argv[2])
 out = yaml.safe_dump({"attribution": att}, sort_keys=False, default_flow_style=False)
@@ -741,19 +770,21 @@ sys.stdout.write("".join("  " + ln + "\n" for ln in out.splitlines()))
 PY
 )"
   if [ -z "$2" ]; then
-    sre_clean "$CS" "$C"
-    python3 - "$T/obs-manifest.keep" "$text
-" >"$C/replay/manifest.yml" <<'PY'
-import sys
-text = open(sys.argv[1]).read()
-sys.stdout.write(text.replace("  attribution: null\n", sys.argv[2]))
-PY
-    snapshot "$C" sre sre-input sre-reference
-    [ $code -eq 0 ] && ok "combined: $1 is accepted, and agrees with the SRE record" || ko "combined: $1: $out"
+    frozen_ok "$1" "$text
+"
   else
     frozen "$1" "$2" "$text
 "
   fi
+}
+frozen_ok() {  # frozen_ok NAME REPLACEMENT: the SRE snapshot is written beside the frozen manifest
+  sre_clean "$CS" "$C"
+  python3 - "$T/obs-frozen-base.yml" "$2" >"$C/replay/manifest.yml" <<'PY'
+import sys
+sys.stdout.write(open(sys.argv[1]).read().replace("  attribution: '@ATT@'\n", sys.argv[2]))
+PY
+  snapshot "$C" sre sre-input sre-reference
+  [ $code -eq 0 ] && ok "combined: $1 is accepted, and agrees with the SRE record" || ko "combined: $1: $out"
 }
 frozen_case "a valid frozen record (the base of the cases below)" "" "pass"
 frozen_case "a frozen row with no reason" "row 1 (F-001): reason is missing or empty" 'del row["reason"]'
@@ -765,31 +796,34 @@ frozen_case "a frozen row whose date is not a calendar date" "reason and actor a
 frozen_case "a frozen row with an abbreviated creation commit" "creation_commit is not a full commit id" 'row["creation_commit"] = row["creation_commit"][:12]'
 frozen_case "a frozen sha256 of 63 characters" "sha256 is not a 64-character lowercase hex hash" 'att["sha256"] = "a" * 63'
 frozen_case "a frozen sha256 in uppercase hex" "sha256 is not a 64-character lowercase hex hash" 'att["sha256"] = "A" * 64'
-frozen_case "frozen rows given as a mapping" "rows is not a list" 'att["rows"] = {"F-001": row}'
-frozen "a frozen record with no file or sha256" "input attribution has no file" "  attribution:
-    rows: []
-"
-frozen "a frozen record with no sha256" "input attribution has no sha256" "  attribution:
-    file: attribution-input.yml
-    rows: []
-"
-frozen "a frozen record with a field it does not have" "'note' is not one of its fields" "  attribution:
-    file: attribution-input.yml
-    sha256: $(printf 'a%.0s' {1..64})
-    note: added by hand
-    rows: []
-"
-frozen "a frozen row with a field it does not have" "'comment' is not a field of a row" "  attribution:
-    file: attribution-input.yml
-    sha256: $(printf 'a%.0s' {1..64})
-    rows:
-    - {id: F-001, creation_commit: $I1, type: observability, reason: r, actor: a, date: '2027-07-02', comment: x}
-"
-frozen "a frozen record naming the other type's file" "file is 'sre/attribution-input.yml'" "  attribution:
-    file: sre/attribution-input.yml
-    sha256: $(printf 'a%.0s' {1..64})
-    rows: []
-"
+frozen_case "frozen rows given as a mapping" "rows is not a list" 'att["rows"] = {r["id"]: r for r in att["rows"]}'
+frozen_case "a frozen attribution with two rows for one finding" "gives F-001 more than one row" 'att["rows"].append(dict(row))'
+frozen_case "a frozen attribution row that is malformed" "input attribution, row 1 (F-001): creation_commit is missing or empty" \
+  'att["rows"][0] = {"id": "F-001", "type": "observability"}'
+frozen_case "a frozen record with no file or sha256" "input attribution has no file" 'del att["file"], att["sha256"]'
+frozen_case "a frozen record with no sha256" "input attribution has no sha256" 'del att["sha256"]'
+frozen_case "a frozen record with a field it does not have" "'note' is not one of its fields" 'att["note"] = "added by hand"'
+frozen_case "a frozen row with a field it does not have" "'comment' is not a field of a row" 'row["comment"] = "x"'
+frozen_case "a frozen record naming the other type's file" "cannot be used (RM05): input attribution file is 'sre/attribution-input.yml'" \
+  'att["file"] = "sre/attribution-input.yml"'
+# R1-02 of story 2.3: the rows one to one with the findings the history leaves unattributed.
+frozen_case "a frozen row for a finding not at the input" "gives F-099 a row, but F-099 is not a finding at the input" \
+  'att["rows"].append(dict(row, id="F-099"))'
+frozen_case "a frozen unattributed finding without its row" "F-002 is unattributed at the input and the input attribution has no row" \
+  'del att["rows"][1]'
+frozen_case "a frozen row whose type is not its finding's attribution" "creation commit and attribution type are not its row's" \
+  'row["type"] = "sre"'
+# The valid record on the observability manifest of one type (combined.input false): one relationship broken.
+sre_clean "$CS" "$C"
+python3 -c 'import sys, yaml
+m, c = yaml.safe_load(open(sys.argv[1])), yaml.safe_load(open(sys.argv[2]))
+m["input"]["attribution"] = c["input"]["attribution"]
+sys.stdout.write(yaml.safe_dump(m, sort_keys=False))' "$T/obs-manifest-single.yml" "$T/obs-combined.yml" >"$C/replay/manifest.yml"
+snapshot "$C" sre sre-input sre-reference
+has RS24 "cannot be used (RM06): input attribution is a record, but the input is of one type" && sre_none "$CS" "$C" \
+  && ok "combined: a frozen record on an observability input of one type refuses (RS24)" || ko "combined: frozen record, input of one type: $out"
+only RS24
+cp "$T/obs-manifest.keep" "$C/replay/manifest.yml"
 cp "$T/obs-manifest.keep" "$C/replay/manifest.yml"
 # A manifest whose presence cannot be checked (an access error, not a missing file) is never
 # taken for absent; the error is raised by the reader itself, whatever the process's privileges.
