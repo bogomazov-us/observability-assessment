@@ -10,8 +10,9 @@
 # stored file is opened: the retention check (RT), an incomplete publication (RM07), the leave's
 # shared context for a combined manifest (RM08) and the containment of every stored path (RM09: a
 # link, a folder or special file, an entry that cannot be checked, never taken for absent). A
-# driver records every file opened and folder listed in the store, so a refusal that comes after
-# a read is seen. No network.
+# driver keeps four logs apart (the control metadata opened in the engagement repository; in the
+# store, the metadata checked, the folders listed and the files opened for their content), so a
+# refusal that comes after a read is seen, and which read. No network.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 kit="$here/../.."
@@ -24,38 +25,106 @@ run() { set +e; out="$("$@" 2>&1)"; code=$?; set -e; }
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMMITTER_NAME="Replay Fixture" \
   GIT_COMMITTER_EMAIL=fixture@replay GIT_AUTHOR_DATE=2027-07-10T09:00:00+00:00 GIT_COMMITTER_DATE=2027-07-10T09:00:00+00:00
-# The driver: replay.main on a fixed day, with every file opened and every folder listed under
-# STORE recorded (printed as `READ open|list PATH` on standard error), and the reads named in
-# DENY_OPEN, DENY_LIST, DENY_SCANDIR and DENY_LSTAT failing with a permission error, which the
-# reader raises itself whatever the privileges of the process. Every git command is recorded too
-# (`GIT args`).
+# The driver: replay.main on a fixed day, with four logs kept apart, printed on standard error:
+# `CONTROL open PATH`, a file opened in the engagement repository REPO_WATCH (the control
+# metadata: the manifest, the record, the register); and in the store STORE_WATCH, `STAT PATH`, an
+# entry's metadata checked (lstat, stat without following a link) or a folder opened as a handle,
+# `LIST PATH`, a folder listed, and `CONTENT PATH`, a stored file opened for its content. A call
+# made from a folder handle (dir_fd) is logged at its full path. The operations named in
+# DENY_OPEN, DENY_LIST, DENY_SCANDIR and DENY_LSTAT (lstat, and stat without following a link)
+# fail with a permission error, which the driver raises itself whatever the privileges of the
+# process. SWAP="WHEN|TARGET" swaps TARGET just before WHEN (a file or folder of the store or the
+# repository) is first opened: a folder for a new one holding hard links to the same files (the same
+# inodes, so only the folder's identity changes), a file for a copy (the same bytes, a new inode).
+# Every git command is recorded too (`GIT args`).
 cat >"$T/drive.py" <<'PY'
-import builtins, datetime, errno, os, subprocess, sys
+import builtins, datetime, errno, os, stat, subprocess, sys
 sys.path.insert(0, sys.argv[1])
 import replay
-day, store = sys.argv[2], os.environ.get("STORE_WATCH", "\0")
+day = sys.argv[2]
+def canon(v):
+    return os.path.realpath(v) if v else "\0"
+store, repo = canon(os.environ.get("STORE_WATCH")), canon(os.environ.get("REPO_WATCH"))
 seen = []
-def watched(kind, p):
+def fdpath(fd):
+    try:
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        import fcntl
+        return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+def full(p, dir_fd=None):
     if isinstance(p, int):
-        return
+        return fdpath(p)
     p = os.fsdecode(p)
-    if p.startswith(store):
-        seen.append(f"READ {kind} {p}")
+    return os.path.join(fdpath(dir_fd), p) if dir_fd is not None and not os.path.isabs(p) else p
+def under(p, top):
+    return p == top or p.startswith(top + "/")
 def deny(var, p):
-    if not isinstance(p, int) and os.environ.get(var) and os.fsdecode(p) == os.environ[var]:
-        raise PermissionError(errno.EACCES, "Permission denied", os.fsdecode(p))
-real = {"open": os.open, "listdir": os.listdir, "scandir": os.scandir, "lstat": os.lstat, "bopen": builtins.open}
-def o_open(p, *a, **k):
-    watched("open", p); deny("DENY_OPEN", p); return real["open"](p, *a, **k)
-def o_listdir(p="."):
-    watched("list", p); deny("DENY_LIST", p); return real["listdir"](p)
-def o_scandir(p="."):
-    watched("list", p); deny("DENY_SCANDIR", p); return real["scandir"](p)
-def o_lstat(p, *a, **k):
-    deny("DENY_LSTAT", p); return real["lstat"](p, *a, **k)
+    if os.environ.get(var) and p == os.environ[var]:
+        raise PermissionError(errno.EACCES, "Permission denied", p)
+swap = os.environ["SWAP"].split("|") if os.environ.get("SWAP") else None
+real = {"open": os.open, "listdir": os.listdir, "scandir": os.scandir, "lstat": os.lstat, "stat": os.stat,
+        "bopen": builtins.open}
+def relink(a, b):  # b a new folder holding hard links to a's files, folder by folder
+    os.mkdir(b, 0o700)
+    for n in real["listdir"](a):
+        if stat.S_ISDIR(real["lstat"](os.path.join(a, n)).st_mode):
+            relink(os.path.join(a, n), os.path.join(b, n))
+        else:
+            os.link(os.path.join(a, n), os.path.join(b, n))
+def swapped(p):
+    global swap
+    if swap and p == swap[0]:
+        target, swap = swap[1], None
+        os.rename(target, target + ".swapped")
+        if stat.S_ISDIR(real["lstat"](target + ".swapped").st_mode):
+            relink(target + ".swapped", target)
+        else:
+            with real["bopen"](target + ".swapped", "rb") as f, real["bopen"](target, "xb") as g:
+                g.write(f.read())
+def opened(p, folder):
+    swapped(p)
+    if under(p, store):
+        seen.append(f"{'STAT' if folder else 'CONTENT'} {p}")
+    elif under(p, repo):
+        seen.append(f"CONTROL open {p}")
+def o_open(p, flags, *a, dir_fd=None, **k):
+    f = full(p, dir_fd)
+    opened(f, bool(flags & getattr(os, "O_DIRECTORY", 0)))
+    deny("DENY_OPEN", f)
+    return real["open"](p, flags, *a, dir_fd=dir_fd, **k)
 def b_open(p, *a, **k):
-    watched("open", p); deny("DENY_OPEN", p); return real["bopen"](p, *a, **k)
-os.open, os.listdir, os.scandir, os.lstat, builtins.open = o_open, o_listdir, o_scandir, o_lstat, b_open
+    f = full(p)
+    opened(f, False)
+    deny("DENY_OPEN", f)
+    return real["bopen"](p, *a, **k)
+def o_listdir(p="."):
+    f = full(p)
+    if under(f, store):
+        seen.append(f"LIST {f}")
+    deny("DENY_LIST", f)
+    return real["listdir"](p)
+def o_scandir(p="."):
+    f = full(p)
+    if under(f, store):
+        seen.append(f"LIST {f}")
+    deny("DENY_SCANDIR", f)
+    return real["scandir"](p)
+def o_lstat(p, *a, dir_fd=None, **k):
+    f = full(p, dir_fd)
+    if under(f, store):
+        seen.append(f"STAT {f}")
+    deny("DENY_LSTAT", f)
+    return real["lstat"](p, *a, dir_fd=dir_fd, **k)
+def o_stat(p, *a, dir_fd=None, follow_symlinks=True, **k):
+    if not isinstance(p, int):
+        f = full(p, dir_fd)
+        if under(f, store):
+            seen.append(f"STAT {f}")
+        if not follow_symlinks:
+            deny("DENY_LSTAT", f)
+    return real["stat"](p, *a, dir_fd=dir_fd, follow_symlinks=follow_symlinks, **k)
+os.open, os.listdir, os.scandir, os.lstat, os.stat, builtins.open = o_open, o_listdir, o_scandir, o_lstat, o_stat, b_open
 real_run = subprocess.run
 def g_run(args, *a, **k):
     print("GIT " + " ".join(map(str, args[3:] if args[:2] == ["git", "-C"] else args)), file=sys.stderr)
@@ -89,9 +158,14 @@ only() {
 }
 # has RULE TEXT: exit 1 and a line holding `: RULE ` and TEXT
 has() { [ $code -eq 1 ] && grep -F ": $1 " <<<"$out" | grep -qF -- "$2"; }
-# unread: no stored file was opened; unlisted: no folder under the type's stage-4 folder was listed either
-unread() { ! grep -q "^READ open " <<<"$out"; }
-unlisted() { unread && ! grep -q "^READ list .*/stage-4" <<<"$out"; }
+# unread: no stored file was opened for its content; unlisted: no folder under the type's stage-4
+# folder was listed either; untouched: nothing in the store was checked, listed or opened (the
+# store itself is checked by the retention check); unmanifested: the type's manifest was never
+# opened (the control log)
+unread() { ! grep -q "^CONTENT " <<<"$out"; }
+unlisted() { unread && ! grep -q "^LIST .*/stage-4" <<<"$out"; }
+untouched() { ! grep -qE "^((STAT|LIST|CONTENT) $STORE_WATCH/|LIST $STORE_WATCH$)" <<<"$out"; }
+unmanifested() { ! grep -qE "^CONTROL open .*/replay/(sre/)?manifest\.yml$" <<<"$out"; }
 fp() { (cd "$1" && find . -print0 | sort -z | xargs -0 ls -ldn | awk '{print $1, $5, $NF}'; find . -type f -print0 | sort -z | xargs -0 shasum -a 256); }
 record() {
   local repo="$1" ref="$2" store="$3"; shift 3
@@ -113,7 +187,7 @@ E="$T/eng"
 run "$fx/build.sh" "$E"; [ $code -eq 0 ] || { ko "the fixture does not build: $out"; exit 1; }
 mkdir -p "$E/replay" "$T/store"
 ST="$(cd "$T/store" && pwd -P)"; ER="$(cd "$E" && pwd -P)"
-export STORE_WATCH="$ST"
+export STORE_WATCH="$ST" REPO_WATCH="$ER"
 record "$E" D-14 "$ST"
 snapshot "$E" observability input reference --supplied F-001,F-002
 [ $code -eq 0 ] || { ko "the observability snapshot is not written: $out"; exit 1; }
@@ -122,7 +196,7 @@ cp -Rp "$ST" "$T/pristine-store"; cp "$M" "$T/pristine-manifest"
 # pristine: the store and the manifest as the snapshot wrote them; nothing else in replay/
 pristine() {
   chmod -R u+w "$ST"; rm -rf "$ST"; cp -Rp "$T/pristine-store" "$ST"; rm -f "$M"; cp "$T/pristine-manifest" "$M"
-  find "$E/replay" -name '.manifest.*' -exec rm -rf {} +; record "$E" D-14 "$ST"
+  find "$E/replay" \( -name '.manifest.*' -o -name '*.swapped' \) -exec rm -rf {} +; record "$E" D-14 "$ST"
 }
 w() { chmod u+w "$(dirname "$1")"; [ ! -e "$1" ] || chmod u+w "$1"; }   # w FILE: make FILE and its folder writable
 
@@ -132,14 +206,20 @@ verify "$E" observability
   && grep -qF "  snapshot: 13 files, each hash matches" <<<"$out" && grep -qF "  reference: 9 files, each hash matches" <<<"$out" \
   && [ "$before" = "$(fp "$ST")" ] \
   && ok "observability: the snapshot verifies, every hash from the store, and verify writes nothing" || ko "observability: verify: $out"
-[ "$(grep -c "^READ open $SN/" <<<"$out")" -eq 13 ] && [ "$(grep -c "^READ open $RF/" <<<"$out")" -eq 9 ] \
-  && ok "  each of the 22 stored files is opened and hashed" || ko "  files opened: $(grep -c '^READ open' <<<"$out")"
+[ "$(grep -c "^CONTENT $SN/" <<<"$out")" -eq 13 ] && [ "$(grep -c "^CONTENT $RF/" <<<"$out")" -eq 9 ] \
+  && ok "  each of the 22 stored files is opened and hashed" || ko "  files opened: $(grep -c '^CONTENT' <<<"$out")"
+# Each instrument sees what it watches, so its silence elsewhere means something.
+[ "$(grep -c "^CONTROL open $ER/replay/manifest.yml$" <<<"$out")" -eq 1 ] && grep -q "^LIST $SN/assessment$" <<<"$out" \
+  && grep -q "^STAT $SN/assessment/findings/F-001.md$" <<<"$out" && grep -q "^LIST $ST$" <<<"$out" \
+  && ok "  the four logs see the manifest opened once, the folders listed and every entry checked" || ko "  logs: $out"
+FIRST="$(grep -m1 '^CONTENT ' <<<"$out" | cut -d' ' -f2-)"   # the first stored file hashed
 
 # ---- missing, changed, extra (the story's three cases) ----
 F1=assessment/findings/F-001.md F5=assessment/findings/F-005.md
 w "$SN/$F1"; rm "$SN/$F1"
 verify "$E" observability
-has RM10 "$SN/$F1: RM10 missing" && ok "a snapshot file missing from the store refuses (RM10), named" || ko "missing snapshot file: $out"
+has RM10 "$SN/$F1: RM10 missing" && unread \
+  && ok "a snapshot file missing from the store refuses (RM10), named; the inventory fails, so no stored file is opened" || ko "missing snapshot file: $out"
 only RM10
 pristine
 w "$RF/$F5"; rm "$RF/$F5"
@@ -159,8 +239,8 @@ only RM11
 pristine
 w "$SN/assessment/findings/F-099.md"; printf 'planted\n' >"$SN/assessment/findings/F-099.md"
 verify "$E" observability
-has RM12 "$SN/assessment/findings/F-099.md: RM12 the store holds a file the manifest does not list" \
-  && ok "an extra file in the snapshot refuses (RM12)" || ko "extra: $out"
+has RM12 "$SN/assessment/findings/F-099.md: RM12 the store holds a file the manifest does not list" && unread \
+  && ok "an extra file in the snapshot refuses (RM12); no stored file is opened" || ko "extra: $out"
 only RM12
 pristine
 w "$RF/.hidden"; printf 'x' >"$RF/.hidden"; mkdir "$RF/empty"
@@ -174,6 +254,25 @@ verify "$E" observability
 has RM10 "$SN/$F1" && has RM12 "$SN/assessment/findings/f-001.md" \
   && ok "a file renamed in case only is missing and extra (RM10, RM12), never the same file" || ko "case rename: $out"
 only RM10 RM12
+pristine
+
+# ---- an empty population: its folder is there all the same ----
+# A valid manifest with no reference finding (each finding of the input gone by the reference), its
+# reference/ folder empty: it verifies. The folder absent refuses, named, though nothing is listed in it.
+python3 - "$M" <<'PY'
+import sys, yaml
+p = sys.argv[1]; m = yaml.safe_load(open(p)); m["reference_findings"]["files"] = []
+open(p, "w").write(yaml.safe_dump(m, sort_keys=False))
+PY
+chmod -R u+w "$RF"; find "$RF" -mindepth 1 -delete
+verify "$E" observability
+[ $code -eq 0 ] && grep -qF "  reference: 0 files, each hash matches" <<<"$out" \
+  && ok "an empty reference population with its folder there verifies (zero candidates)" || ko "empty population: $out"
+rmdir "$RF"
+verify "$E" observability
+has RM10 "$RF: RM10 missing: the manifest's reference_findings folder stage-4/reference is not in the store" && unread \
+  && ok "  and with the folder missing it refuses (RM10), named, though the manifest lists nothing in it" || ko "empty population, no folder: $out"
+only RM10
 pristine
 
 # ---- the source repository absent ----
@@ -197,31 +296,32 @@ mv "$T/engagement-away" "$E"; pristine
 # ---- an incomplete publication (RM07), before anything is read ----
 w "$S4/.incomplete"; : >"$S4/.incomplete"
 verify "$E" observability
-has RM07 "its marker .incomplete is still in place" && unlisted && ok "the marker stage-4/.incomplete refuses (RM07), before any stored file is listed or opened" || ko "marker: $out"
+has RM07 "its marker .incomplete is still in place" && unlisted && unmanifested \
+  && ok "the marker stage-4/.incomplete refuses (RM07) and verify stops: the manifest is not opened, no stored file listed or opened" || ko "marker: $out"
 only RM07
 pristine
 mkdir "$ST/.stage-4.x1y2.partial"
 verify "$E" observability
-has RM07 "$ST/.stage-4.x1y2.partial: RM07 a temporary file of an interrupted snapshot" && unlisted \
+has RM07 "$ST/.stage-4.x1y2.partial: RM07 a temporary file of an interrupted snapshot" && unlisted && unmanifested \
   && ok "a temporary .stage-4.*.partial in the store refuses (RM07)" || ko "store partial: $out"
 only RM07
 pristine
 : >"$E/replay/.manifest.abc.partial"
 verify "$E" observability
-has RM07 "$ER/replay/.manifest.abc.partial" && unlisted && ok "a temporary .manifest.*.partial in replay/ refuses (RM07)" || ko "manifest partial: $out"
+has RM07 "$ER/replay/.manifest.abc.partial" && unlisted && unmanifested && ok "a temporary .manifest.*.partial in replay/ refuses (RM07)" || ko "manifest partial: $out"
 only RM07
 pristine
 mv "$S4" "$T/stage-4-away"
 verify "$E" observability
-has RM07 "$ER/replay/manifest.yml is there and $S4 is not" && ! grep -q "RM10" <<<"$out" && unlisted \
-  && ok "the manifest without the store's stage-4 folder refuses as incomplete (RM07), not as files missing" || ko "half (manifest): $out"
+has RM07 "$ER/replay/manifest.yml is there and $S4 is not" && ! grep -q "RM10" <<<"$out" && unlisted && unmanifested \
+  && ok "the manifest without the store's stage-4 folder refuses as incomplete (RM07), not as files missing; the manifest is not opened" || ko "half (manifest): $out"
 only RM07
 mv "$T/stage-4-away" "$S4"
 rm "$M"
 verify "$E" observability
-has RM07 "$S4 is there and $ER/replay/manifest.yml is not" && has RM01 "the manifest cannot be read" && unlisted \
-  && ok "the stage-4 folder without the manifest refuses (RM07, RM01)" || ko "half (folder): $out"
-only RM01 RM07
+has RM07 "$S4 is there and $ER/replay/manifest.yml is not" && unlisted \
+  && ok "the stage-4 folder without the manifest refuses (RM07) alone: verify stops before the manifest is read (no RM01)" || ko "half (folder): $out"
+only RM07
 pristine
 DENY_LIST="$ST" verify "$E" observability
 has RM09 "$ST cannot be listed (Permission denied): whether the snapshot was left incomplete cannot be checked" && unlisted \
@@ -289,8 +389,8 @@ import datetime, os, sys
 sys.path.insert(0, sys.argv[1])
 import replay
 walk = replay.walk_store
-def swapped(base):
-    files, folders, problems = walk(base)
+def swapped(fd, base, seen):
+    files, folders, problems = walk(fd, base, seen)
     k = sorted(files)[0]
     files[k] = (files[k][0], files[k][1] + 1)
     return files, folders, problems
@@ -307,8 +407,8 @@ import datetime, os, sys
 sys.path.insert(0, sys.argv[1])
 import replay
 walk, target, copy = replay.walk_store, sys.argv[3], sys.argv[4]
-def swapped(base):
-    files, folders, problems = walk(base)
+def swapped(fd, base, seen):
+    files, folders, problems = walk(fd, base, seen)
     if target.startswith(base + "/"):
         os.chmod(os.path.dirname(target), 0o700)
         os.unlink(target)
@@ -324,6 +424,54 @@ only RM09
 pristine; rm -f "$T/F-001.swap"
 DENY_LSTAT="$ST" verify "$E" observability
 has RM09 "the store cannot be checked (Permission denied)" && unlisted && ok "a store that cannot be checked refuses (RM09)" || ko "store lstat denied: $out"
+only RM09
+# Every folder is opened from the one above it and must stay the folder checked, from the
+# publication check to the last file hashed. Each swap below puts a new folder holding the very same
+# files (hard links: the same inodes) in place of the one checked, so only the folder's identity
+# tells them apart.
+SWAP="$FIRST|$RF/assessment/findings" verify "$E" observability
+has RM09 "$RF/assessment/findings changed while it was checked (another folder is there now)" && [ -d "$RF/assessment/findings.swapped" ] \
+  && ok "a folder swapped during the hashing, after the walk checked it, refuses (RM09)" || ko "folder swap, hashing: $out"
+only RM09
+pristine
+SWAP="$SN/assessment/findings|$SN/assessment/findings" verify "$E" observability
+has RM09 "$SN/assessment/findings: RM09 changed while it was checked" && unread \
+  && ok "a folder swapped between its check and its opening in the walk refuses at the inventory (RM09); no file is opened" || ko "folder swap, walk: $out"
+only RM09
+pristine
+SWAP="$ER/replay/manifest.yml|$S4" verify "$E" observability
+has RM09 "$S4 changed while it was checked (another folder is there now)" && unread \
+  && ok "the stage-4 folder swapped after the publication check refuses (RM09); no file is opened" || ko "folder swap, stage-4: $out"
+only RM09
+pristine
+SWAP="$ER/replay/manifest.yml|$ER/replay/manifest.yml" verify "$E" observability
+has RM01 "the manifest changed while it was read" && unlisted \
+  && ok "the manifest swapped for a copy between its check and its opening refuses (RM01)" || ko "manifest swap: $out"
+only RM01
+pristine
+# Without opening from a folder handle and without following a link, nothing is read: no degraded mode.
+cat >"$T/no-dir-fd.py" <<'PY'
+import datetime, os, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+if sys.argv[3] == "after-manifest":  # the manifest read, then the store
+    read = replay.read_manifest
+    def late(*a, **k):
+        got = read(*a, **k)
+        replay.DIR_FD = False
+        return got
+    replay.read_manifest = late
+else:
+    replay.DIR_FD = False
+sys.exit(replay.main(["verify", "--repo", sys.argv[2]], today=datetime.date(2027, 7, 15)))
+PY
+run python3 "$T/no-dir-fd.py" "$kit/tools" "$E" all
+has RM01 "this system cannot open a folder without following a symbolic link" \
+  && ok "without O_NOFOLLOW, O_DIRECTORY and dir_fd the manifest is not read (RM01)" || ko "no dir_fd, manifest: $out"
+only RM01
+run python3 "$T/no-dir-fd.py" "$kit/tools" "$E" after-manifest
+has RM09 "this system cannot open a folder without following a symbolic link" \
+  && ok "  and the store is not read either (RM09)" || ko "no dir_fd, store: $out"
 only RM09
 
 # ---- the manifest (RM01 to RM06), through read_manifest() ----
@@ -344,9 +492,16 @@ pristine
 
 # The RM06 battery: each change to the manifest refuses before the store is read. The schema
 # column says whether the JSON schema refuses it as well (the form), or the change breaks only an
-# invariant the schema cannot state; the pristine manifests validate against it.
+# invariant the schema cannot state; the pristine manifests validate against it. Each case names the
+# message (a regular expression) of the rule it breaks, which must be among the refusals, so a case
+# is never passed by another rule's refusal. The battery is a
+# sample: it shows read_manifest() refusing each case the schema refuses in it, not every manifest
+# the schema refuses. Without jsonschema the schema verdicts are skipped, unless
+# KIT_REQUIRE_SCHEMA_TOOLS is set (and not 0), as in CI, where they fail instead. Each case starts
+# from the valid pristine manifest and breaks one relationship; a case's code may use the helpers
+# its cases file defines.
 cat >"$T/battery.py" <<'PY'
-import copy, datetime, os, subprocess, sys
+import copy, datetime, os, re, subprocess, sys
 import yaml
 kit, drive, repo, typ, manifest, store, cases_file = sys.argv[1:8]
 sys.path.insert(0, os.path.join(kit, "tools"))
@@ -355,10 +510,15 @@ try:
     schema = Draft7Validator(yaml.safe_load(open(os.path.join(kit, "schemas/replay-manifest.schema.yml"))))
 except ImportError:
     schema = None
+    if os.environ.get("KIT_REQUIRE_SCHEMA_TOOLS", "0") not in ("", "0"):
+        print(f"✗ {typ}: jsonschema not installed, and KIT_REQUIRE_SCHEMA_TOOLS={os.environ['KIT_REQUIRE_SCHEMA_TOOLS']}: "
+              "the schema verdicts of the RM06 battery are required")
+        sys.exit(1)
     print("- skipped: the schema verdicts of the RM06 battery: jsonschema not installed")
 keep = open(manifest).read()
 base = yaml.safe_load(keep)
 bad = 0
+counts = {True: 0, False: 0}
 def check(cond, msg):
     global bad
     print(("✓ " if cond else "✗ ") + msg)
@@ -367,14 +527,13 @@ if schema is not None:
     check(not list(schema.iter_errors(base)), f"{typ}: the pristine manifest validates against the schema")
 ns = {}
 exec(open(cases_file).read(), ns)
-for name, rules, form, change in ns["CASES"]:
+for name, rules, form, change, expect in ns["CASES"]:
     m = copy.deepcopy(base)
     sn, rf, inp = m["snapshot"]["files"], m["reference_findings"]["files"], m["input"]
     finding = next(f for f in sn if "id" in f)
     plain = next(f for f in sn if "id" not in f)
     try:
-        exec(change, {"m": m, "sn": sn, "rf": rf, "inp": inp, "finding": finding, "plain": plain, "copy": copy,
-                      "datetime": datetime})
+        exec(change, dict(ns, m=m, sn=sn, rf=rf, inp=inp, finding=finding, plain=plain, copy=copy, datetime=datetime))
         with open(manifest, "w") as f:
             f.write(yaml.safe_dump(m, sort_keys=False, allow_unicode=True))
         r = subprocess.run([sys.executable, drive, os.path.join(kit, "tools"), "2027-07-15", "verify", "--repo", repo,
@@ -382,95 +541,216 @@ for name, rules, form, change in ns["CASES"]:
                            env=dict(os.environ, STORE_WATCH=store))
         got = sorted({l.split(": ")[1].split(" ")[0] for l in r.stderr.splitlines() if ": RM" in l})
         # no stored file opened, and nothing under the type's stage-4 folder listed
-        read = [l for l in r.stderr.splitlines() if l.startswith("READ open") or
-                (l.startswith("READ list") and "/stage-4" in l)]
-        ok_ = r.returncode == 1 and got == sorted(rules) and not read
+        read = [l for l in r.stderr.splitlines() if l.startswith("CONTENT ") or
+                (l.startswith("LIST ") and "/stage-4" in l)]
+        # the refusal of the rule the case breaks, by its message: not another rule's on the way
+        said = re.search(expect, r.stderr) is not None
+        ok_ = r.returncode == 1 and got == sorted(rules) and not read and said
         verdict = ""
         if schema is not None:
             errs = list(schema.iter_errors(yaml.safe_load(yaml.safe_dump(m))))
             ok_ = ok_ and (bool(errs) == form)
             verdict = "; the schema refuses it too" if form else "; an invariant beyond the schema"
         check(ok_, f"{typ}: {name}: {', '.join(rules)}, before the store is read{verdict}"
-                   + ("" if ok_ else f" [got {got}, exit {r.returncode}, read {read[:2]}, {r.stderr[-600:]}]"))
+                   + ("" if ok_ else f" [got {got}, exit {r.returncode}, read {read[:2]}"
+                                     + ("" if said else f", no refusal matching {expect!r}") + f", {r.stderr[-600:]}]"))
+        counts[form] += 1
     finally:
         open(manifest, "w").write(keep)
+# Valid manifests the battery's cases start from or lead to: each is accepted whole.
+for name, change in ns.get("VALID", []):
+    m = copy.deepcopy(base)
+    exec(change, dict(ns, m=m, copy=copy))
+    with open(manifest, "w") as f:
+        f.write(yaml.safe_dump(m, sort_keys=False, allow_unicode=True))
+    import replay
+    got, out = replay.read_manifest(repo, typ)
+    open(manifest, "w").write(keep)
+    errs = list(schema.iter_errors(yaml.safe_load(yaml.safe_dump(m)))) if schema is not None else []
+    check(got is not None and not out and not errs, f"{typ}: {name}: accepted whole (read_manifest)"
+          + ("" if got is not None and not out and not errs else f" [{[str(x) for x in out]} {errs[:1]}]"))
+print(f"- {typ}: {counts[True]} cases the schema refuses too, {counts[False]} invariants beyond it, "
+      f"{counts[True] + counts[False]} in all")
 sys.exit(bad)
 PY
 cat >"$T/cases-obs.py" <<'PY'
-other = "assessment/findings/F-003.md"
+def ref_f(m, fid):
+    return next(f for f in m["reference_findings"]["files"] if f["id"] == fid)
+def new_f(m):  # the reference findings not at the input
+    return [f for f in m["reference_findings"]["files"] if f["id"] not in m["input"]["supplied"]]
+def mixed(m):
+    """The input of one type, the reference combined (SRE set up between them), as snapshot writes
+    it: each new finding observability's, one the other type's left out, one unattributed stored."""
+    m["combined"]["reference"] = True
+    new = new_f(m)
+    for f in new:
+        f["provenance"] = "observability"
+    sre = new[-1]
+    m["reference_findings"]["files"].remove(sre)
+    m["reference_findings"]["left_out"].append({k: sre[k] for k in ("path", "id", "creation_commit")}
+                                               | {"class": "other_type", "provenance": "sre"})
+    new[-2].update({"class": "unattributed_finding", "provenance": "unattributed"})
+VALID = [
+    ("a mixed boundary: the input of one type, the reference combined", "mixed(m)"),
+    ("no reference finding at all (zero candidates)", 'm["reference_findings"]["files"] = []'),
+]
 CASES = [
-    ("a field the form does not have", ["RM06"], True, 'm["content"] = "the scan report"'),
-    ("a required field missing (written_on)", ["RM06"], True, 'del m["written_on"]'),
-    ("the version 2.0, not the integer 2", ["RM02"], False, 'm["manifest"] = 2.0'),
-    ("the version as text", ["RM02"], True, 'm["manifest"] = "2"'),
-    ("stage as text", ["RM06"], True, 'm["stage"] = "4"'),
-    ("stage 4.0", ["RM06"], False, 'm["stage"] = 4.0'),
-    ("written_on a date YAML reads unquoted", ["RM06"], True, 'm["written_on"] = datetime.date(2027, 7, 15)'),
-    ("decision_ref blank", ["RM06"], True, 'm["decision_ref"] = " "'),
-    ("combined.input the text false", ["RM06"], True, 'm["combined"]["input"] = "false"'),
-    ("combined.input 0, not false", ["RM06"], True, 'm["combined"]["input"] = 0'),
-    ("combined not a mapping", ["RM06"], True, 'm["combined"] = False'),
-    ("a sha256 in uppercase hex", ["RM06"], True, 'sn[0]["sha256"] = sn[0]["sha256"].upper()'),
-    ("a sha256 of 63 characters", ["RM06"], True, 'sn[0]["sha256"] = sn[0]["sha256"][:63]'),
-    ("an abbreviated commit", ["RM06"], True, 'sn[0]["commit"] = sn[0]["commit"][:12]'),
-    ("a snapshot file read at the reference commit", ["RM06"], False, 'sn[0]["commit"] = m["reference"]["commit"]'),
-    ("a reference file read at the input commit", ["RM06"], False, 'rf[0]["commit"] = inp["commit"]'),
+    ("a field the form does not have", ["RM06"], True, 'm["content"] = "the scan report"',
+     "the\\ manifest:\\ 'content'\\ is\\ not\\ one\\ of\\ its\\ fields"),
+    ("a required field missing (written_on)", ["RM06"], True, 'del m["written_on"]',
+     'the\\ manifest\\ has\\ no\\ written_on'),
+    ("the version 2.0, not the integer 2", ["RM02"], False, 'm["manifest"] = 2.0',
+     'the\\ manifest\\ is\\ version\\ 2\\.0,\\ not\\ 2'),
+    ("the version as text", ["RM02"], True, 'm["manifest"] = "2"',
+     "the\\ manifest\\ is\\ version\\ '2',\\ not\\ 2"),
+    ("stage as text", ["RM06"], True, 'm["stage"] = "4"',
+     "stage\\ is\\ '4',\\ not\\ 4"),
+    ("stage 4.0", ["RM06"], False, 'm["stage"] = 4.0',
+     'stage\\ is\\ 4\\.0,\\ not\\ 4'),
+    ("written_on a date YAML reads unquoted", ["RM06"], True, 'm["written_on"] = datetime.date(2027, 7, 15)',
+     'not\\ a\\ date\\ written\\ as\\ text'),
+    ("decision_ref blank", ["RM06"], True, 'm["decision_ref"] = " "',
+     'decision_ref\\ is\\ not\\ text'),
+    ("combined.input the text false", ["RM06"], True, 'm["combined"]["input"] = "false"',
+     'never\\ text'),
+    ("combined.input 0, not false", ["RM06"], True, 'm["combined"]["input"] = 0',
+     'never\\ text'),
+    ("combined not a mapping", ["RM06"], True, 'm["combined"] = False',
+     'combined\\ is\\ not\\ a\\ mapping\\ of\\ input,\\ reference'),
+    ("a sha256 in uppercase hex", ["RM06"], True, 'sn[0]["sha256"] = sn[0]["sha256"].upper()',
+     'sha256\\ is\\ not\\ a\\ 64\\-character\\ lowercase\\ hex\\ hash'),
+    ("a sha256 of 63 characters", ["RM06"], True, 'sn[0]["sha256"] = sn[0]["sha256"][:63]',
+     'sha256\\ is\\ not\\ a\\ 64\\-character\\ lowercase\\ hex\\ hash'),
+    ("an abbreviated commit", ["RM06"], True, 'sn[0]["commit"] = sn[0]["commit"][:12]',
+     'commit\\ is\\ not\\ a\\ full\\ commit\\ id'),
+    ("a snapshot file read at the reference commit", ["RM06"], False, 'sn[0]["commit"] = m["reference"]["commit"]',
+     'is\\ not\\ the\\ input\\ commit:\\ a\\ snapshot\\ file\\ is\\ read\\ at\\ the\\ input'),
+    ("a reference file read at the input commit", ["RM06"], False, 'rf[0]["commit"] = inp["commit"]',
+     'is\\ not\\ the\\ reference\\ commit:\\ a\\ reference\\ file\\ is\\ read\\ there'),
     ("the input and the reference the same commit", ["RM06"], False,
-     'm["reference"]["commit"] = inp["commit"]\nfor f in rf: f["commit"] = inp["commit"]'),
-    ("a path listed twice in the snapshot", ["RM06"], False, 'sn.append(dict(sn[0]))'),
-    ("a path both stored and left out", ["RM06"], False, 'm["left_out"].append({"path": plain["path"], "class": "not_an_input"})'),
+     'm["reference"]["commit"] = inp["commit"]\nfor f in rf: f["commit"] = inp["commit"]',
+     'input\\.commit\\ and\\ reference\\.commit\\ are\\ the\\ same\\ commit'),
+    ("a path listed twice in the snapshot", ["RM06"], False, 'sn.append(dict(sn[0]))',
+     'assessment/engagement\\-state\\.yml\\ is\\ listed\\ at\\ the\\ input\\ already,\\ in\\ snapshot\\.files'),
+    ("a path both stored and left out", ["RM06"], False, 'm["left_out"].append({"path": plain["path"], "class": "not_an_input"})',
+     'assessment/engagement\\-state\\.yml\\ is\\ listed\\ at\\ the\\ input\\ already,\\ in\\ snapshot\\.files'),
     ("two stored paths that differ only in case", ["RM06"], False,
-     'sn.append(dict(plain, path=plain["path"].upper()))'),
-    ("a path with a .. component", ["RM06"], True, 'plain["path"] = "../outside/" + plain["path"]'),
-    ("an absolute path", ["RM06"], True, 'plain["path"] = "/etc/hosts"'),
-    ("a path into .git", ["RM06"], True, 'plain["path"] = ".git/config"'),
-    ("a path with a backslash", ["RM06"], True, 'plain["path"] = "assessment\\\\scan.md"'),
-    ("a class the form does not have", ["RM06"], True, 'plain["class"] = "secret"'),
-    ("an entry with a field the form does not have", ["RM06"], True, 'plain["content"] = "x"'),
-    ("an entry that is not a mapping", ["RM06"], True, 'sn.append(plain["path"])'),
-    ("snapshot.files a mapping", ["RM06"], True, 'm["snapshot"]["files"] = {"a": 1}'),
-    ("an entry that is not a finding with an id", ["RM06"], False, 'plain["id"] = "F-090"'),
+     'sn.append(dict(plain, path=plain["path"].upper()))',
+     'ASSESSMENT/ENGAGEMENT\\-STATE\\.YML\\ and\\ assessment/engagement\\-state\\.yml\\ differ\\ only\\ in\\ case\\ or\\ Unicode\\ form:\\ one\\ store\\ cannot\\ hold\\ both'),
+    ("a path with a .. component", ["RM06"], True, 'plain["path"] = "../outside/" + plain["path"]',
+     'is\\ not\\ a\\ safe\\ path\\ from\\ the\\ repository\\ root'),
+    ("an absolute path", ["RM06"], True, 'plain["path"] = "/etc/hosts"',
+     'is\\ not\\ a\\ safe\\ path\\ from\\ the\\ repository\\ root'),
+    ("a path into .git", ["RM06"], True, 'plain["path"] = ".git/config"',
+     'is\\ not\\ a\\ safe\\ path\\ from\\ the\\ repository\\ root'),
+    ("a path with a backslash", ["RM06"], True, 'plain["path"] = "assessment\\\\scan.md"',
+     'is\\ not\\ a\\ safe\\ path\\ from\\ the\\ repository\\ root'),
+    ("a class the form does not have", ["RM06"], True, 'plain["class"] = "secret"',
+     "class\\ 'secret'\\ is\\ not\\ one\\ of"),
+    ("an entry with a field the form does not have", ["RM06"], True, 'plain["content"] = "x"',
+     "'content'\\ is\\ not\\ one\\ of\\ its\\ fields\\ \\(path"),
+    ("an entry that is not a mapping", ["RM06"], True, 'sn.append(plain["path"])',
+     'is\\ not\\ a\\ mapping\\ of\\ path,\\ class,\\ sha256,\\ commit'),
+    ("snapshot.files a mapping", ["RM06"], True, 'm["snapshot"]["files"] = {"a": 1}',
+     'snapshot\\.files\\ is\\ not\\ a\\ list'),
+    ("an entry that is not a finding with an id", ["RM06"], False, 'plain["id"] = "F-090"',
+     'only\\ a\\ finding\\ has\\ an\\ id,\\ a\\ creation\\ commit,\\ a\\ provenance\\ or\\ an\\ attribution'),
     ("a finding listed twice at the input, under two paths", ["RM06"], False,
-     'sn.append(dict(finding, path="assessment/findings-old/" + finding["path"].rsplit("/", 1)[1]))'),
-    ("an abbreviated creation commit", ["RM06"], True, 'finding["creation_commit"] = finding["creation_commit"][:12]'),
-    ("a supplied flag 1, not true", ["RM06"], True, 'rf[0]["supplied"] = 1'),
-    ("unresolved a mapping", ["RM06"], True, 'inp["unresolved"] = {}'),
-    ("state an unsafe path", ["RM06"], True, 'm["state"] = "../engagement-state.yml"'),
-    ("input.reason blank", ["RM06"], True, 'inp["reason"] = ""'),
+     'sn.append(dict(finding, path="assessment/findings-old/" + finding["path"].rsplit("/", 1)[1]))',
+     'F\\-001\\ is\\ listed\\ at\\ the\\ input\\ already,\\ in\\ snapshot\\.files'),
+    ("an abbreviated creation commit", ["RM06"], True, 'finding["creation_commit"] = finding["creation_commit"][:12]',
+     'creation_commit\\ is\\ not\\ a\\ full\\ commit\\ id'),
+    ("a supplied flag 1, not true", ["RM06"], True, 'rf[0]["supplied"] = 1',
+     'supplied\\ is\\ 1,\\ not\\ true\\ or\\ false'),
+    ("unresolved a mapping", ["RM06"], True, 'inp["unresolved"] = {}',
+     'input\\.unresolved\\ is\\ not\\ a\\ list\\ of\\ finding\\ ids\\ F\\-NNN'),
+    ("state an unsafe path", ["RM06"], True, 'm["state"] = "../engagement-state.yml"',
+     "state\\ is\\ '\\.\\./engagement\\-state\\.yml',\\ not\\ a\\ safe\\ path"),
+    ("input.reason blank", ["RM06"], True, 'inp["reason"] = ""',
+     'input\\.reason\\ is\\ not\\ text'),
     ("no reference file and an abbreviated reference commit", ["RM06"], True,
-     'm["reference_findings"]["files"] = []\nm["reference"]["commit"] = m["reference"]["commit"][:12]'),
-    ("an entry with no sha256", ["RM06"], True, 'del plain["sha256"]'),
-    ("a finding with no creation commit", ["RM06"], False, 'del finding["creation_commit"]'),
-    ("a finding whose id is not its file's name", ["RM06"], False, 'finding["id"] = "F-077"'),
-    ("supplied that is not the supplied_finding ids", ["RM06"], False, 'inp["supplied"] = ["F-002"]'),
-    ("a reference finding's supplied flag flipped", ["RM06"], False, 'rf[0]["supplied"] = not rf[0]["supplied"]'),
-    ("a supplied flag as text", ["RM06"], True, 'rf[0]["supplied"] = "true"'),
-    ("supplied_by not one of the form's", ["RM06"], True, 'inp["supplied_by"] = "declared"'),
-    ("an id listed twice in supplied", ["RM06"], True, 'inp["supplied"].append(inp["supplied"][0])'),
-    ("checks empty", ["RM06"], True, 'm["checks"] = []'),
-    ("a check of another rule family", ["RM06"], True, 'm["checks"][0]["rule"] = "RX01"'),
+     'm["reference_findings"]["files"] = []\nm["reference"]["commit"] = m["reference"]["commit"][:12]',
+     "reference\\.commit\\ is\\ '"),
+    ("an entry with no sha256", ["RM06"], True, 'del plain["sha256"]',
+     'has\\ no\\ sha256'),
+    ("a finding with no creation commit", ["RM06"], False, 'del finding["creation_commit"]',
+     'a\\ finding\\ has\\ creation_commit\\ too'),
+    ("a finding whose id is not its file's name", ["RM06"], False, 'finding["id"] = "F-077"',
+     "is\\ not\\ the\\ file's\\ name"),
+    ("supplied that is not the supplied_finding ids", ["RM06"], False, 'inp["supplied"] = ["F-002"]',
+     "is\\ not\\ the\\ snapshot's\\ supplied_finding\\ ids"),
+    ("a reference finding's supplied flag flipped", ["RM06"], False, 'rf[0]["supplied"] = not rf[0]["supplied"]',
+     'supplied\\ is\\ False,\\ but\\ F\\-001\\ is\\ in\\ input\\.supplied'),
+    ("a supplied flag as text", ["RM06"], True, 'rf[0]["supplied"] = "true"',
+     "supplied\\ is\\ 'true',\\ not\\ true\\ or\\ false"),
+    ("supplied_by not one of the form's", ["RM06"], True, 'inp["supplied_by"] = "declared"',
+     'not\\ declaration\\ or\\ provenance'),
+    ("an id listed twice in supplied", ["RM06"], True, 'inp["supplied"].append(inp["supplied"][0])',
+     'input\\.supplied\\ lists\\ an\\ id\\ more\\ than\\ once'),
+    ("checks empty", ["RM06"], True, 'm["checks"] = []',
+     'checks\\ is\\ not\\ a\\ list\\ of\\ the\\ checks\\ that\\ held,\\ at\\ least\\ one'),
+    ("a check of another rule family", ["RM06"], True, 'm["checks"][0]["rule"] = "RX01"',
+     'is\\ not\\ a\\ rule\\ RB\\ or\\ RS\\ with\\ text'),
     ("a context finding in a manifest that is not combined", ["RM06"], False,
      'finding["class"] = "context_finding"\ninp["context"] = [finding["id"]]\ninp["supplied"] = [i for i in inp["supplied"] if i != finding["id"]]\n'
-     'for f in rf:\n    f["supplied"] = f["id"] in inp["supplied"]'),
-    ("a provenance sre in a manifest that is not combined", ["RM06"], False, 'rf[0]["provenance"] = "sre"'),
+     'for f in rf:\n    f["supplied"] = f["id"] in inp["supplied"]',
+     'a\\ finding\\ is\\ a\\ supplied_finding\\ with\\ provenance\\ single'),
+    ("a provenance sre in a manifest that is not combined", ["RM06"], False, 'rf[0]["provenance"] = "sre"',
+     "provenance\\ sre\\ is\\ not\\ the\\ input's"),
     ("an other_type file left out of a manifest that is not combined", ["RM06"], False,
-     'm["left_out"].append({"path": "assessment/sre/engagement-state.yml", "class": "other_type"})'),
-    ("an entry attribution with no row", ["RM06"], False, 'finding["attribution"] = {"record": "input", "type": "observability"}'),
+     'm["left_out"].append({"path": "assessment/sre/engagement-state.yml", "class": "other_type"})',
+     "the\\ other\\ type's\\ file\\ left\\ out,\\ but\\ the\\ input\\ is\\ of\\ one\\ type"),
+    ("an entry attribution at an input of one type", ["RM06"], False, 'finding["attribution"] = {"record": "input", "type": "observability"}',
+     'and\\ no\\ attribution,\\ not\\ a\\ supplied_finding\\ with\\ provenance\\ single\\ and\\ an\\ attribution'),
+    ("an input attribution record at an input of one type", ["RM06"], False,
+     'inp["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": []}',
+     'input\\ attribution\\ is\\ a\\ record,\\ but\\ the\\ input\\ is\\ of\\ one\\ type'),
+    ("a finding at both boundaries whose creation commit differs at the reference", ["RM06"], False,
+     'ref_f(m, "F-001")["creation_commit"] = m["reference"]["commit"]',
+     "creation_commit [0-9a-f]{40} is not the input's"),
+    ("a finding at both boundaries whose provenance differs at the reference", ["RM06"], False,
+     'ref_f(m, "F-001")["provenance"] = "observability"',
+     "provenance\\ observability\\ is\\ not\\ the\\ input's"),
+    ("a finding at both boundaries stored under another path at the reference", ["RM06"], False,
+     'ref_f(m, "F-001")["path"] = "assessment/findings-old/F-001.md"',
+     "path\\ assessment/findings\\-old/F\\-001\\.md\\ is\\ not\\ the\\ input's"),
+    ("a supplied finding left out at the reference, not stored", ["RM06"], False,
+     'e = ref_f(m, "F-001")\nrf.remove(e)\nm["reference_findings"]["left_out"].append({k: e[k] for k in ("path", "id", "creation_commit", "provenance")} | {"class": "context_finding"})',
+     'F\\-001\\ is\\ a\\ supplied_finding\\ at\\ the\\ input'),
+    ("a combined reference (input of one type) whose new findings are left single", ["RM06"], False,
+     'm["combined"]["reference"] = True',
+     'F\\-003\\ is\\ new\\ at\\ the\\ reference,\\ which\\ is\\ combined'),
+    ("a mixed boundary, the reference combined, one new finding left single", ["RM06"], False,
+     'mixed(m)\nnew_f(m)[0]["provenance"] = "single"',
+     'F\\-003\\ is\\ new\\ at\\ the\\ reference,\\ which\\ is\\ combined'),
+    ("a mixed boundary, the reference combined, a new finding attributed", ["RM06"], False,
+     'mixed(m)\nnew_f(m)[0]["attribution"] = {"record": "input", "type": "observability"}',
+     'F\\-003\\ is\\ new\\ at\\ the\\ reference\\ and\\ has\\ an\\ attribution:\\ only\\ the\\ input\\ attribution\\ gives\\ one,\\ to\\ a\\ finding\\ at\\ the\\ input'),
+    ("a mixed boundary, the reference combined, an input finding taken as the other type's", ["RM06"], False,
+     'mixed(m)\ne = ref_f(m, "F-001")\nrf.remove(e)\nm["reference_findings"]["left_out"].append({k: e[k] for k in ("path", "id", "creation_commit")} | {"class": "other_type", "provenance": "sre"})',
+     'F\\-001\\ is\\ a\\ supplied_finding\\ at\\ the\\ input'),
     ("the input attribution naming the SRE type's record", ["RM05"], False,
-     'inp["attribution"] = {"file": "sre/attribution-input.yml", "sha256": "a" * 64, "rows": []}'),
+     'inp["attribution"] = {"file": "sre/attribution-input.yml", "sha256": "a" * 64, "rows": []}',
+     "input\\ attribution\\ file\\ is\\ 'sre/attribution\\-input\\.yml'"),
     ("an input attribution row with a date YAML reads unquoted", ["RM06"], True,
      'inp["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": [{"id": "F-001", '
-     '"creation_commit": inp["commit"], "type": "observability", "reason": "r", "actor": "a", "date": datetime.date(2027, 7, 2)}]}'),
-    ("no input attribution", ["RM06"], True, 'del inp["attribution"]'),
+     '"creation_commit": inp["commit"], "type": "observability", "reason": "r", "actor": "a", "date": datetime.date(2027, 7, 2)}]}',
+     'id\\ and\\ date\\ are\\ written\\ as\\ text'),
+    ("no input attribution", ["RM06"], True, 'del inp["attribution"]',
+     'input\\ attribution\\ is\\ missing'),
     ("input attribution rows a mapping, no entry attributed", ["RM06"], True,
-     'inp["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": {}}'),
+     'inp["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": {}}',
+     'input\\ attribution:\\ rows\\ is\\ not\\ a\\ list'),
     ("an input attribution row with an abbreviated commit, no entry attributed", ["RM06"], True,
      'inp["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": [{"id": "F-001", '
-     '"creation_commit": inp["commit"][:12], "type": "observability", "reason": "r", "actor": "a", "date": "2027-07-02"}]}'),
+     '"creation_commit": inp["commit"][:12], "type": "observability", "reason": "r", "actor": "a", "date": "2027-07-02"}]}',
+     'row\\ 1\\ \\(F\\-001\\):\\ creation_commit\\ is\\ not\\ a\\ full\\ commit\\ id'),
     ("two input attribution rows for one finding, no entry attributed", ["RM06"], False,
      'row = {"id": "F-001", "creation_commit": inp["commit"], "type": "observability", "reason": "r", "actor": "a", '
-     '"date": "2027-07-02"}\ninp["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": [row, dict(row)]}'),
-    ("a store folder not the type's", ["RM05"], False, 'm["snapshot"]["folder"] = "sre/stage-4/snapshot"'),
+     '"date": "2027-07-02"}\ninp["attribution"] = {"file": "attribution-input.yml", "sha256": "a" * 64, "rows": [row, dict(row)]}',
+     'input\\ attribution\\ gives\\ F\\-001\\ more\\ than\\ one\\ row'),
+    ("a store folder not the type's", ["RM05"], False, 'm["snapshot"]["folder"] = "sre/stage-4/snapshot"',
+     "snapshot\\.folder\\ is\\ 'sre/stage\\-4/snapshot'"),
 ]
 PY
 python3 "$T/battery.py" "$kit" "$T/drive.py" "$E" observability "$M" "$ST" "$T/cases-obs.py" || fail=1
@@ -479,7 +759,7 @@ pristine
 # ---- retention first ----
 w "$SN/$F1"; rm "$SN/$F1"; : >"$S4/.incomplete"
 DAY=2027-11-01 verify "$E" observability
-has RT09 "" && unlisted && ok "past delete_by, verify refuses with RT09 alone, before the store or the manifest is looked at" || ko "RT09: $out"
+has RT09 "" && untouched && unmanifested && ok "past delete_by, verify refuses with RT09 alone, before anything in the store or the manifest is looked at" || ko "RT09: $out"
 only RT09
 pristine
 record "$E" D-14 "$ST" "assessments: [sre]"
@@ -505,7 +785,7 @@ C="$T/combined"
 run "$fx/build.sh" --engagement combined "$C"; [ $code -eq 0 ] || { ko "the combined fixture does not build: $out"; exit 1; }
 mkdir -p "$C/replay" "$T/store-combined/sre"
 CS="$(cd "$T/store-combined" && pwd -P)"; CR="$(cd "$C" && pwd -P)"
-export STORE_WATCH="$CS"
+export STORE_WATCH="$CS" REPO_WATCH="$CR"
 record "$C" D-22 "$CS" "assessments: [observability, sre]"
 python3 - "$fx/combined/attribution-input.yml" "$C" >"$CS/sre/attribution-input.yml" <<'PY'
 import subprocess, sys
@@ -531,7 +811,8 @@ a=$code; o="$out"
 verify "$C" sre
 [ $a -eq 0 ] && [ $code -eq 0 ] && grep -qF "  snapshot: 24 files, each hash matches" <<<"$out" \
   && grep -qF "  input attribution record: sre/attribution-input.yml, its hash matches" <<<"$out" \
-  && ! grep -q "^READ open $CS/stage-4" <<<"$out" && ! grep -q "^READ open $SS" <<<"$o" \
+  && ! grep -q "^CONTENT $CS/stage-4" <<<"$out" && ! grep -q "^CONTENT $SS" <<<"$o" \
+  && ! grep -q "^CONTROL open $CR/replay/manifest.yml" <<<"$out" && ! grep -q "^CONTROL open $CR/replay/sre/manifest.yml" <<<"$o" \
   && ok "combined: each type verifies from its own manifest and store folder, and reads nothing of the other's" \
   || ko "combined: verify both: $o / $out"
 
@@ -580,13 +861,13 @@ has RM09 "$AI: RM09 cannot be checked (Permission denied)" && unread \
 only RM09
 mv "$CS/sre" "$T/sre-away"; ln -s "$T/sre-away" "$CS/sre"
 verify "$C" sre
-has RM09 "$CS/sre is a symbolic link" && unlisted && ! grep -q "^READ list $CS/sre" <<<"$out" && ok "combined: STORE/sre a symbolic link refuses (RM09) before anything in it is listed or opened" || ko "combined: sre link: $out"
+has RM09 "$CS/sre is a symbolic link" && unlisted && ! grep -q "^LIST $CS/sre" <<<"$out" && ok "combined: STORE/sre a symbolic link refuses (RM09) before anything in it is listed or opened" || ko "combined: sre link: $out"
 only RM09
 rm "$CS/sre"; mv "$T/sre-away" "$CS/sre"; cpristine
 # STORE/sre a link to a folder without the stage-4 folder: never listed through the link for leftovers.
 mkdir "$T/sre-elsewhere"; cp "$AI" "$T/sre-elsewhere/"; chmod -R u+w "$CS/sre"; rm -rf "$CS/sre"; ln -s "$T/sre-elsewhere" "$CS/sre"
 verify "$C" sre
-has RM09 "$CS/sre is a symbolic link" && ! grep -q "^READ list $CS/sre" <<<"$out" \
+has RM09 "$CS/sre is a symbolic link" && ! grep -q "^LIST $CS/sre" <<<"$out" \
   && ok "combined: STORE/sre a link with no stage-4 folder behind it refuses (RM09), never listed through the link" || ko "combined: sre link, no stage-4: $out"
 only RM09
 rm "$CS/sre"; rm -rf "$T/sre-elsewhere"; cpristine
@@ -616,28 +897,133 @@ only RM03 RM04 RM05
 cpristine
 
 cat >"$T/cases-sre.py" <<'PY'
+def snap_f(m, fid):
+    return next(f for f in m["snapshot"]["files"] if f.get("id") == fid)
+def lo_f(m, fid):
+    return next(f for f in m["reference_findings"]["left_out"] if f["id"] == fid)
+def ref_f(m, fid):
+    return next(f for f in m["reference_findings"]["files"] if f["id"] == fid)
+def row(m, fid):
+    return next(r for r in m["input"]["attribution"]["rows"] if r["id"] == fid)
+def unresolve(m, fid):
+    """fid's row made unresolved, consistently: the finding unattributed at the input, left out so."""
+    row(m, fid)["type"] = "unresolved"
+    for e in (snap_f(m, fid), lo_f(m, fid)):
+        e["class"], e["attribution"]["type"] = "unattributed_finding", "unresolved"
+    m["input"]["context"].remove(fid)
+    m["input"]["unresolved"].append(fid)
+def store_it(m, e, cls):
+    """The left-out entry e stored at the reference as cls instead (a hash and the reference commit)."""
+    m["reference_findings"]["left_out"].remove(e)
+    m["reference_findings"]["files"].append(dict(e, **{"class": cls, "supplied": False, "sha256": "0" * 64,
+                                                       "commit": m["reference"]["commit"]}))
+def single_reference(m):
+    """The input combined, the reference of one type, as snapshot writes it: each new finding single,
+    none unattributed stored, no other type's left out; the input's findings keep their identity."""
+    m["combined"]["reference"] = False
+    ref = m["reference_findings"]
+    ref["files"] = [f for f in ref["files"] if f["class"] == "reference_finding"]
+    for f in ref["files"]:
+        f["provenance"] = "single"
+    ref["left_out"] = [f for f in ref["left_out"] if f["class"] != "other_type"]
+VALID = [
+    ("a mixed boundary: the input combined, the reference of one type", "single_reference(m)"),
+    ("F-002 attributed unresolved (the base of the unresolved cases)", 'unresolve(m, "F-002")'),
+]
 CASES = [
-    ("the combined flags set false", ["RM06"], False, 'm["combined"] = {"input": False, "reference": False}'),
-    ("a combined input supplied by declaration", ["RM06"], False, 'inp["supplied_by"] = "declaration"'),
-    ("a combined input finding with provenance single", ["RM06"], False, 'finding["provenance"] = "single"'),
+    ("the combined flags set false", ["RM06"], False, 'm["combined"] = {"input": False, "reference": False}',
+     'input\\.supplied_by\\ is\\ provenance,\\ but\\ the\\ input\\ is\\ of\\ one\\ type'),
+    ("a combined input supplied by declaration", ["RM06"], False, 'inp["supplied_by"] = "declaration"',
+     'input\\.supplied_by\\ is\\ declaration,\\ but\\ the\\ input\\ is\\ combined'),
+    ("a combined input finding with provenance single", ["RM06"], False, 'finding["provenance"] = "single"',
+     'provenance\\ single\\ at\\ a\\ combined\\ input:\\ sre,\\ observability\\ or\\ unattributed'),
     ("an entry's attribution that is not its row's type", ["RM06"], False,
-     'f1 = next(f for f in sn if f.get("id") == "F-001")\nf1["attribution"] = {"record": "input", "type": "sre"}'),
+     'f1 = next(f for f in sn if f.get("id") == "F-001")\nf1["attribution"] = {"record": "input", "type": "sre"}',
+     "are\\ not\\ its\\ row's\\ in\\ the\\ input\\ attribution"),
     ("an attribution of another record", ["RM06"], True,
-     'f1 = next(f for f in sn if f.get("id") == "F-001")\nf1["attribution"] = {"record": "reference", "type": "observability"}'),
-    ("the input attribution naming the observability record", ["RM05"], False, 'inp["attribution"]["file"] = "attribution-input.yml"'),
+     'f1 = next(f for f in sn if f.get("id") == "F-001")\nf1["attribution"] = {"record": "reference", "type": "observability"}',
+     'record\\ input,\\ type\\ one\\ of'),
+    ("the input attribution naming the observability record", ["RM05"], False, 'inp["attribution"]["file"] = "attribution-input.yml"',
+     "input\\ attribution\\ file\\ is\\ 'attribution\\-input\\.yml'"),
     ("an input attribution row with an abbreviated commit", ["RM06"], True,
-     'r = inp["attribution"]["rows"][0]\nr["creation_commit"] = r["creation_commit"][:12]'),
-    ("two input attribution rows for one finding", ["RM06"], False, 'inp["attribution"]["rows"].append(dict(inp["attribution"]["rows"][0]))'),
-    ("an input attribution row with a field it does not have", ["RM06"], True, 'inp["attribution"]["rows"][0]["note"] = "x"'),
-    ("context that is not the context_finding ids", ["RM06"], False, 'inp["context"] = inp["context"][1:]'),
+     'r = inp["attribution"]["rows"][0]\nr["creation_commit"] = r["creation_commit"][:12]',
+     'row\\ 1\\ \\(F\\-001\\):\\ creation_commit\\ is\\ not\\ a\\ full\\ commit\\ id'),
+    ("two input attribution rows for one finding", ["RM06"], False, 'inp["attribution"]["rows"].append(dict(inp["attribution"]["rows"][0]))',
+     'input\\ attribution\\ gives\\ F\\-001\\ more\\ than\\ one\\ row'),
+    ("an input attribution row with a field it does not have", ["RM06"], True, 'inp["attribution"]["rows"][0]["note"] = "x"',
+     "'note'\\ is\\ not\\ a\\ field\\ of\\ a\\ row"),
+    ("context that is not the context_finding ids", ["RM06"], False, 'inp["context"] = inp["context"][1:]',
+     "is\\ not\\ the\\ snapshot's\\ context_finding\\ ids"),
     ("a left-out finding id that is not F-NNN", ["RM06"], True,
-     'lo = m["reference_findings"]["left_out"][2]\nlo["id"] = "X-003"\nlo["path"] = "assessment/findings/X-003.md"'),
-    ("a left-out finding whose id is not its file's name", ["RM06"], False, 'm["reference_findings"]["left_out"][2]["id"] = "F-098"'),
-    ("a provenance the form does not have", ["RM06"], True, 'm["reference_findings"]["left_out"][2]["provenance"] = "both"'),
+     'lo = m["reference_findings"]["left_out"][2]\nlo["id"] = "X-003"\nlo["path"] = "assessment/findings/X-003.md"',
+     'is\\ not\\ a\\ finding\\ id\\ F\\-NNN'),
+    ("a left-out finding whose id is not its file's name", ["RM06"], False, 'm["reference_findings"]["left_out"][2]["id"] = "F-098"',
+     "is\\ not\\ the\\ file's\\ name"),
+    ("a provenance the form does not have", ["RM06"], True, 'm["reference_findings"]["left_out"][2]["provenance"] = "both"',
+     'is\\ not\\ one\\ of\\ single,\\ observability,\\ sre,\\ unattributed'),
     ("an entry attribution with a field it does not have", ["RM06"], True,
-     'f1 = next(f for f in sn if f.get("id") == "F-001")\nf1["attribution"]["note"] = "x"'),
-    ("an input attribution sha256 in uppercase", ["RM06"], True, 'inp["attribution"]["sha256"] = inp["attribution"]["sha256"].upper()'),
-    ("input attribution rows a mapping", ["RM06"], True, 'inp["attribution"]["rows"] = {}'),
+     'f1 = next(f for f in sn if f.get("id") == "F-001")\nf1["attribution"]["note"] = "x"',
+     "attribution:\\ 'note'\\ is\\ not\\ one\\ of\\ its\\ fields"),
+    ("an input attribution sha256 in uppercase", ["RM06"], True, 'inp["attribution"]["sha256"] = inp["attribution"]["sha256"].upper()',
+     'input\\ attribution:\\ sha256\\ is\\ not\\ a\\ 64\\-character\\ lowercase\\ hex\\ hash'),
+    ("input attribution rows a mapping", ["RM06"], True, 'inp["attribution"]["rows"] = {}',
+     'input\\ attribution:\\ rows\\ is\\ not\\ a\\ list'),
+    ("a wrong input attribution file and an unrelated RM06 defect", ["RM05"], True,
+     'inp["attribution"]["file"] = "attribution-input.yml"\nm["stage"] = "4"',
+     "input\\ attribution\\ file\\ is\\ 'attribution\\-input\\.yml'"),
+    ("a context finding whose creation commit differs at the reference", ["RM06"], False,
+     'lo_f(m, "F-003")["creation_commit"] = m["reference"]["commit"]',
+     "creation_commit [0-9a-f]{40} is not the input's"),
+    ("a context finding whose provenance differs at the reference", ["RM06"], False, 'lo_f(m, "F-003")["provenance"] = "sre"',
+     'provenance\\ sre\\ is\\ not\\ the\\ input'),
+    ("an attributed finding whose attribution differs at the reference", ["RM06"], False,
+     'lo_f(m, "F-001")["attribution"] = {"record": "input", "type": "sre"}',
+     "its\\ attribution\\ is\\ not\\ the\\ input's"),
+    ("an attributed finding whose attribution is dropped at the reference", ["RM06"], False, 'del lo_f(m, "F-001")["attribution"]',
+     'its\\ attribution\\ is\\ not\\ the\\ input'),
+    ("a context finding of the input stored at the reference", ["RM06"], False,
+     'store_it(m, lo_f(m, "F-003"), "reference_finding")',
+     'F\\-003\\ is\\ a\\ context_finding\\ at\\ the\\ input'),
+    ("an unresolved finding of the input stored as a new unattributed finding", ["RM06"], False,
+     'unresolve(m, "F-002")\nstore_it(m, lo_f(m, "F-002"), "unattributed_finding")',
+     'F\\-002\\ is\\ a\\ unattributed_finding\\ at\\ the\\ input'),
+    ("a context finding left out at the reference that is not at the input", ["RM06"], False,
+     'm["reference_findings"]["left_out"].append(dict(lo_f(m, "F-003"), id="F-097", path="assessment/findings/F-097.md"))',
+     'F\\-097\\ is\\ left\\ out\\ as\\ a\\ context_finding,\\ which\\ only\\ a\\ finding\\ at\\ the\\ input\\ is,\\ and\\ F\\-097\\ is\\ not\\ one'),
+    ("an attribution row for a finding not at the input (orphan)", ["RM06"], False,
+     'inp["attribution"]["rows"].append(dict(row(m, "F-001"), id="F-099"))',
+     'input\\ attribution\\ gives\\ F\\-099\\ a\\ row,\\ but\\ F\\-099\\ is\\ not\\ a\\ finding\\ at\\ the\\ input'),
+    ("an attribution row for a finding the history settles", ["RM06"], False,
+     'inp["attribution"]["rows"].append(dict(row(m, "F-001"), id="F-003", creation_commit=snap_f(m, "F-003")["creation_commit"]))',
+     'input\\ attribution\\ gives\\ F\\-003\\ a\\ row,\\ but\\ its\\ provenance\\ at\\ the\\ input\\ is\\ observability:\\ the\\ history\\ settles\\ it,\\ so\\ it\\ takes\\ no\\ row'),
+    ("an unattributed finding of the input without its row", ["RM06"], False, 'inp["attribution"]["rows"].remove(row(m, "F-002"))',
+     'F\\-002\\ is\\ unattributed\\ at\\ the\\ input\\ and\\ the\\ input\\ attribution\\ has\\ no\\ row\\ for\\ it'),
+    ("a row whose creation commit is not its finding's", ["RM06"], False, 'row(m, "F-001")["creation_commit"] = m["reference"]["commit"]',
+     'its\\ creation\\ commit\\ and\\ attribution\\ type\\ are\\ not\\ its\\ row'),
+    ("an effective attribution (sre, the row and both entries) that contradicts the class context_finding", ["RM06"], False,
+     'row(m, "F-001")["type"] = "sre"\nsnap_f(m, "F-001")["attribution"]["type"] = "sre"\nlo_f(m, "F-001")["attribution"]["type"] = "sre"',
+     'class\\ context_finding,\\ but\\ its\\ attribution'),
+    ("an unattributed finding without its attribution, at both boundaries", ["RM06"], False,
+     'del snap_f(m, "F-001")["attribution"]\ndel lo_f(m, "F-001")["attribution"]',
+     'provenance\\ unattributed\\ and\\ no\\ attribution:\\ a\\ finding\\ the\\ history\\ leaves\\ unattributed\\ has\\ its\\ row'),
+    ("a finding the history settles with an attribution, at both boundaries", ["RM06"], False,
+     'snap_f(m, "F-003")["attribution"] = {"record": "input", "type": "observability"}\nlo_f(m, "F-003")["attribution"] = {"record": "input", "type": "observability"}',
+     'provenance\\ observability\\ and\\ an\\ attribution:\\ only\\ a\\ finding\\ the\\ history\\ leaves\\ unattributed\\ has\\ one'),
+    ("a finding new at the reference with an attribution", ["RM06"], False,
+     'ref_f(m, "F-010")["attribution"] = {"record": "input", "type": "sre"}',
+     'F\\-010\\ is\\ new\\ at\\ the\\ reference\\ and\\ has\\ an\\ attribution:\\ only\\ the\\ input\\ attribution\\ gives\\ one,\\ to\\ a\\ finding\\ at\\ the\\ input'),
+    ("a finding new at a combined reference with provenance single", ["RM06"], False, 'ref_f(m, "F-010")["provenance"] = "single"',
+     'F\\-010\\ is\\ new\\ at\\ the\\ reference,\\ which\\ is\\ combined'),
+    ("the reference made of one type alone (combined.reference false)", ["RM06"], False, 'm["combined"]["reference"] = False',
+     'F\\-010\\ is\\ new\\ at\\ the\\ reference,\\ which\\ is\\ of\\ one\\ type'),
+    ("the input made of one type alone (combined.input false)", ["RM06"], False, 'm["combined"]["input"] = False',
+     'input\\.supplied_by\\ is\\ provenance,\\ but\\ the\\ input\\ is\\ of\\ one\\ type'),
+    ("a mixed boundary, the reference of one type, a new finding left sre", ["RM06"], False,
+     'single_reference(m)\nref_f(m, "F-010")["provenance"] = "sre"',
+     'F\\-010\\ is\\ new\\ at\\ the\\ reference,\\ which\\ is\\ of\\ one\\ type'),
+    ("a mixed boundary, the reference of one type, an unattributed finding stored", ["RM06"], False,
+     'single_reference(m)\nref_f(m, "F-011").update({"class": "unattributed_finding", "provenance": "unattributed"})',
+     'F\\-011\\ is\\ new\\ at\\ the\\ reference,\\ which\\ is\\ of\\ one\\ type'),
 ]
 PY
 python3 "$T/battery.py" "$kit" "$T/drive.py" "$C" sre "$CSM" "$CS" "$T/cases-sre.py" || fail=1

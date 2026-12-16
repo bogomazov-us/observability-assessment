@@ -557,9 +557,12 @@ store folder under the leave, and snapshots again.
 | RM05 | Its `snapshot.folder` or `reference_findings.folder` is not the type's (`stage-4/snapshot` and `stage-4/reference`, under `sre/` for SRE), or its input attribution's `file` is not the type's record (`attribution-input.yml`, `sre/attribution-input.yml`) |
 | RM06 | It is not a whole record of its form: a field missing, extra or of the wrong type, or an invariant snapshot writes it with broken (below) |
 
-The manifest's folder (`replay/`, `replay/sre/`) and the manifest itself are checked before it is
-opened: a symbolic link or a non-regular file refuses (RM01). The store folders are checked
-(RM05) before a consumer reads them.
+The manifest's folders (`replay/`, `replay/sre/`) are opened one from the other, and the manifest
+from the last, never through a symbolic link, and the file read is the one checked (device and
+inode): a link or a non-regular file refuses (RM01). Where the system cannot open that way
+(`O_NOFOLLOW`, `O_DIRECTORY` and `dir_fd`), nothing is read (RM01). The store folders and the input
+attribution's `file` are typed paths (RM05), checked with the version and the type, before the
+whole record (RM06): a wrong one is named alone.
 
 **The whole record (RM06)** is checked once RM02 to RM05 hold, against the
 [schema](../schemas/replay-manifest.schema.yml) and the invariants the schema cannot state. A
@@ -581,13 +584,32 @@ the version (RM02) and `4.0` not the stage, a date YAML reads unquoted is not th
 - `input.supplied`, `context` and `unresolved` are the snapshot's `supplied_finding`,
   `context_finding` and `unattributed_finding` ids; a reference finding is `supplied` exactly when
   its id is.
-- Both `combined` flags false: no `context_finding`, `unattributed_finding` or `other_type` entry,
-  no provenance but `single`, no entry attribution, `supplied_by: declaration`. A combined input:
-  `supplied_by: provenance`, no snapshot finding with provenance `single`. So clearing the flags
-  never hides the other type's data from the shared-context check (RM08).
 - The input attribution is null, or exactly `file`, `sha256` and `rows`, each row as an input
-  record's row (RS24), with a full creation commit, its date as text and one row per finding; an
-  entry's `attribution` has its row, with the same creation commit and type.
+  record's row (RS24), with a full creation commit, its date as text and one row per finding.
+
+Once every record's form holds, the relationships `snapshot` writes between them, read from the
+manifest alone (the history is not read, and RM06 does not claim to prove it):
+
+- **Each boundary as its `combined` flag says.** An input of one type: `supplied_by: declaration`,
+  no input attribution record, every finding a `supplied_finding` with provenance `single` and no
+  attribution, no `other_type` file left out. A combined input: `supplied_by: provenance`; a
+  finding's provenance is this type, the other type or `unattributed`; it has an attribution
+  exactly when it is `unattributed`, and its class follows its provenance, or its attribution's
+  type (this type `supplied_finding`, the other type `context_finding`, `unresolved`
+  `unattributed_finding`). Clearing a flag never hides the other type's data from the
+  shared-context check (RM08).
+- **The rows, one to one.** At a combined input the input attribution's rows are exactly the
+  findings whose provenance is `unattributed`: no row for a finding not at the input or one the
+  history settles, no such finding without its row, and each finding's creation commit and
+  attribution type are its row's.
+- **Identity across the boundaries.** A finding at the input keeps, at the reference, its path,
+  creation commit, provenance and attribution. A `supplied_finding` is stored as a
+  `reference_finding`, `supplied: true`; a `context_finding` or `unattributed_finding` is left out
+  with that class, never stored as a reference candidate. A finding new at the reference has no
+  attribution: at a reference of one type it is a `reference_finding` with provenance `single`; at
+  a combined one a `reference_finding` of this type, an `unattributed_finding` stored, or the other
+  type's, left out (`other_type`). The mixed boundaries (an input of one type and a combined
+  reference, or the reverse) follow each rule at its own boundary.
 
 `snapshot` reads the other type's manifest the same way, for its frozen attribution (RS24).
 
@@ -603,9 +625,9 @@ store and the manifest only: no git command but the one that finds the root, no 
 working tree but the retention record, the register and the manifest, so it works with the
 original source paths and history gone. It writes nothing.
 
-It runs in this order, and a step runs only when the ones before it hold, so no stored file is
-opened before the leave, the publication, the manifest and the containment of every path are
-established:
+It runs in this order, and a step that refuses stops it there: the manifest is not read for a
+publication that is not complete, and no stored file is opened before the leave, the publication,
+the manifest and the whole inventory hold. The refusals of one step are all reported.
 
 1. The retention check, for the type (RT, RT15 included).
 2. The publication is complete (RM07): no marker `stage-4/.incomplete`, no temporary
@@ -615,13 +637,22 @@ established:
 3. The manifest, through `read_manifest()` (RM01 to RM06).
 4. A combined manifest (either `combined` flag true) holds the other type's findings as context:
    the leave must cover shared context, as for `snapshot` (RM08).
-5. Containment (RM09): the type's folders in the store and under `replay/`, the stage-4 folder,
-   `snapshot/`, `reference/` and every entry under them are real folders or regular files, walked
-   with `lstat` and never through a link. A link (even to identical bytes), a FIFO, a device, a
-   folder at a listed file's path, an entry that cannot be checked and a folder that cannot be
-   listed each refuse. Then the lists are compared (RM10, RM12).
-6. Only then each listed file is opened, without following a link, checked to be the file the
-   walk saw (device and inode), and hashed (RM11).
+5. The inventory. Containment (RM09): the type's folders in the store and under `replay/`, the
+   stage-4 folder, `snapshot/`, `reference/` and every entry under them are real folders or
+   regular files. A link (even to identical bytes), a FIFO, a device, a folder at a listed file's
+   path, an entry that cannot be checked and a folder that cannot be listed or opened each refuse.
+   Both `snapshot/` and `reference/` are there, empty or not: an absent one is missing (RM10),
+   even when the manifest lists nothing in it. Then the lists are compared (RM10, RM12), and the
+   input attribution record is looked for.
+6. Only when the inventory holds, each listed file is opened, without following a link, checked
+   to be the file the walk saw (device and inode), and hashed (RM11).
+
+Every folder is opened from the one above it (`dir_fd`), from the store down, with `O_NOFOLLOW`
+and `O_DIRECTORY`, and each entry is checked from its folder without following a link; a file is
+opened from its folder. A folder must stay the one checked (device and inode), from the
+publication check to the last file hashed: a folder swapped during `verify`, even for an
+identical copy, refuses (RM09). Where the system cannot open that way, nothing is read (RM09):
+there is no weaker mode.
 
 The input attribution record the manifest names (`STORE/attribution-input.yml`,
 `STORE/sre/attribution-input.yml`), beside the stage-4 folder, is verified the same way: missing
@@ -638,8 +669,8 @@ Exit 0 when the snapshot holds (it prints the counts verified), 1 refused (one l
 |---|---|
 | RM07 | The type's snapshot was left incomplete: the marker `stage-4/.incomplete`, a temporary `.stage-4.*.partial` or `.manifest.*.partial`, or one of the stage-4 folder and the manifest without the other |
 | RM08 | The manifest is combined and the leave does not cover shared context (`assessments` lists one type and `cross_type_context` is not true) |
-| RM09 | The store, a type folder, the stage-4 folder, `snapshot/`, `reference/`, an entry under them or the input attribution record is a symbolic link, not a folder or regular file as it should be, or cannot be checked, listed or opened |
-| RM10 | A file the manifest lists, or the input attribution record it names, is missing from the store |
+| RM09 | The store, a type folder, the stage-4 folder, `snapshot/`, `reference/`, an entry under them or the input attribution record is a symbolic link, not a folder or regular file as it should be, cannot be checked, listed or opened, or is no longer the folder or file checked |
+| RM10 | A file the manifest lists, the input attribution record it names, or the type's `snapshot/` or `reference/` folder (empty or not) is missing from the store |
 | RM11 | A stored file's `sha256` hash, or the input attribution record's, is not the manifest's |
 | RM12 | The type's `snapshot/` or `reference/` holds a file or folder the manifest does not list (a folder that holds no listed file) |
 
@@ -674,9 +705,14 @@ Story 2.3 (`verify`) takes these:
   call before they read a stored file.
 - **The whole manifest** is checked in `read_manifest()` (RM06), only once RM02 to RM05 hold, so a
   version 1 or wrongly typed manifest is named by those rules alone. `snapshot` reads the other
-  type's manifest through it too, so its frozen attribution is checked by the same code.
+  type's manifest through it too, so its frozen attribution is checked by the same code, the rows'
+  correspondence with the findings included.
 - **The input attribution's `file`** must be the type's record (RM05): a typed store path, like
-  the store folders.
+  the store folders, checked with them before the whole record.
+- **Stop at the first step that refuses.** `verify` does not read the manifest after an
+  incomplete publication, nor hash a file after the inventory refused (RM09, RM10, RM12): the
+  refusals of the step that failed are all reported, and nothing after it is read.
+- **An empty population** (no reference finding at all) is valid; its folder is still required.
 - **Shared context** is required to verify a combined manifest (RM08), since its snapshot holds the
   other type's findings; an engagement of one type needs none.
 - **What is extra** is anything under the type's `snapshot/` or `reference/` the manifest does not

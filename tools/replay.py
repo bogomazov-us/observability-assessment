@@ -1888,6 +1888,63 @@ def real_folders(base, rel):
     return []
 
 
+# Opening relative to a folder already open, never following a link, on this system: without it a
+# folder on the way could be swapped for a link between the check and the open, so nothing is read.
+DIR_FD = (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NONBLOCK")
+          and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd and os.scandir in os.supports_fd)
+FOLDER_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+
+def entry_why(name, dir_fd, e):
+    """Why the entry name in the folder dir_fd could not be opened (e): it does not exist, is a
+    symbolic link, is not a folder, or the error."""
+    if isinstance(e, FileNotFoundError):
+        return "does not exist"
+    try:
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return "does not exist"
+    except OSError:
+        return f"cannot be opened ({e.strerror or e})"
+    if stat.S_ISLNK(st.st_mode):
+        return "is a symbolic link"
+    if not stat.S_ISDIR(st.st_mode):
+        return "is not a folder"
+    return f"cannot be opened ({e.strerror or e})"
+
+
+def open_folders(base, rel, seen=None):
+    """base, then each folder of rel below it, each opened from the one before it (dir_fd), never
+    through a symbolic link: (a descriptor of the last, None) or (None, why). base itself is
+    canonical already. seen, {path: (device, inode)}, holds the folders checked before: a folder
+    seen before must be the same one now (another there refuses), and one not seen is recorded.
+    Where the system cannot open this way nothing is opened (why)."""
+    if not DIR_FD:
+        return None, ("this system cannot open a folder without following a symbolic link (O_NOFOLLOW, "
+                      "O_DIRECTORY and dir_fd), so nothing is read")
+    path = base
+    try:
+        fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as e:
+        return None, f"{base} cannot be opened as a folder ({e.strerror or e})"
+    for part in [x for x in rel.split("/") if x] + [None]:
+        st = os.fstat(fd)
+        if seen is not None and seen.setdefault(path, (st.st_dev, st.st_ino)) != (st.st_dev, st.st_ino):
+            os.close(fd)
+            return None, f"{path} changed while it was checked (another folder is there now)"
+        if part is None:
+            return fd, None
+        path = os.path.join(path, part)
+        try:
+            child = os.open(part, FOLDER_FLAGS, dir_fd=fd)
+        except OSError as e:
+            why = entry_why(part, fd, e)
+            os.close(fd)
+            return None, f"{path} {why}"
+        os.close(fd)
+        fd = child
+
+
 def type_dirs(store, root, assessment):
     """The type's folder in the store and under replay/ (the store and replay/ themselves for
     observability)."""
@@ -2018,23 +2075,31 @@ def read_manifest(root, assessment, path=None):
         raise ValueError(f"assessment is one of {', '.join(TYPES)}, not {assessment!r}")
     rel = path or MANIFESTS[assessment]
     where = os.path.join(root, *rel.split("/"))
-    # Each folder on the way, and the file, are checked before it is opened: never through a link.
-    bad = real_folders(root, posixpath.dirname(rel))
-    if bad:
-        return None, [Refusal(where, "RM01", f"the manifest cannot be read: {bad[0]}; it is read in the "
+    # Each folder on the way is opened from the one before it (open_folders()), and the file from
+    # the last, never through a link; the file read is the one checked (device and inode).
+    fd, why = open_folders(root, posixpath.dirname(rel))
+    if why:
+        return None, [Refusal(where, "RM01", f"the manifest cannot be read: {why}; it is read in the "
                                              "engagement repository's own replay/ folder, never through a link")]
+    name = posixpath.basename(rel)
     try:
-        st = os.lstat(where)
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
             return None, [Refusal(where, "RM01", "the manifest is not a regular file (a symbolic link is never "
                                                  "followed)")]
-        fd = os.open(where, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(fd, encoding="utf-8") as f:
+        ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        with os.fdopen(ffd, encoding="utf-8") as f:
+            now = os.fstat(f.fileno())
+            if not stat.S_ISREG(now.st_mode) or (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+                return None, [Refusal(where, "RM01", "the manifest changed while it was read (another file is "
+                                                     "there now)")]
             m = yaml.load(f.read(), Loader=Loader)
     except (OSError, UnicodeError) as e:
         return None, [Refusal(where, "RM01", f"the manifest cannot be read: {e}")]
     except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError) as e:
         return None, [Refusal(where, "RM01", f"the manifest is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}")]
+    finally:
+        os.close(fd)
     if not isinstance(m, dict):
         return None, [Refusal(where, "RM01", "the manifest is not a mapping")]
     out = []
@@ -2058,6 +2123,12 @@ def read_manifest(root, assessment, path=None):
         if got != want:
             out.append(Refusal(where, "RM05", f"{part}.folder is {got!r}, not {want}, the {assessment} type's "
                                               "store folder"))
+    inp = m.get("input")
+    att = inp.get("attribution") if isinstance(inp, dict) else None
+    if isinstance(att, dict) and "file" in att and att["file"] != attribution_input(assessment):
+        out.append(Refusal(where, "RM05", f"input attribution file is {att['file']!r}, not "
+                                          f"{attribution_input(assessment)}, the {assessment} type's record in the "
+                                          "store"))
     if not out:
         # The whole record, once its version, type and folders are the requested ones: a
         # consumer never reads a field the form does not define, a value of the wrong type
@@ -2109,7 +2180,7 @@ def fields_refusals(doc, label, required, optional=()):
 def attribution_record_refusals(att, assessment, say):
     """The input attribution of a manifest of the type, checked whole, as the schema has it:
     [(rule, message)], ({id: row} or None). null (no record read), or a mapping of exactly file
-    (the type's record, RM05: a typed store path), sha256 (64 lowercase hex) and rows, each row as
+    (the type's record, which read_manifest() has checked before, RM05), sha256 (64 lowercase hex) and rows, each row as
     attribution_row() checks an input record's, with a full creation commit, a date written as
     text, and one row per finding."""
     if att is None:
@@ -2119,9 +2190,6 @@ def attribution_record_refusals(att, assessment, say):
         return [("RM06", f"{say} is neither null nor a mapping of {', '.join(fields)}")], None
     out = [("RM06", f"{say} has no {k}") for k in fields if k not in att]
     out += [("RM06", f"{say}: {k!r} is not one of its fields ({', '.join(fields)})") for k in att if k not in fields]
-    if "file" in att and att["file"] != attribution_input(assessment):
-        out.append(("RM05", f"{say} file is {att['file']!r}, not {attribution_input(assessment)}, the {assessment} "
-                            "type's record in the store"))
     if "sha256" in att and not (isinstance(att["sha256"], str) and SHA256.fullmatch(att["sha256"])):
         out.append(("RM06", f"{say}: sha256 is not a 64-character lowercase hex hash"))
     rows = att.get("rows")
@@ -2145,7 +2213,7 @@ def attribution_record_refusals(att, assessment, say):
 
 
 def manifest_refusals(m, assessment):
-    """RM06 (and RM05 for the input attribution's file): the manifest checked whole against its
+    """RM06: the manifest checked whole against its
     form, version 2 (schemas/replay-manifest.schema.yml), and the invariants snapshot writes it
     with. [(rule, message)]. A value of the wrong type is refused, never coerced: the text "true"
     is not a boolean, 2.0 not a version, a date YAML read unquoted not text.
@@ -2162,11 +2230,9 @@ def manifest_refusals(m, assessment):
     - The input's populations are its snapshot classes: supplied the supplied_finding ids,
       context the context_finding ids, unresolved the unattributed_finding ids; a reference
       finding is supplied exactly when its id is.
-    - Combined or not: a manifest whose combined flags are both false holds no sign of the other
-      type's data (no context, unattributed or other_type entry, every provenance single, supplied
-      by declaration); a combined input is supplied by provenance and has no provenance single.
-      An entry's attribution has its row in the input attribution, with the same creation commit
-      and type."""
+    - Once every record's form holds: each boundary as its combined flag allows, each finding's
+      identity across the boundaries, and the input attribution's rows one to one with the
+      findings the history leaves unattributed (boundary_refusals())."""
     out = []
 
     def bad(msg):
@@ -2190,7 +2256,6 @@ def manifest_refusals(m, assessment):
         msgs = [f"combined is {comb!r}: input and reference are each true or false, never text"]
     for msg in msgs:
         bad(msg)
-    msgs_combined = msgs
     if not msgs:
         combined = (comb["input"], comb["reference"])
     inp = m.get("input")
@@ -2328,12 +2393,6 @@ def manifest_refusals(m, assessment):
                     bad(f"{label}: id {e['id']} is not the file's name")
             elif any(k in e for k in ("id", "creation_commit", "provenance", "attribution")):
                 bad(f"{label}: only a finding has an id, a creation commit, a provenance or an attribution")
-            a = e.get("attribution")
-            if isinstance(a, dict) and rows is not None:
-                row = rows.get(e.get("id"))
-                if row is None or row["type"] != a.get("type") or row["creation_commit"] != e.get("creation_commit"):
-                    bad(f"{label}: its attribution has no row with its id, creation commit and type in the input "
-                        "attribution")
     by_class = {c: {e.get("id") for _, e in snap if e["class"] == c} for c in FINDING_CLASSES}
     for k, c in (("supplied", "supplied_finding"), ("context", "context_finding"), ("unresolved", "unattributed_finding")):
         if k in pops and pops[k] != by_class[c]:
@@ -2343,20 +2402,139 @@ def manifest_refusals(m, assessment):
         if "supplied" in pops and e["supplied"] != (e["id"] in pops["supplied"]):
             bad(f"{label}: supplied is {e['supplied']}, but {e['id']} is {'' if e['id'] in pops['supplied'] else 'not '}"
                 "in input.supplied")
-    if not any(combined) and not msgs_combined:
-        signs = [label for part in good for label, e in good[part]
-                 if e["class"] in ("context_finding", "unattributed_finding", "other_type")
-                 or e.get("provenance", "single") != "single" or "attribution" in e]
-        if inp.get("supplied_by") == "provenance":
-            signs.append("input.supplied_by provenance")
-        for s_ in signs:
-            bad(f"{s_}: the other type's data in a manifest whose combined flags are both false")
-    if combined[0]:
-        if inp.get("supplied_by") == "declaration":
-            bad("input.supplied_by is declaration, but the input is combined: provenance decides there")
-        for label, e in snap:
-            if e.get("provenance") == "single":
-                bad(f"{label}: provenance single at a combined input")
+    if out:
+        return out  # the relationships are read from records whose form holds
+    return boundary_refusals(m, assessment, combined, good, rows)
+
+
+def input_finding_class(provenance, attributed, assessment):
+    """The class snapshot gives a finding at a combined input: by its provenance, or, when the
+    history leaves it unattributed, by its row's type (attributed). None for no class."""
+    effective = attributed if provenance == "unattributed" else provenance
+    return {assessment: "supplied_finding", OTHER[assessment]: "context_finding",
+            "unresolved": "unattributed_finding"}.get(effective)
+
+
+def boundary_refusals(m, assessment, combined, good, rows):
+    """RM06: what each boundary's combined flag allows, each finding's identity across the two
+    boundaries, and the input attribution's rows one to one with the findings it settles, as
+    plan_snapshot() writes them; from the manifest alone, never the history. good holds the entries
+    whose form holds ({part: [(label, entry)]}); rows the input attribution's rows by id (None when
+    the record is not of its form, refused already). [(rule, message)].
+    - The input, of one type: supplied by declaration, no input attribution record, every finding
+      a supplied_finding with provenance single and no attribution, no other_type file left out.
+    - The input, combined: supplied by provenance; a finding's provenance is this type, the other
+      type or unattributed; it has an attribution exactly when unattributed; its class follows the
+      provenance, or the attribution's type. The rows are exactly the unattributed findings', each
+      with the finding's creation commit and the type of its attribution.
+    - The reference: a finding at the input keeps its path, creation commit, provenance and
+      attribution; a supplied_finding is a reference_finding stored, supplied; a context_finding or
+      unattributed_finding is left out with that class, never stored. A finding new at the
+      reference has no attribution; at a reference of one type it is a reference_finding with
+      provenance single; at a combined one, a reference_finding of this type, an
+      unattributed_finding stored, or the other type's left out (other_type)."""
+    out = []
+
+    def bad(msg):
+        out.append(("RM06", msg))
+
+    comb_in, comb_ref = combined
+    other = OTHER[assessment]
+    inp = m["input"]
+    at_input = "combined" if comb_in else "of one type"
+    want_by = "provenance" if comb_in else "declaration"
+    if inp["supplied_by"] in ("declaration", "provenance") and inp["supplied_by"] != want_by:
+        bad(f"input.supplied_by is {inp['supplied_by']}, but the input is {at_input} (combined.input "
+            f"{str(comb_in).lower()}): it is {want_by} there")
+    if not comb_in and inp["attribution"] is not None:
+        bad("input attribution is a record, but the input is of one type (combined.input false): only a combined "
+            "input's unattributed findings take rows")
+    if not comb_in:
+        for label, e in good["left_out"]:
+            if e["class"] == "other_type":
+                bad(f"{label}: the other type's file left out, but the input is of one type (combined.input false)")
+    findings = {}  # id: (label, entry), the input's findings
+    for label, e in good["snapshot.files"]:
+        if e["class"] not in FINDING_CLASSES or "provenance" not in e:
+            continue
+        findings.setdefault(e["id"], (label, e))
+        prov, att = e["provenance"], e.get("attribution")
+        if not comb_in:
+            if prov != "single" or att is not None or e["class"] != "supplied_finding":
+                bad(f"{label}: at an input of one type (combined.input false) a finding is a supplied_finding with "
+                    f"provenance single and no attribution, not a {e['class']} with provenance {prov}"
+                    + (" and an attribution" if att is not None else ""))
+            continue
+        if prov not in (assessment, other, "unattributed"):
+            bad(f"{label}: provenance {prov} at a combined input: {assessment}, {other} or unattributed")
+            continue
+        if (prov == "unattributed") != (att is not None):
+            bad(f"{label}: provenance {prov} " + ("and no attribution: a finding the history leaves unattributed has "
+                                                   "its row's" if att is None else
+                                                   "and an attribution: only a finding the history leaves "
+                                                   "unattributed has one"))
+            continue
+        want = input_finding_class(prov, att["type"] if att else None, assessment)
+        if e["class"] != want:
+            bad(f"{label}: class {e['class']}, but its " + (f"attribution's type is {att['type']}" if att else
+                                                            f"provenance is {prov}") + f": it is a {want}")
+    if comb_in and rows is not None:
+        settled = {fid for fid, (_, e) in findings.items() if e["provenance"] != "unattributed"}
+        for fid in sorted(rows):
+            if fid in settled:
+                bad(f"input attribution gives {fid} a row, but its provenance at the input is "
+                    f"{findings[fid][1]['provenance']}: the history settles it, so it takes no row")
+            elif fid not in findings:
+                bad(f"input attribution gives {fid} a row, but {fid} is not a finding at the input")
+        for fid, (label, e) in sorted(findings.items()):
+            if fid in settled:
+                continue
+            row = rows.get(fid)
+            if row is None:
+                bad(f"{label}: {fid} is unattributed at the input and the input attribution has no row for it")
+            elif e.get("attribution") is None:
+                continue  # refused above: an unattributed finding has its row's attribution
+            elif row["creation_commit"] != e["creation_commit"] or row["type"] != e["attribution"]["type"]:
+                bad(f"{label}: its creation commit and attribution type are not its row's in the input attribution "
+                    f"({row['creation_commit']}, {row['type']})")
+    stored, left = finding_parts = ("reference_findings.files", "reference_findings.left_out")
+    inherited = {"supplied_finding": (stored, REFERENCE_CLASS), "context_finding": (left, "context_finding"),
+                 "unattributed_finding": (left, "unattributed_finding")}
+    new = {(stored, REFERENCE_CLASS): (assessment,) if comb_ref else ("single",),
+           (stored, "unattributed_finding"): ("unattributed",) if comb_ref else (),
+           (left, "other_type"): (other,) if comb_ref else ()}
+    at_ref = "combined" if comb_ref else "of one type"
+    for part in finding_parts:
+        for label, e in good[part]:
+            if "provenance" not in e:
+                continue
+            src = findings.get(e["id"])
+            if src is not None:
+                slabel, s_ = src
+                where, cls = inherited[s_["class"]]
+                if (part, e["class"]) != (where, cls):
+                    bad(f"{label}: {e['id']} is a {s_['class']} at the input ({slabel}): at the reference it is "
+                        f"{'stored' if where == stored else 'left out'} as a {cls}, not "
+                        f"{'stored' if part == stored else 'left out'} as a {e['class']}")
+                for k in ("path", "creation_commit", "provenance"):
+                    if e[k] != s_[k]:
+                        bad(f"{label}: {k} {e[k]} is not the input's ({s_[k]}, {slabel}): a finding at the input "
+                            "keeps its identity")
+                if e.get("attribution") != s_.get("attribution"):
+                    bad(f"{label}: its attribution is not the input's ({slabel}): a finding at the input keeps it")
+                continue
+            if "attribution" in e:
+                bad(f"{label}: {e['id']} is new at the reference and has an attribution: only the input attribution "
+                    "gives one, to a finding at the input")
+            provs = new.get((part, e["class"]))
+            if provs is None:
+                bad(f"{label}: {e['id']} is {'stored' if part == stored else 'left out'} as a {e['class']}, which "
+                    f"only a finding at the input is, and {e['id']} is not one")
+            elif e["provenance"] not in provs:
+                where = f"{e['id']} is new at the reference, which is {at_ref} (combined.reference {str(comb_ref).lower()})"
+                bad(f"{label}: {where}: there a finding new is " + (
+                    f"a {e['class']} with provenance {provs[0]}, not {e['provenance']}" if provs else
+                    f"never {'stored' if part == stored else 'left out'} as a {e['class']}"))
     return out
 
 
@@ -2556,19 +2734,22 @@ def shown_path(p):
     return p.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
-def publication_refusals(store, root, assessment):
+def publication_refusals(store, root, assessment, seen=None):
     """RM07 and RM09, before anything of the type's snapshot is read: its publication is complete.
     The type's folders in the store and under replay/ are real folders when present (RM09); then
     the marker stage-4/.incomplete, a temporary .stage-4.*.partial or .manifest.*.partial (story
     2.2's two-step publication), or the stage-4 folder without the manifest or the manifest without
     the folder refuse (RM07). Only lstat and listdir are used: no file is opened. A presence that
-    cannot be checked is never taken for an absence (RM09)."""
+    cannot be checked is never taken for an absence (RM09). seen ({path: (device, inode)}) records
+    the store and the stage-4 folder as checked here: verify opens them later as these folders."""
     out = []
     t = assessment
+    seen = {} if seen is None else seen
     try:
         st = os.lstat(store)
         if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
             out.append(Refusal(store, "RM09", "the store is not a folder"))
+        seen[store] = (st.st_dev, st.st_ino)
     except OSError as e:
         out.append(Refusal(store, "RM09", f"the store cannot be checked ({e.strerror or e})"))
     if out:
@@ -2587,8 +2768,10 @@ def publication_refusals(store, root, assessment):
     there = {}
     for name, path in (("folder", folder), ("manifest", target)):
         try:
-            os.lstat(path)
+            st = os.lstat(path)
             there[name] = True
+            if name == "folder":
+                seen[folder] = (st.st_dev, st.st_ino)
         except FileNotFoundError:
             there[name] = False
         except OSError as e:
@@ -2624,46 +2807,61 @@ def publication_refusals(store, root, assessment):
     return out
 
 
-def walk_store(base):
-    """Everything under the folder base (a real folder, checked by the caller), never following a
-    link: (files {path: (device, inode)}, folders {path}, problems {path: why}), with paths from
-    base. A link, or anything that is neither a folder nor a regular file, is a problem; so is a
-    folder that cannot be listed or an entry that cannot be checked: never taken for absent."""
+def walk_store(fd, base, seen):
+    """Everything under the folder open as fd (base, its path), each folder opened from its parent
+    and never through a link, each entry checked without following one: (files {path: (device,
+    inode)}, folders {path}, problems {path: why}), with paths from base. Each folder's identity
+    goes into seen. A link, or anything that is neither a folder nor a regular file, is a problem;
+    so is a folder that cannot be listed or opened, an entry that cannot be checked, or a folder
+    that is not the one checked: never taken for absent."""
     files, folders, problems = {}, set(), {}
-    todo = [""]
-    while todo:
-        rel = todo.pop()
-        path = os.path.join(base, *rel.split("/")) if rel else base
+
+    def walk(dfd, rel):
         try:
-            with os.scandir(path) as it:
-                found = sorted(it, key=lambda d: d.name)
+            with os.scandir(dfd) as it:
+                names = sorted(d.name for d in it)
         except OSError as e:
             problems[rel or "."] = f"cannot be listed ({e.strerror or e})"
-            continue
-        for d in found:
-            r = posixpath.join(rel, d.name) if rel else d.name
+            return
+        for name in names:
+            r = posixpath.join(rel, name) if rel else name
             try:
-                st = os.lstat(os.path.join(path, d.name))
+                st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
             except OSError as e:
                 problems[r] = f"cannot be checked ({e.strerror or e})"
                 continue
             if stat.S_ISLNK(st.st_mode):
                 problems[r] = "is a symbolic link, never followed"
-            elif stat.S_ISDIR(st.st_mode):
-                folders.add(r)
-                todo.append(r)
             elif stat.S_ISREG(st.st_mode):
                 files[r] = (st.st_dev, st.st_ino)
-            else:
+            elif not stat.S_ISDIR(st.st_mode):
                 problems[r] = "is neither a folder nor a regular file"
+            else:
+                folders.add(r)
+                try:
+                    child = os.open(name, FOLDER_FLAGS, dir_fd=dfd)
+                except OSError as e:
+                    problems[r] = f"cannot be opened as the folder checked ({e.strerror or e})"
+                    continue
+                try:
+                    now = os.fstat(child)
+                    if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+                        problems[r] = "changed while it was checked (another folder is there now)"
+                        continue
+                    seen[os.path.join(base, *r.split("/"))] = (st.st_dev, st.st_ino)
+                    walk(child, r)
+                finally:
+                    os.close(child)
+    walk(fd, "")
     return files, folders, problems
 
 
-def stored_hash(path, ident):
-    """The SHA-256 of the regular file at path, opened without following a link and checked to be
-    the file the walk saw (device and inode): (hash, None) or (None, why)."""
+def stored_hash(dir_fd, name, ident):
+    """The SHA-256 of the regular file name in the folder open as dir_fd, opened from it without
+    following a link and checked to be the file the walk saw (device and inode): (hash, None) or
+    (None, why)."""
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     except FileNotFoundError:
         return None, "missing"
     except OSError as e:
@@ -2688,21 +2886,26 @@ def stored_hash(path, ident):
 def verify_store(retention, assessment):
     """Story 2.3, FR6: the type's snapshot in the store against its manifest, from the store
     alone; no git, and nothing of the source repository is read. (the manifest or None, counts,
-    refusals). Run after the retention check, and in this order, each step only when the ones
-    before it hold, so that no stored file is opened before its publication, the manifest, the
-    leave and the containment of every path are established:
+    refusals). Run after the retention check, and in this order; a step that refuses stops verify
+    there, so that the manifest is never read for a publication that is not complete, and no
+    stored file is opened before the manifest, the leave and the store's inventory hold:
     1. the publication is complete (RM07; RM09 when that cannot be checked);
     2. the manifest, through read_manifest() (RM01 to RM06);
     3. a combined manifest (other type's data in the snapshot) needs the leave to cover shared
        context (RM08);
-    4. the type's snapshot/ and reference/ folders, and every entry under them, are real folders
-       and regular files (RM09); a listed file not there (RM10) and an entry not listed (RM12);
-       the input attribution record the manifest names, beside the stage-4 folder;
-    5. only then each listed file is opened and hashed (RM11)."""
+    4. the inventory: the type's snapshot/ and reference/ folders are there, empty or not, and
+       every entry under them is a real folder or a regular file (RM09), every listed file is
+       there (RM10) and nothing else is (RM12); the input attribution record the manifest names,
+       beside the stage-4 folder, is there;
+    5. only then each listed file is opened and hashed (RM11).
+    Every folder is opened from the one above it, from the store down, never through a link, and
+    must be the folder checked before (device and inode, from step 1 on): another refuses (RM09)."""
     root, store = retention.root, retention.store
-    out = publication_refusals(store, root, assessment)
-    m, bad = read_manifest(root, assessment)
-    out += bad
+    seen = {}
+    out = publication_refusals(store, root, assessment, seen)
+    if out:
+        return None, {}, out
+    m, out = read_manifest(root, assessment)
     if out:
         return None, {}, out
     if any(m["combined"].values()) and not retention.shared_context:
@@ -2711,21 +2914,27 @@ def verify_store(retention, assessment):
             "context, and the leave does not cover shared context; the record lists both types in assessments, "
             "or sets cross_type_context: true when the leave covers them")]
     folder = store_folder(assessment)
-    todo = []  # (full path, (device, inode), sha256)
+    todo = []  # (shown path, folder from the store, name, (device, inode), sha256)
     counts = {}
     for part, sub in (("snapshot", SNAPSHOT_DIR), ("reference_findings", REFERENCE_DIR)):
-        base = os.path.join(store, *folder.split("/"), sub)
+        rel = f"{folder}/{sub}"
+        base = os.path.join(store, *rel.split("/"))
         listed = {e["path"]: e for e in m[part]["files"]}
         counts[part] = len(listed)
-        bad = real_folders(store, f"{folder}/{sub}")
-        if bad and bad[0].endswith(" does not exist"):
-            out += [Refusal(f"{base}/{p}", "RM10", f"missing: {folder}/{sub} is not in the store")
-                    for p in sorted(listed)]
+        fd, why = open_folders(store, rel, seen)
+        if why and why.endswith(" does not exist"):
+            # A snapshot has both folders, empty or not: an absent one is missing even when the
+            # manifest lists nothing in it.
+            out.append(Refusal(base, "RM10", f"missing: the manifest's {part} folder {rel} is not in the store"))
+            out += [Refusal(f"{base}/{p}", "RM10", f"missing: {rel} is not in the store") for p in sorted(listed)]
             continue
-        if bad:
-            out.append(Refusal(base, "RM09", f"{bad[0]}: the type's {sub} folder is a real folder, never a link"))
+        if why:
+            out.append(Refusal(base, "RM09", f"{why}: the type's {sub} folder is a real folder, never a link"))
             continue
-        files, folders, problems = walk_store(base)
+        try:
+            files, folders, problems = walk_store(fd, base, seen)
+        finally:
+            os.close(fd)
         for p, why in sorted(problems.items()):
             out.append(Refusal(os.path.join(base, shown_path(p)), "RM09", why))
         parents = set()
@@ -2737,7 +2946,8 @@ def verify_store(retention, assessment):
         for p in sorted(listed):
             full = os.path.join(base, *p.split("/"))
             if p in files:
-                todo.append((full, files[p], listed[p]["sha256"]))
+                todo.append((full, posixpath.join(rel, posixpath.dirname(p)), posixpath.basename(p), files[p],
+                             listed[p]["sha256"]))
             elif any(x == "." or under(p, x) for x in problems):
                 continue  # reported above (RM09), never taken for missing
             elif p in folders:
@@ -2752,25 +2962,39 @@ def verify_store(retention, assessment):
                                                                           "file the manifest lists"))
     att = m["input"]["attribution"]
     if att is not None:
-        # Its folder (the store, or STORE/sre, a real folder) was checked with the publication.
-        full = os.path.join(store, *attribution_input(assessment).split("/"))
-        try:
-            st = os.lstat(full)
-        except FileNotFoundError:
-            out.append(Refusal(full, "RM10", "missing: the manifest's input attribution names it"))
-        except OSError as e:
-            out.append(Refusal(full, "RM09", f"cannot be checked ({e.strerror or e}): never taken for absent"))
+        rel = attribution_input(assessment)
+        full = os.path.join(store, *rel.split("/"))
+        fd, why = open_folders(store, posixpath.dirname(rel), seen)
+        if why:
+            out.append(Refusal(full, "RM09", f"{why}: the record is read in the type's own folder of the store"))
         else:
-            if stat.S_ISREG(st.st_mode):
-                todo.append((full, (st.st_dev, st.st_ino), att["sha256"]))
+            try:
+                st = os.stat(posixpath.basename(rel), dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                out.append(Refusal(full, "RM10", "missing: the manifest's input attribution names it"))
+            except OSError as e:
+                out.append(Refusal(full, "RM09", f"cannot be checked ({e.strerror or e}): never taken for absent"))
             else:
-                out.append(Refusal(full, "RM09", "the input attribution record is not a regular file (a "
-                                                 "symbolic link is never followed)"))
+                if stat.S_ISREG(st.st_mode):
+                    todo.append((full, posixpath.dirname(rel), posixpath.basename(rel), (st.st_dev, st.st_ino),
+                                 att["sha256"]))
+                else:
+                    out.append(Refusal(full, "RM09", "the input attribution record is not a regular file (a "
+                                                     "symbolic link is never followed)"))
+            finally:
+                os.close(fd)
         counts["attribution"] = 1
-    if any(r.rule == "RM09" for r in out):
-        return None, counts, out  # containment does not hold: no stored file is opened
-    for full, ident, want in todo:
-        got, why = stored_hash(full, ident)
+    if out:
+        return None, counts, out  # the inventory does not hold: no stored file is opened
+    for full, rel, name, ident, want in todo:
+        fd, why = open_folders(store, rel, seen)
+        if why:
+            out.append(Refusal(full, "RM09", why))
+            continue
+        try:
+            got, why = stored_hash(fd, name, ident)
+        finally:
+            os.close(fd)
         if why == "missing":
             out.append(Refusal(full, "RM10", "missing: it went while the store was checked"))
         elif why:

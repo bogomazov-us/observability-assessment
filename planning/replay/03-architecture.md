@@ -362,8 +362,12 @@ records both commits and both reasons.
 `verify` recomputes each hash from the store and compares the file list with the manifest: a
 missing, changed or extra file stops the run (RM10 to RM12). It does not need the original repository.
 Before it opens a stored file it checks the publication is complete (RM07), reads the manifest
-whole (RM01 to RM06), the leave's shared context for a combined one (RM08) and that every stored
-path is a real folder or regular file, never a link (RM09).
+whole (RM01 to RM06: its records' form, then each boundary as its `combined` flag says, each
+finding's identity across the boundaries and the input attribution's rows one to one with the
+unattributed findings, from the manifest alone), the leave's shared context for a combined one
+(RM08) and the store's inventory: every stored path a real folder or regular file, never a link,
+each folder opened from the one above it and held to its identity (RM09), both population folders
+there (RM10). A step that refuses stops it.
 
 `eligibility` writes a sheet listing every reference finding; the person fills it: eligible,
 unavailable or uncertain (D10), with a reason for each not eligible. `prepare` refuses until the
