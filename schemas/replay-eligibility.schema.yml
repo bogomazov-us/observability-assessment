@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# JSON Schema (draft-07), written in YAML, for a replay's eligibility sheet (STORE/stage-4/eligibility.yml
+# for observability, STORE/sre/stage-4/eligibility.yml for SRE; planning/replay, story 2.4, D10, FR7).
+# tools/replay.py eligibility writes it from the type's reference in the store, every row unfilled;
+# a person fills eligibility and reason before any run. This is the sheet's form (RM13): a value
+# not yet filled (null) is in the form, and prepare refuses it with RM15. What the form cannot
+# state, prepare checks: every finding of the type's reference population once and no other id,
+# each row's supplied the manifest's (RM14), a reason for each finding not eligible (RM15).
+# tools/replay.md, "Eligibility", is the authority; tools/tests/test_replay_eligibility.sh
+# validates the sheets the fixtures give against it.
+$schema: http://json-schema.org/draft-07/schema#
+title: Replay eligibility sheet
+type: object
+additionalProperties: false
+required: [assessment, reference_commit, findings]
+properties:
+  assessment:
+    description: The assessment type whose reference the sheet sorts; the manifest's.
+    enum: [observability, sre]
+  reference_commit:
+    description: The manifest's reference commit.
+    type: string
+    pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$'
+  findings:
+    description: >-
+      One row per finding of the type's reference population: its reference findings, the
+      supplied ones included, and each finding new at the reference that the reference
+      attribution record gives to the type.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, supplied, eligibility, reason]
+      properties:
+        id:
+          type: string
+          pattern: '^F-[0-9]+$'
+        supplied:
+          description: As the manifest has it; reproducing a supplied finding is reported, never a discovery.
+          type: boolean
+        eligibility:
+          description: >-
+            D10: eligible (the snapshot supports the claim), unavailable (it rests on reads made
+            during stage 4) or uncertain; null until a person fills it.
+          enum: [eligible, unavailable, uncertain, null]
+        reason:
+          description: Why, text; required for a finding not eligible, null or text for an eligible one.
+          type: [string, 'null']
+          pattern: '\S'

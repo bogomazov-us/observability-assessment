@@ -572,8 +572,8 @@ check(m is None and rules(out) == ["RM01"] and "symbolic link" in str(out[0]), f
 os.unlink(os.path.join(C, "replay", "linked.yml"))
 m, out = replay.read_manifest(S, "observability")
 check(m is None and rules(out) == ["RM01"], f"an absent manifest refuses (RM01) {[str(r) for r in out]}")
-check(set(replay.MANIFEST_RULES) == {f"RM{n:02d}" for n in range(1, 13)},
-      "MANIFEST_RULES lists RM01 to RM12 (RM06 to RM12 are story 2.3's)")
+check(set(replay.MANIFEST_RULES) == {f"RM{n:02d}" for n in range(1, 22)},
+      "MANIFEST_RULES lists RM01 to RM21 (RM06 to RM12 are story 2.3's, RM13 to RM21 story 2.4's)")
 sys.exit(bad)
 PY
 

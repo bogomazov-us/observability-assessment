@@ -78,6 +78,12 @@ refuse; in a combined engagement the reference attribution record is frozen with
 it after the first `prepare` makes `group` refuse, and a record that contradicts the other
 type's frozen one refuses `prepare`; the reference record refuses on the same row checks as the
 input record of 2.5 (duplicate, unknown id, invalid type, missing field, creation commit).
+*Status:* implemented, in review. Ids: the plan named none; the three commands continue the
+consumers' RM series: RM13 to RM15 for the sheet, RM16 (the input record's row checks, the same
+code) and RM17 (a contradiction) for the reference attribution record, RM18 (changed since the
+freeze) and RM19 (nothing frozen), RM20 and RM21 for writing. `prepare` and `group` are their
+first checks only (`eligibility_gate()`, `frozen_check()`), which stories 3.1 and 4.2 extend; the
+freeze is a `frozen` field of the manifest.
 
 **2.5 Both assessment types in the snapshot (M).** Runs right after 2.2 and the 1.1 follow-up,
 on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.

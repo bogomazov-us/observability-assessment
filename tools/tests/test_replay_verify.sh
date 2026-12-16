@@ -528,8 +528,9 @@ DENY_FSTAT="$SN/assessment" verify "$E" observability
 has RM09 "$SN/assessment: RM09 cannot be checked (Permission denied)" && unread && ! grep -q Traceback <<<"$out" \
   && ok "fstat failing on a folder in the walk refuses (RM09)" || ko "fstat, walk: $out"
 only RM09
-# Every failure path closes what it opened: the open descriptors are counted around each run.
-run python3 - "$kit/tools" "$E" "$S4" "$SN" "$SN/assessment" "$ER/replay/manifest.yml" <<'PY'
+# The four fstat failure paths tested above each refuse with their own family and close what they
+# opened: the open descriptors are counted around each run (TARGET=RULE: the rule expected first).
+run python3 - "$kit/tools" "$E" "$S4=RM09" "$SN=RM09" "$SN/assessment=RM09" "$ER/replay/manifest.yml=RM01" <<'PY'
 import datetime, errno, os, sys
 sys.path.insert(0, sys.argv[1])
 import replay
@@ -543,7 +544,8 @@ def count():
     return len(os.listdir("/dev/fd"))
 real, bad = os.fstat, 0
 retention = replay.require_retention(sys.argv[2], None, None, datetime.date(2027, 7, 15), assessment="observability")
-for target in sys.argv[3:]:
+for arg in sys.argv[3:]:
+    target, want = arg.rsplit("=", 1)
     def fstat(fd, target=target):
         if fdpath(fd) == target:
             raise PermissionError(errno.EACCES, "Permission denied", target)
@@ -553,12 +555,14 @@ for target in sys.argv[3:]:
     m, _, out = replay.verify_store(retention, "observability")
     os.fstat = real
     after = count()
-    ok = m is None and out and after == before
-    print(("✓" if ok else "✗") + f"   fstat failing on {target}: refused ({out[0].rule if out else 'none'}), {before} descriptors before and {after} after")
+    rules = sorted({r.rule for r in out})
+    ok = m is None and rules == [want] and after == before
+    print(("✓" if ok else "✗") + f"   fstat failing on {target}: refused ({', '.join(rules) or 'none'}, expected {want}), "
+          f"{before} descriptors before and {after} after")
     bad |= not ok
 sys.exit(bad)
 PY
-[ $code -eq 0 ] && ok "every fstat failure path closes its descriptors" || ko "descriptor count: $out"
+[ $code -eq 0 ] && ok "the four tested fstat failure paths (stage-4, snapshot/, a folder in the walk: RM09; the manifest: RM01) each refuse with their own family and close their descriptors" || ko "descriptor count: $out"
 echo "$out" | grep "^✓   " || true
 # Nesting deeper than the walk goes is refused, named; the walk keeps one descriptor per level.
 d="$SN/deep"; for _ in $(seq 1 105); do d="$d/d"; done; w "$SN/deep"; mkdir -p "$d"

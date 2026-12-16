@@ -158,6 +158,28 @@ GitHub are taken from the section of the tagged version.
   opened in the engagement repository and, in the store, the metadata checked, the folders listed
   and the files opened for their content; its RM06 battery (103 cases: 45 the schema refuses too,
   58 invariants beyond it, each from a valid manifest) requires jsonschema in CI.
+- **Replay eligibility sheet** (backlog 33, story 2.4; new `schemas/replay-eligibility.schema.yml`):
+  `replay.py eligibility [--assessment observability|sre]` writes the type's eligibility sheet
+  (`stage-4/eligibility.yml` in the store, `sre/stage-4/` for SRE) from its reference in the store:
+  a row per reference finding, the supplied ones listed apart, for a person to mark eligible,
+  unavailable or uncertain (D10) with a reason for each not eligible; in a combined engagement it
+  also writes the reference attribution record (`attribution.yml` beside the sheet), a row for
+  each finding new at the reference that the history leaves unattributed. `replay.py prepare`,
+  in this version only its first check (the workspace is story 3.1), refuses until the sheet
+  covers the type's reference population exactly once and names no other id (RM13 to RM15), the
+  record holds row by row with the input record's checks, the same code (RM16), and agrees with
+  the other type's frozen records (RM17); its first run then freezes both hashes, and the record's
+  rows, in the manifest (`frozen`), and every later run refuses a change (RM18). `replay.py group`,
+  in this version only its first check (grouping is story 4.2), refuses before the freeze (RM19)
+  and when either file changed since (RM18). `eligibility` writes once (RM20); a write that fails
+  is undone (RM21). Each command runs the retention check for its type and `verify_store()`
+  first, works from the store with the source repository absent, and reads the sheet and the
+  record from folders held to the identities verify checked (RM09). `read_manifest()` takes the
+  `frozen` field, checked whole (RM05, RM06), and `snapshot` now compares an input record with the
+  other type's frozen reference attribution record too (RS24). Tests:
+  `tools/tests/test_replay_eligibility.sh`, on the observability, SRE and combined engagements; the
+  descriptor-count case of `test_replay_verify.sh` now asserts each of its four fstat failure paths
+  refuses with its own family (RM09, RM09, RM09, RM01).
 
 ## 0.23.0 — 2026-12-07
 

@@ -264,7 +264,8 @@ check(m["manifest"] == 2 and m["assessment"] == "observability" and m["decision_
 # the schema
 S_ = yaml.safe_load(open(os.path.join(kit, "schemas/replay-manifest.schema.yml")))
 props = S_["properties"]
-check(set(S_["required"]) == set(m) == set(props), "schemas/replay-manifest.schema.yml: the manifest's keys, all required")
+check(set(S_["required"]) == set(m) == set(props) - {"frozen"},
+      "schemas/replay-manifest.schema.yml: the manifest's keys, all required; frozen is the first prepare's (story 2.4)")
 check(set(props["snapshot"]["properties"]["files"]["items"]["properties"]["class"]["enum"]) == set(replay.SNAPSHOT_CLASSES)
       and set(props["left_out"]["items"]["properties"]["class"]["enum"]) == set(replay.LEFT_OUT_CLASSES)
       and set(props["reference_findings"]["properties"]["files"]["items"]["properties"]["class"]["enum"]) == set(replay.REFERENCE_CLASSES)
