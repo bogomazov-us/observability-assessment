@@ -103,8 +103,8 @@ GitHub are taken from the section of the tagged version.
   never supplied; the other type's files are `other_type`, left out; every reference candidate,
   unattributed ones included, is stored and hashed. An unattributed finding at the input needs a
   row in `STORE[/sre]/attribution-input.yml` (RS24, which also refuses a malformed row); a review
-  file both state files name, or a review entry naming a finding, a state file or a register,
-  refuses (RS23); a leave that does not cover shared context refuses (RS25); `--supplied` stays
+  file both state files name, or a review entry naming a finding, a state file, a register or a
+  confirmed output, refuses (RS23); a leave that does not cover shared context refuses (RS25); `--supplied` stays
   for an engagement of one type and refuses in a combined one (RS26). `scope.combined` is checked
   against the other type's state file in each boundary's tree, before any of its content is
   read: a missing, false or text marker beside it, or true without it, refuses (RS27); a

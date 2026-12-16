@@ -328,22 +328,24 @@ PY
 # The reference keeps every candidate: attributing an unattributed reference finding later changes
 # no stored file and needs no source repository. A throwaway copy of the repository gives up only
 # its manifest and is then deleted, so no source repository exists while the candidates are
-# selected, whatever the privileges of the process.
+# selected, whatever the privileges of the process; the original is moved away from its path.
 ref_before="$(fp "$CS/sre/stage-4")"
 cp -R "$C" "$T/throwaway"
 cp "$T/throwaway/replay/sre/manifest.yml" "$T/sre-manifest-copy.yml"
 rm -rf "$T/throwaway"
-python3 - "$T/sre-manifest-copy.yml" "$CS" "$T/throwaway" <<'PY' || fail=1
+mv "$C" "$T/original-away"   # the original repository, away from its path while the candidates are selected
+python3 - "$T/sre-manifest-copy.yml" "$CS" "$T/throwaway" "$C" <<'PY' || fail=1
 import hashlib, os, subprocess, sys
 import yaml
-manifest, store, away = sys.argv[1:4]
+manifest, store, away, original = sys.argv[1:5]
 bad = 0
 def check(cond, m):
     global bad
     print(("✓ " if cond else "✗ ") + m)
     bad |= not cond
 unreadable = subprocess.run(["git", "-C", away, "rev-parse", "HEAD"], capture_output=True).returncode != 0
-check(unreadable and not os.path.lexists(away), "the source repository is gone while the candidates are selected")
+check(unreadable and not os.path.lexists(away) and not os.path.lexists(original),
+      "no source repository is at the copy's path or the original's while the candidates are selected")
 m = yaml.safe_load(open(manifest))
 # The reference attribution record as the fixture gives it (F-019 to SRE, F-020 unresolved),
 # applied to the stored candidates alone.
@@ -356,6 +358,7 @@ check(sorted(f["id"] for f in pop) == [f"F-0{n}" for n in range(10, 20)]
       "combined: the SRE population after attribution (F-010 to F-019) is selected from files already stored and hashed")
 sys.exit(bad)
 PY
+mv "$T/original-away" "$C"
 [ "$ref_before" = "$(fp "$CS/sre/stage-4")" ] && ok "combined: attribution changed no stored file" || ko "combined: the store changed"
 obs_manifest="$(cat "$C/replay/manifest.yml")"
 
@@ -723,12 +726,46 @@ rm "$CS/sre"; mv "$T/sre-elsewhere" "$CS/sre"
 # R2-01: the other type's frozen attribution is checked whole.
 cp "$T/obs-manifest.keep" "$C/replay/manifest.yml"
 frozen "a frozen manifest with no input.attribution" "input attribution is missing" ""
-frozen "a frozen row with no reason, actor or date" "row 1 (F-001): reason is missing or empty" "  attribution:
-    file: attribution-input.yml
-    sha256: $(printf 'a%.0s' {1..64})
-    rows:
-    - {id: F-001, creation_commit: $I1, type: observability}
+# One rule at a time: a valid frozen record, then each case changes one thing (PYTHON on att).
+frozen_case() {  # frozen_case NAME TEXT PYTHON
+  local text
+  text="$(python3 - "$I1" "$3" <<'PY'
+import sys, yaml
+att = {"file": "attribution-input.yml", "sha256": "a" * 64,
+       "rows": [{"id": "F-001", "creation_commit": sys.argv[1], "type": "observability",
+                 "reason": "written by a person", "actor": "engagement lead", "date": "2027-07-02"}]}
+row = att["rows"][0]
+exec(sys.argv[2])
+out = yaml.safe_dump({"attribution": att}, sort_keys=False, default_flow_style=False)
+sys.stdout.write("".join("  " + ln + "\n" for ln in out.splitlines()))
+PY
+)"
+  if [ -z "$2" ]; then
+    sre_clean "$CS" "$C"
+    python3 - "$T/obs-manifest.keep" "$text
+" >"$C/replay/manifest.yml" <<'PY'
+import sys
+text = open(sys.argv[1]).read()
+sys.stdout.write(text.replace("  attribution: null\n", sys.argv[2]))
+PY
+    snapshot "$C" sre sre-input sre-reference
+    [ $code -eq 0 ] && ok "combined: $1 is accepted, and agrees with the SRE record" || ko "combined: $1: $out"
+  else
+    frozen "$1" "$2" "$text
 "
+  fi
+}
+frozen_case "a valid frozen record (the base of the cases below)" "" "pass"
+frozen_case "a frozen row with no reason" "row 1 (F-001): reason is missing or empty" 'del row["reason"]'
+frozen_case "a frozen row with no actor" "row 1 (F-001): actor is missing or empty" 'del row["actor"]'
+frozen_case "a frozen row with an empty actor" "row 1 (F-001): actor is missing or empty" 'row["actor"] = " "'
+frozen_case "a frozen row with no date" "row 1 (F-001): date is missing or empty" 'del row["date"]'
+frozen_case "a frozen row whose reason is not text" "reason and actor are text and date YYYY-MM-DD" 'row["reason"] = 5'
+frozen_case "a frozen row whose date is not a calendar date" "reason and actor are text and date YYYY-MM-DD" 'row["date"] = "2027-02-30"'
+frozen_case "a frozen row with an abbreviated creation commit" "creation_commit is not a full commit id" 'row["creation_commit"] = row["creation_commit"][:12]'
+frozen_case "a frozen sha256 of 63 characters" "sha256 is not a 64-character lowercase hex hash" 'att["sha256"] = "a" * 63'
+frozen_case "a frozen sha256 in uppercase hex" "sha256 is not a 64-character lowercase hex hash" 'att["sha256"] = "A" * 64'
+frozen_case "frozen rows given as a mapping" "rows is not a list" 'att["rows"] = {"F-001": row}'
 frozen "a frozen record with no file or sha256" "input attribution has no file" "  attribution:
     rows: []
 "
@@ -825,5 +862,40 @@ has RS27 "at the input, scope is not a mapping" && has RS27 "at the reference, s
   || ko "combined: RS27 scope: $out"
 only RS27
 record "$C" D-22 "$CS" "assessments: [observability, sre]"
+
+
+# ---- round 3 regressions ----
+# R3-01: a review entry never claims a confirmed output, of either type's layout.
+sre_clean "$CS" "$C"
+for out_file in scan.md spec/observability-spec.yml; do
+  sre_clean "$CS" "$C"
+  G "$C" cat-file -e "sre-input:assessment/$out_file"
+  oi="$(review_of sre-input "$out_file")" orf="$(review_of sre-reference "$out_file")"
+  I="$(ct "$C" "$(tree "$C" sre-input "100644,$oi,$OST")" "Observability names $out_file as a review" sre-input)"
+  B="$(ct "$C" "$(tree "$C" sre-reference "100644,$orf,$OST")" "SRE confirmed" "$I")"
+  snapshot "$C" sre "$I" "$B"
+  has RS23 "assessment/$out_file@" && has RS23 "names a confirmed output as a review" && sre_none "$CS" "$C" \
+    && ok "combined: a companion review naming assessment/$out_file refuses (RS23)" || ko "combined: RS23 $out_file: $out"
+  only RS23
+done
+# An SRE confirmed output named by the SRE state, in an observability snapshot.
+sre_clean "$CS" "$C"
+sre_state="$(edit_state "$C" sre-input "$SST" 'r = dict(d["stages"][2]["reviews"][0], file="service-catalogue.md")
+for s in d["stages"]:
+    s["reviews"] = []
+d["stages"][2]["reviews"] = [r]')"
+oi="$(edit_state "$C" input "$OST" 'd["scope"]["combined"] = True')" orf="$(edit_state "$C" reference "$OST" 'd["scope"]["combined"] = True')"
+cat_blob="$(G "$C" rev-parse "sre-input:assessment/sre/service-catalogue.md")"
+I="$(ct "$C" "$(tree "$C" input "100644,$oi,$OST" "100644,$sre_state,$SST" "100644,$cat_blob,assessment/sre/service-catalogue.md")" "SRE names its catalogue as a review" input)"
+B="$(ct "$C" "$(tree "$C" reference "100644,$orf,$OST" "100644,$sre_state,$SST" "100644,$cat_blob,assessment/sre/service-catalogue.md")" "Observability stage 4 confirmed" "$I")"
+mv "$C/replay/manifest.yml" "$T/obs-manifest"; chmod -R u+w "$CS/stage-4"; mv "$CS/stage-4" "$T/obs-stage-4"
+printf 'rows:\n' >"$CS/attribution-input.yml"
+for f in F-001 F-002; do printf '  - {id: %s, creation_commit: %s, type: observability, reason: written by a person, actor: engagement lead, date: 2027-07-02}\n' "$f" "$I1b" >>"$CS/attribution-input.yml"; done
+snapshot "$C" observability "$I" "$B"
+has RS23 "assessment/sre/service-catalogue.md@" && has RS23 "names a confirmed output as a review" \
+  && [ ! -e "$C/replay/manifest.yml" ] && [ ! -e "$CS/stage-4" ] \
+  && ok "combined: an SRE review entry naming assessment/sre/service-catalogue.md refuses (RS23)" || ko "combined: RS23 SRE output: $out"
+only RS23
+rm -f "$CS/attribution-input.yml"; mv "$T/obs-manifest" "$C/replay/manifest.yml"; mv "$T/obs-stage-4" "$CS/stage-4"
 
 exit $fail

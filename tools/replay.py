@@ -1547,8 +1547,8 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
     # Review files belong to the state file that names them, before any pattern (RS23); in a
     # combined engagement both state files are read, as metadata only, at both commits.
     def protected(p):
-        """What p is when no review entry can claim it (a finding, a state file, a register), or
-        None."""
+        """What p is when no review entry can claim it (a finding, a state file, a register, a
+        confirmed output of either type's layout), or None."""
         r = rel(p)
         if r is not None and r.startswith(findings):
             return "a file of the findings folder"
@@ -1556,6 +1556,9 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
             return "a state file"
         if p == lay["facts"] or under(p, register) or (r is not None and r == lay["owner_questions"]):
             return "a register"
+        if r is not None and any(matches(r, x) for t in TYPES for n in sorted(LAYOUTS[t]["confirmed_outputs"])
+                                 for x in LAYOUTS[t]["confirmed_outputs"][n]):
+            return "a confirmed output"
         return None
 
     named4 = named_reviews(g, a, at_a, REPLAYED) if at_a is not None else set()
@@ -1584,7 +1587,8 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
                     if what:
                         out.append(Refusal(f"{p}@{g.name(sha)}", "RS23", f"at the {label}, {who} names {what} as a "
                                                                           "review file: a review entry never claims a "
-                                                                          "finding, a state file or a register"))
+                                                                          "finding, a state file, a register or a "
+                                                                          "confirmed output"))
                         clash = True
             for p in sorted(mine & theirs):
                 out.append(Refusal(f"{p}@{g.name(sha)}", "RS23", f"at the {label}, both state files ({held.state} and "

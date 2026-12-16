@@ -257,7 +257,8 @@ for stage 4 come first, then the findings folder: no review entry of the other t
 configurable path takes a file out of it. A review file the other type's state names comes
 next: explicit ownership wins over the patterns, so an SRE review at a path the observability
 stage 4 pattern matches is `other_type`, not RS04, but never over a protected file: a review
-entry that names a file under `findings/`, a state file or a register refuses (RS23). This
+entry that names a file under `findings/`, a state file, a register or a confirmed output of
+either type's layout refuses (RS23). This
 type's stage 4 patterns and the other type's files come next, so no configurable path
 (`--decisions`, `--state`) can take a stage 4 output out of RS04 or the other type's file into
 the snapshot: a `--decisions` that is, or holds, one of the other type's files refuses (RS28). A
@@ -521,7 +522,7 @@ workspace.
 | RS20 | The assessment type has no table (not reached from the command line, which offers the two types that have one) |
 | RS21 | The state file's `assessment` (absent: observability) is not the type chosen with `--assessment`, at the input or at the reference |
 | RS22 | An SRE state file is not in a folder named `sre`, or an observability one is |
-| RS23 | In a combined engagement, at the input or the reference, a review file is named by both state files, or the observability state names one inside the SRE type folder, or a state file names a file under `findings/`, a state file or a register as a review |
+| RS23 | In a combined engagement, at the input or the reference, a review file is named by both state files, or the observability state names one inside the SRE type folder, or a state file names a file under `findings/`, a state file, a register or a confirmed output of either type as a review |
 | RS24 | In a combined engagement, a finding the history leaves unattributed at the input has no row in the input attribution record, or the record is not usable: not YAML or a key twice, a row with a field missing, extra or malformed, a duplicate, an id the history settles or not at the input, a type other than `observability`, `sre` or `unresolved`, a creation commit other than the history's, or a type that contradicts the other type's frozen record |
 | RS25 | The engagement is combined at the input or the reference and the leave does not cover shared context (`assessments` lists one type and `cross_type_context` is not true) |
 | RS26 | `--supplied` is given and the input is in a combined engagement |
