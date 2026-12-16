@@ -326,12 +326,14 @@ sys.exit(bad)
 PY
 
 # The reference keeps every candidate: attributing an unattributed reference finding later changes
-# no stored file and needs no source repository. Only the manifest is copied out; the repository is
-# then moved away and made unreadable while the candidates are selected.
+# no stored file and needs no source repository. A throwaway copy of the repository gives up only
+# its manifest and is then deleted, so no source repository exists while the candidates are
+# selected, whatever the privileges of the process.
 ref_before="$(fp "$CS/sre/stage-4")"
-cp "$C/replay/sre/manifest.yml" "$T/sre-manifest-copy.yml"
-mv "$C" "$T/combined-away"; chmod 000 "$T/combined-away"
-python3 - "$T/sre-manifest-copy.yml" "$CS" "$T/combined-away" <<'PY' || fail=1
+cp -R "$C" "$T/throwaway"
+cp "$T/throwaway/replay/sre/manifest.yml" "$T/sre-manifest-copy.yml"
+rm -rf "$T/throwaway"
+python3 - "$T/sre-manifest-copy.yml" "$CS" "$T/throwaway" <<'PY' || fail=1
 import hashlib, os, subprocess, sys
 import yaml
 manifest, store, away = sys.argv[1:4]
@@ -341,7 +343,7 @@ def check(cond, m):
     print(("✓ " if cond else "✗ ") + m)
     bad |= not cond
 unreadable = subprocess.run(["git", "-C", away, "rev-parse", "HEAD"], capture_output=True).returncode != 0
-check(unreadable and not os.access(away, os.R_OK), "the source repository cannot be read while the candidates are selected")
+check(unreadable and not os.path.lexists(away), "the source repository is gone while the candidates are selected")
 m = yaml.safe_load(open(manifest))
 # The reference attribution record as the fixture gives it (F-019 to SRE, F-020 unresolved),
 # applied to the stored candidates alone.
@@ -354,7 +356,6 @@ check(sorted(f["id"] for f in pop) == [f"F-0{n}" for n in range(10, 20)]
       "combined: the SRE population after attribution (F-010 to F-019) is selected from files already stored and hashed")
 sys.exit(bad)
 PY
-chmod 755 "$T/combined-away"; mv "$T/combined-away" "$C"
 [ "$ref_before" = "$(fp "$CS/sre/stage-4")" ] && ok "combined: attribution changed no stored file" || ko "combined: the store changed"
 obs_manifest="$(cat "$C/replay/manifest.yml")"
 
@@ -675,7 +676,7 @@ frozen "a frozen attribution with two rows for one finding" "gives F-001 more th
 $row$row"
 frozen "an unreadable other-type manifest" "cannot be used (RM01)" "  attribution: [unclosed
 "
-frozen "a frozen attribution row that is malformed" "row 1 of the observability manifest's input attribution is malformed" "  attribution:
+frozen "a frozen attribution row that is malformed" "input attribution, row 1 (F-001): creation_commit is missing or empty" "  attribution:
     file: attribution-input.yml
     sha256: $(printf '0%.0s' {1..64})
     rows:
@@ -716,5 +717,113 @@ has RS17 "$CS/sre is a symbolic link" && ! grep -q "Traceback\|AssertionError" <
   && ok "combined: STORE/sre a symbolic link refuses (RS17) before the attribution record is opened" || ko "combined: RS17 link: $out"
 only RS17
 rm "$CS/sre"; mv "$T/sre-elsewhere" "$CS/sre"
+
+
+# ---- round 2 regressions ----
+# R2-01: the other type's frozen attribution is checked whole.
+cp "$T/obs-manifest.keep" "$C/replay/manifest.yml"
+frozen "a frozen manifest with no input.attribution" "input attribution is missing" ""
+frozen "a frozen row with no reason, actor or date" "row 1 (F-001): reason is missing or empty" "  attribution:
+    file: attribution-input.yml
+    sha256: $(printf 'a%.0s' {1..64})
+    rows:
+    - {id: F-001, creation_commit: $I1, type: observability}
+"
+frozen "a frozen record with no file or sha256" "input attribution has no file" "  attribution:
+    rows: []
+"
+frozen "a frozen record with no sha256" "input attribution has no sha256" "  attribution:
+    file: attribution-input.yml
+    rows: []
+"
+frozen "a frozen record with a field it does not have" "'note' is not one of its fields" "  attribution:
+    file: attribution-input.yml
+    sha256: $(printf 'a%.0s' {1..64})
+    note: added by hand
+    rows: []
+"
+frozen "a frozen row with a field it does not have" "'comment' is not a field of a row" "  attribution:
+    file: attribution-input.yml
+    sha256: $(printf 'a%.0s' {1..64})
+    rows:
+    - {id: F-001, creation_commit: $I1, type: observability, reason: r, actor: a, date: '2027-07-02', comment: x}
+"
+frozen "a frozen record naming the other type's file" "file is 'sre/attribution-input.yml'" "  attribution:
+    file: sre/attribution-input.yml
+    sha256: $(printf 'a%.0s' {1..64})
+    rows: []
+"
+cp "$T/obs-manifest.keep" "$C/replay/manifest.yml"
+# A manifest whose presence cannot be checked (an access error, not a missing file) is never
+# taken for absent; the error is raised by the reader itself, whatever the process's privileges.
+cat >"$T/denied.py" <<'PY'
+import datetime, errno, os, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+target, real = sys.argv[2], os.lstat
+def lstat(p, *a, **k):
+    if os.fspath(p) == target:
+        raise PermissionError(errno.EACCES, "Permission denied", p)
+    return real(p, *a, **k)
+replay.os.lstat = lstat
+sys.exit(replay.main(sys.argv[3:], today=datetime.date(2027, 7, 15)))
+PY
+sre_clean "$CS" "$C"
+CR="$(cd "$C" && pwd -P)"
+run python3 "$T/denied.py" "$kit/tools" "$CR/replay/manifest.yml" snapshot --repo "$C" --assessment sre --input-commit sre-input \
+  --reference-commit sre-reference --reason-input "the last commit before stage 4 began drafting" \
+  --reason-reference "the confirmation that closed that run"
+has RS24 "whether the observability manifest is there cannot be checked" && sre_none "$CS" "$C" \
+  && ok "combined: a frozen manifest whose presence cannot be checked refuses (RS24), never read as absent" || ko "combined: RS24 access error: $out"
+only RS24
+run python3 "$T/denied.py" "$kit/tools" "$CR/replay" snapshot --repo "$C" --assessment sre --input-commit sre-input \
+  --reference-commit sre-reference --reason-input "the last commit before stage 4 began drafting" \
+  --reason-reference "the confirmation that closed that run"
+grep -q "cannot be checked (Permission denied)" <<<"$out" && [ $code -eq 1 ] && sre_none "$CS" "$C" \
+  && ok "combined: replay/ whose presence cannot be checked refuses, never read as absent" || ko "combined: replay/ access error: $out"
+
+# R2-02: a review entry of the other state never claims a protected file.
+review_of() {  # review_of REV FILE: the observability state at REV with FILE named as a stage 1 review
+  edit_state "$C" "$1" "$OST" "d['stages'][0]['reviews'].append(dict(d['stages'][0]['reviews'][0], file='$2'))"
+}
+sre_clean "$CS" "$C"
+oi="$(review_of sre-input findings/F-001.md)" orf="$(review_of sre-reference findings/F-001.md)"
+I="$(ct "$C" "$(tree "$C" sre-input "100644,$oi,$OST")" "Observability names F-001 as a review" sre-input)"
+B="$(ct "$C" "$(tree "$C" sre-reference "100644,$orf,$OST")" "SRE confirmed" "$I")"
+G "$C" cat-file -e "$I:assessment/findings/F-001.md"
+snapshot "$C" sre "$I" "$B"
+has RS23 "assessment/findings/F-001.md@$(G "$C" rev-parse --short "$I")" && has RS23 "names a file of the findings folder as a review" \
+  && sre_none "$CS" "$C" \
+  && ok "combined: a companion review naming the shared finding F-001 refuses (RS23); no input or reference population is written" \
+  || ko "combined: RS23 finding claimed: $out"
+only RS23
+note="$(printf '# notes\n' | G "$C" hash-object -w --stdin)"
+oi="$(review_of sre-input findings/notes.md)" orf="$(review_of sre-reference findings/notes.md)"
+I="$(ct "$C" "$(tree "$C" sre-input "100644,$oi,$OST" "100644,$note,assessment/findings/notes.md")" "A malformed name hidden as a review" sre-input)"
+B="$(ct "$C" "$(tree "$C" sre-reference "100644,$orf,$OST" "100644,$note,assessment/findings/notes.md")" "SRE confirmed" "$I")"
+snapshot "$C" sre "$I" "$B"
+has RS23 "assessment/findings/notes.md" && has RS19 "assessment/findings/notes.md" && sre_none "$CS" "$C" \
+  && ok "combined: a companion review cannot hide a malformed name under findings/ (RS23 and RS19)" || ko "combined: hidden malformed: $out"
+only RS19 RS23
+oi="$(review_of sre-input engagement-state.yml)" orf="$(review_of sre-reference engagement-state.yml)"
+I="$(ct "$C" "$(tree "$C" sre-input "100644,$oi,$OST")" "A state file named as a review" sre-input)"
+B="$(ct "$C" "$(tree "$C" sre-reference "100644,$orf,$OST")" "SRE confirmed" "$I")"
+snapshot "$C" sre "$I" "$B"
+has RS23 "names a state file as a review" && sre_none "$CS" "$C" \
+  && ok "combined: a companion review naming a state file refuses (RS23)" || ko "combined: RS23 state claimed: $out"
+only RS23
+
+# R1-01 follow-up: a scope that is not a mapping refuses (RS27) before any protected read.
+record "$C" D-22 "$CS" "assessments: [sre]"
+si="$(edit_state "$C" sre-input "$SST" 'd["scope"] = "combined"')" sr="$(edit_state "$C" sre-reference "$SST" 'd["scope"] = "combined"')"
+I="$(ct "$C" "$(tree "$C" sre-input "100644,$si,$SST")" "SRE scope as text" sre-input)"
+B="$(ct "$C" "$(tree "$C" sre-reference "100644,$sr,$SST")" "SRE confirmed, scope as text" "$I")"
+guarded "$C" sre "$OST" "$I" "$B" --supplied F-001
+has RS27 "at the input, scope is not a mapping" && has RS27 "at the reference, scope is not a mapping" \
+  && ! grep -q "Traceback\|AssertionError" <<<"$out" && sre_none "$CS" "$C" \
+  && ok "combined: a scope that is not a mapping refuses (RS27) before the other state's content, a blob or the record is read" \
+  || ko "combined: RS27 scope: $out"
+only RS27
+record "$C" D-22 "$CS" "assessments: [observability, sre]"
 
 exit $fail

@@ -103,14 +103,16 @@ GitHub are taken from the section of the tagged version.
   never supplied; the other type's files are `other_type`, left out; every reference candidate,
   unattributed ones included, is stored and hashed. An unattributed finding at the input needs a
   row in `STORE[/sre]/attribution-input.yml` (RS24, which also refuses a malformed row); a review
-  file both state files name refuses (RS23); a leave that does not cover shared context refuses
-  (RS25); `--supplied` stays for an engagement of one type and refuses in a combined one (RS26).
-  `scope.combined` is checked against the other type's state file in each boundary's tree, before
-  any of its content is read: a missing, false or text marker beside it, or true without it,
-  refuses (RS27); a `--decisions` that names the other type's file refuses (RS28); a review file
-  the other state names is the other type's before any pattern; an unreadable state, a history
-  that fails during provenance, an unusable frozen attribution of the other type and a linked
-  `STORE/sre/` each refuse before anything after them is read.
+  file both state files name, or a review entry naming a finding, a state file or a register,
+  refuses (RS23); a leave that does not cover shared context refuses (RS25); `--supplied` stays
+  for an engagement of one type and refuses in a combined one (RS26). `scope.combined` is checked
+  against the other type's state file in each boundary's tree, before any of its content is
+  read: a missing, false or text marker beside it, or true without it, refuses (RS27); a
+  `--decisions` that names the other type's file refuses (RS28); a review file the other state
+  names is the other type's before the patterns, never before a protected file; an unreadable
+  state, a history that fails during provenance, an unusable or incomplete frozen attribution of
+  the other type (or one whose presence cannot be checked) and a linked `STORE/sre/` each refuse
+  before anything after them is read.
   The manifest is version 2 (`schemas/replay-manifest.schema.yml`): the type, each finding's
   original id, creation commit and provenance, the input's populations and attribution record.
   `read_manifest()`, for every later command, refuses a version 1 manifest and one read with the

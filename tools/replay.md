@@ -252,13 +252,15 @@ from `sre/agent/stage-1-inventory.md` to `stage-3-gap.md` and the SRE path table
 comes from each type's `stage-4-findings.md` "Output", `rules/progress-log.md` and
 `templates/engagement-state.yml`; the registers' places from `tools/agent/init-engagement.sh`.
 
-The order of the table is the order a file is tried in. A review file the other type's state
-names comes first: explicit ownership wins over any pattern, so an SRE review at a path the
-observability stage 4 pattern matches is `other_type`, not RS04. This type's stage 4 work, the
-findings folder and the other type's files come next, so no configurable path (`--decisions`,
-`--state`) can take a stage 4 output out of RS04, a finding out of the supplied rules, or the
-other type's file into the snapshot: a `--decisions` that is, or holds, one of the other type's
-files refuses (RS28). A
+The order of the table is the order a file is tried in. The review files this type's state names
+for stage 4 come first, then the findings folder: no review entry of the other type and no
+configurable path takes a file out of it. A review file the other type's state names comes
+next: explicit ownership wins over the patterns, so an SRE review at a path the observability
+stage 4 pattern matches is `other_type`, not RS04, but never over a protected file: a review
+entry that names a file under `findings/`, a state file or a register refuses (RS23). This
+type's stage 4 patterns and the other type's files come next, so no configurable path
+(`--decisions`, `--state`) can take a stage 4 output out of RS04 or the other type's file into
+the snapshot: a `--decisions` that is, or holds, one of the other type's files refuses (RS28). A
 file under `findings/` that is not named `F-NNN.md` refuses (RS19), at the input and at the
 reference: it would otherwise be neither a finding nor visibly left out.
 
@@ -366,7 +368,10 @@ row, or a type that contradicts the other type's frozen record (its manifest's i
 each refuses (RS24). The other type's manifest is read as any consumer reads it
 (`read_manifest()`): absent, nothing is frozen; there but unusable (not YAML, a key twice, another
 version or type, its folders not its type's), or with a malformed row or two rows for one finding,
-it refuses (RS24), never read as nothing frozen. Attributed to this type, the finding is supplied; to the other, context;
+it refuses (RS24), never read as nothing frozen. Its input attribution must be there: `null`, or
+exactly `file` (that type's record), `sha256` and `rows`, each row checked as an input record's
+row is, without the history. Only a manifest whose folder or file is confirmed not found counts
+as absent; one whose presence cannot be checked (an access error) refuses. Attributed to this type, the finding is supplied; to the other, context;
 `unresolved`, it is in neither population: given to the run as context (class
 `unattributed_finding`), never supplied, never in the reference, listed apart in the manifest's
 `input.unresolved`. On the run that succeeds, the rows and the record's `sha256` hash go into
@@ -516,7 +521,7 @@ workspace.
 | RS20 | The assessment type has no table (not reached from the command line, which offers the two types that have one) |
 | RS21 | The state file's `assessment` (absent: observability) is not the type chosen with `--assessment`, at the input or at the reference |
 | RS22 | An SRE state file is not in a folder named `sre`, or an observability one is |
-| RS23 | In a combined engagement, at the input or the reference, a review file is named by both state files, or the observability state names one inside the SRE type folder |
+| RS23 | In a combined engagement, at the input or the reference, a review file is named by both state files, or the observability state names one inside the SRE type folder, or a state file names a file under `findings/`, a state file or a register as a review |
 | RS24 | In a combined engagement, a finding the history leaves unattributed at the input has no row in the input attribution record, or the record is not usable: not YAML or a key twice, a row with a field missing, extra or malformed, a duplicate, an id the history settles or not at the input, a type other than `observability`, `sre` or `unresolved`, a creation commit other than the history's, or a type that contradicts the other type's frozen record |
 | RS25 | The engagement is combined at the input or the reference and the leave does not cover shared context (`assessments` lists one type and `cross_type_context` is not true) |
 | RS26 | `--supplied` is given and the input is in a combined engagement |

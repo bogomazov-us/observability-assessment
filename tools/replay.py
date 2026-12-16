@@ -1364,6 +1364,41 @@ def read_attribution(path):
     return doc["rows"], data, None
 
 
+def attribution_row(row, label, where):
+    """The structure of one attribution row, with no history: a mapping of exactly the fields id,
+    creation_commit, type, reason, actor and date, filled; id a finding id, type observability,
+    sre or unresolved, reason and actor text, date YYYY-MM-DD. (refusals, the row normalised or
+    None). The creation commit is checked against the history by the caller."""
+    if not isinstance(row, dict):
+        return [Refusal(where, "RS24", f"{label} is not a mapping of {', '.join(ATTRIBUTION_FIELDS)}")], None
+    fid = row.get("id")
+    if is_text(fid):
+        label = f"{label} ({fid.strip()})"
+    out = []
+    for k in ATTRIBUTION_FIELDS:
+        v = row.get(k)
+        if k not in row or v is None or (isinstance(v, str) and not v.strip()) or holds_malformed(v):
+            out.append(Refusal(where, "RS24", f"{label}: {k} is missing or empty: each row has "
+                                              f"{', '.join(ATTRIBUTION_FIELDS)}"))
+    for k in row:
+        if k not in ATTRIBUTION_FIELDS:
+            out.append(Refusal(where, "RS24", f"{label}: {k!r} is not a field of a row "
+                                              f"({', '.join(ATTRIBUTION_FIELDS)})"))
+    if out:
+        return out, None
+    fid = fid.strip() if is_text(fid) else fid
+    if not (is_text(fid) and FINDING_ID.fullmatch(fid)):
+        return [Refusal(where, "RS24", f"{label}: id is a finding id F-NNN, not {fid!r}")], None
+    t = row["type"]
+    if t not in ATTRIBUTION_TYPES:
+        return [Refusal(where, "RS24", f"{label}: type {t!r} is not one of {', '.join(ATTRIBUTION_TYPES)}")], None
+    if not is_text(row["reason"]) or not is_text(row["actor"]) or as_day(row["date"]) is None:
+        return [Refusal(where, "RS24", f"{label}: reason and actor are text and date YYYY-MM-DD")], None
+    cc = row["creation_commit"]
+    return [], {"id": fid, "creation_commit": cc.strip() if is_text(cc) else cc, "type": t,
+                "reason": row["reason"].strip(), "actor": row["actor"].strip(), "date": as_day(row["date"]).isoformat()}
+
+
 def attribution_refusals(rows, unattributed, at_input, where):
     """RS24 for the rows of an input attribution record: each a mapping of exactly the fields id,
     creation_commit, type, reason, actor and date, filled; the id of a finding at the input whose
@@ -1373,31 +1408,11 @@ def attribution_refusals(rows, unattributed, at_input, where):
     (refusals, {id: row} of the rows that hold)."""
     out, good, seen = [], {}, set()
     for i, row in enumerate(rows, 1):
-        label = f"row {i}"
-        if not isinstance(row, dict):
-            out.append(Refusal(where, "RS24", f"{label} is not a mapping of {', '.join(ATTRIBUTION_FIELDS)}"))
+        bad, ok = attribution_row(row, f"row {i}", where)
+        out += bad
+        if ok is None:
             continue
-        fid = row.get("id")
-        if is_text(fid):
-            label = f"row {i} ({fid.strip()})"
-        bad = False
-        for k in ATTRIBUTION_FIELDS:
-            v = row.get(k)
-            if k not in row or v is None or (isinstance(v, str) and not v.strip()) or holds_malformed(v):
-                out.append(Refusal(where, "RS24", f"{label}: {k} is missing or empty: each row has "
-                                                  f"{', '.join(ATTRIBUTION_FIELDS)}"))
-                bad = True
-        for k in row:
-            if k not in ATTRIBUTION_FIELDS:
-                out.append(Refusal(where, "RS24", f"{label}: {k!r} is not a field of a row "
-                                                  f"({', '.join(ATTRIBUTION_FIELDS)})"))
-                bad = True
-        if bad:
-            continue
-        fid = fid.strip() if is_text(fid) else fid
-        if not (is_text(fid) and FINDING_ID.fullmatch(fid)):
-            out.append(Refusal(where, "RS24", f"{label}: id is a finding id F-NNN, not {fid!r}"))
-            continue
+        fid, label = ok["id"], f"row {i} ({ok['id']})"
         if fid in seen:
             out.append(Refusal(where, "RS24", f"{label}: {fid} has a row already: one row per finding"))
             continue
@@ -1407,19 +1422,12 @@ def attribution_refusals(rows, unattributed, at_input, where):
                    else "it is not a finding at the input")
             out.append(Refusal(where, "RS24", f"{label}: {fid} is an unknown id here: {why}"))
             continue
-        cc, t = row["creation_commit"], row["type"]
-        if not (is_text(cc) and cc.strip() == unattributed[fid]):
-            out.append(Refusal(where, "RS24", f"{label}: creation_commit {cc!r} is not {fid}'s creation commit in "
-                                              f"the history, {unattributed[fid]} (its full id)"))
+        cc = ok["creation_commit"]
+        if cc != unattributed[fid]:
+            out.append(Refusal(where, "RS24", f"{label}: creation_commit {row['creation_commit']!r} is not {fid}'s "
+                                              f"creation commit in the history, {unattributed[fid]} (its full id)"))
             continue
-        if t not in ATTRIBUTION_TYPES:
-            out.append(Refusal(where, "RS24", f"{label}: type {t!r} is not one of {', '.join(ATTRIBUTION_TYPES)}"))
-            continue
-        if not is_text(row["reason"]) or not is_text(row["actor"]) or as_day(row["date"]) is None:
-            out.append(Refusal(where, "RS24", f"{label}: reason and actor are text and date YYYY-MM-DD"))
-            continue
-        good[fid] = {"id": fid, "creation_commit": unattributed[fid], "type": t, "reason": row["reason"].strip(),
-                     "actor": row["actor"].strip(), "date": as_day(row["date"]).isoformat()}
+        good[fid] = ok
     return out, good
 
 
@@ -1435,42 +1443,64 @@ def attribution_folder_refusals(store, assessment):
 
 
 def other_attribution(root, assessment):
-    """The other type's frozen input attribution: ({(id, creation commit): type}, refusals). No
-    manifest of the other type: nothing frozen. A manifest that is there is read with
-    read_manifest(), as strictly as any consumer reads it, and its rows checked: a manifest that
-    cannot be used, a row that is malformed or a finding attributed twice refuses (RS24), never
-    read as nothing frozen."""
+    """The other type's frozen input attribution: ({(id, creation commit): type}, refusals). Only a
+    manifest confirmed absent (its folder or file not found) freezes nothing. One that is there,
+    or whose presence cannot be checked, is read with read_manifest(), as strictly as any consumer
+    reads it, and its input attribution checked whole, as the schema has it: present, null (no
+    unattributed finding at its input) or a mapping of exactly file (its type's record), sha256
+    and rows, each row as attribution_row() checks an input record's, one per finding. Anything
+    else refuses (RS24), never read as nothing frozen."""
     other = OTHER[assessment]
     rel = MANIFESTS[other]
     where = os.path.join(root, *rel.split("/"))
     bad = real_folders(root, posixpath.dirname(rel))
-    if bad and bad[0].endswith("does not exist"):
+    if bad and bad[0].endswith(" does not exist"):
         return {}, []
-    if not bad and not os.path.lexists(where):
-        return {}, []
+    if not bad:
+        try:
+            os.lstat(where)
+        except FileNotFoundError:
+            return {}, []
+        except OSError as e:
+            return {}, [Refusal(where, "RS24", f"whether the {other} manifest is there cannot be checked "
+                                               f"({e.strerror}): its input attribution must agree with this record")]
     m, out = read_manifest(root, other)
     if out:
         return {}, [Refusal(where, "RS24", f"the {other} manifest, whose input attribution must agree with this "
                                            f"record, cannot be used ({r.rule}): {r.message}") for r in out]
-    att = m.get("input", {}).get("attribution") if isinstance(m.get("input"), dict) else "missing"
+    say = f"the {other} manifest's input attribution"
+    inp = m.get("input")
+    if not isinstance(inp, dict) or "attribution" not in inp:
+        return {}, [Refusal(where, "RS24", f"{say} is missing: it is null or the record's file, sha256 and rows")]
+    att = inp["attribution"]
     if att is None:
         return {}, []
-    rows = att.get("rows") if isinstance(att, dict) else None
-    if not isinstance(rows, list):
-        return {}, [Refusal(where, "RS24", f"the {other} manifest's input attribution has no list of rows")]
-    frozen, refusals = {}, []
-    for i, r in enumerate(rows, 1):
-        ok = (isinstance(r, dict) and is_text(r.get("id")) and FINDING_ID.fullmatch(r["id"])
-              and is_text(r.get("creation_commit")) and COMMIT_ID.fullmatch(r["creation_commit"])
-              and r.get("type") in ATTRIBUTION_TYPES)
-        if not ok:
-            refusals.append(Refusal(where, "RS24", f"row {i} of the {other} manifest's input attribution is malformed: "
-                                                   f"{r!r}"))
-        elif any(k[0] == r["id"] for k in frozen):
-            refusals.append(Refusal(where, "RS24", f"the {other} manifest's input attribution gives {r['id']} "
-                                                   "more than one row"))
+    fields = ("file", "sha256", "rows")
+    if not isinstance(att, dict):
+        return {}, [Refusal(where, "RS24", f"{say} is neither null nor a mapping of {', '.join(fields)}")]
+    refusals = [Refusal(where, "RS24", f"{say} has no {k}") for k in fields if k not in att]
+    refusals += [Refusal(where, "RS24", f"{say}: {k!r} is not one of its fields ({', '.join(fields)})")
+                 for k in att if k not in fields]
+    if "file" in att and att["file"] != attribution_input(other):
+        refusals.append(Refusal(where, "RS24", f"{say}: file is {att['file']!r}, not {attribution_input(other)}"))
+    if "sha256" in att and not (is_text(att["sha256"]) and re.fullmatch(r"[0-9a-f]{64}", att["sha256"])):
+        refusals.append(Refusal(where, "RS24", f"{say}: sha256 is not a 64-character lowercase hex hash"))
+    rows = att.get("rows")
+    if "rows" in att and not isinstance(rows, list):
+        refusals.append(Refusal(where, "RS24", f"{say}: rows is not a list"))
+    frozen = {}
+    for i, r in enumerate(rows if isinstance(rows, list) else [], 1):
+        bad, ok = attribution_row(r, f"{say}, row {i}", where)
+        refusals += bad
+        if ok is None:
+            continue
+        if not (is_text(ok["creation_commit"]) and COMMIT_ID.fullmatch(ok["creation_commit"])):
+            refusals.append(Refusal(where, "RS24", f"{say}, row {i} ({ok['id']}): creation_commit is not a full "
+                                                   "commit id"))
+        elif any(k[0] == ok["id"] for k in frozen):
+            refusals.append(Refusal(where, "RS24", f"{say} gives {ok['id']} more than one row"))
         else:
-            frozen[(r["id"], r["creation_commit"])] = r["type"]
+            frozen[(ok["id"], ok["creation_commit"])] = ok["type"]
     return ({}, refusals) if refusals else (frozen, [])
 
 
@@ -1516,6 +1546,18 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
 
     # Review files belong to the state file that names them, before any pattern (RS23); in a
     # combined engagement both state files are read, as metadata only, at both commits.
+    def protected(p):
+        """What p is when no review entry can claim it (a finding, a state file, a register), or
+        None."""
+        r = rel(p)
+        if r is not None and r.startswith(findings):
+            return "a file of the findings folder"
+        if p == held.state or (go is not None and p == go.state):
+            return "a state file"
+        if p == lay["facts"] or under(p, register) or (r is not None and r == lay["owner_questions"]):
+            return "a register"
+        return None
+
     named4 = named_reviews(g, a, at_a, REPLAYED) if at_a is not None else set()
     theirs_at_a = set()
     if go is not None:
@@ -1534,6 +1576,16 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
                 theirs_at_a = theirs
             obs = mine if assessment == "observability" else theirs
             sre_folder = own("sre")
+            # A review entry names a review: never a finding, a state file or a register, whose
+            # class no state file's review list can change.
+            for who, named in ((held.state, mine), (go.state, theirs)):
+                for p in sorted(named):
+                    what = protected(p)
+                    if what:
+                        out.append(Refusal(f"{p}@{g.name(sha)}", "RS23", f"at the {label}, {who} names {what} as a "
+                                                                          "review file: a review entry never claims a "
+                                                                          "finding, a state file or a register"))
+                        clash = True
             for p in sorted(mine & theirs):
                 out.append(Refusal(f"{p}@{g.name(sha)}", "RS23", f"at the {label}, both state files ({held.state} and "
                                                                   f"{go.state}) name this review file: a review "
@@ -1552,18 +1604,22 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
     other_patterns = other_type_patterns(assessment) if comb_in else ()
 
     def classify(p):
-        """Explicit ownership first: a review file the other state names is the other type's
-        (one both name refuses, RS23). Then this type's stage 4 work and the findings folder, then
-        the other type's own files: no configurable class (--decisions, --state) can take a file
-        out of them."""
+        """This type's named stage 4 reviews, then the findings folder: no other type's review
+        entry or configurable class takes a file out of it. Then explicit ownership, over the
+        patterns only: a review file the other state names
+        is the other type's (one both name, or a protected file named, refuses, RS23). Then this
+        type's stage 4 work and the other type's own files: no configurable class (--decisions,
+        --state) can take a file out of them."""
         r = rel(p)
-        if p in other_named:
+        if p in named4:
+            return "stage_4_work"
+        if r is not None and r.startswith(findings):
+            return "finding" if FINDING.fullmatch(r[len(findings):]) else "bad_finding"
+        if p in other_named and not protected(p):
             return "other_type"
         if r is not None:
-            if p in named4 or any(matches(r, x) for x in lay["stage_4_work"]):
+            if any(matches(r, x) for x in lay["stage_4_work"]):
                 return "stage_4_work"
-            if r.startswith(findings):
-                return "finding" if FINDING.fullmatch(r[len(findings):]) else "bad_finding"
             if any(matches(r, x) for x in other_patterns):
                 return "other_type"
         if p == held.state:
@@ -1830,8 +1886,10 @@ def real_folders(base, rel):
         path = os.path.join(path, part)
         try:
             st = os.lstat(path)
-        except OSError:
+        except FileNotFoundError:
             return [f"{path} does not exist"]
+        except OSError as e:
+            return [f"{path} cannot be checked ({e.strerror})"]
         if stat.S_ISLNK(st.st_mode):
             return [f"{path} is a symbolic link"]
         if not stat.S_ISDIR(st.st_mode):
