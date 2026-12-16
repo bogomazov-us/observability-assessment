@@ -33,9 +33,12 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # made from a folder handle (dir_fd) is logged at its full path. The operations named in
 # DENY_OPEN, DENY_LIST, DENY_SCANDIR, DENY_LSTAT (lstat, and stat without following a link) and
 # DENY_FSTAT (fstat of a descriptor open on that path) fail with a permission error, which the
-# driver raises itself whatever the privileges of the process. SWAP="WHEN|TARGET[|N]" swaps TARGET
-# just before WHEN (a file or folder of the store or the repository) is opened the Nth time (1): a folder for a new one holding hard links to the same files (the same
-# inodes, so only the folder's identity changes), a file for a copy (the same bytes, a new inode).
+# driver raises itself whatever the privileges of the process. SWAP="WHEN|TARGET[|N[|MODE]]" swaps
+# TARGET just before WHEN (a file or folder of the store or the repository) is opened the Nth time
+# (1), or with MODE stat just after WHEN is checked (stat) the Nth time; MODE stat-gone moves TARGET
+# away and puts nothing in its place. A swap puts a folder for a new one holding hard links to the
+# same files (the same inodes, so only the folder's identity changes), a file for a copy (the same
+# bytes, a new inode).
 # Every git command is recorded too (`GIT args`).
 cat >"$T/drive.py" <<'PY'
 import builtins, datetime, errno, os, stat, subprocess, sys
@@ -62,7 +65,9 @@ def under(p, top):
 def deny(var, p):
     if os.environ.get(var) and p == os.environ[var]:
         raise PermissionError(errno.EACCES, "Permission denied", p)
-swap = (os.environ["SWAP"].split("|") + ["1"])[:3] if os.environ.get("SWAP") else None
+swap = (os.environ["SWAP"].split("|") + ["1", "open"])[:4] if os.environ.get("SWAP") else None
+if swap and len(os.environ["SWAP"].split("|")) == 3:
+    swap[3] = "open"
 opens = {}
 real = {"open": os.open, "listdir": os.listdir, "scandir": os.scandir, "lstat": os.lstat, "stat": os.stat,
         "bopen": builtins.open}
@@ -73,12 +78,15 @@ def relink(a, b):  # b a new folder holding hard links to a's files, folder by f
             relink(os.path.join(a, n), os.path.join(b, n))
         else:
             os.link(os.path.join(a, n), os.path.join(b, n))
-def swapped(p):
+def swapped(p, when="open"):
     global swap
-    opens[p] = opens.get(p, 0) + 1
-    if swap and p == swap[0] and opens[p] == int(swap[2]):
-        target, swap = swap[1], None
+    key = (when, p)
+    opens[key] = opens.get(key, 0) + 1
+    if swap and p == swap[0] and swap[3].startswith(when) and opens[key] == int(swap[2]):
+        target, gone, swap = swap[1], swap[3].endswith("-gone"), None
         os.rename(target, target + ".swapped")
+        if gone:
+            return
         if stat.S_ISDIR(real["lstat"](target + ".swapped").st_mode):
             relink(target + ".swapped", target)
         else:
@@ -125,6 +133,9 @@ def o_stat(p, *a, dir_fd=None, follow_symlinks=True, **k):
             seen.append(f"STAT {f}")
         if not follow_symlinks:
             deny("DENY_LSTAT", f)
+        got = real["stat"](p, *a, dir_fd=dir_fd, follow_symlinks=follow_symlinks, **k)
+        swapped(f, "stat")
+        return got
     return real["stat"](p, *a, dir_fd=dir_fd, follow_symlinks=follow_symlinks, **k)
 real["fstat"] = os.fstat
 def o_fstat(fd):
@@ -465,6 +476,19 @@ has RM09 "$S4: RM09 $S4 changed while it was checked" && unlisted && unmanifeste
   || ko "folder swap, publication: $out"
 only RM09
 pristine
+# The publication check looks at the stage-4 folder once; the folder it opens must be that one.
+SWAP="$S4|$S4|1|stat" verify "$E" observability
+has RM09 "$S4: RM09 $S4 changed while it was checked" && grep -qF "though the check found it there" <<<"$out" && unlisted && unmanifested \
+  && ok "the stage-4 folder swapped just after the publication check looked at it refuses (RM09): no second look replaces the first" \
+  || ko "stage-4 swapped after its look: $out"
+only RM09
+pristine
+SWAP="$S4|$S4|1|stat-gone" verify "$E" observability
+has RM09 "$S4: RM09 $S4 does not exist, though the check found it there" && unlisted && unmanifested \
+  && ok "the stage-4 folder gone just after the publication check found it refuses (RM09), never read as absent" \
+  || ko "stage-4 gone after its look: $out"
+only RM09
+pristine
 SWAP="$ER|$ER/replay|2" verify "$E" observability
 has RM09 "$ER/replay changed while it was checked" && unlisted && unmanifested \
   && ok "replay/ swapped after the publication check, before the manifest reader opens it, refuses (RM09)" || ko "folder swap, handoff: $out"
@@ -504,6 +528,38 @@ DENY_FSTAT="$SN/assessment" verify "$E" observability
 has RM09 "$SN/assessment: RM09 cannot be checked (Permission denied)" && unread && ! grep -q Traceback <<<"$out" \
   && ok "fstat failing on a folder in the walk refuses (RM09)" || ko "fstat, walk: $out"
 only RM09
+# Every failure path closes what it opened: the open descriptors are counted around each run.
+run python3 - "$kit/tools" "$E" "$S4" "$SN" "$SN/assessment" "$ER/replay/manifest.yml" <<'PY'
+import datetime, errno, os, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+def fdpath(fd):
+    try:
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        import fcntl
+        return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+def count():
+    return len(os.listdir("/dev/fd"))
+real, bad = os.fstat, 0
+retention = replay.require_retention(sys.argv[2], None, None, datetime.date(2027, 7, 15), assessment="observability")
+for target in sys.argv[3:]:
+    def fstat(fd, target=target):
+        if fdpath(fd) == target:
+            raise PermissionError(errno.EACCES, "Permission denied", target)
+        return real(fd)
+    os.fstat = fstat
+    before = count()
+    m, _, out = replay.verify_store(retention, "observability")
+    os.fstat = real
+    after = count()
+    ok = m is None and out and after == before
+    print(("✓" if ok else "✗") + f"   fstat failing on {target}: refused ({out[0].rule if out else 'none'}), {before} descriptors before and {after} after")
+    bad |= not ok
+sys.exit(bad)
+PY
+[ $code -eq 0 ] && ok "every fstat failure path closes its descriptors" || ko "descriptor count: $out"
+echo "$out" | grep "^✓   " || true
 # Nesting deeper than the walk goes is refused, named; the walk keeps one descriptor per level.
 d="$SN/deep"; for _ in $(seq 1 105); do d="$d/d"; done; w "$SN/deep"; mkdir -p "$d"
 verify "$E" observability
@@ -935,6 +991,18 @@ has RM09 "$CS/sre changed while it was checked" && unlisted && unmanifested \
   && ok "combined: STORE/sre swapped between its check and its opening in the publication check refuses (RM09)" || ko "combined: sre swap: $out"
 only RM09
 cpristine
+# The manifest's path in an RM07 message is the type's, however far the folders above it go.
+mkdir -p "$T/bare"
+run python3 - "$kit/tools" "$CS" "$T/bare" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import replay
+for r in replay.publication_refusals(sys.argv[2], sys.argv[3], "sre", {}):
+    print(r)
+PY
+grep -qF "RM07 $CS/sre/stage-4 is there and $T/bare/replay/sre/manifest.yml is not" <<<"$out" \
+  && ok "with replay/ absent, the RM07 message names ROOT/replay/sre/manifest.yml for SRE" || ko "RM07 path: $out"
+rm -rf "$T/bare"
 # STORE/sre a link to a folder without the stage-4 folder: never listed through the link for leftovers.
 mkdir "$T/sre-elsewhere"; cp "$AI" "$T/sre-elsewhere/"; chmod -R u+w "$CS/sre"; rm -rf "$CS/sre"; ln -s "$T/sre-elsewhere" "$CS/sre"
 verify "$C" sre

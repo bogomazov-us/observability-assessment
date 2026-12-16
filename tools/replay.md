@@ -651,9 +651,11 @@ Every folder is opened as a handle from the one above it (`dir_fd`), from the st
 repository root down, the root and the store included, with `O_NOFOLLOW` and `O_DIRECTORY`; each
 entry is checked from its folder without following a link, and a file is opened from its folder.
 The publication check (step 2) records the identity (device and inode) of every folder it opens
-and of the manifest file; the manifest reader and the inventory take those identities over, and
-the walk records each folder below. From then until the last file is hashed, a folder or the
-manifest that is no longer the one checked, even an identical copy, refuses (RM09). The walk keeps
+and of the manifest file, the stage-4 folder's as its one look found it; the manifest reader and
+the inventory take those identities over, and the walk records each folder below. A recorded
+identity is checked again each time its folder or file is opened or read: one that is no longer
+the one recorded, even an identical copy, refuses (RM09). Nothing watches a folder between those
+times. The walk keeps
 a worklist of folder handles, one open per level, and refuses a folder nested more than 100 deep
 (RM09). A folder whose metadata cannot be read refuses (RM09, RM01 for the manifest), its handle
 closed. Where the system cannot open that way, nothing is read (RM09): there is no weaker mode.

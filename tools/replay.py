@@ -2824,7 +2824,7 @@ def publication_refusals(store, root, assessment, seen):
             mpath = os.path.join(mpath, part)
             mfd = folder(mfd, part, mpath, f"{t} type's manifest folder")
         folder_path = os.path.join(tpath, STORE_STAGE)
-        target = os.path.join(mpath, posixpath.basename(MANIFESTS[t]))
+        target = os.path.join(root, *MANIFESTS[t].split("/"))  # whatever folder the walk above reached
         out, there = [], {}
         for name, dir_fd, path in (("folder", tfd, folder_path), ("manifest", mfd, target)):
             got, why = entry_in(dir_fd, posixpath.basename(path)) if dir_fd is not None else (None, None)
@@ -2835,7 +2835,18 @@ def publication_refusals(store, root, assessment, seen):
             return out
         s4 = None
         if there["folder"] is not None:
-            s4 = folder(tfd, STORE_STAGE, folder_path, "type's stage-4 folder")
+            # The look above is the one that counts: the folder opened must be the one it found, and
+            # it never takes a second look (absent now, or another folder, refuses).
+            mode = there["folder"][2]
+            if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+                raise Refused(Refusal(folder_path, "RM09", f"{folder_path} "
+                                      f"{'is a symbolic link' if stat.S_ISLNK(mode) else 'is not a folder'}: the "
+                                      "type's stage-4 folder is a real folder, never a link; nothing in it is read"))
+            s4, why = open_folder(STORE_STAGE, tfd, folder_path, seen, there["folder"][:2])
+            if why:
+                raise Refused(Refusal(folder_path, "RM09", f"{why}, though the check found it there: the type's "
+                                                           "stage-4 folder is read only as it was checked"))
+            fds.append(s4)
         if there["manifest"] is not None:
             seen[target] = there["manifest"][:2]  # read_manifest() reads this file, or refuses
         if s4 is not None:

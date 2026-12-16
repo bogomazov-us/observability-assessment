@@ -138,7 +138,8 @@ GitHub are taken from the section of the tagged version.
   opened from the one above it (`dir_fd`, `O_NOFOLLOW`, `O_DIRECTORY`), each file from its folder,
   and a folder that is no longer the one checked refuses (RM09); without that support nothing is
   read. The publication check opens the folders as handles too and records every folder's and the
-  manifest's identity, which the manifest reader and the inventory take over; the walk uses a
+  manifest's identity, which the manifest reader and the inventory take over and check again at
+  each open or read (the stage-4 folder is opened against its one look); the walk uses a
   worklist of folder handles and refuses nesting deeper than 100 folders (RM09); a folder whose
   metadata cannot be read refuses, named. `verify` checks the store's integrity while it runs, not
   its immutability after it returns. In a combined engagement a change in one type's store folder refuses that type only. `read_manifest()` now
