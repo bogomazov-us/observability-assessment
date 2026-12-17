@@ -188,6 +188,24 @@ GitHub are taken from the section of the tagged version.
   `tools/tests/test_replay_eligibility.sh`, on the observability, SRE and combined engagements; the
   descriptor-count case of `test_replay_verify.sh` now asserts each of its four fstat failure paths
   refuses with its own family (RM09, RM09, RM09, RM01).
+- **Replay withdrawal and deletion inventory** (backlog 33, story 1.2a; new
+  `schemas/replay-inventory.schema.yml`): `replay.py withdraw D-NN` checks the decision against
+  the register (RW02 to RW05) and the record's leave (RW06, RW07) under the engagement's lock
+  (RW08), then records the withdrawal in a new deletion inventory, `replay/inventory.yml`, and only
+  then sets `withdrawn_ref` in the record, rewriting that line alone; a retry keeps the first
+  entry and its date. The retention check reads the inventory: a withdrawal or a purge recorded
+  there refuses processing under that leave whatever the record says (RT16), so a restored copy
+  of the record never resumes it, and an inventory that cannot be read refuses (RT17). `snapshot`
+  records its store there before it copies anything (RS30). `register_workspace()`, for story
+  3.1's `prepare`, records a workspace under the lock before anything is made at its path (RI04
+  to RI10). `replay.py purge-check` works with the record expired, withdrawn, missing or damaged:
+  it lists both types' store folders in every store of the inventory and the record, every
+  registered workspace and the items a person attests (`--attest`), refuses while anything it can
+  see is left or cannot be checked (RP02 to RP04), and with `--confirm --attested-by NAME`
+  records one dated confirmation (RP05 to RP08), kept as it is on a retry. The inventory is read
+  whole, never through a link (RI01 to RI03). Stopping running runs is story 1.2b. Tests:
+  `tools/tests/test_replay_withdrawal.sh`; `test_replay_snapshot.sh` and
+  `test_replay_boundary.sh` expect the inventory beside the manifest.
 
 ## 0.23.0 — 2026-12-07
 

@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0
+# JSON Schema (draft-07), written in YAML, for a replay's deletion inventory (replay/inventory.yml
+# in the engagement repository; planning/replay, story 1.2a). tools/replay.py writes it and is the
+# authority (tools/replay.md, "Withdrawal and deletion"): it also checks the relations between
+# entries (each store and leave once, each workspace and run once, no workspace inside another, a
+# leave withdrawn and purged at most once, a purge only of registered workspaces), which a schema
+# cannot. tools/tests/test_replay_withdrawal.sh keeps the fields here equal to the tool's.
+$schema: http://json-schema.org/draft-07/schema#
+title: Replay deletion inventory
+description: >-
+  Control metadata, no client data: every store a snapshot wrote to, every workspace registered
+  before a run copied client data into it, every withdrawal of a leave and every confirmed purge.
+  Entries are only ever added. A withdrawal or a purge recorded here refuses processing under
+  that leave whatever the retention record says (RT16); purge-check reads it with the record
+  missing or damaged.
+type: object
+additionalProperties: false
+required: [inventory, stores, workspaces, withdrawals, purges]
+properties:
+  inventory:
+    description: The version of this form.
+    const: 1
+  stores:
+    description: Each store a snapshot wrote to, with the leave it wrote under; recorded before anything is copied.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [store, decision_ref, recorded]
+      properties:
+        store: {$ref: '#/definitions/path'}
+        decision_ref: {$ref: '#/definitions/ref'}
+        recorded: {$ref: '#/definitions/day'}
+  workspaces:
+    description: Each run's workspace, registered before anything was made at its path.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [path, assessment, run, decision_ref, registered]
+      properties:
+        path: {$ref: '#/definitions/path'}
+        assessment: {enum: [observability, sre]}
+        run:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+        decision_ref: {$ref: '#/definitions/ref'}
+        registered: {$ref: '#/definitions/day'}
+  withdrawals:
+    description: Each leave withdrawn, by which decision, on which day (UTC); the first entry is kept.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [decision_ref, withdrawn_ref, date]
+      properties:
+        decision_ref: {$ref: '#/definitions/ref'}
+        withdrawn_ref: {$ref: '#/definitions/ref'}
+        date: {$ref: '#/definitions/day'}
+  purges:
+    description: >-
+      Each confirmed purge: the day, who attests, the leaves it ends, the stores and workspaces
+      checked deleted, the items attested that the tool cannot see.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [date, attested_by, decision_refs, stores, workspaces, attested]
+      properties:
+        date: {$ref: '#/definitions/day'}
+        attested_by: {$ref: '#/definitions/text'}
+        decision_refs:
+          type: array
+          items: {$ref: '#/definitions/ref'}
+        stores:
+          type: array
+          items: {$ref: '#/definitions/path'}
+        workspaces:
+          type: array
+          items: {$ref: '#/definitions/path'}
+        attested:
+          type: array
+          minItems: 1
+          items: {$ref: '#/definitions/text'}
+definitions:
+  text:
+    description: Text with something in it, and not a template placeholder (the whole value in square brackets).
+    type: string
+    pattern: '^(?!\s*\[[\s\S]*\]\s*$)[\s\S]*\S'
+  ref:
+    description: A decision-register id, one line, stripped.
+    type: string
+    pattern: '^(?!\[[^\n]*\]$)\S(?:[^\n]*\S)?$'
+  path:
+    description: An absolute, normalized path.
+    type: string
+    pattern: '^/'
+  day:
+    description: A day, YYYY-MM-DD, UTC.
+    type: string
+    format: date
+    pattern: '^\d{4}-\d{2}-\d{2}$'

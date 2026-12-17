@@ -114,7 +114,7 @@ only() {
 }
 # fingerprint: the working tree and every file under .git, with their hashes; git is not run, so
 # nothing (an index refresh) is written by the test itself
-fingerprint() { (cd "$E" && find . -type f ! -path ./replay/manifest.yml -print0 | sort -z | xargs -0 shasum -a 256); }
+fingerprint() { (cd "$E" && find . -type f ! -path ./replay/manifest.yml ! -path ./replay/inventory.yml -print0 | sort -z | xargs -0 shasum -a 256); }
 
 # ---- the happy path: input to reference ----
 before="$(fingerprint)"
@@ -125,8 +125,8 @@ if [ $code -eq 0 ] && grep -q "^snapshot written: 13 files in $STORE/stage-4/sna
   ok "input to reference: the snapshot, the reference and the manifest are written"
 else ko "input to reference: exit $code: $out"; fi
 [ "$before" = "$after" ] && [ -f "$M" ] \
-  && [ "$(G status --porcelain --ignored --untracked-files=all)" = $'?? replay/manifest.yml\n?? replay/retention.yml' ] \
-  && ok "nothing is written in the engagement repository but replay/manifest.yml (.git and the working tree unchanged)" \
+  && [ "$(G status --porcelain --ignored --untracked-files=all)" = $'?? replay/inventory.yml\n?? replay/manifest.yml\n?? replay/retention.yml' ] \
+  && ok "nothing is written in the engagement repository but replay/manifest.yml and the store's entry in replay/inventory.yml (.git and the working tree unchanged)" \
   || ko "the repository changed beyond the manifest: $(diff <(echo "$before") <(echo "$after") | head -5); $(G status --porcelain --ignored --untracked-files=all)"
 [ -z "$(find "$STORE" "$E/replay" -name '*.partial*')" ] && ok "no partial file is left in the store or replay/" \
   || ko "partial files left: $(find "$STORE" "$E/replay" -name '*.partial*')"
@@ -281,7 +281,7 @@ else:
     Draft7Validator.check_schema(S_)
     errs = [e.message for e in Draft7Validator(S_).iter_errors(m)]
     check(not errs, f"the manifest validates against the schema {errs[:2]}")
-check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 30)}, "SNAPSHOT_RULES lists RS01 to RS29")
+check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 31)}, "SNAPSHOT_RULES lists RS01 to RS30")
 import re
 pat = re.compile(S_["definitions"]["path"]["pattern"])
 probe = ["a/b.md", "../a", "a/./b", "/a", "a//b", "a/", "a\\b", ".git/x", "x/.GIT", "x/.github/y", "a\x7fb", "a\x01b", ".hidden/x"]

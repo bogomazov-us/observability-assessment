@@ -328,11 +328,15 @@ the store is committed, unless the leave names git history and its purge, which 
 says. That exception is deferred: the first version supports an external store only, and the
 retention check refuses a store that overlaps the engagement repository either way.
 
-**Deletion.** `purge-check` lists everything under this record: the store, every workspace
-`runs.yml` registers, and what the tool cannot see itself (backups of the store, copies the model
+**Deletion.** `purge-check` lists everything under this record: the store, every registered
+workspace, and what the tool cannot see itself (backups of the store, copies the model
 provider retains under its own terms, as the leave names them). After the person deletes, it
 checks the store and the workspaces, records the person's attestation for the rest, and writes
-the date into `runs.yml`. The
+the date. Story 1.2a keeps all of it in one deletion inventory, `replay/inventory.yml`, apart
+from the record and from the run ledgers: the stores (recorded by `snapshot` before it copies
+anything), the workspaces (registered before anything is made at their path), the withdrawals
+and the purges; a withdrawal or a purge recorded there refuses processing whatever a restored
+copy of the record says ([replay.md](../../tools/replay.md#withdrawal-and-deletion)). The
 engagement repository's own copies of client data (its exports, findings) are under the
 engagement's retention, not this one; the replay adds no copy to git.
 

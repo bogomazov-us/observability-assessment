@@ -109,7 +109,7 @@ if [ $code -eq 0 ] && grep -q "^boundaries hold: input $(short input) .*, refere
   && [ "$(grep -c '^  ok RB' <<<"$out")" = 7 ]; then
   ok "input to reference: the boundaries hold, both reasons beside the seven checks"
 else ko "input to reference: exit $code: $out"; fi
-rm -rf "${STORE:?}/stage-4" "$E/replay/manifest.yml"
+rm -rf "${STORE:?}/stage-4" "$E/replay/manifest.yml" "$E/replay/inventory.yml"
 run2 python3 "$T/drive.py" "$kit/tools" 2027-06-15 snapshot --repo "$E" --input-commit reference --reference-commit input \
   --reason-input "a" --reason-reference "b"
 [ $code -eq 1 ] && ! grep -q "^boundaries hold:" <<<"$so" && grep -q ": RB04 " <<<"$se" \
