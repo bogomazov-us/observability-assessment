@@ -155,6 +155,14 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
   refuses (RB06);
 - a version 1 manifest, and a manifest read with the other type, each refuse in `verify`.
 
+**2.6 Freeze the reference evidence index (M).** Implement [D14](../03-architecture.md#frozen-reference-evidence-d14)
+after 1.2a. Publish the per-type ID index with the snapshot, bind it in manifest v3,
+update schemas and CLI documentation, and expose verified IDs for 4.2b.
+*Done when:* all three fixtures verify offline, including both combined passes. An empty
+catalogue and an unavailable one give distinct outcomes. Test local ID collisions, absence
+of notes and query text, wrong type or commit, malformed, missing, linked and modified indexes.
+Reject v2 processing with resnapshot guidance. Prove isolation and deletion coverage under 1.2a.
+
 ## Epic 3. Runner
 
 **3.1 Prepare and the run ledger (M).** Build the workspace (read-only snapshot files, writable
@@ -170,7 +178,7 @@ ledger publication. Every workspace with client data remains discoverable by pur
 
 **3.2 Preflight (L).** The checks of the architecture's table, with an adapter per agent tool for
 its server configuration; the state file differs from the snapshot only in permitted changes;
-network attestation recorded. Reference unreachable covers both types' references in the store,
+network attestation recorded. Reference unreachable covers both types' reference folders and D14 indexes in the store,
 whichever type runs; nothing of the other type's store folder and no other run can be read
 from the runner.
 *Done when:* each check fails on a planted violation (a credential variable, a configured
@@ -247,7 +255,7 @@ type's population, an SRE finding naming observability dimension 8 is grouped in
 with "model differs" where it applies, and an `E-` id from the other type's catalogs, or one a run
 defines that the input also defines, is `unresolved:` and joins nothing.
 
-**4.2b Integrate grouping with collected runs (S).** Extend the 2.4 frozen gate in `group`.
+**4.2b Integrate grouping with collected runs (S).** Use the verified 2.6 index for reference-local IDs. Extend the 2.4 frozen gate in `group`.
 Use the ledger and collected outputs from 3.5 with the 4.2a module. Publish deterministic
 groups separately by type, run and arm for 4.3.
 *Done when:* missing or changed frozen inputs refuse. All three fixtures reproduce 4.2a's
@@ -364,6 +372,7 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a Withdrawal and inventory | [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 engagement lock | Review · Core · [#166](https://github.com/bogomazov-us/observability-assessment/pull/166) |
 | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1 Finding reader | 2.3, 5.5 | Merged · [#164](https://github.com/bogomazov-us/observability-assessment/pull/164) |
 | [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 Packaging | 2.3 | Merged · [#165](https://github.com/bogomazov-us/observability-assessment/pull/165) |
+| [#172](https://github.com/bogomazov-us/observability-assessment/issues/172) · 2.6 Reference evidence index | 1.2a, 2.4 | Core · after [#166](https://github.com/bogomazov-us/observability-assessment/pull/166) merges |
 | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 Prepare | 2.4, 1.2a | Waiting |
 | [#169](https://github.com/bogomazov-us/observability-assessment/issues/169) · 3.3a Instructions and renderer | 2.3 | Integration · independent |
 | [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b Prepare integration | 3.1, 3.3a | Waiting |
@@ -373,7 +382,7 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b Comparison | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a | Waiting |
 | [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b | Waiting |
 | [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a Grouping algorithm | 4.1 | Analytics · independent |
-| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 4.1, 3.5, 4.2a | Waiting |
+| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 2.6, 4.1, 3.5, 4.2a | Waiting |
 | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 Adjudication | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b | Waiting |
 | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 Report | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 | Waiting |
 | [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 | Waiting |
