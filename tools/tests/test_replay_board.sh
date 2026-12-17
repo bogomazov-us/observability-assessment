@@ -6,8 +6,18 @@ python3 - <<'PY'
 import runpy
 from uuid import uuid4
 
-outcome = runpy.run_path("scripts/replay-board.py")["outcome"]
+board = runpy.run_path("scripts/replay-board.py")
+outcome = board["outcome"]
 repo = {"nameWithOwner": "bogomazov-us/observability-assessment"}
+
+
+for number, story in [(143, "2.4"), (168, "4.2a"), (169, "3.3a"), (999, "7.1")]:
+    item = dict(number=number, repository=repo, title=f"[Replay {story}] Test")
+    assert board["replay_issue"](item)
+    assert not board["replay_issue"](dict(item, title="Other project"))
+    assert not board["replay_issue"](dict(item, repository={"nameWithOwner": "other/repo"}))
+assert not board["replay_issue"](None)
+assert not board["replay_issue"]({})
 
 
 def connection(*items):

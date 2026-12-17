@@ -24,7 +24,11 @@ Do not rerun old claim or release jobs. Start a new dispatch.
 
 ## Rules
 
-The workflow reconciles issues 143–161 from current GitHub data, including internal PRs
+The workflow reconciles issues on the Replay 0.24.0 project in this repository whose
+titles start with `[Replay `. Add new issues to the project with that prefix and set
+their GitHub dependencies before claiming them. There is no issue number allowlist.
+The reader rejects incomplete pages (currently over 50 project items).
+The workflow reads current GitHub data, including internal PRs
 targeting main. PR 142 predates issue 143 and counts as its closing link. Other PRs
 need a GitHub closing link. Use GitHub reviews for approvals. External review messages
 do not change GitHub state.

@@ -88,7 +88,7 @@ input record of 2.5 (duplicate, unknown id, invalid type, missing field, creatio
 consumers' RM series: RM13 to RM15 for the sheet, RM16 (the input record's row checks, the same
 code) and RM17 (a contradiction) for the reference attribution record, RM18 (changed since the
 freeze) and RM19 (nothing frozen), RM20 and RM21 for writing. `prepare` and `group` are their
-first checks only (`eligibility_gate()`, `frozen_check()`), which stories 3.1 and 4.2 extend; the
+first checks only (`eligibility_gate()`, `frozen_check()`), which stories 3.1 and 4.2b extend; the
 freeze is a `frozen` field of the manifest. From its review: RM22 and RS29 (the engagement lock
 `snapshot`, `eligibility` and `prepare` hold while they check and publish, so a freeze is written
 once and the two types' attributions are published one at a time; under it the retention check
@@ -178,7 +178,12 @@ server, a git remote, a readable reference, a writable input, an earlier run's o
 run stays `prepared`; on the combined fixture, a readable snapshot, run or report of the other
 type fails the check.
 
-**3.3 Replay instructions and the workflow adapter (S).** `templates/replay-instructions.md`
+**3.3a Instructions template and adapter renderer (S).** Create `templates/replay-instructions.md`
+and a standalone renderer. Document its interface for 3.3b. Keep stage prompts, references and rules unchanged.
+*Done when:* offline tests cover every adapter row, gate command and path for both types, reject
+unknown types, leave no placeholders and match the stage 4 golden prompts byte for byte.
+
+**3.3b Integrate instructions with prepare (S).** Use the 3.3a renderer in the 3.1 workspace
 with the adapter table, its paths and gate command filled per type by `prepare`; no change to any
 stage prompt, reference or rule file.
 *Done when:* the assembled stage 4 prompt is byte-identical with and without a replay for both
@@ -229,7 +234,7 @@ reported malformed in both types; an SRE finding that cites only `B-` or `T-` ro
 set and is malformed; an `S-` id not in the catalogue is listed and gives no unit; a
 dimension-wide SRE finding has no unit; a tier-2 service's `S-` id is a unit like a tier-1's.
 
-**4.2 Grouping (M).** Evidence ids qualified by provenance; edges by the two rules; connected
+**4.2a Grouping algorithm and fixture tests (M).** Build a pure module on the 4.1 reader. Evidence ids qualified by provenance; edges by the two rules; connected
 components; the shape table; flags; the accounting invariant; no scores, no tie-breaking. Before
 this story, the fixture gains a run whose own `E-4xx` ids collide with the reference's.
 *Done when:* every shape and flag appears in the tests, for each type; random orderings of the
@@ -241,6 +246,12 @@ with "unit differs"; in the combined fixture every group holds only findings of 
 type's population, an SRE finding naming observability dimension 8 is grouped in the SRE replay
 with "model differs" where it applies, and an `E-` id from the other type's catalogs, or one a run
 defines that the input also defines, is `unresolved:` and joins nothing.
+
+**4.2b Integrate grouping with collected runs (S).** Extend the 2.4 frozen gate in `group`.
+Use the ledger and collected outputs from 3.5 with the 4.2a module. Publish deterministic
+groups separately by type, run and arm for 4.3.
+*Done when:* missing or changed frozen inputs refuse. All three fixtures reproduce 4.2a's
+shapes, flags, provenance decisions and accounting under input reordering.
 
 **4.3 Adjudication sheet (S).** One cell per reference finding within its group, the refuted
 variant, and one cell per new replay finding; sample recording.
@@ -350,18 +361,20 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | Story | Depends on | Status at handoff / owner / PR |
 |---|---|---|
 | [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 Eligibility | 2.3 | Merged · [#142](https://github.com/bogomazov-us/observability-assessment/pull/142) |
-| [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a Withdrawal and inventory | [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 engagement lock | In Progress · Core · arno49 · `replay-withdrawal` |
-| [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1 Finding reader | 2.3, 5.5 | Ready in parallel · separate module and tests |
-| [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 Packaging | 2.3 | Ready in parallel · recheck final paths before release |
+| [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a Withdrawal and inventory | [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 engagement lock | Review · Core · [#166](https://github.com/bogomazov-us/observability-assessment/pull/166) |
+| [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1 Finding reader | 2.3, 5.5 | Merged · [#164](https://github.com/bogomazov-us/observability-assessment/pull/164) |
+| [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 Packaging | 2.3 | Merged · [#165](https://github.com/bogomazov-us/observability-assessment/pull/165) |
 | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 Prepare | 2.4, 1.2a | Waiting |
-| [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3 Instructions | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 | Template can start now |
+| [#169](https://github.com/bogomazov-us/observability-assessment/issues/169) · 3.3a Instructions and renderer | 2.3 | Integration · independent |
+| [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b Prepare integration | 3.1, 3.3a | Waiting |
 | [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b Lifecycle | 1.2a, 3.1 | Waiting |
 | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2 Preflight | 3.1, 1.2b | Waiting |
-| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | 3.2, 3.3 | Waiting |
+| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | 3.2, 3.3b | Waiting |
 | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b Comparison | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a | Waiting |
 | [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b | Waiting |
-| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2 Grouping | 2.4, 4.1, 3.5 | Pure grouping tests can start after 4.1 |
-| [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 Adjudication | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2 | Waiting |
+| [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a Grouping algorithm | 4.1 | Analytics · independent |
+| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 4.1, 3.5, 4.2a | Waiting |
+| [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 Adjudication | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b | Waiting |
 | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 Report | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 | Waiting |
 | [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 | Waiting |
 | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6 Full offline cycle | 5.1, 3.5 | Waiting |
