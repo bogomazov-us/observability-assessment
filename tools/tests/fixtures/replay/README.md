@@ -20,7 +20,13 @@ and combined engagements of story 5.5 are at the end, in
   (from the evidence in the snapshot), its verdict and whether it was supplied, read separately,
   and the populations they give, the agreement denominator among them.
 - `shapes.py` is the fixture's own reading of the grouping rules, so the test can show the stubs
-  give the shapes `runs.yml` promises. Story 4.2 owns grouping; its tests replace this check.
+  give the shapes `runs.yml` promises. The 4.2a check in `tools/tests/test_replay_findings.sh`
+  compares the production grouping directly with the expected groups for every completed
+  run, including both sides of the combined fixture.
+- `collision-run.yml` is an extra comparison-only run for `tools/tests/test_replay_grouping.sh`.
+  Two stage 4 catalogs register identical checks under matching and differing ids. The third
+  pair joins only through the frozen input and a shared unit. Both types exercise this case.
+  It stays outside the arm and reporting samples.
 - `check_fixture.py` checks `reference.yml` and every stub run against their files. The test
   runs it on the fixture and on broken copies, each of which must fail.
 - The test is `tools/tests/test_replay_fixture.sh`.

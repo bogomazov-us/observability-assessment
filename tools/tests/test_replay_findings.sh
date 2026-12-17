@@ -9,6 +9,8 @@ trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 python3 - "$T" <<'PY'
 import datetime
+import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -17,8 +19,10 @@ import yaml
 
 fx = Path("tools/tests/fixtures/replay")
 sys.path[:0] = ["tools", str(fx)]
+import recordcheck
 import shapes
 import replay
+from replay_grouping import group_findings
 from replay_findings import FindingReader, parse_finding, service_ids
 
 
@@ -124,10 +128,36 @@ def check_side(repo, store, kind):
         assert reference["F-018"].model is None
         assert "F-020" not in reference
         assert reader.run({"F-001": "**Model:** sre"}) == {}
+    # 4.2a supplies definition sets explicitly. In the fixtures the reference
+    # notes are available at the tag, outside the findings-only reference store.
+    inputs = shapes.shared(stage / "snapshot/assessment")
+    notes = "assessment/" + ("sre/" if sre else "") + "stage-4-notes.md"
+    ref_notes = subprocess.check_output(["git", "-C", repo, "show", prefix + "reference:" + notes], text=True)
+    reference_ids = set(re.findall(r"^\| (E-\d+) \|", ref_notes, re.M))
+    assert reference_ids and inputs
+    randomizer = random.Random(42)
+
+    def shuffled(mapping):
+        items = list(mapping.items())
+        randomizer.shuffle(items)
+        return dict(items)
+
     for run in load(source / "stub/runs.yml")["runs"]:
         folder = source / "stub" / run["run"] / "assessment/findings"
         outputs = {path.stem: path.read_text() for path in folder.glob("F-*.md")}
-        compare(reader.run(outputs), folder, {fid for fid, f in truth.items() if f.get("class") == "context_finding"})
+        found = reader.run(outputs)
+        compare(found, folder, {fid for fid, f in truth.items() if f.get("class") == "context_finding"})
+        if run["outcome"] != "completed":
+            assert not run["groups"]
+            continue
+        run_ids = set(recordcheck.defined("E", [folder.parents[1] / notes]))
+        catalogs = dict(input_ids=inputs, reference_ids=reference_ids, run_ids=run_ids)
+        result = group_findings(t, reference, found, **catalogs)
+        actual = [dict(shape=g.shape, reference=list(g.reference), replay=list(g.replay), flags=list(g.flags))
+                  for g in result]
+        assert actual == run["groups"], (kind, run["run"], actual)
+        for _ in range(10):
+            assert group_findings(t, shuffled(reference), shuffled(found), **catalogs) == result
     print("✓", repo.name, t, "reference and runs")
 
 
