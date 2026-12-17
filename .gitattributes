@@ -1,0 +1,2 @@
+# Keep root replay metadata out of kit source archives.
+/replay export-ignore

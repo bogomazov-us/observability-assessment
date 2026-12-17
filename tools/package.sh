@@ -24,6 +24,8 @@
 #   status.showUntrackedFiles says);
 # - the manifest, a source, a state file or the decision register is not a regular committed
 #   file (missing, a directory, a symbolic link, a submodule); paths are literal, not patterns;
+# - a path in replay/ or under the recorded store, even for a draft. The delivery
+#   sources themselves may be identical to their frozen copies;
 # - a report, evidence or deliver path that is absolute, has a "." or ".." part, or a part that
 #   is hidden (starts with "."), __MACOSX, scratch, progress, reviews or exports: working files
 #   and raw exports do not leave, through a PDF or as a file, even when listed;
@@ -106,7 +108,27 @@ cleanup() { rm -rf "$TMP"; [ -z "$STAGE" ] || rm -rf "$STAGE"; }
 trap cleanup EXIT
 SNAP="$TMP/snap"; mkdir -p "$SNAP"
 # take REPO_PATH from the commit to SNAP/DEST
-take() { mkdir -p "$(dirname "$SNAP/$2")"; git -C "$BASE" cat-file blob "$SHA:$1" > "$SNAP/$2"; }
+ROOT="$(git -C "$BASE" rev-parse --show-toplevel)"
+python3 -IB "$HERE/package-paths.py" "$ROOT" "$SHA" "$MANIFEST" "$OUTDIR" > "$TMP/exclusions" ||
+  refuse "could not establish replay boundaries"
+take() {
+  local excluded ancestor
+  case "/$1/" in */replay/*) refuse "$1 is a replay path" ;; esac
+  while IFS= read -r -d '' excluded; do
+    case "$ROOT/$1/" in "$excluded/"*) refuse "$1 is inside the replay store" ;; esac
+    # On a case-insensitive volume Git and retention can spell the same
+    # directory differently. Check every existing ancestor before cat-file.
+    ancestor="$1"
+    while [ -n "$ancestor" ]; do
+      if [ "$ROOT/$ancestor" -ef "$excluded" ]; then
+        refuse "$1 is inside the replay store"
+      fi
+      case "$ancestor" in */*) ancestor="${ancestor%/*}" ;; *) break ;; esac
+    done
+  done < "$TMP/exclusions"
+  mkdir -p "$(dirname "$SNAP/$2")"
+  git -C "$BASE" cat-file blob "$SHA:$1" > "$SNAP/$2"
+}
 
 regular "$REL$MNAME" || refuse "the manifest $MNAME is not a regular file committed at $COMMIT"
 take "$REL$MNAME" "$MNAME"
@@ -256,6 +278,8 @@ PY
 
 # Publish. The new package is assembled in DIR; an earlier one is moved aside to a backup that
 # the exit trap does not remove, and moved back if the new one cannot be put in place.
+python3 -IB "$HERE/package-paths.py" "$ROOT" "$SHA" "$MANIFEST" "$OUTDIR" \
+  "$OUTDIR/$PKG" "$OUTDIR/$PKG.zip" >/dev/null || refuse "unsafe publication path"
 mkdir -p "$OUTDIR" 2>/dev/null || refuse "cannot create $OUTDIR"
 if [ $REPLACE -eq 0 ] && { [ -e "$OUTDIR/$PKG" ] || [ -e "$OUTDIR/$PKG.zip" ]; }; then
   refuse "$OUTDIR/$PKG already exists; pass --replace to replace it"

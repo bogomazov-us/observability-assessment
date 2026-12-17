@@ -77,10 +77,14 @@ for i in "${!CODE[@]}"; do
   [ -d "${CODE[$i]}" ] || { echo "--code: no such directory: ${CODE[$i]}" >&2; exit 2; }
   CODE[$i]="$(abs "${CODE[$i]}")"
 done
-SCRATCH="${SCRATCH:-$REPO/.scratch}"; mkdir -p "$SCRATCH"; SCRATCH="$(abs "$SCRATCH")"
+SCRATCH="${SCRATCH:-$REPO/.scratch}"
 # Without --assessment: observability, and instructions without the "Types" block, as in 0.14.
 has() { case " ${TYPES[*]-} " in *" $1 "*) return 0 ;; esac; return 1; }
 OBS=1; [ ${#TYPES[@]} -gt 0 ] && ! has observability && OBS=0
+SRE=0; if has sre; then SRE=1; fi
+python3 -IB "$KIT/tools/package-paths.py" --init "$KIT" "$REPO" "$SCRATCH" "$WORK" "$SKILLS" \
+  "$OBS" "$SRE" "$FACTS" "$DECISIONS" "$RISKS" "$NAME"
+mkdir -p "$SCRATCH"; SCRATCH="$(abs "$SCRATCH")"
 STATES="$WORK/engagement-state.yml"
 if has sre; then
   if [ "$OBS" = 1 ]; then STATES="$STATES and $WORK/sre/engagement-state.yml"; else STATES="$WORK/sre/engagement-state.yml"; fi
