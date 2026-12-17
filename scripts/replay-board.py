@@ -22,7 +22,7 @@ query {
       status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{name}}
       session:fieldValueByName(name:"Session ID"){...on ProjectV2ItemFieldTextValue{text}}
       content{...on Issue{
-        number state repository{nameWithOwner}
+        number title state repository{nameWithOwner}
         blockedBy(first:50){pageInfo{hasNextPage} nodes{number state repository{nameWithOwner}}}
         links:closedByPullRequestsReferences(first:10,includeClosedPrs:true){
           pageInfo{hasNextPage} nodes{...Pr}
@@ -109,6 +109,12 @@ def write(project, item, field, key, value):
             """:$v}}){__typename}}""", **args, v=value)
 
 
+def replay_issue(issue):
+    """Only Replay issues in this repository on the configured project."""
+    return bool(issue and issue.get("repository", {}).get("nameWithOwner") == REPO
+                and issue.get("title", "").startswith("[Replay "))
+
+
 def main():
     action = os.getenv("OPERATION") or "sync"
     target = int(os.getenv("ISSUE") or 0)
@@ -122,10 +128,10 @@ def main():
     matched = False
     for item in nodes(project["items"]):
         issue = item["content"]
-        if not issue or issue.get("repository", {}).get("nameWithOwner") != REPO:
+        if not replay_issue(issue):
             continue
         number = issue["number"]
-        if not 143 <= number <= 161 or (action != "sync" and target != number):
+        if action != "sync" and target != number:
             continue
         owner = (item["session"] or {}).get("text", "")
         old = (item["status"] or {}).get("name")
