@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # JSON Schema (draft-07), written in YAML, for a replay's manifest, version 2 (replay/manifest.yml
 # for observability, replay/sre/manifest.yml for SRE, in the engagement repository;
-# planning/replay, stories 2.2 and 2.5). tools/replay.py snapshot writes it once; nobody edits
-# it. It records what the store holds, by path, artifact class, SHA-256 and source commit, with
+# planning/replay, stories 2.2, 2.5 and 2.4). tools/replay.py snapshot writes it once; the first
+# prepare adds frozen, once (story 2.4); nobody edits it. It records what the store holds, by path, artifact class, SHA-256 and source commit, with
 # both boundaries, their reasons, each finding's original id, creation commit and provenance, the
 # input attribution record's rows and hash, and the checks that held. It holds no file content:
 # no field here takes a file's text. tools/replay.md, "Snapshot" and "Reading a manifest", is the
@@ -74,19 +74,7 @@ properties:
             properties:
               file: {enum: [attribution-input.yml, sre/attribution-input.yml]}
               sha256: {$ref: '#/definitions/sha256'}
-              rows:
-                type: array
-                items:
-                  type: object
-                  additionalProperties: false
-                  required: [id, creation_commit, type, reason, actor, date]
-                  properties:
-                    id: {$ref: '#/definitions/finding_id'}
-                    creation_commit: {$ref: '#/definitions/commit'}
-                    type: {enum: [observability, sre, unresolved]}
-                    reason: {$ref: '#/definitions/text'}
-                    actor: {$ref: '#/definitions/text'}
-                    date: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
+              rows: {type: array, items: {$ref: '#/definitions/attribution_row'}}
   reference:
     description: The reference commit, the confirmation that closed that run of stage 4, and the person's reason.
     $ref: '#/definitions/boundary'
@@ -165,6 +153,34 @@ properties:
             creation_commit: {$ref: '#/definitions/commit'}
             provenance: {$ref: '#/definitions/provenance'}
             attribution: {$ref: '#/definitions/attribution'}
+  frozen:
+    description: >-
+      Written by the first prepare (story 2.4), never by snapshot and never again: the UTC date,
+      the eligibility sheet's hash and, for a combined reference, the reference attribution
+      record's rows and hash (null for a reference of one type). Both arms run under these
+      hashes, and group refuses when either file changed (RM18).
+    type: object
+    additionalProperties: false
+    required: [date, sheet, attribution]
+    properties:
+      date: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
+      sheet:
+        type: object
+        additionalProperties: false
+        required: [file, sha256]
+        properties:
+          file: {enum: [stage-4/eligibility.yml, sre/stage-4/eligibility.yml]}
+          sha256: {$ref: '#/definitions/sha256'}
+      attribution:
+        oneOf:
+          - type: 'null'
+          - type: object
+            additionalProperties: false
+            required: [file, sha256, rows]
+            properties:
+              file: {enum: [stage-4/attribution.yml, sre/stage-4/attribution.yml]}
+              sha256: {$ref: '#/definitions/sha256'}
+              rows: {type: array, items: {$ref: '#/definitions/attribution_row'}}
   left_out:
     description: The other files at the input, not stage 4's inputs, written nowhere; listed by path only.
     type: array
@@ -176,6 +192,18 @@ properties:
         path: {$ref: '#/definitions/path'}
         class: {enum: [process_record, not_an_input, other_type]}
 definitions:
+  attribution_row:
+    description: A row of an attribution record, input or reference, as a person wrote it and the tool checked it.
+    type: object
+    additionalProperties: false
+    required: [id, creation_commit, type, reason, actor, date]
+    properties:
+      id: {$ref: '#/definitions/finding_id'}
+      creation_commit: {$ref: '#/definitions/commit'}
+      type: {enum: [observability, sre, unresolved]}
+      reason: {$ref: '#/definitions/text'}
+      actor: {$ref: '#/definitions/text'}
+      date: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
   text:
     type: string
     pattern: '\S'

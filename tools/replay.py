@@ -39,15 +39,33 @@
         changed or extra file refuses. No git history and no source path is read; nothing is
         written
 
+    tools/replay.py eligibility|prepare|group [--assessment observability|sre] [--repo DIR]
+                                              [--decisions FILE]
+        story 2.4, D10, FR7; each after the retention check for the type and verify_store().
+        eligibility writes the type's eligibility sheet (STORE[/sre]/stage-4/eligibility.yml) from
+        its reference in the store, and for a combined reference the reference attribution record
+        (attribution.yml beside it), once. prepare, in this version its first check only, refuses
+        until the record holds row by row (the input record's checks) and agrees with the other
+        type's frozen records, and the sheet covers the type's reference population once, filled;
+        its first run freezes both hashes in the manifest (frozen), and a later run refuses a
+        change. group, in this version its first check only, refuses before the freeze and when
+        either file changed since, or the frozen rows, the record and the sheet disagree
+
+snapshot, eligibility and prepare, which publish, hold the engagement's lock (an exclusive flock
+on the repository's top folder; engagement_lock()) from after the retention check until they
+return, so that reading the manifests, checking and publishing are one step across both types.
+
 Every subcommand that processes client data calls require_retention() first; a refusal stops it
 and there is no override. "Today" is always the UTC date of the clock: only a caller in Python
 (the tests) can pass another one, never the command line or the environment.
 
-Exit: 0 the record holds, the snapshot is written or verified, 1 refused (one line per reason, `file: RULE message`, on standard
+Exit: 0 the record holds, the snapshot is written or verified, the sheet written, frozen or
+unchanged, 1 refused (one line per reason, `file: RULE message`, on standard
 error), 2 usage. Rules: tools/replay.md.
 """
 import argparse
 import datetime
+import errno
 import hashlib
 import os
 import posixpath
@@ -57,6 +75,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 
 try:
@@ -64,6 +83,10 @@ try:
 except ImportError:
     print("replay.py: PyYAML is required (pip install pyyaml)", file=sys.stderr)
     sys.exit(2)
+try:
+    import fcntl
+except ImportError:  # no flock on this system: every command that publishes refuses (fail closed)
+    fcntl = None
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stagegate import STAGES, Report, confirmation_gaps, is_placeholder, is_text, parse_decisions  # noqa: E402
@@ -904,6 +927,15 @@ DRAFTING = ("draft", "handed_over", "returned")  # a stage 4 whose drafting is u
 # place: while it is there, or while only one of the folder and the manifest exists, the
 # publication is incomplete (RS18).
 INCOMPLETE = ".incomplete"
+# Story 2.4: the eligibility sheet and the reference attribution record, written by eligibility in
+# the type's stage-4 folder, beside snapshot/ and reference/ (verify walks only those two), and
+# frozen into the manifest at the first prepare.
+ELIGIBILITY = "eligibility.yml"
+ATTRIBUTION_REFERENCE = "attribution.yml"
+ELIGIBILITY_VALUES = ("eligible", "unavailable", "uncertain")  # D10
+SHEET_FIELDS = ("assessment", "reference_commit", "findings")
+SHEET_ROW_FIELDS = ("id", "supplied", "eligibility", "reason")
+FROZEN_FIELDS = ("date", "sheet", "attribution")
 
 
 def store_folder(assessment):
@@ -914,6 +946,16 @@ def store_folder(assessment):
 def attribution_input(assessment):
     """The type's input attribution record, from the store: beside its stage-4 folder."""
     return posixpath.join(TYPE_DIRS[assessment], ATTRIBUTION_INPUT)
+
+
+def sheet_path(assessment):
+    """The type's eligibility sheet, from the store: in its stage-4 folder (story 2.4)."""
+    return posixpath.join(store_folder(assessment), ELIGIBILITY)
+
+
+def attribution_reference(assessment):
+    """The type's reference attribution record, from the store: beside the sheet (story 2.4)."""
+    return posixpath.join(store_folder(assessment), ATTRIBUTION_REFERENCE)
 
 
 # The artifact classes of a replay of stage 4 (planning/replay/03-architecture.md, "Snapshot and
@@ -1022,6 +1064,7 @@ SNAPSHOT_RULES = {
     "RS26": "--supplied is given in a combined engagement",
     "RS27": "the combined marker disagrees with the other type's state file, or is malformed",
     "RS28": "the decision register is one of the other type's files",
+    "RS29": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
 }
 # The reasons a command that reads a manifest refuses it (tools/replay.md, "The manifest"): story
 # 2.3's verify and every later consumer call read_manifest().
@@ -1040,6 +1083,19 @@ MANIFEST_RULES = {
     "RM10": "a file the manifest lists is missing from the store",
     "RM11": "a stored file changed",
     "RM12": "the store holds a file or folder the manifest does not list",
+    # Story 2.4: the eligibility sheet and the reference attribution record (eligibility, prepare,
+    # group), each command after the retention check and verify_store().
+    "RM13": "the eligibility sheet is missing, cannot be read or is not its form",
+    "RM14": "the eligibility sheet does not cover every reference finding once and no other id",
+    "RM15": "a row of the eligibility sheet is not filled as D10 asks",
+    "RM16": "the reference attribution record is missing, not usable, or a row of it does not hold",
+    "RM17": "the reference attribution record contradicts the other type's frozen record",
+    "RM18": "the eligibility sheet or the reference attribution record changed since the first prepare",
+    "RM19": "nothing is frozen yet: the first prepare freezes the sheet",
+    "RM20": "the eligibility sheet or the reference attribution record is already written, or frozen",
+    "RM21": "a file cannot be written",
+    "RM22": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
+    "RM23": "the frozen rows, the frozen reference attribution record and the frozen sheet disagree",
 }
 
 
@@ -1370,25 +1426,38 @@ def read_attribution(path):
     try:
         with open(path, "rb") as f:
             data = f.read()
-        doc = yaml.load(data.decode("utf-8"), Loader=Loader)
-    except (OSError, UnicodeError) as e:
+    except OSError as e:
         return None, None, f"it cannot be read: {e}"
+    rows, why = attribution_doc(data)
+    return (None, None, why) if why else (rows, data, None)
+
+
+def attribution_doc(data):
+    """The rows of an attribution record's bytes (the input record, or the reference record of
+    story 2.4): (rows, None) or (None, why it is not the record's form): UTF-8, YAML read with the
+    replay's loader, which refuses a key given twice, a mapping with one key, rows:, a list."""
+    try:
+        doc = yaml.load(data.decode("utf-8"), Loader=Loader)
+    except UnicodeError as e:
+        return None, f"it cannot be read: {e}"
     except DuplicateKey as e:
-        return None, None, str(e)
+        return None, str(e)
     except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError) as e:
-        return None, None, f"it is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}"
+        return None, f"it is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}"
     if not isinstance(doc, dict) or set(doc) != {"rows"} or not isinstance(doc["rows"], list):
-        return None, None, "it is a mapping with one key, rows:, a list of rows"
-    return doc["rows"], data, None
+        return None, "it is a mapping with one key, rows:, a list of rows"
+    return doc["rows"], None
 
 
-def attribution_row(row, label, where):
+def attribution_row(row, label, where, rule="RS24"):
     """The structure of one attribution row, with no history: a mapping of exactly the fields id,
     creation_commit, type, reason, actor and date, filled; id a finding id, type observability,
     sre or unresolved, reason and actor text, date YYYY-MM-DD. (refusals, the row normalised or
-    None). The creation commit is checked against the history by the caller."""
+    None). The creation commit is checked against the history by the caller. rule is the
+    caller's: RS24 for the input record (snapshot), RM16 for the reference record (prepare);
+    the checks are the same."""
     if not isinstance(row, dict):
-        return [Refusal(where, "RS24", f"{label} is not a mapping of {', '.join(ATTRIBUTION_FIELDS)}")], None
+        return [Refusal(where, rule, f"{label} is not a mapping of {', '.join(ATTRIBUTION_FIELDS)}")], None
     fid = row.get("id")
     if is_text(fid):
         label = f"{label} ({fid.strip()})"
@@ -1396,57 +1465,121 @@ def attribution_row(row, label, where):
     for k in ATTRIBUTION_FIELDS:
         v = row.get(k)
         if k not in row or v is None or (isinstance(v, str) and not v.strip()) or holds_malformed(v):
-            out.append(Refusal(where, "RS24", f"{label}: {k} is missing or empty: each row has "
+            out.append(Refusal(where, rule, f"{label}: {k} is missing or empty: each row has "
                                               f"{', '.join(ATTRIBUTION_FIELDS)}"))
     for k in row:
         if k not in ATTRIBUTION_FIELDS:
-            out.append(Refusal(where, "RS24", f"{label}: {k!r} is not a field of a row "
+            out.append(Refusal(where, rule, f"{label}: {k!r} is not a field of a row "
                                               f"({', '.join(ATTRIBUTION_FIELDS)})"))
     if out:
         return out, None
     fid = fid.strip() if is_text(fid) else fid
     if not (is_text(fid) and FINDING_ID.fullmatch(fid)):
-        return [Refusal(where, "RS24", f"{label}: id is a finding id F-NNN, not {fid!r}")], None
+        return [Refusal(where, rule, f"{label}: id is a finding id F-NNN, not {fid!r}")], None
     t = row["type"]
     if t not in ATTRIBUTION_TYPES:
-        return [Refusal(where, "RS24", f"{label}: type {t!r} is not one of {', '.join(ATTRIBUTION_TYPES)}")], None
+        return [Refusal(where, rule, f"{label}: type {t!r} is not one of {', '.join(ATTRIBUTION_TYPES)}")], None
     if not is_text(row["reason"]) or not is_text(row["actor"]) or as_day(row["date"]) is None:
-        return [Refusal(where, "RS24", f"{label}: reason and actor are text and date YYYY-MM-DD")], None
+        return [Refusal(where, rule, f"{label}: reason and actor are text and date YYYY-MM-DD")], None
     cc = row["creation_commit"]
     return [], {"id": fid, "creation_commit": cc.strip() if is_text(cc) else cc, "type": t,
                 "reason": row["reason"].strip(), "actor": row["actor"].strip(), "date": as_day(row["date"]).isoformat()}
 
 
-def attribution_refusals(rows, unattributed, at_input, where):
+def attribution_refusals(rows, unattributed, at_input, where, rule="RS24", at="at the input"):
     """RS24 for the rows of an input attribution record: each a mapping of exactly the fields id,
     creation_commit, type, reason, actor and date, filled; the id of a finding at the input whose
     provenance the history leaves unattributed (unattributed: {id: creation commit}), once; the
     creation commit the full id of the one the history gives; the type observability, sre or
     unresolved; the date YYYY-MM-DD. Then every unattributed finding has its row.
-    (refusals, {id: row} of the rows that hold)."""
+    (refusals, {id: row} of the rows that hold). The reference attribution record (story 2.4) is
+    checked by the same rows with rule RM16, at "new at the reference": unattributed is then the
+    manifest's unattributed reference candidates, at_input the findings new at the reference whose
+    provenance the history settles, and the creation commit the manifest's."""
     out, good, seen = [], {}, set()
     for i, row in enumerate(rows, 1):
-        bad, ok = attribution_row(row, f"row {i}", where)
+        bad, ok = attribution_row(row, f"row {i}", where, rule)
         out += bad
         if ok is None:
             continue
         fid, label = ok["id"], f"row {i} ({ok['id']})"
         if fid in seen:
-            out.append(Refusal(where, "RS24", f"{label}: {fid} has a row already: one row per finding"))
+            out.append(Refusal(where, rule, f"{label}: {fid} has a row already: one row per finding"))
             continue
         seen.add(fid)
         if fid not in unattributed:
             why = ("its provenance is settled by the history, so it takes no row" if fid in at_input
-                   else "it is not a finding at the input")
-            out.append(Refusal(where, "RS24", f"{label}: {fid} is an unknown id here: {why}"))
+                   else f"it is not a finding {at}")
+            out.append(Refusal(where, rule, f"{label}: {fid} is an unknown id here: {why}"))
             continue
         cc = ok["creation_commit"]
         if cc != unattributed[fid]:
-            out.append(Refusal(where, "RS24", f"{label}: creation_commit {row['creation_commit']!r} is not {fid}'s "
+            out.append(Refusal(where, rule, f"{label}: creation_commit {row['creation_commit']!r} is not {fid}'s "
                                               f"creation commit in the history, {unattributed[fid]} (its full id)"))
             continue
         good[fid] = ok
     return out, good
+
+
+LOCK_WAIT = 60.0  # seconds a command waits for the engagement's replay lock before it refuses
+LOCK_POLL = 0.05
+
+
+def engagement_lock(root, seen=None):
+    """The engagement's replay transaction (tools/replay.md, "One publication at a time"): an
+    exclusive advisory lock (flock) on the engagement repository's top folder, one folder for both
+    types, opened with O_DIRECTORY and O_NOFOLLOW (open_folder(); its identity goes into seen). The
+    commands that publish attribution or a freeze (snapshot, eligibility, prepare) take it before
+    they read a manifest and hold it until they return, so that reading the manifests, checking
+    for a freeze, validating (the other type's records included) and publishing are one step;
+    verify and group publish nothing and do not take it. It waits at most LOCK_WAIT seconds.
+    (descriptor, None): held until the descriptor is closed or the process ends, however it ends;
+    or (None, why): another command holds it, or this system cannot lock (no flock, or flock not
+    supported on that file system). A command never runs unlocked."""
+    if fcntl is None or not hasattr(fcntl, "flock"):
+        return None, "this system has no flock, so the engagement's replay lock cannot be held"
+    if not DIR_FD:
+        return None, ("this system cannot open a folder without following a symbolic link (O_NOFOLLOW, "
+                      "O_DIRECTORY and dir_fd), so the engagement's replay lock is not taken")
+    fd, why = open_folder(root, None, root, seen)
+    if why:
+        return None, f"{why}: the engagement's replay lock is held on that folder"
+    wait = LOCK_WAIT
+    limit = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd, None
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                os.close(fd)
+                return None, (f"{root} cannot be locked ({e.strerror or e}): flock is not supported there, so the "
+                              "engagement's replay lock cannot be held")
+        if time.monotonic() >= limit:
+            os.close(fd)
+            return None, (f"another replay command of this engagement holds its lock ({root}) and did not release "
+                          f"it within {wait:g} seconds: run this again when it has finished")
+        time.sleep(LOCK_POLL)
+
+
+def lock_holds(locked, root, seen, when):
+    """After the lock is taken and the retention check run again under it: None when the
+    engagement repository the command now resolves (root, canonical) is the folder the lock is
+    held on (locked, its identity in seen); else why it is not: another path, or another folder
+    at that path (moved, replaced or relinked while the command waited). The command refuses
+    then (RM22, RS29), never processing a repository other than the one it locked; when says at
+    which check it was found."""
+    if root != locked:
+        return (f"the engagement repository is now {root}, and the engagement's lock is held on {locked} (found "
+                f"{when}): the command processes only the repository it locked")
+    try:
+        st = os.stat(root, follow_symlinks=False)
+    except OSError as e:
+        return f"{root} cannot be checked ({e.strerror or e}) {when}: the command processes only the repository it locked"
+    if not stat.S_ISDIR(st.st_mode) or (st.st_dev, st.st_ino) != seen.get(locked):
+        return (f"{root} is not the folder the engagement's lock is held on (another folder is there now; found "
+                f"{when}): the command processes only the repository it locked; run it again")
+    return None
 
 
 def attribution_folder_refusals(store, assessment):
@@ -1460,14 +1593,16 @@ def attribution_folder_refusals(store, assessment):
             for why in real_folders(store, sub)]
 
 
-def other_attribution(root, assessment):
-    """The other type's frozen input attribution: ({(id, creation commit): type}, refusals). Only a
-    manifest confirmed absent (its folder or file not found) freezes nothing. One that is there,
-    or whose presence cannot be checked, is read with read_manifest(), as strictly as any consumer
-    reads it: the whole record (RM06), its input attribution included (attribution_record_refusals():
-    present, null or exactly file, the type's record, sha256 and rows, each row as
-    attribution_row() checks an input record's, one per finding). Anything else refuses (RS24),
-    never read as nothing frozen."""
+def other_attribution(root, assessment, rule="RS24"):
+    """The other type's frozen attribution: ({(id, creation commit): (type, record)}, refusals),
+    record "input" for its manifest's input attribution, written with its snapshot, or
+    "reference" for its reference attribution record, frozen at its first prepare (story 2.4).
+    Only a manifest confirmed absent (its folder or file not found) freezes nothing. One that is
+    there, or whose presence cannot be checked, is read with read_manifest(), as strictly as any
+    consumer reads it: the whole record (RM06), its attributions included
+    (attribution_record_refusals(): present, null or exactly file, the type's record, sha256 and
+    rows, each row as attribution_row() checks an input record's, one per finding). Anything else
+    refuses (rule: RS24 for snapshot, RM17 for prepare), never read as nothing frozen."""
     other = OTHER[assessment]
     rel = MANIFESTS[other]
     where = os.path.join(root, *rel.split("/"))
@@ -1480,15 +1615,20 @@ def other_attribution(root, assessment):
         except FileNotFoundError:
             return {}, []
         except OSError as e:
-            return {}, [Refusal(where, "RS24", f"whether the {other} manifest is there cannot be checked "
+            return {}, [Refusal(where, rule, f"whether the {other} manifest is there cannot be checked "
                                                f"({e.strerror}): its input attribution must agree with this record")]
     m, out = read_manifest(root, other)
     if out:
-        return {}, [Refusal(where, "RS24", f"the {other} manifest, whose input attribution must agree with this "
+        return {}, [Refusal(where, rule, f"the {other} manifest, whose input attribution must agree with this "
                                            f"record, cannot be used ({r.rule}): {r.message}") for r in out]
-    # read_manifest() has checked its input attribution whole (attribution_record_refusals()).
+    # read_manifest() has checked both attributions whole (attribution_record_refusals()).
     _, rows = attribution_record_refusals(m["input"]["attribution"], other, "input attribution")
-    return {(r["id"], r["creation_commit"]): r["type"] for r in rows.values()}, []
+    frozen = {(r["id"], r["creation_commit"]): (r["type"], "input") for r in rows.values()}
+    fz = m.get("frozen")
+    if fz is not None:
+        _, rows = attribution_record_refusals(fz["attribution"], other, "frozen reference attribution")
+        frozen.update({(r["id"], r["creation_commit"]): (r["type"], "reference") for r in rows.values()})
+    return frozen, []
 
 
 def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(False, False), store=None):
@@ -1778,10 +1918,10 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
             frozen, unusable = other_attribution(held.root, assessment)
             out += unusable
             for fid, row in sorted(good.items()):
-                t = frozen.get((fid, row["creation_commit"]))
+                t, which = frozen.get((fid, row["creation_commit"]), (None, None))
                 if t is not None and t != row["type"]:
                     out.append(Refusal(where, "RS24", f"{fid} is attributed {row['type']} here and {t} in the "
-                                                      f"{OTHER[assessment]} manifest's input attribution record: "
+                                                      f"{OTHER[assessment]} manifest's {which} attribution record: "
                                                       "both types' records must agree"))
         for fid, c in sorted(unattributed.items()):
             if fid not in good and not why:
@@ -2114,7 +2254,8 @@ def read_manifest(root, assessment, path=None, seen=None):
     version 2 (RM02: a version 1 manifest is never migrated; snapshot again), one whose assessment
     is not the command's (RM03) or not the type whose folder it was read from (RM04), or whose
     store folders or input attribution record are not its type's (RM05), or that is not a whole
-    record of its form (RM06, manifest_refusals(), checked once RM02 to RM05 hold); its folder and
+    record of its form (RM06, manifest_refusals(), checked once RM02 to RM05 hold), the frozen
+    eligibility sheet and reference attribution record (story 2.4) included; its folder and
     file are never read through a link (RM01). seen ({path: (device, inode)}) holds what verify's
     publication check found: each folder on the way, and the manifest file, must still be that one
     (RM09), so the manifest read is the one checked."""
@@ -2180,6 +2321,12 @@ def read_manifest(root, assessment, path=None, seen=None):
         out.append(Refusal(where, "RM05", f"input attribution file is {att['file']!r}, not "
                                           f"{attribution_input(assessment)}, the {assessment} type's record in the "
                                           "store"))
+    fz = m.get("frozen")
+    for part, want in (("sheet", sheet_path(assessment)), ("attribution", attribution_reference(assessment))):
+        doc = fz.get(part) if isinstance(fz, dict) else None
+        if isinstance(doc, dict) and "file" in doc and doc["file"] != want:
+            out.append(Refusal(where, "RM05", f"frozen {part} file is {doc['file']!r}, not {want}, the {assessment} "
+                                              "type's in the store"))
     if not out:
         # The whole record, once its version, type and folders are the requested ones: a
         # consumer never reads a field the form does not define, a value of the wrong type
@@ -2289,7 +2436,7 @@ def manifest_refusals(m, assessment):
     def bad(msg):
         out.append(("RM06", msg))
 
-    for msg in fields_refusals(m, "the manifest", MANIFEST_FIELDS):
+    for msg in fields_refusals(m, "the manifest", MANIFEST_FIELDS, ("frozen",)):
         bad(msg)
     if not (type(m.get("stage")) is int and m.get("stage") == REPLAYED):
         bad(f"stage is {m.get('stage')!r}, not {REPLAYED}")
@@ -2344,6 +2491,10 @@ def manifest_refusals(m, assessment):
         rows = None
     else:
         msgs, rows = attribution_record_refusals(inp["attribution"], assessment, "input attribution")
+        out.extend(msgs)
+    frozen_rows = None
+    if "frozen" in m:
+        msgs, frozen_rows = frozen_refusals(m["frozen"], assessment)
         out.extend(msgs)
     checks = m.get("checks")
     if not (isinstance(checks, list) and checks):
@@ -2455,7 +2606,61 @@ def manifest_refusals(m, assessment):
                 "in input.supplied")
     if out:
         return out  # the relationships are read from records whose form holds
-    return boundary_refusals(m, assessment, combined, good, rows)
+    return boundary_refusals(m, assessment, combined, good, rows) + frozen_relation_refusals(m, combined, frozen_rows)
+
+
+def frozen_refusals(fz, assessment):
+    """The freeze a first prepare writes into the manifest (story 2.4), checked whole:
+    [(rule, message)], ({id: row} or None). A mapping of exactly date (the UTC date of the first
+    prepare, as text), sheet (exactly file, the type's sheet, which read_manifest() has checked
+    before, RM05, and sha256) and attribution (null, or the reference attribution record as
+    attribution_record_refusals() checks an input record's: file, sha256 and rows)."""
+    msgs = [("RM06", m_) for m_ in fields_refusals(fz, "frozen", FROZEN_FIELDS)]
+    if msgs:
+        return msgs, None
+    out = []
+    if not (isinstance(fz["date"], str) and as_day(fz["date"]) is not None):
+        out.append(("RM06", f"frozen.date is {fz['date']!r}, not a date written as text YYYY-MM-DD"))
+    sheet = fz["sheet"]
+    msgs = fields_refusals(sheet, "frozen.sheet", ("file", "sha256"))
+    out += [("RM06", m_) for m_ in msgs]
+    if not msgs and not (isinstance(sheet["sha256"], str) and SHA256.fullmatch(sheet["sha256"])):
+        out.append(("RM06", "frozen.sheet: sha256 is not a 64-character lowercase hex hash"))
+    msgs, rows = attribution_record_refusals(fz["attribution"], assessment, "frozen reference attribution")
+    out += msgs
+    return out, (None if out else rows)
+
+
+def frozen_relation_refusals(m, combined, rows):
+    """RM06: the frozen reference attribution, one to one with the manifest's findings. A reference
+    of one type (combined.reference false) has none (null); a combined one has the record, whose
+    rows are exactly the unattributed reference candidates (reference_findings.files of class
+    unattributed_finding), each with the candidate's creation commit. [(rule, message)]."""
+    fz = m.get("frozen")
+    if fz is None:
+        return []
+    out = []
+    att = fz["attribution"]
+    if not combined[1]:
+        if att is not None:
+            out.append(("RM06", "frozen reference attribution is a record, but the reference is of one type "
+                                "(combined.reference false): only a combined reference's unattributed findings "
+                                "take rows"))
+        return out
+    if att is None:
+        return [("RM06", "frozen reference attribution is null, but the reference is combined (combined.reference "
+                         "true): the record is frozen with the sheet")]
+    cands = {e["id"]: e for e in m["reference_findings"]["files"] if e["class"] == "unattributed_finding"}
+    for fid in sorted(set(rows) - set(cands)):
+        out.append(("RM06", f"frozen reference attribution gives {fid} a row, but {fid} is not an unattributed "
+                            "reference candidate"))
+    for fid in sorted(set(cands) - set(rows)):
+        out.append(("RM06", f"frozen reference attribution has no row for {fid}, an unattributed reference candidate"))
+    for fid in sorted(set(cands) & set(rows)):
+        if rows[fid]["creation_commit"] != cands[fid]["creation_commit"]:
+            out.append(("RM06", f"frozen reference attribution: {fid}'s creation commit is not the manifest's "
+                                f"({cands[fid]['creation_commit']})"))
+    return out
 
 
 def input_finding_class(provenance, attributed, assessment):
@@ -2685,11 +2890,39 @@ def write_snapshot(store, root, snap, text):
 
 
 def cmd_snapshot(a, today=None):
+    """snapshot: the retention check, then the engagement's lock (RS29 when it cannot be taken),
+    held while the other type's manifest is read (its frozen records, RS24) and the snapshot is
+    published, so that no prepare of the other type freezes in between."""
+    retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
+    seen = {}
+    lock, why = engagement_lock(retention.root, seen)
+    if why:
+        print(Refusal("snapshot", "RS29", why), file=sys.stderr)
+        return 1
+    try:
+        # Under the lock: the retention check again (the leave may have changed while it waited),
+        # and the repository still the folder locked; from here on it is the only root used.
+        locked = retention.root
+        retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
+        why = lock_holds(locked, retention.root, seen, "after the lock was taken")
+        if why:
+            print(Refusal("snapshot", "RS29", why), file=sys.stderr)
+            return 1
+        return snapshot_locked(a, today, retention, seen)
+    finally:
+        release(lock)
+
+
+def snapshot_locked(a, today, retention, seen):
     assessment = a.assessment
     state = a.state or STATES[assessment]
-    retention = require_retention(a.repo, a.decisions, None, today, assessment=assessment)
-    held, refusals = check_boundaries(a.repo, a.input_commit, a.reference_commit, a.reason_input,
+    held, refusals = check_boundaries(retention.root, a.input_commit, a.reference_commit, a.reason_input,
                                       a.reason_reference, state)
+    if held is not None:
+        why = lock_holds(retention.root, held.root, seen, "after the boundary checks")
+        if why:
+            print(Refusal("snapshot", "RS29", why), file=sys.stderr)
+            return 1
     if refusals:
         for r in refusals:
             print(r, file=sys.stderr)
@@ -2747,6 +2980,10 @@ def cmd_snapshot(a, today=None):
         return 1
     text = MANIFEST_HEAD + yaml.safe_dump(manifest(held, retention, snap, today), sort_keys=False,
                                           allow_unicode=True, width=10000)
+    why = lock_holds(retention.root, held.root, seen, "before publishing")
+    if why:  # the last look before anything is written
+        print(Refusal("snapshot", "RS29", why), file=sys.stderr)
+        return 1
     try:
         final, target = write_snapshot(retention.store, held.root, snap, text)
     except PublishError as e:
@@ -2785,7 +3022,7 @@ def shown_path(p):
     return p.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
-def publication_refusals(store, root, assessment, seen):
+def publication_refusals(store, root, assessment, seen, locked=False):
     """RM07 and RM09, before anything of the type's snapshot is read: its publication is complete.
     Every folder is opened as a handle, from the store and the repository root down (open_folder(),
     sub_folder()), never through a link, and its identity goes into seen ({path: (device, inode)}),
@@ -2793,7 +3030,11 @@ def publication_refusals(store, root, assessment, seen):
     type's folders in the store and under replay/ are real folders when present (RM09); then the
     marker stage-4/.incomplete, a temporary .stage-4.*.partial or .manifest.*.partial (story 2.2's
     two-step publication), or the stage-4 folder without the manifest or the manifest without the
-    folder refuse (RM07). Entries are checked and folders listed from their folder's handle; no
+    folder refuse (RM07). Under the engagement's lock (locked: eligibility and prepare), a
+    temporary .freeze.*.partial beside the manifest refuses too (RM07): no other freeze can be
+    under way then, so it is what an interrupted or failed freeze left. Without the lock (verify,
+    group) it is not looked at: the manifest is replaced by a rename, so a temporary file is never
+    read as the manifest. Entries are checked and folders listed from their folder's handle; no
     file is opened. A presence that cannot be checked is never taken for an absence (RM09)."""
     t = assessment
     if not DIR_FD:
@@ -2862,7 +3103,8 @@ def publication_refusals(store, root, assessment, seen):
             out.append(Refusal("verify", "RM07", f"{half} is there and {other} is not: the snapshot was left "
                                                  "incomplete; delete what is there under the leave, then snapshot "
                                                  "again"))
-        for top_fd, top, prefix in ((tfd, tpath, f".{STORE_STAGE}."), (mfd, mpath, ".manifest.")):
+        tops = [(tfd, tpath, (f".{STORE_STAGE}.",)), (mfd, mpath, (".manifest.", ".freeze.") if locked else (".manifest.",))]
+        for top_fd, top, prefixes in tops:
             if top_fd is None:
                 continue  # confirmed absent: it holds none
             try:
@@ -2872,7 +3114,14 @@ def publication_refusals(store, root, assessment, seen):
                                                      "snapshot was left incomplete cannot be checked"))
                 continue
             for n in sorted(names):
-                if n.startswith(prefix) and n.endswith(".partial"):
+                if not n.endswith(".partial"):
+                    continue
+                if n.startswith(".freeze.") and ".freeze." in prefixes:
+                    out.append(Refusal(os.path.join(top, n), "RM07", "a temporary file of a freeze that failed or was "
+                                                                     "interrupted: the manifest beside it is the one "
+                                                                     "that counts; delete the temporary file, then run "
+                                                                     "this again"))
+                elif any(n.startswith(x) for x in prefixes if x != ".freeze."):
                     out.append(Refusal(os.path.join(top, n), "RM07", "a temporary file of an interrupted snapshot: the "
                                                                      "publication is incomplete; delete it, the type's "
                                                                      "stage-4 folder and its manifest under the leave, "
@@ -2973,7 +3222,7 @@ def stored_hash(dir_fd, name, ident):
         os.close(fd)
 
 
-def verify_store(retention, assessment):
+def verify_store(retention, assessment, seen=None, locked=False):
     """Story 2.3, FR6: the type's snapshot in the store against its manifest, from the store
     alone; no git, and nothing of the source repository is read. (the manifest or None, counts,
     refusals). Run after the retention check, and in this order; a step that refuses stops verify
@@ -2989,10 +3238,13 @@ def verify_store(retention, assessment):
        beside the stage-4 folder, is there;
     5. only then each listed file is opened and hashed (RM11).
     Every folder is opened from the one above it, from the store down, never through a link, and
-    must be the folder checked before (device and inode, from step 1 on): another refuses (RM09)."""
+    must be the folder checked before (device and inode, from step 1 on): another refuses (RM09).
+    seen ({path: (device, inode)}), when a consumer gives it, keeps those identities after it
+    returns: the consumer reads the type's stage-4 folder, and the manifest, as verify checked them.
+    locked: the caller holds the engagement's lock (publication_refusals())."""
     root, store = retention.root, retention.store
-    seen = {}
-    out = publication_refusals(store, root, assessment, seen)
+    seen = {} if seen is None else seen
+    out = publication_refusals(store, root, assessment, seen, locked)
     if out:
         return None, {}, out
     m, out = read_manifest(root, assessment, seen=seen)
@@ -3113,6 +3365,617 @@ def cmd_verify(a, today=None):
     return 0
 
 
+# ---- eligibility, prepare and group: the sheet and its freeze (story 2.4) ----
+
+def population(m):
+    """The manifest's reference candidates, from the manifest alone: ({id: entry} of this type's
+    reference findings, supplied ones included; {id: entry} of the unattributed candidates, whose
+    population the reference attribution record decides; {id} of the findings new at the
+    reference whose provenance the history settles, this type's or the other's)."""
+    at_input = {e["id"] for e in m["snapshot"]["files"] if "id" in e}
+    mine, unattributed, settled = {}, {}, set()
+    for e in m["reference_findings"]["files"]:
+        if e["class"] == "unattributed_finding":
+            unattributed[e["id"]] = e
+        else:
+            mine[e["id"]] = e
+            if e["id"] not in at_input:
+                settled.add(e["id"])
+    settled |= {e["id"] for e in m["reference_findings"]["left_out"] if e["class"] == "other_type"}
+    return mine, unattributed, settled
+
+
+def stage_file(store, assessment, name, seen):
+    """A file of the type's stage-4 folder (the sheet or the reference attribution record), read
+    from the folder opened from the store down, never through a link, the folders held to the
+    identities verify_store() recorded (seen): (bytes, None); (None, None) only on a confirmed
+    not-found error; or (None, Refusal RM09): a link, not a regular file, an entry or file that
+    cannot be checked or opened, or a file that is not the one its check found."""
+    rel = store_folder(assessment)
+    path = os.path.join(store, *rel.split("/"), name)
+    fd, why = open_folders(store, rel, seen)
+    if why:
+        return None, Refusal(path, "RM09", f"{why}: the type's stage-4 folder is a real folder, never a link; "
+                                           "nothing in it is read")
+    try:
+        got, why = entry_in(fd, name)
+        if why:
+            return None, Refusal(path, "RM09", why)
+        if got is None:
+            return None, None
+        if stat.S_ISLNK(got[2]) or not stat.S_ISREG(got[2]):
+            return None, Refusal(path, "RM09", "is not a regular file (a symbolic link is never followed)")
+        try:
+            ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        except OSError as e:
+            return None, Refusal(path, "RM09", f"cannot be opened ({e.strerror or e}), though the check found it "
+                                               "there: never taken for absent")
+        try:
+            st = os.fstat(ffd)
+            if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != got[:2]:
+                return None, Refusal(path, "RM09", "is not the regular file the check found there")
+            chunks = []
+            while True:
+                chunk = os.read(ffd, 1 << 20)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            return b"".join(chunks), None
+        except OSError as e:
+            return None, Refusal(path, "RM09", f"cannot be read ({e.strerror or e})")
+        finally:
+            os.close(ffd)
+    finally:
+        os.close(fd)
+
+
+def reference_record_refusals(data, m, where):
+    """RM16: the reference attribution record's bytes against the manifest. Each row as an input
+    record's row (attribution_refusals(), the validator story 2.5's snapshot uses, with RM16): a
+    mapping of exactly id, creation_commit, type, reason, actor and date, filled; once per
+    finding; the id of an unattributed reference candidate, never one the history settles or a
+    finding not new at the reference; the type observability, sre or unresolved; the creation
+    commit the manifest's, in full. Then every candidate has its row. (refusals, {id: row})."""
+    rows, why = attribution_doc(data)
+    if why:
+        return [Refusal(where, "RM16", f"the reference attribution record cannot be used: {why}")], {}
+    _, unattributed, settled = population(m)
+    cands = {fid: e["creation_commit"] for fid, e in unattributed.items()}
+    out, good = attribution_refusals(rows, cands, settled, where, rule="RM16", at="new at the reference")
+    given = {r["id"].strip() for r in rows if isinstance(r, dict) and is_text(r.get("id"))}
+    for fid in sorted(cands):
+        if fid not in given:
+            out.append(Refusal(where, "RM16", f"{fid} is unattributed at the reference (created at {cands[fid]}, "
+                                              "where both stage 4s or neither were drafting): give it its row (id, "
+                                              "creation_commit, type, reason, actor, date)"))
+    return out, good
+
+
+def sheet_refusals(data, m, assessment, types, where):
+    """The eligibility sheet's bytes against the manifest and the reference attribution
+    (types: {id: type} of its rows; empty for a reference of one type). The form first (RM13): UTF-8
+    YAML, no key twice, a mapping of exactly assessment (the type), reference_commit (the
+    manifest's) and findings, a list of rows, each a mapping of exactly id (F-NNN), supplied (true
+    or false), eligibility and reason. Only when the form holds, together: coverage (RM14), every
+    finding of the type's reference population (its reference findings, supplied ones included,
+    and each unattributed candidate the record gives to the type) exactly once, no other id, each
+    row's supplied the manifest's; and the values (RM15), eligibility eligible, unavailable or
+    uncertain (D10), and a reason, text, for each not eligible. [Refusal]."""
+    def say(rule, msg):
+        return Refusal(where, rule, msg)
+    try:
+        doc = yaml.load(data.decode("utf-8"), Loader=Loader)
+    except UnicodeError as e:
+        return [say("RM13", f"the sheet cannot be read: {e}")]
+    except DuplicateKey as e:
+        return [say("RM13", f"the sheet {e}")]
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError) as e:
+        return [say("RM13", f"the sheet is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}")]
+    msgs = fields_refusals(doc, "the sheet", SHEET_FIELDS)
+    if msgs:
+        return [say("RM13", x) for x in msgs]
+    out = []
+    if doc["assessment"] != assessment or not isinstance(doc["assessment"], str):
+        out.append(say("RM13", f"the sheet's assessment is {doc['assessment']!r}, not {assessment}: each type has its "
+                               "own sheet"))
+    if doc["reference_commit"] != m["reference"]["commit"] or not isinstance(doc["reference_commit"], str):
+        out.append(say("RM13", f"the sheet's reference_commit is {doc['reference_commit']!r}, not the manifest's "
+                               f"{m['reference']['commit']}"))
+    rows = doc["findings"]
+    if not isinstance(rows, list):
+        return out + [say("RM13", "findings is not a list of rows")]
+    good = []
+    for i, row in enumerate(rows, 1):
+        label = f"row {i}"
+        msgs = fields_refusals(row, label, SHEET_ROW_FIELDS)
+        if msgs:
+            out += [say("RM13", x) for x in msgs]
+            continue
+        fid = row["id"]
+        if not (isinstance(fid, str) and FINDING_ID.fullmatch(fid)):
+            out.append(say("RM13", f"{label}: id is a finding id F-NNN, not {fid!r}"))
+            continue
+        if type(row["supplied"]) is not bool:
+            out.append(say("RM13", f"{label} ({fid}): supplied is true or false, not {row['supplied']!r}"))
+            continue
+        good.append((f"{label} ({fid})", row))
+    if out:
+        return out
+    mine, unattributed, _ = population(m)
+    want = {fid: e["supplied"] for fid, e in mine.items()}
+    want.update({fid: False for fid in unattributed if types.get(fid) == assessment})
+    seen = {}
+    for label, row in good:
+        fid = row["id"]
+        if fid in seen:
+            out.append(say("RM14", f"{label}: {fid} has a row already ({seen[fid]}): each reference finding once"))
+            continue
+        seen[fid] = label
+        if fid not in want:
+            if fid in unattributed:
+                t = types.get(fid)
+                why = (f"the reference attribution record gives it to {t}" if t else
+                       "the reference attribution record does not give it to this type")
+                out.append(say("RM14", f"{label}: {fid} is not in the {assessment} reference population: {why}; "
+                                       "delete its row"))
+            else:
+                out.append(say("RM14", f"{label}: {fid} is an unknown id here: it is not a reference finding of the "
+                                       f"{assessment} type in the manifest; delete its row"))
+            continue
+        if row["supplied"] != want[fid]:
+            out.append(say("RM14", f"{label}: supplied is {str(row['supplied']).lower()}, but the manifest has "
+                                   f"{fid} {'supplied' if want[fid] else 'not supplied'}"))
+        e, reason = row["eligibility"], row["reason"]
+        valid = isinstance(e, str) and e in ELIGIBILITY_VALUES
+        if not valid:
+            out.append(say("RM15", f"{label}: eligibility is {'not filled' if e is None else repr(e)}: it is one of "
+                                   f"{', '.join(ELIGIBILITY_VALUES)} (D10)"))
+        if reason is not None and not (is_text(reason) and not is_placeholder(reason)):
+            out.append(say("RM15", f"{label}: reason is text, or null for an eligible finding; not {reason!r}"))
+        elif valid and e != "eligible" and reason is None:
+            out.append(say("RM15", f"{label}: eligibility {e} needs a reason, text: why the snapshot does not "
+                                   "support the claim"))
+    for fid in sorted(set(want) - set(seen)):
+        out.append(say("RM14", f"{fid} has no row: the sheet covers every finding of the {assessment} reference "
+                               "population once"))
+    return out
+
+
+def contradiction_refusals(root, assessment, good, where):
+    """RM17: each row of the reference attribution record against the other type's frozen records
+    (its input attribution, and its reference attribution once its first prepare froze it), by
+    finding id and creation commit: both types' records must agree. The other type's manifest is
+    read whole, as other_attribution() reads it for snapshot; one that cannot be used refuses."""
+    frozen, out = other_attribution(root, assessment, rule="RM17")
+    for fid, row in sorted(good.items()):
+        t, which = frozen.get((fid, row["creation_commit"]), (None, None))
+        if t is not None and t != row["type"]:
+            out.append(Refusal(where, "RM17", f"{fid} is attributed {row['type']} here and {t} in the "
+                                              f"{OTHER[assessment]} manifest's {which} attribution record: both "
+                                              "types' records must agree"))
+    return out
+
+
+def frozen_check(retention, assessment, m, seen):
+    """What group (story 4.2), and every prepare after the first, runs after verify_store(): the
+    sheet and the reference attribution record are the files the first prepare froze, and agree
+    with what the manifest froze. In phases; a phase that refuses stops it:
+    1. RM19 when nothing is frozen;
+    2. the bytes: RM18 when the sheet's or the record's SHA-256 is not the frozen one, when one is
+       gone, or when a record is there and none was frozen; RM09 when one cannot be checked or read;
+    3. the record's rows (RM23): the record file, read as the first prepare read it (its rows as
+       reference_record_refusals() gives them), is the manifest's frozen rows, finding by finding
+       (matched by id: their order is not compared); the other type reads those rows alone, so
+       they must be the file's. When no row differs, phase 4 runs, whatever the order;
+    4. the sheet's population (RM23): the frozen sheet holds against the frozen rows as
+       sheet_refusals() checks it (every finding of the type's population once, the candidates the
+       rows give to the type included, no other id).
+    The other type's store is never read. [Refusal]."""
+    where = os.path.join(retention.root, *MANIFESTS[assessment].split("/"))
+    fz = m.get("frozen")
+    if fz is None:
+        return [Refusal(where, "RM19", "nothing is frozen: the first prepare checks the eligibility sheet and freezes "
+                                       "its hash (and, combined, the reference attribution record's) before any run")]
+    out, got = [], {}
+    for name, want, what in ((ELIGIBILITY, fz["sheet"]["sha256"], "the eligibility sheet"),
+                             (ATTRIBUTION_REFERENCE, (fz["attribution"] or {}).get("sha256"),
+                              "the reference attribution record")):
+        path = os.path.join(retention.store, *store_folder(assessment).split("/"), name)
+        data, bad = stage_file(retention.store, assessment, name, seen)
+        if bad:
+            out.append(bad)
+        elif data is None and want is not None:
+            out.append(Refusal(path, "RM18", f"{what} frozen on {fz['date']} is gone: it is read as frozen, never "
+                                             "written again"))
+        elif data is not None and want is None:
+            out.append(Refusal(path, "RM18", f"{what} is there, and none was frozen on {fz['date']}: the frozen "
+                                             "reference is of one type"))
+        elif data is not None and sha256(data) != want:
+            out.append(Refusal(path, "RM18", f"{what} changed since the first prepare ({fz['date']}): its SHA-256 is "
+                                             f"{sha256(data)}, the frozen {want}; eligibility is never adjusted after "
+                                             "a run"))
+        got[name] = (path, data)
+    if out:
+        return out
+    frozen_rows = (fz["attribution"] or {}).get("rows", [])
+    if fz["attribution"] is not None:
+        path, data = got[ATTRIBUTION_REFERENCE]
+        bad, good = reference_record_refusals(data, m, path)
+        if bad:
+            return [Refusal(path, "RM23", f"the reference attribution record frozen on {fz['date']} does not hold "
+                                          f"against the manifest ({r.rule}): {r.message}") for r in bad]
+        # By finding id: the order of the rows is not part of either record (RM06 does not fix it).
+        by_file, by_manifest = good, {r["id"]: r for r in frozen_rows}
+        for fid in sorted(set(by_file) | set(by_manifest)):
+            f, g = by_file.get(fid), by_manifest.get(fid)
+            if f != g:
+                out.append(Refusal(path, "RM23", f"{fid}: the manifest's frozen row is {g!r}, the record's "
+                                                 f"{f!r}: the rows the manifest froze are the record's, and the "
+                                                 "other type reads them alone"))
+        if out:
+            return out
+    path, data = got[ELIGIBILITY]
+    bad = sheet_refusals(data, m, assessment, {r["id"]: r["type"] for r in frozen_rows}, path)
+    return [Refusal(path, "RM23", f"the sheet frozen on {fz['date']} does not hold against the frozen reference "
+                                  f"attribution ({r.rule}): {r.message}") for r in bad]
+
+
+def eligibility_gate(retention, assessment, m, seen):
+    """The first prepare's check, before it freezes, after verify_store(), in phases; a phase that
+    refuses stops it, and nothing after it is read: (sheet bytes, record bytes or None, the
+    record's rows {id: row}, refusals).
+    1. read: the sheet (absent: RM13) and, for a combined reference, the record (absent: RM16); a
+       record there for a reference of one type refuses (RM16); RM09 when either cannot be checked;
+    2. the record's rows (RM16);
+    3. the sheet (RM13, then RM14 and RM15);
+    4. the record against the other type's frozen records (RM17)."""
+    store, folder = retention.store, store_folder(assessment)
+    sheet_at = os.path.join(store, *folder.split("/"), ELIGIBILITY)
+    record_at = os.path.join(store, *folder.split("/"), ATTRIBUTION_REFERENCE)
+    combined = m["combined"]["reference"]
+    sheet, bad = stage_file(store, assessment, ELIGIBILITY, seen)
+    out = [bad] if bad else []
+    record, bad = stage_file(store, assessment, ATTRIBUTION_REFERENCE, seen)
+    out += [bad] if bad else []
+    if not out and sheet is None:
+        out.append(Refusal(sheet_at, "RM13", "there is no eligibility sheet: eligibility writes it, and a person fills "
+                                             "it before the first prepare"))
+    if not out and combined and record is None:
+        out.append(Refusal(record_at, "RM16", "there is no reference attribution record, and the reference is "
+                                              "combined: eligibility writes it with the sheet"))
+    if not out and not combined and record is not None:
+        out.append(Refusal(record_at, "RM16", "a reference attribution record is there, and the reference is of one "
+                                              "type (combined.reference false): nothing takes a row; delete it"))
+    if out:
+        return None, None, {}, out
+    good = {}
+    if combined:
+        out, good = reference_record_refusals(record, m, record_at)
+        if out:
+            return None, None, {}, out
+    out = sheet_refusals(sheet, m, assessment, {fid: r["type"] for fid, r in good.items()}, sheet_at)
+    if out:
+        return None, None, {}, out
+    if combined:
+        out = contradiction_refusals(retention.root, assessment, good, record_at)
+        if out:
+            return None, None, {}, out
+    return sheet, record, good, []
+
+
+def replace_manifest(root, assessment, text, seen):
+    """The manifest replaced by text, once, for the freeze, under the engagement's lock: written to
+    a fresh temporary file (.freeze.*.partial) in the type's replay/ folder, opened from the root
+    down and held to the identities verify_store() recorded, given the manifest's own permission
+    bits (snapshot writes it 0644; a mode a person narrowed stays narrow), written, flushed
+    (fsync), and renamed over the manifest, which must still be the file read, checked before the
+    temporary file is made and again just before the rename. A failure removes the temporary file
+    and raises PublishError, with the temporary file when it could not be removed (residual)."""
+    rel = MANIFESTS[assessment]
+    name = posixpath.basename(rel)
+    where = os.path.join(root, *rel.split("/"))
+    folder = os.path.dirname(where)
+    fd, why = open_folders(root, posixpath.dirname(rel), seen)
+    if why:
+        raise PublishError(why, [])
+
+    def same():
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode) or seen.get(where) != (st.st_dev, st.st_ino):
+            raise OSError(f"{where} is not the manifest read (another file is there now)")
+        return st
+
+    tmp = None
+    try:
+        try:
+            mode = stat.S_IMODE(same().st_mode)
+            for _ in range(100):
+                cand = f".freeze.{os.getpid()}.{os.urandom(6).hex()}.partial"
+                try:
+                    tfd = os.open(cand, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                except FileExistsError:
+                    continue
+                tmp = cand
+                break
+            else:
+                raise OSError("no temporary name could be made")
+            try:
+                os.fchmod(tfd, mode)
+                view = memoryview(text.encode("utf-8"))
+                while view:
+                    n = os.write(tfd, view)
+                    if n <= 0:
+                        raise OSError("nothing could be written")
+                    view = view[n:]
+                os.fsync(tfd)
+            finally:
+                os.close(tfd)
+            same()
+            os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+            tmp = None
+        except OSError as e:
+            left = []
+            if tmp is not None:
+                try:
+                    os.unlink(tmp, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    left.append(os.path.join(folder, tmp))
+            raise PublishError(e.strerror or str(e), left) from e
+    finally:
+        os.close(fd)
+
+
+def sheet_text(m, assessment):
+    """The eligibility sheet eligibility writes: every reference finding of the type, a row each
+    (id, supplied, eligibility, reason), the supplied ones listed apart after the others, then the
+    unattributed candidates, each kept only when the reference attribution record gives it to the
+    type. Nothing a person fills is filled."""
+    mine, unattributed, _ = population(m)
+    def row(fid, supplied):
+        return f"  - id: {fid}\n    supplied: {'true' if supplied else 'false'}\n    eligibility:\n    reason:\n"
+    def key(fid):
+        return int(fid[2:]), fid
+    lines = [
+        f"# The eligibility sheet of the {assessment} replay (D10; tools/replay.md, \"Eligibility\"), written by\n",
+        "# tools/replay.py eligibility from the reference in the store. Before any run a person fills, for\n",
+        "# each reference finding, eligibility: eligible (the snapshot supports the claim), unavailable (it\n",
+        "# rests on reads made during stage 4) or uncertain, and a reason for each not eligible. Every\n",
+        "# reference finding once and no other id: prepare refuses until then. The first prepare freezes\n",
+        "# this file's hash in the manifest; an edit after it makes group refuse.\n",
+        f"assessment: {assessment}\n",
+        f"reference_commit: {m['reference']['commit']}\n",
+        "findings:\n",
+    ]
+    own = sorted((f for f in mine if not mine[f]["supplied"]), key=key)
+    sup = sorted((f for f in mine if mine[f]["supplied"]), key=key)
+    lines += [row(f, False) for f in own]
+    if sup:
+        lines.append("  # Supplied: a person wrote these before stage 4. Reproducing one is reported, never counted\n"
+                     "  # as a discovery, and none is in the agreement denominator.\n")
+        lines += [row(f, True) for f in sup]
+    if unattributed:
+        lines.append("  # Unattributed at the reference: keep a row only for a finding attribution.yml gives to\n"
+                     f"  # {assessment}; delete the others.\n")
+        lines += [row(f, False) for f in sorted(unattributed, key=key)]
+    if not mine and not unattributed:
+        lines[-1] = "findings: []\n"
+    return "".join(lines)
+
+
+def record_text(m, assessment):
+    """The reference attribution record eligibility writes in a combined engagement: a row for each
+    unattributed reference candidate, its id and creation commit (the manifest's), the rest for a
+    person to fill."""
+    _, unattributed, _ = population(m)
+    lines = [
+        f"# The reference attribution record of the {assessment} replay (tools/replay.md, \"Eligibility\"), written\n",
+        "# by tools/replay.py eligibility: a row for each finding new at the reference whose provenance the\n",
+        "# history leaves unattributed. A person fills type (observability, sre or unresolved), reason,\n",
+        "# actor and date (YYYY-MM-DD). The first prepare freezes it with the sheet.\n",
+    ]
+    if not unattributed:
+        return "".join(lines) + "rows: []\n"
+    lines.append("rows:\n")
+    for fid in sorted(unattributed, key=lambda f: (int(f[2:]), f)):
+        lines.append(f"  - id: {fid}\n    creation_commit: {unattributed[fid]['creation_commit']}\n    type:\n"
+                     "    reason:\n    actor:\n    date:\n")
+    return "".join(lines)
+
+
+def consumer(a, today, lock=False):
+    """The start every story 2.4 command shares: the retention check for the type; then, for a
+    command that publishes (lock: eligibility, prepare), the engagement's lock (engagement_lock();
+    RM22 when it cannot be taken); then verify_store() (the publication, the manifest through
+    read_manifest(), shared context, the inventory, every hash), before any file of the type's
+    stage-4 folder is read. (retention, manifest, seen, the lock's descriptor or None) or the
+    refusals printed and exit 1. Under the lock the retention check runs again, and the repository
+    must still be the folder locked (lock_holds(); RM22). The lock is released on every refusal
+    here, before the SystemExit propagates; after it returns, the caller releases it (release())."""
+    retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
+    seen, held = {}, None
+    if lock:
+        held, why = engagement_lock(retention.root, seen)
+        if why:
+            print(Refusal(retention.root, "RM22", why), file=sys.stderr)
+            sys.exit(1)
+    try:
+        if lock:
+            # The leave may have been withdrawn, or have expired, while the command waited: the
+            # retention check runs again under the lock, and its result is the one used.
+            locked = retention.root
+            retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
+            why = lock_holds(locked, retention.root, seen, "after the lock was taken")
+            if why:
+                print(Refusal(retention.root, "RM22", why), file=sys.stderr)
+                sys.exit(1)
+        m, _, rs = verify_store(retention, a.assessment, seen, locked=lock)
+        if rs:
+            for r in rs:
+                print(r, file=sys.stderr)
+            sys.exit(1)
+    except BaseException:  # a refusal (SystemExit) too: the lock is released before it propagates
+        release(held)
+        raise
+    return retention, m, seen, held
+
+
+def release(held):
+    """The engagement's lock, released (closing its descriptor drops the flock)."""
+    if held is not None:
+        os.close(held)
+
+
+def cmd_eligibility(a, today=None):
+    retention, m, seen, held = consumer(a, today, lock=True)
+    try:
+        return eligibility_write(retention, m, seen, a.assessment)
+    finally:
+        release(held)
+
+
+def eligibility_write(retention, m, seen, t):
+    """eligibility, under the engagement's lock: the sheet, and for a combined reference the
+    reference attribution record, each a new file, written once."""
+    folder = os.path.join(retention.store, *store_folder(t).split("/"))
+    combined = m["combined"]["reference"]
+    if m.get("frozen") is not None:
+        print(Refusal(os.path.join(retention.root, *MANIFESTS[t].split("/")), "RM20",
+                      f"the sheet was frozen on {m['frozen']['date']} by the first prepare: eligibility never writes "
+                      "it again"), file=sys.stderr)
+        return 1
+    fd, why = open_folders(retention.store, store_folder(t), seen)
+    if why:
+        print(Refusal(folder, "RM09", f"{why}: the type's stage-4 folder is a real folder, never a link"), file=sys.stderr)
+        return 1
+    try:
+        out = []
+        for name in (ELIGIBILITY, ATTRIBUTION_REFERENCE):
+            got, why = entry_in(fd, name)
+            if why:
+                out.append(Refusal(os.path.join(folder, name), "RM09", why))
+            elif got is not None:
+                out.append(Refusal(os.path.join(folder, name), "RM20", "is already there: eligibility writes the sheet "
+                                                                       "(and the record) once, for a person to fill; "
+                                                                       "to start again, delete what is there"))
+        if out:
+            for r in out:
+                print(r, file=sys.stderr)
+            return 1
+        files = [(ELIGIBILITY, sheet_text(m, t))] + ([(ATTRIBUTION_REFERENCE, record_text(m, t))] if combined else [])
+        made = []
+        try:
+            for name, text in files:
+                wfd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                made.append(name)
+                with os.fdopen(wfd, "wb") as f:
+                    f.write(text.encode("utf-8"))
+                    f.flush()
+                    os.fsync(f.fileno())
+        except OSError as e:
+            left = []
+            for name in made:
+                try:
+                    os.unlink(name, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    left.append(os.path.join(folder, name))
+            print(Refusal(folder, "RM21", f"the sheet cannot be written ({e.strerror or e}): "
+                                          + (f"these could not be removed and are left: {', '.join(left)}; delete "
+                                             "them, then run eligibility again" if left else
+                                             "what it had written is removed")), file=sys.stderr)
+            return 1
+    finally:
+        os.close(fd)
+    mine, unattributed, _ = population(m)
+    print(f"eligibility sheet written: {os.path.join(folder, ELIGIBILITY)}")
+    print(f"  reference findings: {', '.join(sorted(mine, key=lambda f: (int(f[2:]), f))) or 'none'}"
+          f" (supplied: {', '.join(f for f in sorted(mine) if mine[f]['supplied']) or 'none'})")
+    if combined:
+        print(f"  reference attribution record written: {os.path.join(folder, ATTRIBUTION_REFERENCE)}")
+        print(f"  unattributed at the reference: {', '.join(sorted(unattributed)) or 'none'}")
+    print("  a person fills them; the first prepare checks and freezes them")
+    return 0
+
+
+def cmd_prepare(a, today=None):
+    retention, m, seen, held = consumer(a, today, lock=True)
+    try:
+        return prepare_locked(retention, m, seen, a.assessment, today)
+    finally:
+        release(held)
+
+
+def prepare_locked(retention, m, seen, t, today):
+    """prepare, under the engagement's lock, after verify_store() read the manifest: frozen, the
+    files against the freeze (frozen_check()); else the first prepare's check
+    (eligibility_gate(), the other type's frozen records read now, under the lock), then the freeze,
+    published once."""
+    target = os.path.join(retention.root, *MANIFESTS[t].split("/"))
+    if m.get("frozen") is not None:
+        out = frozen_check(retention, t, m, seen)
+        if out:
+            for r in out:
+                print(r, file=sys.stderr)
+            return 1
+        both = m["frozen"]["attribution"] is not None
+        print(f"eligibility frozen on {m['frozen']['date']}: the sheet{' and the reference attribution record' if both else ''} "
+              f"{'are' if both else 'is'} the frozen {'ones' if both else 'one'}")
+        print("  the workspace and the run ledger come with story 3.1")
+        return 0
+    sheet, record, good, out = eligibility_gate(retention, t, m, seen)
+    if out:
+        for r in out:
+            print(r, file=sys.stderr)
+        return 1
+    new = dict(m)
+    new["frozen"] = {
+        "date": (today or today_utc()).isoformat(),
+        "sheet": {"file": sheet_path(t), "sha256": sha256(sheet)},
+        "attribution": None if record is None else {"file": attribution_reference(t), "sha256": sha256(record),
+                                                    "rows": [good[k] for k in sorted(good)]},
+    }
+    wrong = manifest_refusals(new, t)
+    if wrong:  # never written: the freeze must be a whole manifest that read_manifest() takes
+        print(Refusal(target, "RM21", f"the freeze would not be a whole manifest: {wrong[0][1]}"), file=sys.stderr)
+        return 1
+    text = MANIFEST_HEAD + yaml.safe_dump(new, sort_keys=False, allow_unicode=True, width=10000)
+    try:
+        replace_manifest(retention.root, t, text, seen)
+    except PublishError as e:
+        left = (f"; its temporary file could not be removed and is left: {', '.join(e.residual)}: delete it (the next "
+                "prepare refuses while it is there, RM07)" if e.residual else "; its temporary file is removed")
+        print(Refusal(target, "RM21", f"the freeze cannot be written ({e}): the manifest is as it was{left}"),
+              file=sys.stderr)
+        return 1
+    mine, _, _ = population(m)
+    print(f"eligibility frozen in {MANIFESTS[t]} on {new['frozen']['date']}")
+    print(f"  sheet: {sheet_path(t)}, sha256 {new['frozen']['sheet']['sha256']}")
+    if record is not None:
+        print(f"  reference attribution record: {attribution_reference(t)}, sha256 "
+              f"{new['frozen']['attribution']['sha256']}; "
+              + (", ".join(f"{k} {good[k]['type']}" for k in sorted(good)) or "no row"))
+    print("  both arms run under these hashes; group refuses if either changes")
+    print("  the workspace and the run ledger come with story 3.1")
+    return 0
+
+
+def cmd_group(a, today=None):
+    retention, m, seen, _ = consumer(a, today)
+    out = frozen_check(retention, a.assessment, m, seen)
+    if out:
+        for r in out:
+            print(r, file=sys.stderr)
+        return 1
+    both = m["frozen"]["attribution"] is not None
+    print(f"group: the eligibility sheet{' and the reference attribution record' if both else ''} "
+          f"{'are the ones' if both else 'is the one'} frozen on {m['frozen']['date']}")
+    print("  grouping itself comes with story 4.2")
+    return 0
+
+
 def main(argv=None, today=None):
     """The command line. today is not an option: only a Python caller (the tests) passes it."""
     ap = argparse.ArgumentParser(prog="replay.py", description="Replay a confirmed stage 4 under a retention record.")
@@ -3143,6 +4006,17 @@ def main(argv=None, today=None):
     v.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
     v.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE,
                    help=f"the assessment type whose snapshot is verified (default: {DEFAULT_TYPE})")
+    for name, what in (("eligibility", "write the type's eligibility sheet (and, combined, its reference attribution "
+                                        "record) from the reference in the store"),
+                       ("prepare", "in this version: check the filled sheet and record, and freeze their hashes in the "
+                                   "manifest at the first prepare (the workspace comes with story 3.1)"),
+                       ("group", "in this version: the check group runs first, that the sheet and record are the "
+                                 "frozen ones (grouping comes with story 4.2)")):
+        c = sub.add_parser(name, help=what)
+        c.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
+        c.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
+        c.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE,
+                       help=f"the assessment type (default: {DEFAULT_TYPE})")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.repo):
         print(f"replay.py: {a.repo} is not a folder", file=sys.stderr)
@@ -3151,6 +4025,8 @@ def main(argv=None, today=None):
         return cmd_snapshot(a, today)
     if a.cmd == "verify":
         return cmd_verify(a, today)
+    if a.cmd in ("eligibility", "prepare", "group"):
+        return {"eligibility": cmd_eligibility, "prepare": cmd_prepare, "group": cmd_group}[a.cmd](a, today)
     return cmd_retention(a, today)
 
 

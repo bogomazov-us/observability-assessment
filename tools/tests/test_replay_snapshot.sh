@@ -264,7 +264,8 @@ check(m["manifest"] == 2 and m["assessment"] == "observability" and m["decision_
 # the schema
 S_ = yaml.safe_load(open(os.path.join(kit, "schemas/replay-manifest.schema.yml")))
 props = S_["properties"]
-check(set(S_["required"]) == set(m) == set(props), "schemas/replay-manifest.schema.yml: the manifest's keys, all required")
+check(set(S_["required"]) == set(m) == set(props) - {"frozen"},
+      "schemas/replay-manifest.schema.yml: the manifest's keys, all required; frozen is the first prepare's (story 2.4)")
 check(set(props["snapshot"]["properties"]["files"]["items"]["properties"]["class"]["enum"]) == set(replay.SNAPSHOT_CLASSES)
       and set(props["left_out"]["items"]["properties"]["class"]["enum"]) == set(replay.LEFT_OUT_CLASSES)
       and set(props["reference_findings"]["properties"]["files"]["items"]["properties"]["class"]["enum"]) == set(replay.REFERENCE_CLASSES)
@@ -280,7 +281,7 @@ else:
     Draft7Validator.check_schema(S_)
     errs = [e.message for e in Draft7Validator(S_).iter_errors(m)]
     check(not errs, f"the manifest validates against the schema {errs[:2]}")
-check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 29)}, "SNAPSHOT_RULES lists RS01 to RS28")
+check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 30)}, "SNAPSHOT_RULES lists RS01 to RS29")
 import re
 pat = re.compile(S_["definitions"]["path"]["pattern"])
 probe = ["a/b.md", "../a", "a/./b", "/a", "a//b", "a/", "a\\b", ".git/x", "x/.GIT", "x/.github/y", "a\x7fb", "a\x01b", ".hidden/x"]

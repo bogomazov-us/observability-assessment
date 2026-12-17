@@ -5,8 +5,11 @@ result with the confirmed findings ([backlog](../backlog.md) 33, in progress). A
 processes client data, so every subcommand that does starts with the retention check below.
 This version has that check, `snapshot`: the boundary checks, then the snapshot, the reference
 and the manifest, for either assessment type, observability or SRE (D13), `read_manifest()`,
-which every later command reads a manifest with, and `verify`, which checks a type's snapshot in
-the store against its manifest.
+which every later command reads a manifest with, `verify`, which checks a type's snapshot in
+the store against its manifest, and the eligibility sheet (story 2.4): `eligibility` writes it,
+`prepare` checks it and freezes it at its first run, and `group` refuses when it changed since.
+In this version `prepare` and `group` are those checks only: the workspace comes with story 3.1,
+grouping with story 4.2.
 
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
@@ -14,6 +17,9 @@ tools/replay.py snapshot [--assessment observability|sre] --input-commit A --ref
                          --reason-input TEXT --reason-reference TEXT [--supplied IDS] [--repo DIR]
                          [--decisions FILE] [--state PATH]
 tools/replay.py verify [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+tools/replay.py eligibility [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+tools/replay.py prepare [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+tools/replay.py group [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 ```
 
 `retention` finds the engagement repository that holds `DIR` (default: the current folder): its
@@ -531,11 +537,15 @@ workspace.
 | RS26 | `--supplied` is given and the input is in a combined engagement |
 | RS27 | At the input or the reference, `scope.combined` disagrees with the other type's state file being in the commit (true without it, absent or false with it), or is not `true` or `false`, or `scope` is not a mapping |
 | RS28 | `--decisions` names one of the other type's files, or a folder holding one |
+| RS29 | The engagement's replay lock cannot be taken: another command holds it past the wait, or this system cannot lock (no `flock`, or no way to open a folder without following a link); or, once it is held, the repository is no longer the folder locked (story 2.4; "One publication at a time") |
 
 Every reason found is reported. RS21 to RS28 are story 2.5's (RS27 and RS28 came from its review): the plan first proposed RS13 to
 RS17 for the first five, ids story 2.2 had already given, so they took the next free numbers. The
-retention check runs first and the boundary checks second;
-either refusing stops `snapshot` before a file is read or the store is looked at, so a past
+retention check runs first, then the engagement's lock is taken (RS29; story 2.4, "One
+publication at a time"), held until `snapshot` returns; under it the retention check runs again,
+and the repository must still be the folder locked (RS29); the boundary checks run third, on that
+folder; any of
+them refusing stops `snapshot` before a file is read or the store is looked at, so a past
 `delete_by` refuses with RT09 alone even when a snapshot exists. Exit 0 when the snapshot is
 written (it prints the checks that held, the counts by class, the supplied ids and the
 manifest's path), 1 refused, 2 on a usage error (a malformed `--supplied` among them).
@@ -611,7 +621,17 @@ manifest alone (the history is not read, and RM06 does not claim to prove it):
   type's, left out (`other_type`). The mixed boundaries (an input of one type and a combined
   reference, or the reverse) follow each rule at its own boundary.
 
-`snapshot` reads the other type's manifest the same way, for its frozen attribution (RS24).
+`snapshot` reads the other type's manifest the same way, for its frozen attribution (RS24): its
+input attribution and, once its first `prepare` has frozen one, its reference attribution record.
+
+**The freeze (story 2.4)** is the one field `snapshot` does not write: the first `prepare` adds
+`frozen` (below, "Eligibility"), and read_manifest() takes a manifest with or without it. When it
+is there it is checked whole too: exactly `date` (text, `YYYY-MM-DD`), `sheet` (exactly `file`,
+the type's sheet, and `sha256`) and `attribution`; the files are typed store paths (RM05), the
+rest is RM06. `attribution` is null for a reference of one type (`combined.reference` false); for
+a combined one it is the reference attribution record, `file`, `sha256` and `rows`, each row as
+an input record's, and the rows are exactly the unattributed reference candidates, each with the
+candidate's creation commit.
 
 ## Verify
 
@@ -685,6 +705,183 @@ Exit 0 when the snapshot holds (it prints the counts verified), 1 refused (one l
 | RM11 | A stored file's `sha256` hash, or the input attribution record's, is not the manifest's |
 | RM12 | The type's `snapshot/` or `reference/` holds a file or folder the manifest does not list (a folder that holds no listed file) |
 
+## Eligibility
+
+Before any run, a person sorts the type's reference findings (D10, FR7): **eligible** (the
+snapshot supports the claim), **unavailable** (it rests on reads made during stage 4) or
+**uncertain**, with a reason for each that is not eligible. The agent never decides what it is
+measured on. Three commands carry it, each for one type (`--assessment`, default observability):
+
+- `eligibility` writes the sheet, `STORE/stage-4/eligibility.yml` (`STORE/sre/stage-4/` for SRE),
+  from the type's reference in the store: a row per reference finding, the supplied ones listed
+  apart after the others, nothing filled. In a combined engagement (`combined.reference` true) it
+  also writes the **reference attribution record**, `attribution.yml` beside the sheet, with a row
+  for each finding new at the reference whose provenance the history leaves unattributed: its id
+  and creation commit, from the manifest, and `type`, `reason`, `actor` and `date` for the person.
+  Those findings are on the sheet too, after a comment: the person keeps a row only for one the
+  record gives to the type. It writes once: a sheet or record already there refuses (RM20), and
+  so does a frozen sheet. It writes nothing else, and nothing in `snapshot/` or `reference/`.
+- `prepare`, the first time, checks the filled sheet and record and freezes their hashes in the
+  manifest. Every later `prepare` runs under the frozen hashes: it refuses when either file
+  changed (RM18), and writes nothing. In this version that is all `prepare` does; the workspace,
+  the run id and the ledger come with story 3.1.
+- `group` refuses before the first `prepare` (RM19), when the sheet or the record is not the
+  file frozen (RM18), and when the frozen rows, the record and the sheet disagree (RM23). In this
+  version that check is all it does; grouping comes with story 4.2.
+
+```yaml
+# STORE/sre/stage-4/eligibility.yml, filled
+assessment: sre
+reference_commit: bdaa634…        # the manifest's
+findings:
+  - {id: F-014, supplied: false, eligibility: unavailable, reason: the claim rests only on a read stage 4 made}
+  - {id: F-015, supplied: false, eligibility: eligible, reason: null}
+  - {id: F-019, supplied: false, eligibility: eligible, reason: null}   # unattributed; the record gives it to sre
+
+# STORE/sre/stage-4/attribution.yml, filled
+rows:
+  - {id: F-019, creation_commit: a6876f6…, type: sre, reason: …, actor: engagement lead, date: 2027-07-02}
+  - {id: F-020, creation_commit: a6876f6…, type: unresolved, reason: …, actor: engagement lead, date: 2027-07-02}
+```
+
+Schema of the sheet: [replay-eligibility.schema.yml](../schemas/replay-eligibility.schema.yml).
+The record has the input record's form (`rows:`, each row `id`, `creation_commit`, `type`,
+`reason`, `actor`, `date`).
+
+**The population** the sheet covers is read from the manifest alone: the type's reference
+findings (`reference_findings.files` of class `reference_finding`, the supplied ones included),
+and each unattributed candidate (`unattributed_finding`) that the reference attribution record
+gives to the type. A candidate attributed to the other type or `unresolved` is in no row: it is
+outside this type's population, and `unresolved` keeps it out of both.
+
+**Each command starts the same way**, in this order, and a step that refuses stops it:
+
+1. The retention check, for the type (RT, RT15 included), before the manifest or the store is read.
+2. For `eligibility` and `prepare`, which publish, the engagement's lock (below; RM22 when it
+   cannot be taken), held until the command returns. Under it the retention check runs again, and
+   its result is the one used; the repository must still be the folder locked (RM22). `group`
+   publishes nothing and takes none.
+3. `verify_store()` whole: the publication, the manifest through `read_manifest()`, shared context
+   for a combined manifest, the inventory and every hash (RM01 to RM12). Each consumer reuses
+   `verify_store()` rather than calling `read_manifest()` itself: the sheet is generated from the
+   reference candidates and checked against their identities, so the stored candidates must be
+   the ones the manifest lists before either is trusted, and the identities verify recorded for
+   the store's folders and the manifest are kept and checked again when the stage-4 folder is
+   opened to read or write the sheet, and when the manifest is replaced for the freeze.
+4. The sheet and the record are read from the type's stage-4 folder, opened from the store down,
+   never through a link, each folder the one `verify_store()` checked (RM09 otherwise). A file is
+   missing only on a confirmed not-found error; one whose presence cannot be checked, that cannot
+   be opened, a link, a folder or a special file refuses (RM09), never a pass.
+
+**The first `prepare`** then checks, phase by phase, and stops at the first phase that refuses:
+
+1. Presence: the sheet (RM13); for a combined reference the record (RM16); for a reference of one
+   type no record (RM16).
+2. The record's rows (RM16), with the validator `snapshot` uses for the input record
+   (`attribution_refusals()`, story 2.5): each a mapping of exactly the six fields, filled; once
+   per finding; the id of an unattributed reference candidate, never one the history settles or a
+   finding not new at the reference; the type `observability`, `sre` or `unresolved`; the
+   creation commit the manifest's, in full. Then every candidate has its row.
+3. The sheet: its form (RM13), then together its coverage (RM14) and its values (RM15).
+4. The record against the other type's frozen records (RM17): its manifest's input attribution
+   and, once its first `prepare` froze one, its reference attribution record. The other type's
+   manifest is read whole, through `read_manifest()`; only one confirmed absent freezes nothing.
+5. The freeze: `frozen` is added to the manifest (below), which is replaced at once: a temporary
+   file `.freeze.*.partial` in the manifest's folder, made `0600` and given the manifest's own
+   permission bits (`snapshot` writes it `0644`; a mode a person narrowed stays narrow, never
+   broadened), written and flushed (`fsync`), then renamed over the manifest. The manifest must
+   still be the file `verify_store()` read, checked before the temporary file is made and again
+   just before the rename (RM21 otherwise). A failure leaves the manifest as it was and removes
+   the temporary file; one that cannot be removed is named in the refusal, never reported as
+   removed, and the next `eligibility` or `prepare` refuses while it is there (RM07) until a
+   person deletes it. `verify` and `group`, which hold no lock, do not look at it: the manifest is
+   replaced by a rename, so a temporary file is never read as the manifest.
+
+```yaml
+frozen:                            # the last field of the manifest, written by the first prepare
+  date: '2027-07-16'               # UTC
+  sheet: {file: sre/stage-4/eligibility.yml, sha256: …}
+  attribution:                     # null for a reference of one type
+    file: sre/stage-4/attribution.yml
+    sha256: …
+    rows: [{id: F-019, creation_commit: a6876f6…, type: sre, reason: …, actor: …, date: '2027-07-02'}, …]
+```
+
+The rest of the manifest stays as `snapshot` wrote it. The rows go into the manifest with the
+hash, as the input record's do, so the other type's `snapshot` and `prepare` read them from the
+manifest alone.
+
+**After the freeze** (`group`, and every later `prepare`) the files are checked against it in
+phases, each stopping at its first refusal: nothing frozen (RM19); the bytes, each file's hash the
+frozen one (RM18); then, where the record is there, its rows read as the first `prepare` read them
+are the manifest's frozen rows, finding by finding (RM23; matched by id, since neither record
+fixes the order of its rows), since the other type reads those rows alone; when no row differs,
+whatever the order,
+then the frozen sheet holds against those rows, its population the type's reference findings and
+the candidates the rows give it (RM23). The other type's store is never needed: its manifest is
+read alone.
+
+### One publication at a time
+
+The commands that publish attribution or a freeze, `snapshot`, `eligibility` and `prepare` for
+either type, take one lock for the engagement: an exclusive advisory lock (`flock`) on the
+engagement repository's top folder, the folder `git rev-parse --show-toplevel` gives, opened as a
+folder and never through a link. It is the same folder for both types, and it is not a file the
+tool makes: nothing is written for it, and nothing is left when a command ends. A command takes
+it after the retention check and before it reads any manifest, and holds it until it returns, so
+that reading the manifests, checking for a freeze, checking (the other type's frozen records
+included) and publishing are one step: of two commands that would publish contradicting
+attributions, or two first `prepare`s of one type, the second reads what the first published and
+refuses, or runs under the first one's freeze (RM17, RM18, RS24). The lock is released when the
+command returns, refusing or not, and by the system when its process ends, however it ends.
+
+- **Checked again under the lock.** The retention check runs before the lock is taken, so that
+  an engagement whose leave has lapsed refuses at once, and again once it is held: a leave
+  withdrawn, or expired, while the command waited refuses then (RT), before a manifest or the
+  store is read. The repository must still be the folder locked, by path and by identity (device
+  and inode): one moved, replaced or relinked while the command waited refuses (RM22, RS29), and
+  that folder is the only one the command processes.
+- **One folder, not every copy.** The lock is on one physical folder. Another clone, worktree or
+  copy of the engagement repository is another folder with its own lock, and a command run there
+  is not ordered against one run here, though both may publish to the same store. Every command
+  that may publish for an engagement at the same time as another must run against the same
+  control repository.
+- **Bounded wait.** A command waits up to 60 seconds for the lock, then refuses (RM22; RS29 for
+  `snapshot`) and reads nothing: run it again when the other has finished.
+- **Fail closed.** Where `flock` does not exist, or the file system does not support it, the
+  command refuses (RM22, RS29); it never runs unlocked. A file system that accepts `flock` but
+  does not hold it between machines (some network file systems) is not supported: run the
+  commands of one engagement on one machine.
+- **Advisory.** The lock orders the tool's own commands. A person editing the sheet, the record or
+  a manifest by hand is not stopped by it; the freeze checks (RM18, RM23) and the manifest's
+  identity check (RM21) are what catch that.
+- `verify` and `group` publish nothing and take no lock: a manifest is replaced by a rename, so
+  they read either the old one or the new one, whole. Unlocked, they check a file's identity more
+  than once; a legitimate replacement (a `prepare` freezing) that lands between two of those checks
+  makes them refuse with RM09 (it "changed while it was checked"). That refusal is safe, nothing
+  is taken from a half-read state, and running the command again reads the new manifest whole.
+
+| ID | Refuses when |
+|---|---|
+| RM13 | The sheet is missing (at `prepare`), is not YAML or cannot be decoded as text, has a key twice, or is not its form: exactly `assessment` (the type), `reference_commit` (the manifest's) and `findings`, a list of rows, each exactly `id` (`F-NNN`), `supplied` (`true` or `false`), `eligibility` and `reason` |
+| RM14 | The sheet does not cover the type's reference population once: a finding without a row, a row given twice, an id that is not in the population (unknown, a context finding, or a candidate the record gives to another type or `unresolved`), or a row whose `supplied` is not the manifest's |
+| RM15 | A row's `eligibility` is not `eligible`, `unavailable` or `uncertain` (null, not filled, included), a finding not eligible has no reason, or a reason is not text (a placeholder included) |
+| RM16 | For a combined reference, the reference attribution record is missing, not usable (not YAML, a key twice, not `rows:` a list), or a row does not hold (a field missing, extra or malformed, a duplicate, an id that is not an unattributed reference candidate, a type other than `observability`, `sre` or `unresolved`, a creation commit other than the manifest's), or a candidate has no row; for a reference of one type, a record is there |
+| RM17 | A row of the reference attribution record gives a finding (by id and creation commit) a type other than the other type's frozen input or reference attribution record does, or the other type's manifest is there and cannot be used |
+| RM18 | After the first `prepare` (`prepare` and `group`): the sheet's or the record's `sha256` hash is not the frozen one, a frozen file is gone, or a record is there and none was frozen |
+| RM19 | `group` runs before the first `prepare`: nothing is frozen |
+| RM20 | `eligibility` runs when the sheet or the record is already there, or the sheet is frozen |
+| RM21 | A file cannot be written: the sheet or record (what was written is removed; what could not be is named as left), or the freeze (the manifest is left as it was, and it is replaced only when it is still the file read; a temporary file that could not be removed is named as left) |
+| RM22 | The engagement's replay lock cannot be taken (`eligibility`, `prepare`): another command holds it past the 60-second wait, or this system cannot lock (no `flock`, or no way to open a folder without following a link); or, once it is held, the repository is no longer the folder locked |
+| RM23 | After the freeze: the reference attribution record, whose hash is the frozen one, does not give the manifest's frozen rows, by finding id (their order is not compared); or the frozen sheet does not hold against the frozen rows (its population) |
+
+RM07 (in `verify_store()`) also refuses, for `eligibility` and `prepare`, which run under the
+lock, a temporary `.freeze.*.partial` beside the manifest: a freeze that failed or was interrupted
+left it.
+
+Exit 0 when the sheet is written, frozen or found unchanged; 1 refused (one line per reason,
+`where: RULE message`, on standard error); 2 on a usage error.
+
 ## Rules this version decided
 
 Where the plan is silent, story 2.5 takes the smallest rule:
@@ -706,7 +903,8 @@ Where the plan is silent, story 2.5 takes the smallest rule:
   `sre/`. The SRE state may name a file in the shared working folder, where the kit finds it one
   folder up, unless the observability state names it too.
 - **The other type's frozen record** is its manifest's input attribution; reference attribution
-  is story 2.4's.
+  is story 2.4's, which adds the other type's frozen reference attribution record to what
+  `snapshot` compares an input record with.
 
 Story 2.3 (`verify`) takes these:
 
@@ -734,3 +932,42 @@ Story 2.3 (`verify`) takes these:
   for empty.
 - **The manifest's `decision_ref`** is not compared with the record's: the leave may be recorded
   again under a new decision. The record's check (RT) is what authorizes processing.
+
+Story 2.4 (`eligibility`, `prepare`, `group`) takes these:
+
+- **Ids.** The three commands consume a manifest and a store, so their refusals continue the
+  consumers' RM series: RM13 to RM15 for the sheet, RM16 and RM17 for the reference attribution
+  record, RM18 and RM19 for the freeze, RM20 and RM21 for writing. The record's row checks are the
+  input record's, the same code (`attribution_row()`, `attribution_refusals()`), under RM16.
+- **verify_store() first, reused whole.** Each command calls the retention check, then
+  `verify_store()`, which reads the manifest through `read_manifest()`; none reads the manifest on
+  its own. The sheet is made from and checked against the stored candidates, so they are verified
+  first, and the folder identities `verify_store()` recorded hold for every later read and write.
+- **The freeze is in the manifest**, as the plan places it: a `frozen` field the first `prepare`
+  adds, with the record's rows beside its hash, as the input record's are. The manifest is
+  replaced whole, from a temporary file renamed over it in its own folder.
+- **`prepare` and `group` are their checks only.** The plan gives `prepare` (story 3.1) and
+  `group` (story 4.2) much more; this version builds what freezing the sheet needs: the shared
+  checks (`eligibility_gate()`, `frozen_check()`) and the two commands that run them, which the
+  later stories extend.
+- **A record exactly when the reference is combined.** A combined reference has a reference
+  attribution record, even with no unattributed candidate (`rows: []`); a reference of one type
+  has none, and a file there refuses.
+- **The sheet lists every candidate.** The unattributed candidates are on the sheet when it is
+  written, after a comment; the person deletes the rows of those the record gives elsewhere, and
+  `prepare` names any left or missing (RM14).
+- **Supplied findings are on the sheet**, listed apart, with `supplied` as the manifest has it:
+  their eligibility is recorded like the others', and the report keeps them out of the
+  denominator (D10).
+- **A reason** is required for a finding that is not eligible; for an eligible one it is null or
+  text.
+- **Stop at the first phase that refuses.** A record that does not hold stops `prepare` before the
+  sheet is checked; a sheet that does not hold stops it before the other type's manifest is read.
+- **One lock for the engagement** (from the review of story 2.4): checking and publishing are one
+  step across both types, not only within one, so the lock is the engagement's, on the
+  repository's top folder, which exists for every command and is never a file the tool makes.
+  `snapshot` takes it too (RS29), since it reads the other type's frozen records and publishes an
+  input record. RM22, RM23 and RS29 are the next free ids.
+- **Frozen rows and the record agree** (RM23): the hash says the file is the one frozen; the row
+  check says the manifest's rows, which the other type reads alone, are that file's.
+
