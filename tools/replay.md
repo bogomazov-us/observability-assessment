@@ -469,15 +469,23 @@ engagement repository, and the store is never inside it (RT11).
 operation publishes both. The snapshot is published in two steps, each to a name this
 invocation made itself:
 
-1. The stage-4 folder is built under a fresh temporary name in the store (`.stage-4.*.partial`,
-   made by `mkdtemp`), with a marker `stage-4/.incomplete` written first, and renamed into place.
-2. The manifest is written to a fresh temporary file in `replay/` (`.manifest.*.partial`, made by
-   `mkstemp`) and hard-linked to `replay/manifest.yml`, which never replaces a file. Then the
-   marker is removed.
+1. The stage-4 folder is built under a fresh temporary name in the store (`.stage-4.*.partial`),
+   with a marker `stage-4/.incomplete` written first, and renamed into place.
+2. The manifest is written to a fresh temporary file in `replay/` (`.manifest.*.partial`) and
+   hard-linked to `replay/manifest.yml`, which never replaces a file. Then the marker is removed.
 
-If a step fails, the tool removes what this invocation made, and only that, and refuses with
-RS12. When something it made cannot be removed, RS12 names each path left behind, for the person
-to delete under the leave. When nothing is left, it says that what it had written is removed.
+Every step works by handle (story 1.2a): the store and `replay/` are opened as they were
+registered (the store as the inventory's entry was checked, the repository and `replay/` as the
+lock found them), never through a link, and every folder, file, rename, link and removal is made
+relative to them. The snapshot lands in the registered folders and nowhere else, wherever they are
+moved meanwhile. Before the rename into place, before the marker is removed and after it, the
+repository must still be the folder locked and the store, at its path, the folder registered;
+otherwise the publication is undone in those folders, by the same handles, and refuses (RS31).
+
+If a step fails, the tool removes what this invocation made, and only that, by the same handles,
+and refuses with RS12 (with RS31 too when the folders are no longer at their paths). When something
+it made cannot be removed, RS12 names each one left behind where it is now, for the person to
+delete under the leave. When nothing is left, it says that what it had written is removed.
 
 An interruption between the steps (a crash, a killed process) leaves the marker in place, or one
 half without the other, or a temporary file. The next `snapshot` refuses such an incomplete
@@ -573,7 +581,7 @@ workspace.
 | RS28 | `--decisions` names one of the other type's files, or a folder holding one |
 | RS29 | The engagement's replay lock cannot be taken: another command holds it past the wait, or this system cannot lock (no `flock`, or no way to open a folder without following a link); or, once it is held, the repository is no longer the folder locked (story 2.4; "One publication at a time") |
 | RS30 | The store cannot be recorded in the deletion inventory before the snapshot is written: the inventory cannot be read or is not whole, the store cannot be checked, or the entry cannot be written or flushed to disk; an entry found already is not on the store's device now or cannot be flushed to disk again; the store's data not purged is recorded on another device; the inventory it appends to does not continue the copy committed at HEAD (RI11); the store is not the folder checked (story 1.2a) |
-| RS31 | The repository is not the folder the lock is held on, or the store at its path is not the folder registered in the inventory (another folder, a link), just before the copy (nothing is copied) or just after it (what was written is named, to check and delete under the leave) (story 1.2a) |
+| RS31 | The repository is not the folder the lock is held on, or the store at its path is not the folder registered in the inventory (another folder, a link): before the copy (nothing is copied), or at a check during the publication, which works by handle in the registered folders and is undone there (what could not be removed is named where it is now) (story 1.2a) |
 
 Every reason found is reported. RS21 to RS28 are story 2.5's (RS27 and RS28 came from its review): the plan first proposed RS13 to
 RS17 for the first five, ids story 2.2 had already given, so they took the next free numbers. The
@@ -697,8 +705,11 @@ the manifest and the whole inventory hold. The refusals of one step are all repo
    the recorded transitions, recorded on or before the manifest's `written_on` (the entry is
    written before the snapshot copies anything), and the store is on the device that entry
    records (RT18; RT17 when the inventory cannot be read). The retention check binds the store
-   to the leave; this binds the snapshot read: one restored from a backup, written under a purged
-   leave or under another, is never processed.
+   to the leave; this binds the snapshot read to it, by these conditions and no others: a
+   snapshot written under a purged leave, or under another leave with no recorded chain of
+   transitions to the record's, or dated before its entry, or on another device, refuses; one
+   written under an earlier leave that a valid chain leads from is processed, and so is one
+   restored from a backup that meets every condition (it cannot be told from the one recorded).
 5. A combined manifest (either `combined` flag true) holds the other type's findings as context:
    the leave must cover shared context, as for `snapshot` (RM08).
 6. The inventory. Containment (RM09): the type's folders in the store and under `replay/`, the
@@ -1037,10 +1048,11 @@ device against that leave's entry.
 - **One repository for the whole transaction.** Every read and every publication under the lock
   opens the repository folder and `replay/` as the lock and the first read found them: a
   repository replaced after the lock was checked refuses the publication, and nothing is written
-  in either copy (RS30, RI10, RW09, RA12, RP08). The snapshot's copy itself, which works by path,
-  is bracketed: just before it and just after it, the repository must still be the folder locked
-  and the store the folder `note_store()` registered (device and inode, never through a link);
-  before, nothing is copied; after, what was written is named for checking and deletion (RS31).
+  in either copy (RS30, RI10, RW09, RA12, RP08). The snapshot's copy itself works by handle, from
+  the store `note_store()` registered (device and inode, never through a link) and `replay/` as
+  the lock found them ("Publication in two steps"): it writes nothing anywhere else, and a store
+  or repository no longer at its path, before the copy or at any check during it, refuses with
+  nothing left (RS31).
   Every writer checks continuity with HEAD on the very inventory it appends to (RI11; RS30 for the
   snapshot), not only on the one its retention check read.
 - **Path-based checks have limits.** `purge-check` sees only what the paths and devices recorded
@@ -1084,10 +1096,17 @@ recorded from the record's leave to another decision refuses until it is complet
 `D-NN` is a retry, below. Otherwise: `D-NN` is not the record's leave (RA02); the leave, and every
 leave the data passed through, is neither withdrawn nor purged, in the inventory or the record
 (RA07: withdrawal means deletion, never a transfer); `D-NN` is neither withdrawn nor purged, and
-the data never passed through it (RA08: no cycle); a manifest is there, every store entry not
-purged leads to the leave, and each type's snapshot whose manifest is there is in the store whole
-and bound to the leave, as `verify` checks it, every hash included (RA09: no data from before the
-inventory, nothing retained under another leave, nothing deleted with its manifest left).
+the data never passed through it (RA08: no cycle); a manifest is there and every store entry not
+purged leads to the leave (RA09). Then the data itself, in this order. First the leave that
+authorizes reading it: for each type whose manifest is there, the whole retention check holds
+(expiry, withdrawal, the types the leave covers, the store, the inventory) under the record's
+leave, or, completing a pending transition, under `D-NN`, to which the inventory has passed the
+data (RA13: nothing of the data is read otherwise). Then each type's publication, both types, from
+the listings alone (no file opened, as `purge-check` lists the store): absent, complete, or
+incomplete (a marker, a temporary file, a folder without its manifest or the reverse), which
+refuses (RA09). Last, each complete snapshot is in the store whole and bound to the leave, as
+`verify` checks it, every hash included (RA09: no data from before the inventory, nothing retained
+under another leave, nothing deleted with its manifest left, no publication left half-way).
 
 Then it publishes, the inventory first: the transition (the store, the leave it leads from and
 to, the day, and the leave the record named). From then on the data refuses processing under the
@@ -1163,10 +1182,10 @@ is recorded refuses for good (RT16). A confirmation whose stores, workspaces and
 confirmed already is kept as it is, its date and attester included, once it is flushed to disk
 again (RP08 otherwise). An attestation belongs to the deletion it was recorded with, never to the
 engagement as a whole. The confirmation retried is the latest of those that cover what is listed
-now: nothing is written when every item attested now is attested in it; an item it lacks refuses
-(RP09), since it would be recorded nowhere. An item attested for an earlier purge is never taken
-as attested for a later one, and an earlier confirmation that lacks an item a later one recorded
-never refuses that later one's retry.
+now, and a retry gives exactly its items: nothing is written when the items attested now are the
+items it holds. An item more refuses (RP09: it would be recorded nowhere), and so does an item
+fewer (the retry would not say what was confirmed). An item attested for an earlier purge is never
+taken as attested for a later one, and is never asked again with the later one's retry.
 
 The inventory itself stays: it is the record that the data was deleted.
 
@@ -1200,10 +1219,11 @@ The inventory itself stays: it is the record that the data was deleted.
 | RA06 | The record does not name its leave (as for RW06), or its `store` is not an absolute path |
 | RA07 | The leave, or a leave the data passed through, is withdrawn or its data purged, in the inventory or the record: never transferred (checked again when a pending transition is completed) |
 | RA08 | The new decision is withdrawn or its data purged, or the store's data passed through it already |
-| RA09 | No manifest is there (nothing retained to transfer), the store's entries are none or do not all lead to the leave, or a type's snapshot is not in the store whole or not bound to the leave (as `verify` checks it; on completing a pending transition too) |
+| RA09 | No manifest is there (nothing retained to transfer), the store's entries are none or do not all lead to the leave, a type's publication (either type, manifest or not) is incomplete or cannot be checked, or a type's snapshot is not in the store whole or not bound to the leave (as `verify` checks it; on completing a pending transition too) |
 | RA10 | A transition from the record's leave to another decision is recorded and the record does not name it yet: complete it first |
 | RA11 | The engagement's replay lock cannot be taken, or the repository is not the folder locked |
 | RA12 | The transition cannot be written (in the inventory, or its flush fails: nothing else is written), or the record cannot be rewritten after it (run `reauthorize` again); on a retry, the entry found cannot be flushed to disk again; or the repository was replaced after the lock was checked |
+| RA13 | The retention check does not hold for the leave that would authorize reading the retained data of a type whose manifest is there (the record's leave, or `D-NN` when completing a pending transition): expired, withdrawn, the type not covered, the store, the inventory; nothing of the data is read |
 | RP01 | `--repo` is not inside a git repository |
 | RP02 | A store still holds something, is a symbolic link (never followed) or is not a folder |
 | RP03 | A registered workspace is still there |
@@ -1212,7 +1232,7 @@ The inventory itself stays: it is the record that the data was deleted.
 | RP06 | `--confirm` without `--attested-by`, `--attested-by` without `--confirm`, or an empty `--attest` |
 | RP07 | `--confirm` cannot take the engagement's replay lock, or the repository is not the folder locked |
 | RP08 | The confirmation cannot be written, or its flush fails (a temporary file that could not be removed is named); on a retry, the confirmation found cannot be flushed to disk again; or the repository was replaced after the lock was checked |
-| RP09 | The purge is confirmed already and an item attested now is not attested in the confirmation retried (the latest that covers what is listed now) |
+| RP09 | The purge is confirmed already and the items attested now are not exactly the items of the confirmation retried (the latest that covers what is listed now): one more, or one fewer |
 
 ## Rules this version decided
 

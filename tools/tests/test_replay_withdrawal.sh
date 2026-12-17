@@ -43,7 +43,11 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # registered the store, before the copy, the store (moved to STORE.old, an empty folder made in
 # its place) or the repository (as SWAP_PUBLISH) is replaced. BEFORE_NOTE=FILE: just before
 # note_store() reads the inventory, FILE is copied over it (an older copy restored meanwhile).
-# AFTER_COPY=store: once write_snapshot() has copied, the store is replaced as for AFTER_NOTE.
+# SWAP_STORE_AT=write|rename|link|marker with SWAP_STORE=PATH: during the snapshot's publication,
+# the store PATH is moved to PATH.old and an empty folder made in its place: as the marker is
+# created (write), right after the stage-4 folder is renamed into place (rename), at the
+# manifest's link, which then fails (link), or right after the marker is removed (marker).
+# READ_LOG=FILE: each call of a function that reads retained data appends its name to FILE.
 cat >"$T/drive.py" <<'PY'
 import datetime, errno, fcntl, fnmatch, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -58,8 +62,17 @@ def full(p, dir_fd):
     return os.path.join(fdpath(dir_fd), p) if dir_fd is not None and not os.path.isabs(p) else p
 def hit(var, p):
     return bool(os.environ.get(var)) and fnmatch.fnmatchcase(p, os.environ[var])
-real_link, real_rename = os.link, os.rename
+real_link, real_rename, real_mkdir = os.link, os.rename, os.mkdir
+def swap_store(at):
+    st = os.environ.get("SWAP_STORE")
+    if os.environ.get("SWAP_STORE_AT") == at and st and not os.path.exists(st + ".old"):
+        real_rename(st, st + ".old")
+        real_mkdir(st)
+        return True
+    return False
 def o_link(a, b, *, src_dir_fd=None, dst_dir_fd=None, follow_symlinks=True):
+    if os.fsdecode(b) == "manifest.yml" and swap_store("link"):
+        raise PermissionError(errno.EACCES, "Permission denied (injected)", full(b, dst_dir_fd))
     if hit("DENY_LINK", full(b, dst_dir_fd)):
         raise PermissionError(errno.EACCES, "Permission denied", full(b, dst_dir_fd))
     return real_link(a, b, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd, follow_symlinks=follow_symlinks)
@@ -69,12 +82,18 @@ def o_rename(a, b, *, src_dir_fd=None, dst_dir_fd=None):
         os._exit(3)
     if hit("DENY_RENAME", f):
         raise PermissionError(errno.EACCES, "Permission denied", f)
-    return real_rename(a, b, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
-real_unlink, real_fsync, real_mkdir = os.unlink, os.fsync, os.mkdir
+    got = real_rename(a, b, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+    if os.fsdecode(b) == "stage-4":
+        swap_store("rename")
+    return got
+real_unlink, real_fsync = os.unlink, os.fsync
 def o_unlink(p, *, dir_fd=None):
     if hit("DENY_UNLINK", full(p, dir_fd)):
         raise PermissionError(errno.EACCES, "Permission denied", full(p, dir_fd))
-    return real_unlink(p, dir_fd=dir_fd)
+    got = real_unlink(p, dir_fd=dir_fd)
+    if os.fsdecode(p) == ".incomplete":
+        swap_store("marker")
+    return got
 def o_fsync(fd):
     import stat
     if stat.S_ISDIR(os.fstat(fd).st_mode) and hit("DENY_FSYNC", fdpath(fd)):
@@ -94,6 +113,8 @@ def o_open(p, flags, *a, dir_fd=None, **k):
         import shutil
         os.rename(swap, swap + ".was")
         shutil.copyfile(swap + ".was", swap)
+    if not isinstance(p, int) and os.fsdecode(p) == ".incomplete" and flags & os.O_CREAT:
+        swap_store("write")
     return real_open(p, flags, *a, dir_fd=dir_fd, **k)
 real_lstat = os.lstat
 def o_lstat(p, *a, **k):
@@ -146,14 +167,16 @@ if os.environ.get("AFTER_NOTE") or os.environ.get("BEFORE_NOTE"):
             shutil.copytree(retention.root + ".old", retention.root, symlinks=True)
         return got
     replay.note_store = o_note
-if os.environ.get("AFTER_COPY") == "store":
-    real_write = replay.write_snapshot
-    def o_write(store, *a, **k):
-        got = real_write(store, *a, **k)
-        os.rename(store, store + ".old")
-        os.mkdir(store)
-        return got
-    replay.write_snapshot = o_write
+if os.environ.get("READ_LOG"):
+    def logged(name):
+        real = getattr(replay, name)
+        def f(*a, **k):
+            with open(os.environ["READ_LOG"], "a") as log:
+                log.write(name + "\n")
+            return real(*a, **k)
+        setattr(replay, name, f)
+    for name in ("verify_store", "publication_refusals", "read_manifest", "walk_store", "stored_hash", "stage_file"):
+        logged(name)
 sys.exit(replay.main(sys.argv[3:], today=datetime.date.fromisoformat(sys.argv[2])))
 PY
 # The registration driver, as story 3.1's prepare will call it: the engagement's lock, then, under
@@ -684,7 +707,7 @@ rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attes
   && inv_has "doc['purges'] == [{'date': '2027-07-01', 'attested_by': 'the engagement lead', 'decision_refs': ['D-14'], 'stores': ['$STORE'], 'workspaces': sorted(['$WS/obs-1', '$WS/sre-1']), 'attested': ['backups of the store, wherever they are kept', 'copies the model provider retains under its own terms, as the leave names them', 'the copy in the review tool']}]" \
   && ok E-114 "--confirm records the dated confirmation: who attests, the leaves, stores, workspaces and attested items" || ko E-114 "confirm: $out; $(cat "$INV")"
 cp "$INV" "$T/inv-purged"; before="$(state)"
-DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "someone else"
+DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "someone else" --attest "the copy in the review tool"
 [ $code -eq 0 ] && grep -qF "confirmed already: the confirmation above is kept as it is; nothing is written" <<<"$out" && [ "$before" = "$(state)" ] \
   && ok E-115 "--confirm again, later, by another name: the first confirmation and its date kept, nothing written" || ko E-115 "retry: $out"
 rp retention --repo "$E"
@@ -928,12 +951,16 @@ REG_STALE_REF=D-13 reg observability baseline-8 "$WS/obs-8"
 # a confirmation is never changed: an item attested later is refused, not reported confirmed
 base; cp "$T/inv-purged" "$INV"; before="$(state)"
 DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool" --attest "a printed copy"
-has RP09 "'a printed copy' is not attested in the confirmation of 2027-07-01" && [ "$before" = "$(state)" ] \
+has RP09 "on 2027-07-01, and the items given now are not the items of that confirmation: 'a printed copy' is not attested in it" && [ "$before" = "$(state)" ] \
   && ok E-178 "--confirm again with an item the confirmation does not hold: RP09, nothing written" || ko E-178 "attest later: $out"
 only RP09
 DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool"
 [ $code -eq 0 ] && grep -qF "confirmed already" <<<"$out" && [ "$before" = "$(state)" ] \
   && ok E-179 "--confirm again with the items it holds: confirmed already, nothing written" || ko E-179 "same items: $out"
+DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+has RP09 "'the copy in the review tool' is attested in it and not given now" && [ "$before" = "$(state)" ] \
+  && ok E-291 "--confirm again with an item fewer: RP09 (a retry gives exactly the items confirmed), nothing written" || ko E-291 "item fewer: $out"
+only RP09
 
 # ---- reauthorize: the retained data passes to a later decision, by a recorded transition ----
 TR="{'store': '$STORE', 'from_ref': 'D-14', 'to_ref': 'D-16', 'date': '2027-07-01', 'record_ref': 'D-14'}"
@@ -1100,7 +1127,7 @@ has RA12 "the transition is in the inventory, but it is not established on disk"
   && ok E-232 "reauthorize again to complete a pending transition not established on disk: RA12, the record not rewritten" || ko E-232 "settle reauth: $out"
 only RA12
 base; fresh_store; rm -f "$E/replay/manifest.yml"; rm -rf "$WS/obs-1" "$WS/sre-1"; cp "$T/inv-purged" "$INV"; before="$(state)"
-DENY_FSYNC="$E/replay" DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+DENY_FSYNC="$E/replay" DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool"
 has RP08 "the confirmation is in the inventory, but it is not established on disk" && [ "$before" = "$(state)" ] \
   && ok E-233 "--confirm again, the confirmation found but not established on disk: RP08, never reported as confirmed" || ko E-233 "settle purge: $out"
 only RP08
@@ -1245,7 +1272,7 @@ base; cp "$T/inv-purged" "$INV"; perl -pi -e 's/^decision_ref:.*/decision_ref: D
 DAY=2027-08-02 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
 before="$(state)"
 DAY=2027-08-03 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool"
-has RP09 "'the copy in the review tool' is not attested in the confirmation of 2027-08-02" && [ "$before" = "$(state)" ] \
+has RP09 "on 2027-08-02, and the items given now are not the items of that confirmation: 'the copy in the review tool' is not attested in it" && [ "$before" = "$(state)" ] \
   && ok E-255 "an item attested with the first purge only, given again after a second: RP09, never taken as attested for the second" || ko E-255 "per event: $out; $(cat "$INV")"
 only RP09
 # the store's folders, as listed
@@ -1273,7 +1300,7 @@ DAY=2027-08-09 rp purge-check --repo "$E" --confirm --attested-by "the engagemen
 [ $first -eq 0 ] && [ $code -eq 0 ] && grep -qF "confirmed already" <<<"$out" && [ "$before" = "$(state)" ] \
   && ok E-264 "a second purge with an item the first lacks, retried identically: confirmed already, nothing written" || ko E-264 "identical retry: $first / $out"
 DAY=2027-08-09 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "a printed copy" --attest "a copy on a laptop"
-has RP09 "'a copy on a laptop' is not attested in the confirmation of 2027-08-02" && [ "$before" = "$(state)" ] \
+has RP09 "on 2027-08-02, and the items given now are not the items of that confirmation: 'a copy on a laptop' is not attested in it" && [ "$before" = "$(state)" ] \
   && ok E-265 "  the same retry with an item more: RP09 against the confirmation retried, nothing written" || ko E-265 "changed retry: $out"
 only RP09
 # a store's incarnation: its entries not purged, on one device
@@ -1306,12 +1333,52 @@ only RS30
 # reauthorize checks the data itself, not only its manifest
 base; fresh_store; cp "$T/manifest-1" "$E/replay/manifest.yml"; cp "$T/inv-reauth" "$INV"; before="$(state)"
 rp reauthorize D-16 --repo "$E"
-has RA09 "the observability snapshot retained in $STORE is not there whole" && grep -q "^decision_ref: D-14" "$R" && [ "$before" = "$(state)" ] \
+has RA09 "the observability publication in $STORE is incomplete or cannot be checked" && grep -q "^decision_ref: D-14" "$R" && [ "$before" = "$(state)" ] \
   && ok E-268 "completing a pending transition, the data deleted and the manifest kept: RA09, the record not rewritten" || ko E-268 "pending, data gone: $out"
 base; fresh_store; cp "$T/manifest-1" "$E/replay/manifest.yml"; cp "$T/inv-store" "$INV"; before="$(state)"
 rp reauthorize D-16 --repo "$E"
-has RA09 "is not there whole" && [ "$before" = "$(state)" ] \
+has RA09 "the observability publication in $STORE is incomplete" && [ "$before" = "$(state)" ] \
   && ok E-269 "a first transition, the data deleted and the manifest kept: RA09, nothing written" || ko E-269 "first, data gone: $out"
+# reauthorize reads the retained data only under a leave that holds: the whole retention check first
+base; with_data; cp "$T/inv-store" "$INV"; before="$(state)"; rm -f "$T/reads"
+DAY=2027-09-05 READ_LOG="$T/reads" rp reauthorize D-16 --repo "$E"
+has RA13 "the retained observability data cannot be read under D-14" && grep -F ": RA13 " <<<"$out" | grep -qF "RT09" \
+  && [ ! -s "$T/reads" ] && [ "$before" = "$(state)" ] \
+  && ok E-285 "reauthorize after delete_by: RA13 (RT09) before anything of the data is read (no reading function called), nothing written" || ko E-285 "expired: $out; reads: $(cat "$T/reads" 2>/dev/null)"
+only RA13 RT09  # RT09 is named inside RA13
+base; with_data; cp "$T/inv-store" "$INV"; perl -pi -e 's/^assessments:.*/assessments: [sre]/' "$R"; before="$(state)"; rm -f "$T/reads"
+READ_LOG="$T/reads" rp reauthorize D-16 --repo "$E"
+has RA13 "the retained observability data cannot be read under D-14" && grep -F ": RA13 " <<<"$out" | grep -qF "RT15" \
+  && [ ! -s "$T/reads" ] && [ "$before" = "$(state)" ] \
+  && ok E-286 "reauthorize, the leave no longer covering the type retained: RA13 (RT15), nothing read, nothing written" || ko E-286 "scope: $out; reads: $(cat "$T/reads" 2>/dev/null)"
+only RA13 RT15  # RT15 is named inside RA13
+base; with_data; cp "$T/inv-reauth" "$INV"; before="$(state)"; rm -f "$T/reads"
+DAY=2027-09-05 READ_LOG="$T/reads" rp reauthorize D-16 --repo "$E"
+has RA13 "the retained observability data cannot be read under D-16" && [ ! -s "$T/reads" ] && grep -q "^decision_ref: D-14" "$R" \
+  && [ "$before" = "$(state)" ] \
+  && ok E-287 "completing a pending transition after delete_by: RA13 under the leave the data passed to, nothing read, the record not rewritten" || ko E-287 "pending expired: $out"
+only RA13 RT09  # RT09 is named inside RA13
+base; with_data; cp "$T/inv-store" "$INV"; rm -f "$T/reads"
+READ_LOG="$T/reads" rp reauthorize D-16 --repo "$E"
+[ $code -eq 0 ] && grep -qx "verify_store" "$T/reads" \
+  && ok E-288 "  the leave holding, the data is read and verified (the reading functions are called) and the transition recorded" || ko E-288 "authorized: $out"
+# a complete publication whose data was altered: verified whole, every hash (RA09)
+base; with_data; cp "$T/inv-store" "$INV"; f="$(find "$STORE/stage-4/snapshot" -type f | sort | head -1)"
+chmod u+w "$f"; printf 'altered\n' >>"$f"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA09 "the observability snapshot retained in $STORE is not there whole" && [ "$before" = "$(state)" ] && grep -q "^decision_ref: D-14" "$R" \
+  && ok E-294 "a complete snapshot with a file altered: RA09 from the verification (its hash), nothing written" || ko E-294 "altered: $out"
+# both types' publications: absent, complete, or incomplete (refused)
+base; with_data; cp "$T/inv-store" "$INV"; mkdir -p "$STORE/sre/stage-4"; : >"$STORE/sre/stage-4/.incomplete"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA09 "the sre publication in $STORE is incomplete or cannot be checked" && grep -q "^decision_ref: D-14" "$R" && [ "$before" = "$(state)" ] \
+  && ok E-289 "a complete observability snapshot beside an interrupted SRE publication with no manifest: RA09, nothing written" || ko E-289 "sre incomplete: $out"
+only RA09 RM07  # RM07 is named inside RA09
+base; with_data; cp "$T/inv-store" "$INV"; mkdir -p "$STORE/sre/.stage-4.abc.partial"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA09 "the sre publication in $STORE is incomplete" && grep -F ": RA09 " <<<"$out" | grep -qF ".stage-4.abc.partial" && [ "$before" = "$(state)" ] \
+  && ok E-290 "  an SRE temporary folder left by an interrupted publication: RA09, nothing written" || ko E-290 "sre partial: $out"
+only RA09 RM07  # RM07 is named inside RA09
 # the copy goes where the store was registered
 base; fresh_store; rm -f "$E/replay/manifest.yml"
 AFTER_NOTE=store snap
@@ -1319,13 +1386,40 @@ has RS31 "the store $STORE is not the folder registered in the inventory" && [ -
   && [ ! -e "$E/replay/manifest.yml" ] && inv_has "len(doc['stores']) == 1" \
   && ok E-270 "the store replaced between its registration and the copy: RS31, nothing copied into either" || ko E-270 "store swap: $out"
 only RS31
-rm -rf "$STORE"; mv "$STORE.old" "$STORE"
+if [ -e "$STORE.old" ]; then rm -rf "$STORE"; mv "$STORE.old" "$STORE"; fi
 base; fresh_store; rm -f "$E/replay/manifest.yml"
-AFTER_COPY=store snap
-has RS31 "the snapshot was written to $STORE/stage-4" && grep -qF "found after the copy" <<<"$out" && [ -d "$STORE.old/stage-4" ] \
-  && ok E-282 "the store replaced while the snapshot was copied: RS31 after the copy, naming what was written to check and delete" || ko E-282 "store swap after: $out"
+SWAP_STORE="$STORE" SWAP_STORE_AT=rename snap
+has RS31 "found before the marker is removed): the snapshot was written only in the folders registered, by handle, and undone there: what it had written is removed" \
+  && [ -z "$(ls -A "$STORE")" ] && [ -z "$(ls -A "$STORE.old")" ] && [ ! -e "$E/replay/manifest.yml" ] \
+  && [ -z "$(find "$E/replay" -name '*.partial*')" ] \
+  && ok E-282 "the store moved while the snapshot is published: every write went to the registered folder (moved), and is undone there; RS31, nothing left in either" || ko E-282 "store moved during: $out; $(find "$STORE" "$STORE.old")"
 only RS31
-rm -rf "$STORE"; mv "$STORE.old" "$STORE"; chmod -R u+w "$STORE"; rm -rf "${STORE:?}/stage-4"; rm -f "$E/replay/manifest.yml"
+if [ -e "$STORE.old" ]; then rm -rf "$STORE"; mv "$STORE.old" "$STORE"; fi
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+SWAP_STORE="$STORE" SWAP_STORE_AT=link snap
+has RS31 "found after the failure): the snapshot was written only in the folders registered, by handle, and undone there: what it had written is removed" \
+  && has RS12 "Permission denied (injected)" && [ -z "$(ls -A "$STORE")" ] && [ -z "$(ls -A "$STORE.old")" ] \
+  && [ ! -e "$E/replay/manifest.yml" ] && [ -z "$(find "$E/replay" -name '*.partial*')" ] \
+  && ok E-283 "the store moved, then the publication fails (PublishError): RS31 and RS12, undone in the registered folder, nothing left in either" || ko E-283 "store moved, failed: $out; $(find "$STORE" "$STORE.old")"
+only RS12 RS31
+if [ -e "$STORE.old" ]; then rm -rf "$STORE"; mv "$STORE.old" "$STORE"; fi
+for at in write marker; do
+  base; fresh_store; rm -f "$E/replay/manifest.yml"
+  SWAP_STORE="$STORE" SWAP_STORE_AT=$at snap
+  case $at in write) when="before the snapshot is renamed into place"; id="E-292";; marker) when="after the snapshot was published"; id="E-293";; esac
+  has RS31 "found $when): the snapshot was written only in the folders registered, by handle, and undone there: what it had written is removed" \
+    && [ -z "$(ls -A "$STORE")" ] && [ -z "$(ls -A "$STORE.old")" ] && [ ! -e "$E/replay/manifest.yml" ] \
+    && ok $id "the store moved $( [ $at = write ] && echo "as the snapshot's first file is written" || echo "once the marker is removed" ): RS31 $when, undone in the registered folder, nothing left in either" \
+    || ko $id "store moved at $at: $out; $(find "$STORE" "$STORE.old")"
+  only RS31
+  if [ -e "$STORE.old" ]; then rm -rf "$STORE"; mv "$STORE.old" "$STORE"; fi
+done
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+DENY_UNLINK="*/stage-4/.incomplete" SWAP_STORE="$STORE" SWAP_STORE_AT=link snap
+has RS12 "these could not be removed and are left: $STORE/stage-4 (its folder is no longer there: it is now at $STORE.old)" \
+  && [ -e "$STORE.old/stage-4/.incomplete" ] && [ -z "$(ls -A "$STORE")" ] \
+  && ok E-284 "  what cannot be removed is named where it is now, the folder it was written in having moved" || ko E-284 "residual moved: $out"
+if [ -e "$STORE.old" ]; then rm -rf "$STORE"; mv "$STORE.old" "$STORE"; fi; chmod -R u+w "$STORE"; rm -rf "${STORE:?}/stage-4"
 base; fresh_store; rm -f "$E/replay/manifest.yml"; sbefore="$(fp "$STORE")"
 AFTER_NOTE=repo snap
 has RS31 "is not the folder the engagement's lock is held on" && [ "$sbefore" = "$(fp "$STORE")" ] \
@@ -1353,8 +1447,9 @@ grep -qF "sre: $STORE/sre left (what it holds is not looked at)" <<<"$out" && ! 
   && ok E-274 "an empty sre/ left in the store: reported as sre/ left, nothing said of what it holds" || ko E-274 "sre wording: $out"
 # a lifecycle: snapshot, withdraw, purge, a new leave, snapshot, reauthorize, purge; each step retried as it was
 base; fresh_store; rm -f "$E/replay/manifest.yml"
-snap; a="$code"; snap
-[ "$a" -eq 0 ] && has RS09 "a snapshot is written once" && ok E-275 "lifecycle: the D-14 snapshot, and the same snapshot again refused (written once)" || ko E-275 "lifecycle snapshot: $a $out"
+snap; a="$code"; before="$(state)"; snap
+[ "$a" -eq 0 ] && has RS09 "a snapshot is written once" && [ "$before" = "$(state)" ] \
+  && ok E-275 "lifecycle: the D-14 snapshot, and the same snapshot again: refused (written once), nothing written" || ko E-275 "lifecycle snapshot: $a $out"
 DAY=2027-07-02 rp withdraw D-15 --repo "$E"; a="$code"; before="$(state)"
 DAY=2027-07-03 rp withdraw D-15 --repo "$E"
 [ "$a" -eq 0 ] && [ $code -eq 0 ] && grep -qF "nothing is written" <<<"$out" && [ "$before" = "$(state)" ] \
@@ -1365,9 +1460,11 @@ DAY=2027-07-05 rp purge-check --repo "$E" --confirm --attested-by "the engagemen
 [ "$a" -eq 0 ] && [ $code -eq 0 ] && grep -qF "confirmed already" <<<"$out" && [ "$before" = "$(state)" ] \
   && ok E-277 "lifecycle: the purge confirmed, and confirmed again: nothing written" || ko E-277 "lifecycle purge 1: $a $out"
 perl -pi -e 's/^decision_ref:.*/decision_ref: D-16/; s/^withdrawn_ref:.*/withdrawn_ref: null/' "$R"; rm -f "$E/replay/manifest.yml"
-DAY=2027-08-02 snap; a="$code"
+DAY=2027-08-02 snap; a="$code"; before="$(state)"
+DAY=2027-08-02 snap; b="$code"; b_out="$out"; again="$(state)"
 DAY=2027-08-02 rp verify --repo "$E"
-[ "$a" -eq 0 ] && [ $code -eq 0 ] && ok E-278 "lifecycle: a new leave D-16, its snapshot in the same store, verified" || ko E-278 "lifecycle snapshot 2: $a $out"
+[ "$a" -eq 0 ] && [ "$b" -eq 1 ] && grep -qF ": RS09 " <<<"$b_out" && [ "$before" = "$again" ] && [ $code -eq 0 ] \
+  && ok E-278 "lifecycle: a new leave D-16, its snapshot in the same store, the same snapshot again refused with nothing written, verified" || ko E-278 "lifecycle snapshot 2: $a $b $b_out / $out"
 DAY=2027-08-03 rp reauthorize D-18 --repo "$E"; a="$code"; before="$(state)"
 DAY=2027-08-04 rp reauthorize D-18 --repo "$E"; b="$code"; b_out="$out"
 DAY=2027-08-04 rp verify --repo "$E"
@@ -1451,14 +1548,14 @@ doc = yaml.safe_load(open(sys.argv[2]))
 errors = list(Draft7Validator(schema).iter_errors(doc))
 sys.exit(1 if errors else 0)
 PY
-python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI11, RW01 to RW09, RP01 to RP09, RA01 to RA12" || ko E-141 "rules"
+python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI11, RW01 to RW09, RP01 to RP09, RA01 to RA13" || ko E-141 "rules"
 import sys
 sys.path.insert(0, sys.argv[1])
 import replay
 assert set(replay.INVENTORY_RULES) == {f"RI{n:02d}" for n in range(1, 12)}
 assert set(replay.WITHDRAW_RULES) == {f"RW{n:02d}" for n in range(1, 10)}
 assert set(replay.PURGE_RULES) == {f"RP{n:02d}" for n in range(1, 10)}
-assert set(replay.REAUTHORIZE_RULES) == {f"RA{n:02d}" for n in range(1, 13)}
+assert set(replay.REAUTHORIZE_RULES) == {f"RA{n:02d}" for n in range(1, 14)}
 PY
 
 [ $fail -eq 0 ] && echo "all withdrawal and deletion tests passed" || { echo "some withdrawal and deletion tests failed"; exit 1; }

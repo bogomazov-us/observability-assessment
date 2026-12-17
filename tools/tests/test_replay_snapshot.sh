@@ -532,7 +532,7 @@ def fail(*a, **k):
 if mode in ("link", "stuck"):
     replay.os.link = fail
 if mode == "stuck":
-    replay.shutil.rmtree = lambda *a, **k: None
+    replay.remove_tree = lambda *a, **k: None
 if mode == "crash":
     replay.os.link = lambda *a, **k: os._exit(3)
 sys.exit(replay.main(sys.argv[3:], today=datetime.date(2027, 6, 15)))

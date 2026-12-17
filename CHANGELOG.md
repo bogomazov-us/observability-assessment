@@ -205,7 +205,7 @@ GitHub are taken from the section of the tagged version.
   records one dated confirmation (RP05 to RP08), kept as it is on a retry and never changed (RP09);
   each path is checked against the folder and device recorded, and one unavailable or changed is
   never taken for deleted (RP04). `replay.py reauthorize D-NN` passes the retained data to a later
-  decision, inventory first, never from a withdrawn or purged leave (RA01 to RA12); processing
+  decision, inventory first, never from a withdrawn or purged leave (RA01 to RA13); processing
   refuses data not bound to the record's leave through the recorded transitions (RT18), and an
   inventory missing while a manifest is there, or not continuing the copy committed at HEAD
   (RT17): fresh engagements only. Every write is durable before anything depends on it (a failed
@@ -218,11 +218,13 @@ GitHub are taken from the section of the tagged version.
   every consumer of a snapshot binds the manifest it reads to its inventory entry, date and
   device (RT18); a workspace there is named for deletion only at the location registered; the
   publication stays in the repository folder the lock is held on; an attestation belongs to the
-  confirmation it was recorded with, and a retry is checked against the confirmation retried
-  (RP09). A store is one device per incarnation (its entries not purged); `reauthorize` verifies
-  the retained snapshot itself; the snapshot's copy is bracketed by identity checks of the
-  repository and the store (RS31); every writer checks continuity on the inventory it appends
-  to. Stopping running runs is story 1.2b. Tests:
+  confirmation it was recorded with, and a retry gives exactly the items of the confirmation
+  retried (RP09). A store is one device per incarnation (its entries not purged); `reauthorize`
+  establishes the leave that authorizes reading the retained data first (the whole retention
+  check, RA13), refuses a publication of either type left incomplete, and verifies each complete
+  snapshot itself (RA09); the snapshot is published by handle in the store and `replay/` as
+  registered, and undone there when either is no longer at its path (RS31); every writer checks
+  continuity on the inventory it appends to. Stopping running runs is story 1.2b. Tests:
   `tools/tests/test_replay_withdrawal.sh`; `test_replay_snapshot.sh` and
   `test_replay_boundary.sh` expect the inventory beside the manifest; the 2.3 and 2.4 suites
   expect the record read under the control files' policy and the one `git cat-file` of the

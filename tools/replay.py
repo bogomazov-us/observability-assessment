@@ -99,11 +99,9 @@ import hashlib
 import os
 import posixpath
 import re
-import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import unicodedata
 
@@ -440,7 +438,7 @@ def field_refusals(doc, where):
     return out
 
 
-def check_retention(repo, decisions=None, store=None, today=None, processing=True, assessment=None):
+def check_retention(repo, decisions=None, store=None, today=None, processing=True, assessment=None, leave=None):
     """The retention check (architecture, "Retention and storage"): (Retention or None, refusals).
 
     repo is a folder of the engagement repository; its git top level is the root the record
@@ -453,8 +451,11 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
     not cover it refuses (RT15); None, the default here, checks no type (the retention command),
     and processing=False never does, so stop and purge-check stay available for both types. A
     processing command calls require_retention(), which checks observability unless told
-    otherwise; one that calls this function instead must pass its type explicitly. The Retention is
-    returned only when there is no refusal."""
+    otherwise; one that calls this function instead must pass its type explicitly. leave, given
+    by reauthorize only, is the decision checked in place of the record's decision_ref (in the
+    register and against the inventory), every other field the record's: the leave a pending
+    transition passed the data to, before the record names it. The Retention is returned only when
+    there is no refusal, its record naming leave when given."""
     if assessment is not None and assessment not in TYPES:
         raise ValueError(f"assessment is one of {', '.join(TYPES)}, not {assessment!r}")
     root = repo_root(repo)
@@ -469,7 +470,7 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
     out = field_refusals(doc, where)
     bad = {r.field for r in out}
 
-    ref = doc.get("decision_ref")
+    ref = doc.get("decision_ref") if leave is None else leave
     if "decision_ref" not in bad and is_text(ref):
         reg_path = decisions or os.path.join(root, REGISTER)
         try:
@@ -539,7 +540,7 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
             out.append(Refusal(where if rule == "RT16" else os.path.join(root, *INVENTORY.split("/")), rule, msg))
     if out:
         return None, out
-    return Retention(doc, root, canonical), []
+    return Retention(doc if leave is None else dict(doc, decision_ref=leave), root, canonical), []
 
 
 def path_ok(p):
@@ -2847,99 +2848,221 @@ def boundary_refusals(m, assessment, combined, good, rows):
     return out
 
 
-def write_file(path, data, mode):
-    """A new file, never an existing one and never through a symbolic link, flushed to disk."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
+# Publishing by handle: a snapshot is written only relative to folders opened and checked
+# (open_folder()), so every file lands in the folders registered, wherever they are moved meanwhile.
+WRITE_FD = DIR_FD and all(f in os.supports_dir_fd for f in (os.mkdir, os.rename, os.link, os.unlink, os.rmdir))
 
 
-def remove(path):
-    """Remove a file or folder this invocation made; the path when something of it remains."""
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return path
-    if stat.S_ISDIR(st.st_mode):
-        shutil.rmtree(path, ignore_errors=True)
-    else:
+class Moved(Exception):
+    """The repository or the store is not, at its path, the folder registered: the publication,
+    made by handle in the registered folders, is undone there."""
+
+
+def where_now(fd):
+    """The path the folder fd is at now, when the system tells it (F_GETPATH, /proc/self/fd) and
+    that path is still this folder (device and inode); else None."""
+    path = None
+    if fcntl is not None and hasattr(fcntl, "F_GETPATH"):
         try:
-            os.unlink(path)
+            path = os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
         except OSError:
-            pass
-    return path if os.path.lexists(path) else None
+            path = None
+    if path is None:
+        try:
+            path = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            return None
+    try:
+        a, b = os.stat(path, follow_symlinks=False), os.fstat(fd)
+    except OSError:
+        return None
+    return path if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) else None
 
 
-def write_snapshot(store, root, snap, text):
+def remove_tree(dir_fd, name):
+    """Remove the folder name in dir_fd and what it holds, each entry by handle and never through
+    a link (a link is removed, never followed). Errors are left to the caller's check."""
+    try:
+        fd = os.open(name, FOLDER_FLAGS, dir_fd=dir_fd)
+    except OSError:
+        return
+    try:
+        for e in list(os.scandir(fd)):
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    remove_tree(fd, e.name)
+                else:
+                    os.unlink(e.name, dir_fd=fd)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+    try:
+        os.rmdir(name, dir_fd=dir_fd)
+    except OSError:
+        pass
+
+
+def fresh_name(dir_fd, prefix, make):
+    """A name prefix<random>.partial made in dir_fd by make(name) (which must fail with
+    FileExistsError on an existing one): the name."""
+    for _ in range(100):
+        name = f"{prefix}{os.urandom(6).hex()}.partial"
+        try:
+            make(name)
+            return name
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"no fresh temporary name with the prefix {prefix}")
+
+
+def write_snapshot(store, root, snap, text, seen, still=None):
     """Publish in two steps, each to a name this invocation made itself: the type's stage-4
     folder, built under a fresh temporary name in the type's store folder with the INCOMPLETE
     marker first, renamed into place; then the manifest, written to a fresh temporary file in the
     type's replay/ folder and hard-linked to its name, which never replaces a file; last, the
     marker is removed. The type's folders (sre/ in the store and under replay/) are made when
-    absent. A failure removes what this invocation made, and only that, and raises PublishError
-    with whatever could not be removed. An interruption between the steps leaves the marker, or
-    one half, which the next snapshot refuses (RS18)."""
+    absent.
+
+    Every step works by handle: the store and replay/ are opened as registered (seen: the store
+    as note_store() checked it, the repository and replay/ as the lock found them; open_folder(),
+    never through a link), and every folder, file, rename, link and removal is relative to them.
+    So the snapshot lands in the registered folders and nowhere else, wherever they are moved
+    meanwhile. still() is asked before the rename into place, before the marker is removed and
+    after: a reason (the folders are no longer at their paths) undoes the publication (Moved).
+    A failure removes what this invocation made, and only that, by the same handles, and raises
+    PublishError with whatever could not be removed, named where it is now. An interruption
+    between the steps leaves the marker, or one half, which the next snapshot refuses (RS18)."""
     t = snap.assessment
-    final = os.path.join(store, *store_folder(t).split("/"))
-    manifest_rel = MANIFESTS[t]
-    target = os.path.join(root, *manifest_rel.split("/"))
-    made = []  # the paths this invocation made, latest last
+    if not WRITE_FD:
+        raise PublishError("this system cannot write relative to a folder opened without following a link "
+                           "(dir_fd for mkdir, rename, link, unlink, rmdir): nothing is written", [])
+    sub = TYPE_DIRS[t]
+    in_store = os.path.join(store, sub) if sub else store
+    final = os.path.join(in_store, STORE_STAGE)
+    replay_dir = os.path.join(root, "replay")
+    in_repo = os.path.join(replay_dir, sub) if sub else replay_dir
+    target = os.path.join(root, *MANIFESTS[t].split("/"))
+    fds, where = [], {}  # the folders opened (closed at the end) and the path each was registered at
+    made = []  # [parent descriptor, name, is a folder], latest last
+
+    def opened(fd, path):
+        fds.append(fd)
+        where[fd] = path
+        return fd
+
+    def folder(parent, name, path, note=True):
+        """name in the folder parent, made when absent (noted unless it is inside a folder noted
+        already, which is removed whole), opened by handle."""
+        got, why = entry_in(parent, name)
+        if why:
+            raise OSError(f"{path}: {why}")
+        if got is None:
+            os.mkdir(name, 0o700, dir_fd=parent)
+            if note:
+                made.append([parent, name, True])
+        fd, why = sub_folder(parent, name, path, seen)
+        if why or fd is None:
+            raise OSError(why or f"{path} does not exist")
+        return opened(fd, path)
+
+    def shown(parent, name):
+        registered = os.path.join(where[parent], name)
+        now = where_now(parent)
+        if now == where[parent]:
+            return registered
+        return (f"{registered} (its folder is no longer there: it is now at {now})" if now else
+                f"{registered} (its folder is no longer there, and where it is now cannot be told)")
+
+    def check(when):
+        why = still(when) if still is not None else None
+        if why:
+            raise Moved(why)
 
     def undo(e):
-        residual = [p for p in (remove(x) for x in reversed(made)) if p]
+        residual = []
+        for parent, name, is_dir in reversed(made):
+            if is_dir:
+                remove_tree(parent, name)
+            else:
+                try:
+                    os.unlink(name, dir_fd=parent)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    pass
+            got, why = entry_in(parent, name)
+            if why or got is not None:
+                residual.append(shown(parent, name))
         raise PublishError(str(e), residual) from e
 
-    def folder(base, sub):
-        """base/sub, made when absent, and checked: a real folder, never a link."""
-        if sub and not os.path.lexists(os.path.join(base, sub)):
-            os.mkdir(os.path.join(base, sub), 0o700)
-            made.append(os.path.join(base, sub))
-        bad = real_folders(base, sub)
-        if bad:
-            raise OSError(bad[0])
-        return os.path.join(base, sub) if sub else base
-
     try:
-        in_store = folder(store, TYPE_DIRS[t])
-        tmp = tempfile.mkdtemp(prefix=f".{STORE_STAGE}.", suffix=".partial", dir=in_store)
-        made.append(tmp)
-        write_file(os.path.join(tmp, INCOMPLETE), b"", 0o600)
-        for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
-            os.mkdir(os.path.join(tmp, base), 0o700)
-            for path, _, data, _ in items:
-                parent = posixpath.join(base, posixpath.dirname(path))
-                os.makedirs(os.path.join(tmp, *parent.split("/")), 0o700, exist_ok=True)
-                bad = real_folders(tmp, parent)
-                if bad:
-                    raise OSError(bad[0])
-                write_file(os.path.join(tmp, base, *path.split("/")), data, 0o444)  # never written again
-        if os.path.lexists(final):
-            raise FileExistsError(f"{final} appeared while the snapshot was written")
-        os.rename(tmp, final)
-        made[made.index(tmp)] = final
-        bad = real_folders(root, "replay")
-        if bad:
-            raise OSError(bad[0])
-        in_repo = folder(os.path.join(root, "replay"), TYPE_DIRS[t])
-        fd, part = tempfile.mkstemp(prefix=".manifest.", suffix=".partial", dir=in_repo)
-        made.append(part)
-        with os.fdopen(fd, "wb") as f:
-            f.write(text.encode("utf-8"))
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(part, 0o644)
-        os.link(part, target)
-        made.append(target)
-        os.unlink(part)
-        made.remove(part)
-        os.unlink(os.path.join(final, INCOMPLETE))
-    except BaseException as e:  # an interruption too: what was made is removed
-        undo(e)
+        try:
+            sfd, why = open_folders(store, "", seen)
+            if why:
+                raise OSError(why)
+            opened(sfd, store)
+            rfd, why = open_folders(root, "replay", seen)
+            if why:
+                raise OSError(why)
+            opened(rfd, replay_dir)
+            tfd = folder(sfd, sub, in_store) if sub else sfd
+            tmp = fresh_name(tfd, f".{STORE_STAGE}.", lambda n: os.mkdir(n, 0o700, dir_fd=tfd))
+            made.append([tfd, tmp, True])
+            top = opened(os.open(tmp, FOLDER_FLAGS, dir_fd=tfd), os.path.join(in_store, tmp))
+            write_at(top, INCOMPLETE, b"", 0o600)
+            for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
+                inner = {"": folder(top, base, os.path.join(where[top], base), note=False)}
+                for path, _, data, _ in items:
+                    parts = path.split("/")
+                    at = ""
+                    for part in parts[:-1]:
+                        nxt = posixpath.join(at, part)
+                        if nxt not in inner:
+                            inner[nxt] = folder(inner[at], part, os.path.join(where[inner[at]], part), note=False)
+                        at = nxt
+                    write_at(inner[at], parts[-1], data, 0o444)  # never written again
+            check("before the snapshot is renamed into place")
+            got, why = entry_in(tfd, STORE_STAGE)
+            if why or got is not None:
+                raise FileExistsError(f"{final} appeared while the snapshot was written")
+            os.rename(tmp, STORE_STAGE, src_dir_fd=tfd, dst_dir_fd=tfd)
+            made[[m[1] for m in made].index(tmp)][1] = STORE_STAGE
+            mfd = folder(rfd, sub, in_repo) if sub else rfd
+
+            def manifest_file(name):
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=mfd)
+                made.append([mfd, name, False])
+                with os.fdopen(fd, "wb") as f:
+                    f.write(text.encode("utf-8"))
+                    f.flush()
+                    os.fchmod(f.fileno(), 0o644)
+                    os.fsync(f.fileno())
+            part = fresh_name(mfd, ".manifest.", manifest_file)
+            name = posixpath.basename(MANIFESTS[t])
+            os.link(part, name, src_dir_fd=mfd, dst_dir_fd=mfd, follow_symlinks=False)
+            made.append([mfd, name, False])
+            os.unlink(part, dir_fd=mfd)
+            made.remove([mfd, part, False])
+            check("before the marker is removed")
+            os.unlink(INCOMPLETE, dir_fd=top)
+            check("after the snapshot was published")
+        except BaseException as e:  # an interruption too: what was made is removed
+            undo(e)
+    finally:
+        for fd in fds:
+            os.close(fd)
     return final, target
+
+
+def write_at(dir_fd, name, data, mode):
+    """A new file name in the folder dir_fd, never an existing one and never through a link,
+    flushed to disk."""
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def copy_target_refusal(retention, root, seen, when):
@@ -3069,20 +3192,21 @@ def snapshot_locked(a, today, retention, seen):
         print(Refusal("snapshot", "RS31", f"{why}: nothing is copied"), file=sys.stderr)
         return 1
     try:
-        final, target = write_snapshot(retention.store, held.root, snap, text)
+        final, target = write_snapshot(retention.store, held.root, snap, text, seen,
+                                       lambda when: copy_target_refusal(retention, held.root, seen, when))
     except PublishError as e:
         if e.residual:
             left = (f"these could not be removed and are left: {', '.join(e.residual)}; delete them under the "
                     "leave before writing again")
         else:
             left = "what it had written is removed"
-        print(Refusal("snapshot", "RS12", f"the snapshot cannot be written ({e}): {left}"), file=sys.stderr)
-        return 1
-    why = copy_target_refusal(retention, held.root, seen, "after the copy")
-    if why:
-        print(Refusal("snapshot", "RS31", f"{why}: the snapshot was written to {final} and {target}, which are not "
-                                          "established as the store and the repository registered; check them, and "
-                                          "delete what is there under the leave"), file=sys.stderr)
+        moved = isinstance(e.__cause__, Moved)
+        why = str(e) if moved else copy_target_refusal(retention, held.root, seen, "after the failure")
+        if why:  # the folders written in (by handle) are not at their paths: said, never hidden
+            print(Refusal("snapshot", "RS31", f"{why}: the snapshot was written only in the folders registered, "
+                                              f"by handle, and undone there: {left}"), file=sys.stderr)
+        if not moved:
+            print(Refusal("snapshot", "RS12", f"the snapshot cannot be written ({e}): {left}"), file=sys.stderr)
         return 1
     for rule, what in snap.checks:
         print(f"  ok {rule}: {what}")
@@ -3445,8 +3569,12 @@ def verify_store(retention, assessment, seen=None, locked=False):
 
 def provenance_refusals(retention, m, seen=None):
     """The snapshot's own provenance, for every consumer (verify_store()): the retention check
-    binds the store to the leave, this binds the manifest read to it, so that a snapshot restored
-    from a backup, or written under another leave, is never processed as the store's. [Refusal]:
+    binds the store to the leave, this binds the manifest read to it. Exactly what it checks is
+    listed below, nothing more: a snapshot written under another leave is processed when a valid
+    chain of recorded transitions (reauthorize) leads from that leave to the record's, and a
+    snapshot restored from a backup is processed when it meets every condition below (one of the
+    same store, leave and day cannot be told from the one recorded); one that fails any of them
+    refuses. [Refusal]:
     RT17 when the inventory cannot be read or is missing; RT18 when the manifest's leave has no
     entry of this store, is purged, does not lead to the record's leave through the recorded
     transitions, or its entry was recorded after the manifest's written_on (the entry is written
@@ -4189,7 +4317,8 @@ PURGE_RULES = {
     "RP06": "--confirm without --attested-by, or --attested-by without --confirm, or an empty item",
     "RP07": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
     "RP08": "the confirmation cannot be written, or its write is not established on disk",
-    "RP09": "a confirmation is recorded already and the items attested now are not all attested in the one retried",
+    "RP09": "a confirmation is recorded already and the items attested now are not exactly the items of the one "
+            "retried",
 }
 REAUTHORIZE_RULES = {
     "RA01": "the engagement repository's root cannot be found",
@@ -4204,6 +4333,8 @@ REAUTHORIZE_RULES = {
     "RA10": "a transition to another decision is recorded and the record does not name it yet",
     "RA11": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
     "RA12": "the transition cannot be written, or its write is not established on disk",
+    "RA13": "the retention check does not hold for the leave that would authorize reading the retained data "
+            "(expiry, withdrawal, the types covered, the store, the inventory): nothing of it is read",
 }
 
 
@@ -5225,21 +5356,39 @@ def reauthorize_locked(root, to, decisions, day, seen=None):
                                        f"data in {store} is retained under a leave that does not lead to {cur}")
                                       + "; nothing is written"), file=sys.stderr)
         return 1
-    # The data itself, not only its metadata: each type's snapshot is there whole and its
-    # provenance holds (verify_store(), every hash included), under the leave it is bound to now:
-    # cur, or to once a pending transition is recorded.
-    try:
-        held = Retention(dict(rec, decision_ref=to if pending is not None else cur), root, store)
-    except (TypeError, ValueError) as e:
-        print(Refusal(where, "RA09", f"the record cannot be read to verify the retained data ({e}); nothing is "
-                                     "written"), file=sys.stderr)
-        return 1
+    # The data itself, not only its metadata. First the leave that authorizes reading it, for each
+    # type whose manifest is there: the whole retention check (expiry, withdrawal, the types the
+    # leave covers, the store, the inventory), under the record's leave, or under to once a pending
+    # transition passed the data to it; a refusal reads nothing of the data (RA13).
+    allowed = {}
     for t in there:
-        _, _, rs = verify_store(held, t, seen, locked=True)
+        held, refusals = check_retention(root, decisions, store, day, assessment=t,
+                                         leave=to if pending is not None else None)
+        if refusals:
+            for r in refusals:
+                print(Refusal(where, "RA13", f"the retained {t} data cannot be read under "
+                                             f"{to if pending is not None else cur}: {r}; nothing of it is read, "
+                                             "nothing is written"), file=sys.stderr)
+            return 1
+        allowed[t] = held
+    # Then each type's publication, both types, from the listings alone (no file is opened, as
+    # purge-check lists the store with no leave): absent (no folder, no manifest, no temporary
+    # file), complete (verified next), or incomplete, which refuses (RA09).
+    for t in TYPES:
+        rs = publication_refusals(store, root, t, seen, locked=True)
+        if rs:
+            for r in rs:
+                print(Refusal(inv_at, "RA09", f"the {t} publication in {store} is incomplete or cannot be checked: "
+                                              f"{r}; nothing is written"), file=sys.stderr)
+            return 1
+    # Last, each complete snapshot whole and bound to the leave (verify_store(), every hash).
+    for t in there:
+        _, _, rs = verify_store(allowed[t], t, seen, locked=True)
         if rs:
             for r in rs:
                 print(Refusal(inv_at, "RA09", f"the {t} snapshot retained in {store} is not there whole, or not "
-                                              f"bound to {held.record['decision_ref']}: {r}; nothing is written"), file=sys.stderr)
+                                              f"bound to {allowed[t].record['decision_ref']}: {r}; nothing is "
+                                              "written"), file=sys.stderr)
             return 1
     new_text, why_not = record_set(text, rec, "decision_ref", to)
     if new_text is None:
@@ -5537,15 +5686,22 @@ def purge_locked(root, attested, by, day, seen=None):
     if confirmed:
         covering = [p for p in doc["purges"]
                     if paths & set(p["stores"]) or workspaces & set(p["workspaces"]) or refs & set(p["decision_refs"])]
-        # The confirmation retried is the latest of them: an item it does not hold refuses; one an
-        # earlier confirmation lacks does not (that one recorded its own deletion).
+        # The confirmation retried is the latest of them, and a retry is that confirmation again:
+        # the items attested now are exactly its items. One more refuses (it would be recorded
+        # nowhere), one fewer too (the retry would not say what was confirmed); an item only an
+        # earlier confirmation holds is that one's, and is never asked again.
         for p in covering[-1:]:
             new = [x for x in attested if x not in p["attested"]]
-            if new:
-                print(Refusal(inv_at, "RP09", f"the purge is confirmed already, and {', '.join(map(repr, new))} is not "
-                                              f"attested in the confirmation of {as_day(p['date'])}: an attestation "
-                                              "belongs to the deletion it was recorded with, and a confirmation is "
-                                              "never changed; nothing is written"), file=sys.stderr)
+            lacking = [x for x in p["attested"] if x not in attested]
+            if new or lacking:
+                what = "; ".join(
+                    ([f"{', '.join(map(repr, new))} is not attested in it"] if new else [])
+                    + ([f"{', '.join(map(repr, lacking))} is attested in it and not given now"] if lacking else []))
+                print(Refusal(inv_at, "RP09", f"the purge is confirmed already, on {as_day(p['date'])}, and the items "
+                                              f"given now are not the items of that confirmation: {what}; a retry "
+                                              "gives exactly the items confirmed, an attestation belongs to the "
+                                              "deletion it was recorded with, and a confirmation is never changed; "
+                                              "nothing is written"), file=sys.stderr)
                 return 1
         why = settle(root, ident, seen)
         if why:
