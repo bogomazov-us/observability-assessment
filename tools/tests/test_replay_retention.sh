@@ -216,7 +216,7 @@ try:
     check(False, "require_retention returned on a withdrawn record")
 except SystemExit as e:
     check(e.code == 1 and "RT10" in err.getvalue(), "require_retention exits 1 and names the reason")
-check(set(replay.RULES) == {f"RT{n:02d}" for n in range(1, 18)}, "RULES lists RT01 to RT17")
+check(set(replay.RULES) == {f"RT{n:02d}" for n in range(1, 19)}, "RULES lists RT01 to RT18")
 sys.exit(bad)
 PY
 

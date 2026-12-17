@@ -514,7 +514,8 @@ fails RS12 "what it had written is removed" && nothing \
 
 # ---- where it writes: no link on the way, and failures injected ----
 mv "$E/replay" "$T/replay-outside"; ln -s "$T/replay-outside" "$E/replay"
-refuses "replay/ a symbolic link out of the repository" RS17 "$ER/replay is a symbolic link" input reference
+# The record is read under the control files' policy (story 1.2a): the retention check refuses first.
+refuses "replay/ a symbolic link out of the repository" RT01 "$ER/replay is a symbolic link" input reference
 [ ! -e "$T/replay-outside/manifest.yml" ] && ok "  and no manifest is written outside" || ko "  a manifest was published outside"
 rm "$E/replay"; mv "$T/replay-outside" "$E/replay"
 # inject MODE: the snapshot of input to reference with a failure injected from Python:

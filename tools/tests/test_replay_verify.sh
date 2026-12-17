@@ -298,13 +298,14 @@ pristine
 # new path; the engagement repository is moved away, so no source path exists and none of the
 # manifest's commits can be read. The driver records every git command verify runs.
 N="$T/control"; mkdir -p "$N/replay"; git -C "$N" init -q
-cp "$E/replay/retention.yml" "$M" "$N/replay/"; cp "$E/decisions.md" "$N/"
+cp "$E/replay/retention.yml" "$M" "$E/replay/inventory.yml" "$N/replay/"; cp "$E/decisions.md" "$N/"
 mv "$E" "$T/engagement-away"
 verify "$N" observability
 IC="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["input"]["commit"])' "$N/replay/manifest.yml")"
 [ $code -eq 0 ] && grep -q "verify holds" <<<"$out" && [ ! -e "$E" ] && ! git -C "$N" cat-file -e "$IC" 2>/dev/null \
-  && [ "$(grep '^GIT ' <<<"$out")" = "GIT rev-parse --show-toplevel" ] \
-  && ok "verify works with the source repository absent: no source path, no commit of the manifest readable, git asked only for the root" \
+  && [ "$(grep '^GIT ' <<<"$out")" = "GIT rev-parse --show-toplevel
+GIT cat-file --batch" ] \
+  && ok "verify works with the source repository absent: no source path, no commit of the manifest readable, git asked only for the root and the inventory's committed copy" \
   || ko "source absent: $out"
 w "$SN/assessment/scan.md"; printf ' ' >>"$SN/assessment/scan.md"
 verify "$N" observability
@@ -489,12 +490,14 @@ has RM09 "$S4: RM09 $S4 does not exist, though the check found it there" && unli
   || ko "stage-4 gone after its look: $out"
 only RM09
 pristine
-SWAP="$ER|$ER/replay|2" verify "$E" observability
+# the root is opened twice by the retention check (the record, the inventory: story 1.2a), then by
+# the publication check, then by the manifest reader: the 4th open is the handoff
+SWAP="$ER|$ER/replay|4" verify "$E" observability
 has RM09 "$ER/replay changed while it was checked" && unlisted && unmanifested \
   && ok "replay/ swapped after the publication check, before the manifest reader opens it, refuses (RM09)" || ko "folder swap, handoff: $out"
 only RM09
 pristine
-SWAP="$ER|$ER/replay/manifest.yml|2" verify "$E" observability
+SWAP="$ER|$ER/replay/manifest.yml|4" verify "$E" observability
 has RM09 "the manifest is not the file the publication check found there" && unlisted \
   && ok "the manifest swapped for a copy after the publication check refuses (RM09): the reader reads the file checked" || ko "manifest swap, handoff: $out"
 only RM09
@@ -588,9 +591,9 @@ else:
 sys.exit(replay.main(["verify", "--repo", sys.argv[2]], today=datetime.date(2027, 7, 15)))
 PY
 run python3 "$T/no-dir-fd.py" "$kit/tools" "$E" all
-has RM09 "this system cannot open a folder without following a symbolic link" \
-  && ok "without O_NOFOLLOW, O_DIRECTORY and dir_fd the publication is not checked: nothing is read (RM09)" || ko "no dir_fd: $out"
-only RM09
+has RT01 "this system cannot open a folder without following a symbolic link" \
+  && ok "without O_NOFOLLOW, O_DIRECTORY and dir_fd not even the record is read (RT01, story 1.2a): nothing is read" || ko "no dir_fd: $out"
+only RT01
 run python3 "$T/no-dir-fd.py" "$kit/tools" "$E" after-publication
 has RM01 "this system cannot open a folder without following a symbolic link" \
   && ok "  nor the manifest (RM01)" || ko "no dir_fd, manifest: $out"

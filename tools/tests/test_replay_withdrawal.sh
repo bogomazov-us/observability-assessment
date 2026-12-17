@@ -27,7 +27,14 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # The driver: replay.main() on a fixed day (argv[2]), which no option or variable of the command
 # line reaches. Failures are injected from the environment, each a glob (fnmatch) of the full path
 # of the file published: DENY_LINK (os.link), DENY_RENAME (os.rename) fail with a permission error;
-# CRASH_RENAME ends the process (exit 3) at that rename, as a crash would. LOCK_WAIT sets
+# CRASH_RENAME ends the process (exit 3) at that rename, as a crash would; DENY_UNLINK (os.unlink
+# of a temporary file) fails; DENY_FSYNC, a glob of a folder's path, fails the flush of that
+# folder (os.fsync of a folder descriptor) with an I/O error. ORDER_STORE, a folder, and
+# ORDER_FILE: the first time anything is made below ORDER_STORE (os.mkdir), whether the
+# inventory then lists ORDER_STORE is written to ORDER_FILE (instrumentation apart from the
+# command's output). SWAP_CONTROL, a file's full path: just before it is first opened, it is
+# replaced by a copy (the same bytes, a new inode). DENY_LSTAT, a full path: os.lstat of it fails
+# with a permission error. DENY_GIT=cat-file: that git command fails (exit 128). LOCK_WAIT sets
 # replay.LOCK_WAIT (seconds); BUSY_FILE is created the first time the command finds the lock held
 # by another (a handshake: the command is waiting, its repository folder already opened).
 cat >"$T/drive.py" <<'PY'
@@ -56,7 +63,46 @@ def o_rename(a, b, *, src_dir_fd=None, dst_dir_fd=None):
     if hit("DENY_RENAME", f):
         raise PermissionError(errno.EACCES, "Permission denied", f)
     return real_rename(a, b, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
-os.link, os.rename = o_link, o_rename
+real_unlink, real_fsync, real_mkdir = os.unlink, os.fsync, os.mkdir
+def o_unlink(p, *, dir_fd=None):
+    if hit("DENY_UNLINK", full(p, dir_fd)):
+        raise PermissionError(errno.EACCES, "Permission denied", full(p, dir_fd))
+    return real_unlink(p, dir_fd=dir_fd)
+def o_fsync(fd):
+    import stat
+    if stat.S_ISDIR(os.fstat(fd).st_mode) and hit("DENY_FSYNC", fdpath(fd)):
+        raise OSError(errno.EIO, "Input/output error")
+    return real_fsync(fd)
+def o_mkdir(p, mode=0o777, *, dir_fd=None):
+    f, top = full(p, dir_fd), os.environ.get("ORDER_STORE")
+    if top and f.startswith(top + "/") and not os.path.exists(os.environ["ORDER_FILE"]):
+        inv = os.path.join(os.environ["ORDER_REPO"], "replay", "inventory.yml")
+        listed = os.path.exists(inv) and f"store: {top}\n" in open(inv).read()
+        open(os.environ["ORDER_FILE"], "w").write(f"listed={listed}\n")
+    return real_mkdir(p, mode, dir_fd=dir_fd)
+real_open = os.open
+def o_open(p, flags, *a, dir_fd=None, **k):
+    swap = os.environ.get("SWAP_CONTROL")
+    if swap and not isinstance(p, int) and full(p, dir_fd) == swap and not os.path.exists(swap + ".was"):
+        import shutil
+        os.rename(swap, swap + ".was")
+        shutil.copyfile(swap + ".was", swap)
+    return real_open(p, flags, *a, dir_fd=dir_fd, **k)
+real_lstat = os.lstat
+def o_lstat(p, *a, **k):
+    if os.environ.get("DENY_LSTAT") and os.fsdecode(p) == os.environ["DENY_LSTAT"]:
+        raise PermissionError(errno.EACCES, "Permission denied", p)
+    return real_lstat(p, *a, **k)
+os.link, os.rename, os.unlink, os.fsync, os.mkdir, os.open = o_link, o_rename, o_unlink, o_fsync, o_mkdir, o_open
+os.lstat = o_lstat
+if os.environ.get("DENY_GIT"):
+    import subprocess
+    real_run = subprocess.run
+    def o_run(args, *a, **k):
+        if os.environ["DENY_GIT"] in args:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: injected")
+        return real_run(args, *a, **k)
+    subprocess.run = o_run
 if os.environ.get("LOCK_WAIT"):
     replay.LOCK_WAIT = float(os.environ["LOCK_WAIT"])
 real_flock = fcntl.flock
@@ -71,12 +117,14 @@ def o_flock(fd, op):
 fcntl.flock = o_flock
 sys.exit(replay.main(sys.argv[3:], today=datetime.date.fromisoformat(sys.argv[2])))
 PY
-# The registration driver, as story 3.1's prepare will call it: the retention check for the type,
-# the engagement's lock, then register_workspace(); argv: tools, repo, type, run, path. REG_LOCK
+# The registration driver, as story 3.1's prepare will call it: the engagement's lock, then, under
+# it, the retention check for the type, then register_workspace(); argv: tools, repo, type, run,
+# path. DENY_LINK fails every link; DENY_FSYNC=1 fails the flush of every folder; REG_STALE_REF
+# replaces the decision_ref of the Retention the caller passes (a stale one). REG_LOCK
 # says which descriptor is passed: held (the lock taken, the default), other (a descriptor of
 # another folder, its identity recorded as the root's) or unlocked (the root opened, not locked).
-# REG_CHECK=lenient takes the Retention from the check stop and purge-check use (processing=False),
-# so that register_workspace()'s own checks of the inventory are reached. SWAP_ROOT moves the
+# REG_CHECK=lenient takes the Retention from the check stop and purge-check use (processing=False):
+# a check the caller got wrong, which register_workspace() must not trust (it checks again). SWAP_ROOT moves the
 # repository folder away after the lock is taken, and makes an empty folder in its place.
 cat >"$T/reg.py" <<'PY'
 import datetime, errno, fcntl, fnmatch, os, sys
@@ -89,23 +137,34 @@ if os.environ.get("DENY_LINK"):
     def o_link(a, b, *, src_dir_fd=None, dst_dir_fd=None, follow_symlinks=True):
         raise PermissionError(errno.EACCES, "Permission denied", b)
     os.link = o_link
-if os.environ.get("REG_CHECK") == "lenient":  # the leave's own checks left to register_workspace()
+if os.environ.get("DENY_FSYNC"):
+    import stat
+    real_fsync = os.fsync
+    def o_fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EIO, "Input/output error")
+        return real_fsync(fd)
+    os.fsync = o_fsync
+root = replay.repo_root(repo)
+seen, mode = {}, os.environ.get("REG_LOCK", "held")
+if mode == "held":
+    held, why = replay.engagement_lock(root, seen)
+    assert why is None, why
+elif mode == "other":
+    held = os.open(os.environ["OTHER"], os.O_RDONLY | os.O_DIRECTORY)
+    st = os.stat(root)
+    seen[root] = (st.st_dev, st.st_ino)
+else:
+    held = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    st = os.fstat(held)
+    seen[root] = (st.st_dev, st.st_ino)
+if os.environ.get("REG_CHECK") == "lenient":  # a stale or lenient check: register_workspace() checks again
     retention, refusals = replay.check_retention(repo, today=day, processing=False)
     assert retention is not None, refusals
 else:
     retention = replay.require_retention(repo, today=day, assessment=assessment if assessment in replay.TYPES else None)
-seen, mode = {}, os.environ.get("REG_LOCK", "held")
-if mode == "held":
-    held, why = replay.engagement_lock(retention.root, seen)
-    assert why is None, why
-elif mode == "other":
-    held = os.open(os.environ["OTHER"], os.O_RDONLY | os.O_DIRECTORY)
-    st = os.stat(retention.root)
-    seen[retention.root] = (st.st_dev, st.st_ino)
-else:
-    held = os.open(retention.root, os.O_RDONLY | os.O_DIRECTORY)
-    st = os.fstat(held)
-    seen[retention.root] = (st.st_dev, st.st_ino)
+if os.environ.get("REG_STALE_REF"):
+    retention.record = dict(retention.record, decision_ref=os.environ["REG_STALE_REF"])
 replay.LOCK_WAIT = 0.2
 if os.environ.get("SWAP_ROOT"):  # the repository folder replaced after the lock was taken
     os.rename(retention.root, retention.root + ".old")
@@ -154,6 +213,8 @@ R="$E/replay/retention.yml"
 INV="$E/replay/inventory.yml"
 STORE="$T/store"; mkdir -p "$STORE"; STORE="$(cd "$STORE" && pwd -P)"
 WS="$T/runner"; mkdir -p "$WS"; WS="$(cd "$WS" && pwd -P)"
+dev() { python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_dev)' "$1"; }
+DEV="$(dev "$STORE")"; WDEV="$(dev "$WS")"
 # the register: the branch `withdrawal`'s (D-15 withdraws D-14), with D-16 and a D-17 listed twice
 git -C "$E" show withdrawal:decisions.md \
   | perl -pe 's/^(\| D-15 \|.*\n)/$1| D-16 | Another decision | sponsor | 2027-06-02 |\n| D-17 | Listed twice | sponsor | 2027-06-03 |\n| D-17 | Listed twice | lead | 2027-06-03 |\n/' >"$T/decisions.md"
@@ -182,7 +243,7 @@ has() { [ $code -eq 1 ] && grep -F ": $1 " <<<"$out" | grep -qF -- "$2"; }
 # only RULE...: the refusals in $out name exactly these rules
 only() {
   local got want
-  got="$({ grep -oE ': R[TBSMWIP][0-9]{2} ' <<<"$out" || true; } | tr -d ': ' | sort -u | tr '\n' ' ')"
+  got="$({ grep -oE ': R[TBSMWIPA][0-9]{2} ' <<<"$out" || true; } | tr -d ': ' | sort -u | tr '\n' ' ')"
   want="$(printf '%s\n' "$@" | sort -u | tr '\n' ' ')"
   local id="$LAST/only"
   [ "$got" = "$want" ] && ok "$id" "  and no other reason" || ko "$id" "  reasons $got, expected $want: $out"
@@ -196,14 +257,14 @@ sys.exit(0 if eval(sys.argv[2], {"doc": doc}) else 1)
 PY
 }
 inventory() { cat >"$INV"; }
-yes_store() { printf 'inventory: 1\nstores:\n- store: %s\n  decision_ref: D-14\n  recorded: 2027-07-01\n' "$STORE"; }
+yes_store() { printf 'inventory: 1\nstores:\n- store: %s\n  device: %s\n  decision_ref: D-14\n  recorded: 2027-07-01\n' "$STORE" "$DEV"; }
 
 # ---- the snapshot records its store in the inventory before it copies anything ----
 base
 rp snapshot --repo "$E" --input-commit input --reference-commit reference --reason-input a --reason-reference b \
   --supplied F-001,F-002
 [ $code -eq 0 ] && [ -d "$STORE/stage-4/snapshot" ] \
-  && inv_has "doc['stores'] == [{'store': '$STORE', 'decision_ref': 'D-14', 'recorded': '2027-07-01'}] and doc['workspaces'] == doc['withdrawals'] == doc['purges'] == []" \
+  && inv_has "doc['stores'] == [{'store': '$STORE', 'device': $DEV, 'decision_ref': 'D-14', 'recorded': '2027-07-01'}] and doc['workspaces'] == doc['withdrawals'] == doc['purges'] == []" \
   && ok E-001 "the snapshot records its store and leave in replay/inventory.yml, then writes the store" \
   || ko E-001 "snapshot: exit $code: $out; $(cat "$INV" 2>/dev/null)"
 python3 - "$kit/tools" "$E" "$INV" <<'PY' && ok E-002 "the store is recorded once: a second note under the same leave writes nothing" || ko E-002 "note_store twice"
@@ -217,7 +278,7 @@ after = os.stat(sys.argv[3])
 sys.exit(0 if (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns) else 1)
 PY
 cp -Rp "$STORE" "$T/store-snapshot"   # the snapshot, kept to put back later
-cp "$INV" "$T/inv-store"
+cp "$INV" "$T/inv-store"; cp "$E/replay/manifest.yml" "$T/manifest-1"
 rm -rf "${STORE:?}/stage-4" "$E/replay/manifest.yml"; rm -f "$INV"
 before="$(state)"
 DENY_LINK="$E/replay/inventory.yml" rp snapshot --repo "$E" --input-commit input --reference-commit reference \
@@ -249,7 +310,7 @@ rp verify --repo "$E"
 has RT16 "records the withdrawal of the leave D-14" && ok E-013 "  and so does verify, a command that reads client data" || ko E-013 "verify restored: $out"
 cp "$T/r-withdrawn" "$R"; before="$(state)"
 DAY=2027-07-09 rp withdraw D-15 --repo "$E"
-[ $code -eq 0 ] && grep -qF "was withdrawn by D-15 on 2027-07-01; the record and the inventory say so already, nothing is written" <<<"$out" \
+[ $code -eq 0 ] && grep -qF "was withdrawn by D-15 on 2027-07-01; nothing is written" <<<"$out" && grep -qF "record: replay/retention.yml says so already" <<<"$out" \
   && [ "$before" = "$(state)" ] && ok E-014 "withdraw D-15 again, a week later: nothing written, the first date kept" || ko E-014 "retry: $code $out"
 DAY=2027-07-09 rp withdraw D-16 --repo "$E"
 has RW07 "was withdrawn by D-15 on 2027-07-01: that withdrawal and its date are kept" && [ "$before" = "$(state)" ] \
@@ -307,7 +368,7 @@ base; cp "$T/inv-store" "$INV"; perl -pi -e 's/^withdrawn_ref:.*/withdrawn_ref: 
 rp withdraw D-15 --repo "$E"
 has RW06 "withdrawn_ref is given twice" && [ "$before" = "$(state)" ] && ok E-030 "a record with a key given twice: RW06, never rewritten" || ko E-030 "twice: $out"
 
-base; printf 'inventory: 1\nstores: []\nworkspaces: []\nwithdrawals: []\n' >"$INV"; before="$(state)"
+base; printf 'inventory: 1\nstores: []\nworkspaces: []\ntransitions: []\nwithdrawals: []\n' >"$INV"; before="$(state)"
 rp withdraw D-15 --repo "$E"
 has RI02 "purges is missing" && [ "$before" = "$(state)" ] && ok E-031 "an inventory that is not whole: withdraw refuses (RI02), nothing written" || ko E-031 "inv: $out"
 only RI02
@@ -349,7 +410,7 @@ rp withdraw D-15 --repo "$T/nogit"
 has RW01 "not inside a git repository" && ok E-041 "outside a git repository: RW01" || ko E-041 "nogit: $out"
 base; cp "$T/inv-store" "$INV"; mv "$E/replay" "$T/replay-outside"; ln -s "$T/replay-outside" "$E/replay"; before="$(fp "$T/replay-outside")"
 rp withdraw D-15 --repo "$E"
-has RI01 "the inventory is in the repository's own replay/ folder" && [ "$before" = "$(fp "$T/replay-outside")" ] \
+has RI01 "a control file is read in the repository's own folders only" && [ "$before" = "$(fp "$T/replay-outside")" ] \
   && ok E-042 "replay/ a symbolic link: RI01, nothing read or written through it" || ko E-042 "replay link: $out"
 rm "$E/replay"; mv "$T/replay-outside" "$E/replay"
 base; cp "$T/inv-store" "$INV"; perl -pi -e 's/^withdrawn_ref:.*/"withdrawn_ref": null/' "$R"; rbefore="$(cat "$R")"
@@ -366,7 +427,7 @@ has RW08 "is not the folder the engagement's lock is held on" && grep -q "^withd
 base
 rp retention --repo "$E"
 [ $code -eq 0 ] && ok E-050 "no inventory yet: the record holds" || ko E-050 "no inventory: $out"
-printf 'inventory: 1\nstores: oops\nworkspaces: []\nwithdrawals: []\npurges: []\n' >"$INV"
+printf 'inventory: 1\nstores: oops\nworkspaces: []\ntransitions: []\nwithdrawals: []\npurges: []\n' >"$INV"
 rp retention --repo "$E"
 has RT17 "RI02" && grep -qF "processing refuses until the inventory is whole again" <<<"$out" && ok E-051 "an inventory not whole: processing refuses (RT17)" \
   || ko E-051 "RT17: $out"
@@ -375,10 +436,10 @@ rm -f "$INV"; ln -s "$T/inv-store" "$INV"
 rp retention --repo "$E"
 has RT17 "is a symbolic link" && ok E-052 "the inventory a symbolic link: RT17" || ko E-052 "RT17 link: $out"
 rm -f "$INV"
-{ yes_store; printf 'workspaces: []\nwithdrawals:\n- decision_ref: D-13\n  withdrawn_ref: D-15\n  date: 2027-06-01\npurges: []\n'; } | inventory
+{ yes_store; printf 'workspaces: []\ntransitions: []\nwithdrawals:\n- decision_ref: D-13\n  withdrawn_ref: D-15\n  date: 2027-06-01\npurges: []\n'; } | inventory
 rp retention --repo "$E"
 [ $code -eq 0 ] && ok E-053 "the withdrawal of another leave (D-13) does not touch D-14" || ko E-053 "other leave: $out"
-{ yes_store; printf 'workspaces: []\nwithdrawals: []\npurges:\n- date: 2027-07-02\n  attested_by: the lead\n  decision_refs: [D-14]\n  stores: [%s]\n  workspaces: []\n  attested: [backups]\n' "$STORE"; } | inventory
+{ yes_store; printf 'workspaces: []\ntransitions: []\nwithdrawals: []\npurges:\n- date: 2027-07-02\n  attested_by: the lead\n  decision_refs: [D-14]\n  stores: [%s]\n  workspaces: []\n  attested: [backups]\n' "$STORE"; } | inventory
 rp retention --repo "$E"
 has RT16 "records the purge of the leave D-14's data, confirmed on 2027-07-02" && ok E-054 "a purge recorded: processing under that leave refuses (RT16)" || ko E-054 "purged: $out"
 python3 - "$kit/tools" "$E" <<'PY' && ok E-055 "stop and purge-check's check (processing=False) leaves out RT16 and RT17" || ko E-055 "processing=False"
@@ -395,9 +456,10 @@ import copy, datetime, sys, yaml
 sys.path.insert(0, sys.argv[1])
 import replay
 good = {"inventory": 1,
-        "stores": [{"store": "/s/a", "decision_ref": "D-14", "recorded": "2027-07-01"}],
-        "workspaces": [{"path": "/w/a", "assessment": "observability", "run": "baseline-1", "decision_ref": "D-14",
+        "stores": [{"store": "/s/a", "device": 1, "decision_ref": "D-14", "recorded": "2027-07-01"}],
+        "workspaces": [{"path": "/w/a", "device": 1, "assessment": "observability", "run": "baseline-1", "decision_ref": "D-14",
                         "registered": "2027-07-01"}],
+        "transitions": [],
         "withdrawals": [{"decision_ref": "D-14", "withdrawn_ref": "D-15", "date": "2027-07-02"}],
         "purges": [{"date": "2027-07-03", "attested_by": "the lead", "decision_refs": ["D-14"], "stores": ["/s/a"],
                     "workspaces": ["/w/a"], "attested": ["backups"]}]}
@@ -437,10 +499,20 @@ form E-078 "with a leave purged twice" 'd["purges"].append(dict(d["purges"][0], 
 form E-079 "with a workspace purged twice" 'd["purges"].append(dict(d["purges"][0], decision_refs=[]))' RI03 "the purge of the workspace /w/a is listed twice"
 form E-080 "with a purge of a workspace never registered" 'd["purges"][0]["workspaces"] = ["/w/z"]' RI03 "names the workspace /w/z, which is not registered"
 form E-081 "with a purge of nothing" 'd["purges"][0]["stores"] = []; d["purges"][0]["workspaces"] = []' RI03 "confirms the deletion of nothing"
-base; { yes_store; printf 'stores: []\nworkspaces: []\nwithdrawals: []\npurges: []\n'; } | inventory
+form E-169 "with a null leave" 'd["stores"][0]["decision_ref"] = None' RI02 "stores entry 1: decision_ref is malformed: None"
+form E-170 "with a null entry in a purge's leaves" 'd["purges"][0]["decision_refs"] = [None]' RI02 "purges entry 1: decision_refs is malformed: [None]"
+form E-171 "with a null withdrawing decision" 'd["withdrawals"][0]["withdrawn_ref"] = None' RI02 "withdrawals entry 1: withdrawn_ref is malformed: None"
+form E-173 "with a device that is not a number" 'd["stores"][0]["device"] = True' RI02 "stores entry 1: device is malformed: True"
+form E-215 "with two transitions from one leave" 'd["transitions"] = [dict(store="/s/a", from_ref="D-14", to_ref="D-16", date="2027-07-01", record_ref="D-14"), dict(store="/s/a", from_ref="D-14", to_ref="D-17", date="2027-07-01", record_ref="D-14")]' RI03 "the transition from ('/s/a', 'D-14') is listed twice"
+form E-216 "with two transitions to one leave" 'd["transitions"] = [dict(store="/s/a", from_ref="D-14", to_ref="D-16", date="2027-07-01", record_ref="D-14"), dict(store="/s/a", from_ref="D-15", to_ref="D-16", date="2027-07-01", record_ref="D-15")]' RI03 "the transition to ('/s/a', 'D-16') is listed twice"
+form E-217 "with a transition to its own leave" 'd["transitions"] = [dict(store="/s/a", from_ref="D-14", to_ref="D-14", date="2027-07-01", record_ref="D-14")]' RI03 "transitions entry 1 leads from D-14 to itself"
+form E-218 "with transitions in a cycle" 'd["transitions"] = [dict(store="/s/a", from_ref="D-14", to_ref="D-16", date="2027-07-01", record_ref="D-14"), dict(store="/s/a", from_ref="D-16", to_ref="D-14", date="2027-07-02", record_ref="D-16")]' RI03 "the transitions of the store /s/a run in a cycle"
+form E-224 "with a null leave in a transition" 'd["transitions"] = [dict(store="/s/a", from_ref=None, to_ref="D-16", date="2027-07-01", record_ref="D-14")]' RI02 "transitions entry 1: from_ref is malformed: None"
+form E-180 "with a workspace inside a store" 'd["workspaces"][0]["path"] = "/s/a/w"; d["purges"][0]["workspaces"] = ["/s/a/w"]' RI03 "the workspace /s/a/w and the store /s/a overlap"
+base; { yes_store; printf 'stores: []\nworkspaces: []\ntransitions: []\nwithdrawals: []\npurges: []\n'; } | inventory
 rp purge-check --repo "$E"
 has RI01 "stores is given twice" && ok E-082 "a key given twice in the inventory: RI01" || ko E-082 "dup key: $out"
-printf 'inventory: 1\nstores: []\nworkspaces: []\nwithdrawals: []\npurges: [\n' >"$INV"
+printf 'inventory: 1\nstores: []\nworkspaces: []\ntransitions: []\nwithdrawals: []\npurges: [\n' >"$INV"
 rp purge-check --repo "$E"
 has RI01 "is not YAML" && ok E-083 "an inventory that is not YAML: RI01" || ko E-083 "not yaml: $out"
 rm -f "$INV"; mkdir "$INV"
@@ -452,7 +524,7 @@ rmdir "$INV"
 base; cp "$T/inv-store" "$INV"
 reg observability baseline-1 "$WS/obs-1"
 [ $code -eq 0 ] && grep -qx "REGISTERED $WS/obs-1" <<<"$out" && [ ! -e "$WS/obs-1" ] \
-  && inv_has "doc['workspaces'] == [{'path': '$WS/obs-1', 'assessment': 'observability', 'run': 'baseline-1', 'decision_ref': 'D-14', 'registered': '2027-07-01'}]" \
+  && inv_has "doc['workspaces'] == [{'path': '$WS/obs-1', 'device': $WDEV, 'assessment': 'observability', 'run': 'baseline-1', 'decision_ref': 'D-14', 'registered': '2027-07-01'}]" \
   && ok E-090 "a workspace is registered under the lock, before anything is made at its path" || ko E-090 "register: $out; $(cat "$INV")"
 cp "$INV" "$T/inv-ws"; before="$(state)"
 REG_LOCK=other OTHER="$WS" reg observability baseline-2 "$WS/obs-2"
@@ -476,7 +548,8 @@ has RI06 "and the store $STORE overlap" && [ "$before" = "$(state)" ] && ok E-09
 mkdir -p "$T/old-store"; OLD="$(cd "$T/old-store" && pwd -P)"; python3 - "$INV" "$T/old-store" <<'PY'
 import os, sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
-doc["stores"].append({"store": os.path.realpath(sys.argv[2]), "decision_ref": "D-01", "recorded": "2027-01-01"})
+doc["stores"].append({"store": os.path.realpath(sys.argv[2]), "device": os.stat(sys.argv[2]).st_dev,
+                      "decision_ref": "D-01", "recorded": "2027-01-01"})
 open(sys.argv[1], "w").write(yaml.safe_dump(doc, sort_keys=False))
 PY
 cp "$INV" "$T/inv-ws2"; before="$(state)"
@@ -506,13 +579,15 @@ open(sys.argv[1], "w").write(yaml.safe_dump(doc, sort_keys=False))
 PY
 before="$(state)"
 REG_CHECK=lenient reg observability baseline-3 "$WS/obs-3"
-has RI09 "records the withdrawal of the leave D-14" && [ "$before" = "$(state)" ] && ok E-105 "the leave withdrawn in the inventory: RI09" || ko E-105 "withdrawn: $out"
+has RI09 "the retention check under the lock refuses: RT16 the inventory (replay/inventory.yml) records the withdrawal of the leave D-14" \
+  && [ "$before" = "$(state)" ] && ok E-105 "the leave withdrawn in the inventory: RI09 (RT16)" || ko E-105 "withdrawn: $out"
 rm -f "$INV"; before="$(state)"
 DENY_LINK=1 reg observability baseline-1 "$WS/obs-1"
 has RI10 "the workspace cannot be registered" && [ "$before" = "$(state)" ] && ok E-106 "the inventory cannot be written: RI10, nothing written" || ko E-106 "write: $out"
 printf 'inventory: 1\n' >"$INV"; before="$(state)"
 REG_CHECK=lenient reg observability baseline-1 "$WS/obs-1"
-has RI02 "stores is missing" && [ "$before" = "$(state)" ] && ok E-107 "an inventory that is not whole: RI02" || ko E-107 "inv: $out"
+has RI09 "RT17 RI02" && grep -qF "stores is missing" <<<"$out" && [ "$before" = "$(state)" ] \
+  && ok E-107 "an inventory that is not whole: RI09 (RT17, RI02)" || ko E-107 "inv: $out"
 cp "$T/inv-ws3" "$INV"
 SWAP_ROOT=1 reg observability baseline-3 "$WS/obs-3"
 swapped_ok=$code; swapped_out="$out"
@@ -594,11 +669,11 @@ rm -f "$STORE"; mv "$T/store-real" "$STORE"
 chmod 000 "$STORE"
 rp purge-check --repo "$E"
 chmod 755 "$STORE"
-has RP04 "the store cannot be listed" && ok E-125 "a store that cannot be listed: RP04, never taken for deleted" || ko E-125 "unlistable: $out"
+has RP04 "the store cannot be opened" && ok E-125 "a store that cannot be opened: RP04, never taken for deleted" || ko E-125 "unlistable: $out"
 chmod 000 "$WS"
 rp purge-check --repo "$E"
 chmod 755 "$WS"
-has RP04 "whether the workspace is there cannot be checked" && ok E-126 "a workspace that cannot be checked: RP04" || ko E-126 "ws unknown: $out"
+has RP04 "the workspace cannot be checked" && ok E-126 "a workspace that cannot be checked: RP04" || ko E-126 "ws unknown: $out"
 base; perl -pi -e "s|^store:.*|store: $E/store|" "$R"; cp "$T/inv-ws3" "$INV"
 rp purge-check --repo "$E"
 has RP04 "overlaps the engagement repository" && ok E-127 "a store inside the repository: never listed (RP04)" || ko E-127 "overlap: $out"
@@ -634,6 +709,305 @@ base; cp "$T/inv-purged" "$INV"; perl -pi -e 's/^decision_ref:.*/decision_ref: D
 DAY=2027-08-02 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
 [ $code -eq 0 ] && inv_has "len(doc['purges']) == 2 and doc['purges'][0] == $(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["purges"][0])' "$T/inv-purged") and doc['purges'][1]['decision_refs'] == ['D-16'] and doc['purges'][1]['workspaces'] == [] and doc['purges'][1]['date'] == '2027-08-02'" \
   && ok E-138 "a new leave on the same store: a second confirmation for it alone, the first kept" || ko E-138 "second: $out; $(cat "$INV")"
+
+# ---- the inventory trusted: continuity, the leave's binding, durability, pinned checks ----
+fresh_store() { chmod -R u+w "$STORE" 2>/dev/null || true; rm -rf "$STORE"; mkdir "$STORE"; }
+with_data() { fresh_store; cp -Rp "$T/store-snapshot/." "$STORE/"; cp "$T/manifest-1" "$E/replay/manifest.yml"; }
+# a missing inventory is never an empty one while replay activity is known
+base; fresh_store; cp "$T/manifest-1" "$E/replay/manifest.yml"
+rp retention --repo "$E"
+has RT17 "the inventory is missing, and replay activity is known (the observability manifest)" \
+  && ok E-150 "no inventory, a manifest there: processing refuses (RT17)" || ko E-150 "missing, manifest: $out"
+only RT17
+rm -f "$E/replay/manifest.yml"; mkdir -p "$E/replay/sre"; cp "$T/manifest-1" "$E/replay/sre/manifest.yml"
+rp retention --repo "$E"
+has RT17 "replay activity is known (the sre manifest)" && ok E-151 "no inventory, the other type's manifest there: processing refuses (RT17)" || ko E-151 "missing, sre: $out"
+only RT17
+rm -rf "$E/replay/sre"
+DENY_LSTAT="$E/replay/manifest.yml" rp retention --repo "$E"
+has RT17 "replay activity is known (the observability manifest)" \
+  && ok E-182 "no inventory, whether a manifest is there cannot be told: taken as there, processing refuses (RT17)" || ko E-182 "lstat denied: $out"
+only RT17
+# entries are only ever added: an older copy restored over a committed one, or none, refuses
+base; cp "$T/inv-withdrawn" "$INV"; git -C "$E" add -f replay/inventory.yml; git -C "$E" commit -q -m "the inventory" -- replay/inventory.yml
+cp "$T/inv-store" "$INV"
+rp retention --repo "$E"
+has RT17 "its withdrawals do not continue the copy committed at" && ok E-152 "an older inventory restored over the committed one (the withdrawal gone): processing refuses (RT17)" || ko E-152 "restored: $out"
+only RT17
+rm -f "$INV"
+rp retention --repo "$E"
+has RT17 "HEAD holds the inventory and the working tree has none" && ok E-153 "the inventory deleted while git holds it: processing refuses (RT17)" || ko E-153 "deleted: $out"
+only RT17
+base; cp "$T/inv-store" "$INV"
+DENY_GIT=cat-file rp retention --repo "$E"
+has RT17 "whether the inventory continues the copy committed at HEAD cannot be checked (git cat-file fails" \
+  && ok E-183 "git cannot tell what is committed: never taken for a continuation (RT17)" || ko E-183 "git fails: $out"
+only RT17
+git -C "$E" reset -q --soft HEAD~1; git -C "$E" reset -q -- replay/inventory.yml
+# retained data is bound to the leave it was retained under
+base; with_data; cp "$T/inv-store" "$INV"
+rp retention --repo "$E"
+[ $code -eq 0 ] && ok E-156 "data in the store, the manifest and the inventory's entry under the leave: processing goes on" || ko E-156 "bound: $out"
+perl -pi -e 's/^decision_ref:.*/decision_ref: D-16/' "$R"
+rp retention --repo "$E"
+has RT18 "the store $STORE holds data retained under the leave D-14, not D-16: a leave reaches data retained under another only by a recorded transition" \
+  && ok E-154 "the record repointed to another decision: the data retained under D-14 is never processed under D-16 (RT18)" || ko E-154 "repointed: $out"
+only RT18
+base; with_data; printf 'inventory: 1\nstores: []\nworkspaces: []\ntransitions: []\nwithdrawals: []\npurges: []\n' >"$INV"
+rp retention --repo "$E"
+has RT18 "data retained before the inventory recorded it (fresh engagements only)" \
+  && ok E-155 "a store and manifest from before the inventory (an earlier release): processing refuses (RT18)" || ko E-155 "legacy: $out"
+only RT18
+# the folder's flush failing is not a durable registration
+base; fresh_store; rm -f "$E/replay/manifest.yml"; sbefore="$(fp "$STORE")"
+DENY_FSYNC="$E/replay" rp snapshot --repo "$E" --input-commit input --reference-commit reference --reason-input a --reason-reference b \
+  --supplied F-001,F-002
+has RS30 "replay/ cannot be flushed to disk" && grep -qF "it may be there, and is not taken as written" <<<"$out" \
+  && [ "$sbefore" = "$(fp "$STORE")" ] && [ ! -e "$E/replay/manifest.yml" ] \
+  && ok E-157 "the inventory's folder cannot be flushed: the snapshot refuses (RS30) and copies nothing" || ko E-157 "fsync snapshot: $out"
+only RS30
+base; cp "$T/inv-store" "$INV"
+DENY_FSYNC="$E/replay" rp withdraw D-15 --repo "$E"
+has RW09 "the withdrawal cannot be recorded" && grep -qF "it may be there, and is not taken as written" <<<"$out" && grep -q "^withdrawn_ref: null" "$R" \
+  && ok E-158 "withdraw: the inventory's folder cannot be flushed: RW09, the record not rewritten" || ko E-158 "fsync withdraw: $out"
+only RW09
+base; cp "$T/inv-store" "$INV"
+DENY_FSYNC=1 reg observability baseline-9 "$WS/obs-9"
+has RI10 "it may be there, and is not taken as written" && [ ! -e "$WS/obs-9" ] \
+  && ok E-159 "a registration whose folder cannot be flushed: RI10, the caller makes nothing" || ko E-159 "fsync reg: $out"
+only RI10
+# registration comes before the snapshot copies anything
+base; fresh_store; rm -f "$E/replay/manifest.yml" "$T/order"
+ORDER_STORE="$STORE" ORDER_FILE="$T/order" ORDER_REPO="$E" rp snapshot --repo "$E" --input-commit input --reference-commit reference \
+  --reason-input a --reason-reference b --supplied F-001,F-002
+[ $code -eq 0 ] && [ "$(cat "$T/order" 2>/dev/null)" = "listed=True" ] \
+  && ok E-160 "when the snapshot makes its first folder in the store, the inventory already lists the store" || ko E-160 "order: $code $(cat "$T/order" 2>/dev/null) $out"
+# a temporary file left after a publication is reported apart
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+DENY_UNLINK="$E/replay/.inventory.yml.*.partial" rp snapshot --repo "$E" --input-commit input --reference-commit reference \
+  --reason-input a --reason-reference b --supplied F-001,F-002
+[ $code -eq 0 ] && grep -qF "written; a temporary file could not be removed and is left: $E/replay/.inventory.yml." <<<"$out" \
+  && inv_has "len(doc['stores']) == 1" && [ -e "$E/replay/manifest.yml" ] \
+  && ok E-175 "the inventory published, its temporary name not removed: reported apart, the snapshot goes on" || ko E-175 "cleanup: $code $out"
+find "$E/replay" -name '.inventory.yml.*.partial' -delete; rm -f "$E/replay/manifest.yml"; fresh_store
+# every control file under one policy
+base; cp "$T/inv-store" "$INV"; mv "$R" "$T/r-away"; ln -s "$T/r-away" "$R"
+rp retention --repo "$E"
+has RT01 "is a symbolic link: a control file is never read through one" && ok E-161 "the record a symbolic link: the retention check refuses (RT01)" || ko E-161 "record link: $out"
+only RT01
+rm -f "$R"; base; cp "$T/inv-store" "$INV"
+SWAP_CONTROL="$R" rp retention --repo "$E"
+has RT01 "changed while it was checked" && ok E-181 "the record replaced between its check and its opening: RT01, the file read is the one checked" || ko E-181 "control swap: $out"
+only RT01
+rm -f "$R.was"; mv "$R" "$T/r-away"; ln -s "$T/r-away" "$R"
+mkdir -p "$T/other-store/stage-4"; perl -pi -e "s|^store:.*|store: $T/other-store|" "$T/r-away"
+rp purge-check --repo "$E"
+grep -qF "retention record: cannot be read (RT01)" <<<"$out" && ! grep -qF "$T/other-store" <<<"$out" \
+  && ok E-162 "purge-check: the record a symbolic link is not read through it, the store it names not listed" || ko E-162 "purge record link: $out"
+rm -f "$R"; rm -rf "$T/other-store" "$T/r-away"
+# purge-check: a deletion is verified on the folder and device recorded, never on a path alone
+pinned() { python3 - "$T/inv-store" "$INV" "$1" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+exec(sys.argv[3])
+open(sys.argv[2], "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
+}
+base; fresh_store; pinned "doc['stores'][0]['store'] = '$T/volume/store'"
+rp purge-check --repo "$E"
+has RP04 "the store is not there, nor is its folder $T/volume" && grep -qF "store $T/volume/store: cannot be checked" <<<"$out" \
+  && ok E-163 "a store whose folder is gone (a volume not mounted): unavailable (RP04), never deleted" || ko E-163 "unmounted: $out"
+pinned "doc['stores'][0]['device'] = 999999"
+rp purge-check --repo "$E"
+has RP04 "is on another device than the one recorded" && ok E-164 "a store there on another device than recorded: changed (RP04)" || ko E-164 "device: $out"
+rmdir "$STORE"
+rp purge-check --repo "$E"
+has RP04 "on another device than the one recorded: changed or unavailable" && ok E-165 "a store gone, its folder on another device than recorded: not verified deleted (RP04)" || ko E-165 "device gone: $out"
+mkdir "$STORE"
+pinned "doc['workspaces'] = [{'path': '$WS/obs-1', 'device': 999999, 'assessment': 'observability', 'run': 'baseline-1', 'decision_ref': 'D-14', 'registered': '2027-07-01'}]"
+rp purge-check --repo "$E"
+has RP04 "the workspace is not there, and its folder $WS is on another device" && ok E-166 "a workspace gone, its folder on another device: not verified deleted (RP04)" || ko E-166 "ws device: $out"
+mkdir -p "$T/real-vol/store"; ln -s "$T/real-vol" "$T/vol-link"
+pinned "doc['stores'][0]['store'] = '$T/vol-link/store'"
+rp purge-check --repo "$E"
+has RP04 "is reached through a symbolic link now" && ok E-167 "a store reached through a symbolic link now: changed (RP04), never listed through it" || ko E-167 "parent link: $out"
+rm -rf "$T/vol-link" "$T/real-vol"
+mkdir -p "$T/real-vol/sub"; ln -s "$T/real-vol" "$T/vol-link"
+pinned "doc['stores'][0]['store'] = '$T/vol-link/sub/store'"
+rp purge-check --repo "$E"
+has RP04 "its folder $T/vol-link/sub is not the folder recorded" && ok E-227 "a store gone, its folder reached through a symbolic link now: not verified deleted (RP04)" || ko E-227 "gone via link: $out"
+rm -rf "$T/vol-link" "$T/real-vol"
+# containment is checked each time the inventory is read
+pinned "doc['workspaces'] = [{'path': '$E/work', 'device': $WDEV, 'assessment': 'observability', 'run': 'baseline-1', 'decision_ref': 'D-14', 'registered': '2027-07-01'}]"
+rp purge-check --repo "$E"
+has RI03 "$E/work and the engagement repository $E overlap" && ok E-168 "a workspace inside the repository in the inventory: RI03 when read" || ko E-168 "ws in repo: $out"
+only RI03
+pinned "doc['stores'][0]['store'] = '$E/store'"
+rp purge-check --repo "$E"
+has RI03 "$E/store and the engagement repository $E overlap" && ok E-174 "a store inside the repository in the inventory: RI03 when read" || ko E-174 "store in repo: $out"
+only RI03
+# a null leave is never taken for one
+pinned "doc['withdrawals'] = [{'decision_ref': None, 'withdrawn_ref': 'D-15', 'date': '2027-07-01'}]"
+rp retention --repo "$E"
+has RT17 "withdrawals entry 1: decision_ref is malformed: None" && ok E-172 "a null leave in the inventory: processing refuses (RT17, RI02)" || ko E-172 "null: $out"
+only RT17
+# withdraw again with a record the line rewrite cannot hold: says why
+base; cp "$T/inv-withdrawn" "$INV"; perl -pi -e 's/^withdrawn_ref:.*/withdrawn_ref:\n  - D-1/' "$R"; before="$(state)"
+DAY=2027-07-09 rp withdraw D-15 --repo "$E"
+[ $code -eq 0 ] && grep -qF "nothing is written" <<<"$out" && grep -qF "left as it is (withdrawn_ref's value runs over more than one line)" <<<"$out" \
+  && [ "$before" = "$(state)" ] && ok E-176 "withdraw again, the record not rewritable: says why it is left, writes nothing" || ko E-176 "retry why: $out"
+# register_workspace() checks the leave again under the lock
+base; cp "$T/inv-store" "$INV"; perl -pi -e 's/^withdrawn_ref:.*/withdrawn_ref: D-15/' "$R"; before="$(state)"
+REG_CHECK=lenient reg observability baseline-9 "$WS/obs-9"
+has RI09 "the retention check under the lock refuses: RT10" && [ "$before" = "$(state)" ] \
+  && ok E-177 "a caller's check that let a withdrawn leave through: register_workspace() refuses on its own (RI09)" || ko E-177 "stale: $out"
+only RI09 RT10  # RT10 is named inside RI09
+# the caller's retention is never trusted: the entry carries the leave the fresh check read
+base; fresh_store; rm -f "$E/replay/manifest.yml"; cp "$T/inv-store" "$INV"
+REG_STALE_REF=D-13 reg observability baseline-8 "$WS/obs-8"
+[ $code -eq 0 ] && inv_has "doc['workspaces'][-1]['decision_ref'] == 'D-14'" \
+  && ok E-228 "a caller's Retention naming another leave: the workspace is registered under the leave the record names now" || ko E-228 "stale ref: $out; $(cat "$INV")"
+# a confirmation is never changed: an item attested later is refused, not reported confirmed
+base; cp "$T/inv-purged" "$INV"; before="$(state)"
+DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool" --attest "a printed copy"
+has RP09 "'a printed copy' is not attested in it" && [ "$before" = "$(state)" ] \
+  && ok E-178 "--confirm again with an item the confirmation does not hold: RP09, nothing written" || ko E-178 "attest later: $out"
+only RP09
+DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool"
+[ $code -eq 0 ] && grep -qF "confirmed already" <<<"$out" && [ "$before" = "$(state)" ] \
+  && ok E-179 "--confirm again with the items it holds: confirmed already, nothing written" || ko E-179 "same items: $out"
+
+# ---- reauthorize: the retained data passes to a later decision, by a recorded transition ----
+TR="{'store': '$STORE', 'from_ref': 'D-14', 'to_ref': 'D-16', 'date': '2027-07-01', 'record_ref': 'D-14'}"
+base; with_data; cp "$T/inv-store" "$INV"
+want="$(sed 's/^decision_ref:.*/decision_ref: D-16/' "$R")"
+rp reauthorize D-16 --repo "$E"
+[ $code -eq 0 ] && grep -qF "reauthorized: the data in $STORE, from D-14 to D-16, on 2027-07-01" <<<"$out" && [ "$(cat "$R")" = "$want" ] \
+  && inv_has "doc['transitions'] == [$TR]" \
+  && ok E-190 "reauthorize D-16: the inventory records the transition (store, from, to, date, what the record said), then the record names D-16, every other line kept" \
+  || ko E-190 "reauthorize: $code $out; $(cat "$INV")"
+cp "$R" "$T/r-reauth"; cp "$INV" "$T/inv-reauth"
+rp retention --repo "$E"
+[ $code -eq 0 ] && ok E-191 "  processing goes on under D-16: the transitions lead from the manifest's leave to the record's" || ko E-191 "chain: $out"
+base; cp "$T/inv-reauth" "$INV"
+rp retention --repo "$E"
+has RT18 "transferred to D-16 (D-14 -> D-16), not D-14" && ok E-192 "  the old record restored: the data is never processed under D-14 again (RT18)" || ko E-192 "old: $out"
+only RT18
+before="$(state)"
+DAY=2027-07-05 rp reauthorize D-16 --repo "$E"
+[ $code -eq 0 ] && grep -qF "on 2027-07-01 (recorded then, kept)" <<<"$out" && [ "$(cat "$R")" = "$want" ] && cmp -s "$INV" "$T/inv-reauth" \
+  && ok E-195 "  reauthorize D-16 again: the record completed, the inventory's entry and its date kept" || ko E-195 "complete: $out"
+before="$(state)"
+DAY=2027-07-06 rp reauthorize D-16 --repo "$E"
+[ $code -eq 0 ] && grep -qF "the record and the inventory say so already, nothing is written" <<<"$out" && [ "$before" = "$(state)" ] \
+  && ok E-196 "  and once more: nothing written" || ko E-196 "done: $out"
+# a crash between the inventory and the record
+base; with_data; cp "$T/inv-store" "$INV"
+CRASH_RENAME="$E/replay/retention.yml" rp reauthorize D-16 --repo "$E"
+[ $code -eq 3 ] && grep -q "^decision_ref: D-14" "$R" && inv_has "doc['transitions'] == [$TR]" \
+  && ok E-193 "a crash between the inventory and the record: the inventory holds the transition, the record names D-14" || ko E-193 "crash: $code $out"
+find "$E/replay" -name '.retention.yml.*.partial' -delete
+rp retention --repo "$E"
+has RT18 "transferred to D-16" && ok E-194 "  processing refuses: the data is no longer usable under D-14, not yet under D-16 (RT18)" || ko E-194 "after crash: $out"
+before="$(state)"
+rp reauthorize D-15 --repo "$E"
+has RA10 "was transferred from D-14 to D-16 on 2027-07-01, and the record does not name it yet" && [ "$before" = "$(state)" ] \
+  && ok E-197 "  reauthorize another decision meanwhile: RA10, nothing written" || ko E-197 "pending other: $out"
+only RA10
+# the leave transferred only from the record's leave to one other decision of the register
+base; with_data; cp "$T/inv-store" "$INV"; before="$(state)"
+rp reauthorize D-14 --repo "$E"
+has RA02 "D-14 is the record's leave already" && [ "$before" = "$(state)" ] && ok E-198 "reauthorize the record's own leave: RA02" || ko E-198 "same: $out"
+only RA02
+rp reauthorize D-99 --repo "$E"
+has RA04 "D-99 is not in the decision register" && [ "$before" = "$(state)" ] && ok E-199 "a decision not in the register: RA04" || ko E-199 "absent: $out"
+only RA04
+rp reauthorize D-17 --repo "$E"
+has RA05 "D-17 is in the decision register" && [ "$before" = "$(state)" ] && ok E-200 "a decision listed twice: RA05" || ko E-200 "twice: $out"
+only RA05
+rp reauthorize D-16 --repo "$E" --decisions "$T/no-register.md"
+has RA03 "cannot read the register" && [ "$before" = "$(state)" ] && ok E-201 "the register cannot be read: RA03" || ko E-201 "register: $out"
+only RA03
+rp reauthorize "[D-NN]" --repo "$E"
+has RA02 "names one decision of the register, as text" && [ "$before" = "$(state)" ] && ok E-202 "a placeholder: RA02" || ko E-202 "placeholder: $out"
+rp reauthorize D-16 --repo "$T/nogit"
+has RA01 "not inside a git repository" && ok E-203 "outside a git repository: RA01" || ko E-203 "nogit: $out"
+hold "$E"
+LOCK_WAIT=0.3 rp reauthorize D-16 --repo "$E"
+unhold
+has RA11 "did not release it within 0.3 seconds" && [ "$before" = "$(state)" ] && ok E-204 "the lock held by another command: RA11, nothing written" || ko E-204 "lock: $out"
+swapped reauthorize D-16 --repo "$E"
+has RA11 "is not the folder the engagement's lock is held on" && cmp -s "$INV" "$T/inv-store" && grep -q "^decision_ref: D-14" "$R" \
+  && ok E-222 "the repository replaced while reauthorize waited for the lock: RA11, nothing written" || ko E-222 "swap: $out"
+perl -pi -e 's/^store:.*/store: relative\/store/' "$R"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA06 "the record's store 'relative/store' is not an absolute path" && [ "$before" = "$(state)" ] && ok E-205 "a record without an absolute store: RA06" || ko E-205 "store: $out"
+only RA06
+# withdrawal means deletion: a withdrawn or purged leave is never transferred
+base; with_data; cp "$T/inv-store" "$INV"; perl -pi -e 's/^withdrawn_ref:.*/withdrawn_ref: D-15/' "$R"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA07 "the record says the leave D-14 is withdrawn by D-15" && [ "$before" = "$(state)" ] && ok E-206 "the record withdrawn: RA07, never transferred" || ko E-206 "rec withdrawn: $out"
+only RA07
+base; with_data; cp "$T/inv-withdrawn" "$INV"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA07 "records the withdrawal of the leave D-14 by D-15" && [ "$before" = "$(state)" ] && ok E-207 "the inventory records the withdrawal (the record restored): RA07" || ko E-207 "inv withdrawn: $out"
+only RA07
+base; with_data; pinned "doc['purges'] = [{'date': '2027-07-01', 'attested_by': 'the lead', 'decision_refs': ['D-16'], 'stores': ['$T/old'], 'workspaces': [], 'attested': ['backups']}]"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA08 "records the purge of the leave D-16's data" && [ "$before" = "$(state)" ] && ok E-208 "a decision whose data is purged: RA08" || ko E-208 "to purged: $out"
+only RA08
+base; with_data; cp "$T/inv-reauth" "$INV"; cp "$T/r-reauth" "$R"; before="$(state)"
+rp reauthorize D-14 --repo "$E"
+has RA08 "passed through D-14 already" && [ "$before" = "$(state)" ] && ok E-209 "back to a decision the data passed through: RA08 (no cycle)" || ko E-209 "cycle: $out"
+only RA08
+# a chain: D-14 to D-16 to D-15
+rp reauthorize D-15 --repo "$E"
+[ $code -eq 0 ] && grep -q "^decision_ref: D-15" "$R" && inv_has "[(t['from_ref'], t['to_ref']) for t in doc['transitions']] == [('D-14', 'D-16'), ('D-16', 'D-15')]" \
+  && ok E-213 "a chain D-14, D-16, D-15: recorded one transition at a time" || ko E-213 "chain: $out"
+rp retention --repo "$E"
+[ $code -eq 0 ] && ok E-223 "  processing goes on under D-15 along the chain" || ko E-223 "chain processing: $out"
+cp "$INV" "$T/inv-chain"; cp "$R" "$T/r-chain"
+python3 - "$INV" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+doc["withdrawals"].append({"decision_ref": "D-14", "withdrawn_ref": "D-17", "date": "2027-07-02"})
+open(sys.argv[1], "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
+rp retention --repo "$E"
+has RT16 "records the withdrawal of the leave D-14" && ok E-214 "  a leave the data passed through recorded withdrawn: processing refuses (RT16)" || ko E-214 "chain withdrawn: $out"
+only RT16
+# nothing retained, or not bound to the leave
+base; fresh_store; rm -f "$E/replay/manifest.yml"; cp "$T/inv-store" "$INV"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA09 "no data is retained in $STORE: no manifest is there" && [ "$before" = "$(state)" ] && ok E-210 "no data retained: RA09" || ko E-210 "none: $out"
+only RA09
+base; with_data; printf 'inventory: 1\nstores: []\nworkspaces: []\ntransitions: []\nwithdrawals: []\npurges: []\n' >"$INV"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA09 "the inventory has no entry of $STORE leading to D-14" && [ "$before" = "$(state)" ] && ok E-211 "data from before the inventory: RA09, never transferred" || ko E-211 "legacy: $out"
+only RA09
+base; with_data; cp "$T/inv-store" "$INV"; before="$(state)"
+DENY_RENAME="$E/replay/inventory.yml" rp reauthorize D-16 --repo "$E"
+has RA12 "the transition cannot be recorded" && [ "$before" = "$(state)" ] && ok E-212 "the inventory cannot be written: RA12, the record untouched" || ko E-212 "write: $out"
+only RA12
+# a purged leave's entry is set aside: a new leave snapshots into the same store
+base; with_data; perl -pi -e 's/^decision_ref:.*/decision_ref: D-16/' "$R"
+python3 - "$T/inv-purged" "$INV" "$STORE" "$DEV" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+doc["stores"].append({"store": sys.argv[3], "device": int(sys.argv[4]), "decision_ref": "D-16", "recorded": "2027-08-02"})
+open(sys.argv[2], "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
+rp retention --repo "$E"
+[ $code -eq 0 ] && ok E-225 "the store's data under D-14 purged, a new snapshot under D-16 recorded: processing goes on under D-16" || ko E-225 "after purge: $out"
+base; with_data; printf 'inventory: 1\n' >"$INV"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RI02 "stores is missing" && [ "$before" = "$(state)" ] && ok E-226 "reauthorize with an inventory that is not whole: RI02, nothing written" || ko E-226 "inv: $out"
+only RI02
+# purge-check lists by store whatever the chain, and its confirmation covers every decision in it
+base; cp "$T/inv-chain" "$INV"; cp "$T/r-chain" "$R"; fresh_store
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+[ $code -eq 0 ] && inv_has "sorted(doc['purges'][0]['decision_refs']) == ['D-14', 'D-15', 'D-16'] and doc['purges'][0]['stores'] == ['$STORE']" \
+  && ok E-219 "a purge confirmed after a chain covers D-14, D-16 and D-15" || ko E-219 "purge chain: $out; $(cat "$INV")"
 
 # ---- publication ----
 base; cp "$T/inv-store" "$INV"
@@ -704,13 +1078,14 @@ doc = yaml.safe_load(open(sys.argv[2]))
 errors = list(Draft7Validator(schema).iter_errors(doc))
 sys.exit(1 if errors else 0)
 PY
-python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI10, RW01 to RW09, RP01 to RP08" || ko E-141 "rules"
+python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI10, RW01 to RW09, RP01 to RP09, RA01 to RA12" || ko E-141 "rules"
 import sys
 sys.path.insert(0, sys.argv[1])
 import replay
 assert set(replay.INVENTORY_RULES) == {f"RI{n:02d}" for n in range(1, 11)}
 assert set(replay.WITHDRAW_RULES) == {f"RW{n:02d}" for n in range(1, 10)}
-assert set(replay.PURGE_RULES) == {f"RP{n:02d}" for n in range(1, 9)}
+assert set(replay.PURGE_RULES) == {f"RP{n:02d}" for n in range(1, 10)}
+assert set(replay.REAUTHORIZE_RULES) == {f"RA{n:02d}" for n in range(1, 13)}
 PY
 
 [ $fail -eq 0 ] && echo "all withdrawal and deletion tests passed" || { echo "some withdrawal and deletion tests failed"; exit 1; }

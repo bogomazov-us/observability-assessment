@@ -11,7 +11,8 @@ the store against its manifest, and the eligibility sheet (story 2.4): `eligibil
 In this version `prepare` and `group` are those checks only: the workspace comes with story 3.1,
 grouping with story 4.2. Story 1.2a adds the deletion side: `withdraw`, which records a
 withdrawal so that no copy of the record authorizes processing again, the deletion inventory
-(`replay/inventory.yml`), `register_workspace()`, which story 3.1 calls before it copies client
+(`replay/inventory.yml`), `reauthorize`, which records that the retained data passes to a later
+decision, `register_workspace()`, which story 3.1 calls before it copies client
 data into a workspace, and `purge-check`, which lists what to delete, checks what it can see and
 records the confirmation ([Withdrawal and deletion](#withdrawal-and-deletion)). Stopping running
 runs (`stop`, the watchdog) is story 1.2b.
@@ -26,6 +27,7 @@ tools/replay.py eligibility [--assessment observability|sre] [--repo DIR] [--dec
 tools/replay.py prepare [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py group [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py withdraw D-NN [--repo DIR] [--decisions FILE]
+tools/replay.py reauthorize D-NN [--repo DIR] [--decisions FILE]
 tools/replay.py purge-check [--repo DIR] [--attest TEXT]... [--confirm --attested-by NAME]
 ```
 
@@ -115,10 +117,15 @@ this check: it works from the deletion inventory with the record missing or malf
 so will `stop` (story 1.2b).
 
 **The deletion inventory** is read by the processing check too (story 1.2a): a withdrawal or a
-purge it records for the record's `decision_ref` refuses (RT16), whatever the record says, so
-a copy of the record restored from before the withdrawal (`withdrawn_ref: null`) never
-authorizes processing again; an inventory that is there but cannot be read, or is not whole,
-refuses (RT17), never taken for absent. `processing=False` leaves both out.
+purge it records for the record's `decision_ref`, or for a leave the store's data passed through
+to reach it, refuses (RT16), whatever the record says, so a copy of the record restored from
+before the withdrawal (`withdrawn_ref: null`) never authorizes processing again. An inventory
+that cannot be read or is not whole, that does not continue the copy committed at HEAD, or that
+is missing while a manifest is there or HEAD holds one, refuses (RT17), never taken for an empty
+one. Retained data is bound to its leave (RT18): the store's entries in the inventory (those not
+purged) must lead to the record's `decision_ref`, directly or through recorded transitions
+(`reauthorize`), and with a manifest there one must exist. `processing=False` leaves all three out. What this guarantees, and what it
+cannot: [What the inventory guarantees](#what-the-inventory-guarantees).
 
 "Today" is the UTC date of the clock. The command line and the environment cannot change it;
 only a caller in Python can pass another day, which is how the tests fix one.
@@ -143,7 +150,8 @@ only a caller in Python can pass another day, which is how the tests fix one.
 | RT14 | `DIR` is not inside a git repository, so the root cannot be found |
 | RT15 | A command that processes one assessment type's data runs for a type the leave does not cover: not in `assessments`, or not observability for a record without it |
 | RT16 | The deletion inventory records a withdrawal of the record's `decision_ref`, or a purge of its data (story 1.2a): a stale copy of the record never authorizes processing again |
-| RT17 | `replay/inventory.yml` is there but cannot be read (a symbolic link, not a regular file, not YAML, a key twice) or is not a whole inventory (RI01 to RI03 name why) |
+| RT17 | `replay/inventory.yml` cannot be read (a symbolic link, `replay/` one, not a regular file, not YAML, a key twice) or is not a whole inventory (RI01 to RI03 name why); it does not continue the copy committed at HEAD (an entry removed or changed), or whether it does cannot be checked; or it is missing while HEAD holds one, or while a manifest is there (replay activity known; a retention record alone is not) |
+| RT18 | Retained data is not bound to the leave: a manifest is there and the inventory has no entry of the record's store (data from before the inventory: fresh engagements only), or an entry of the store not purged that does not lead to the record's `decision_ref` through the recorded transitions (the record repointed to another decision, or a transition not completed) |
 
 Every reason found is reported, not only the first; RT01, RT02, RT13 and RT14 stop the check
 before the fields are read.
@@ -442,9 +450,11 @@ ROOT/replay/inventory.yml  the store and the leave, recorded before anything is 
 
 Before it writes the store, and after every check, `snapshot` records the canonical store and the
 leave's `decision_ref` in the deletion inventory, once ([Withdrawal and deletion](#withdrawal-and-deletion)):
-whatever later happens to the record, `purge-check` lists the store. When that cannot be written
-the snapshot refuses (RS30) and copies nothing; a publication that fails after it leaves the
-entry, which only lists a store that may be empty.
+whatever later happens to the record, `purge-check` lists the store. The entry is published and
+`replay/` flushed to disk before the first folder is made in the store; when that cannot be
+written, or the flush fails (the entry may be there, but is not taken as written), the snapshot
+refuses (RS30) and copies nothing. A publication that fails after it leaves the entry, which only
+lists a store that may be empty.
 
 For SRE the same under the type's folder: `STORE/sre/stage-4/snapshot/`,
 `STORE/sre/stage-4/reference/` and `ROOT/replay/sre/manifest.yml`. Each type's snapshot is
@@ -562,7 +572,7 @@ workspace.
 | RS27 | At the input or the reference, `scope.combined` disagrees with the other type's state file being in the commit (true without it, absent or false with it), or is not `true` or `false`, or `scope` is not a mapping |
 | RS28 | `--decisions` names one of the other type's files, or a folder holding one |
 | RS29 | The engagement's replay lock cannot be taken: another command holds it past the wait, or this system cannot lock (no `flock`, or no way to open a folder without following a link); or, once it is held, the repository is no longer the folder locked (story 2.4; "One publication at a time") |
-| RS30 | The store cannot be recorded in the deletion inventory before the snapshot is written: the inventory cannot be read or is not whole, or it cannot be written (story 1.2a) |
+| RS30 | The store cannot be recorded in the deletion inventory before the snapshot is written: the inventory cannot be read or is not whole, the store cannot be checked, or the entry cannot be written or flushed to disk (story 1.2a) |
 
 Every reason found is reported. RS21 to RS28 are story 2.5's (RS27 and RS28 came from its review): the plan first proposed RS13 to
 RS17 for the first five, ids story 2.2 had already given, so they took the next free numbers. The
@@ -849,7 +859,7 @@ read alone.
 ### One publication at a time
 
 The commands that publish attribution or a freeze, `snapshot`, `eligibility` and `prepare` for
-either type, and those that write the deletion inventory (`withdraw`, `purge-check --confirm`,
+either type, and those that write the deletion inventory (`withdraw`, `reauthorize`, `purge-check --confirm`,
 and story 3.1's `prepare` when it calls `register_workspace()`; story 1.2a), take one lock for
 the engagement: an exclusive advisory lock (`flock`) on the
 engagement repository's top folder, the folder `git rev-parse --show-toplevel` gives, opened as a
@@ -926,103 +936,194 @@ added.
 ```yaml
 inventory: 1
 stores:            # every store a snapshot wrote to, recorded before it copied anything
-  - {store: /srv/replay-store/engagement-x, decision_ref: D-14, recorded: '2027-07-01'}
+  - {store: /srv/replay-store/engagement-x, device: 16777232, decision_ref: D-14, recorded: '2027-07-01'}
 workspaces:        # every workspace, registered before anything is made at its path
-  - {path: /runner/engagement-x/observability-baseline-1, assessment: observability,
+  - {path: /runner/engagement-x/observability-baseline-1, device: 16777232, assessment: observability,
      run: baseline-1, decision_ref: D-14, registered: '2027-07-02'}
+transitions:       # each transfer of a store's data to a later decision (reauthorize)
+  - {store: /srv/replay-store/engagement-x, from_ref: D-14, to_ref: D-16, date: '2027-07-10',
+     record_ref: D-14}
 withdrawals:       # each leave withdrawn, once; the first entry and its date are kept
-  - {decision_ref: D-14, withdrawn_ref: D-15, date: '2027-07-20'}
+  - {decision_ref: D-16, withdrawn_ref: D-18, date: '2027-07-20'}
 purges:            # each confirmed purge
-  - {date: '2027-08-01', attested_by: the engagement lead, decision_refs: [D-14],
+  - {date: '2027-08-01', attested_by: the engagement lead, decision_refs: [D-14, D-16],
      stores: [/srv/replay-store/engagement-x], workspaces: [/runner/engagement-x/observability-baseline-1],
      attested: [backups of the store, wherever they are kept, ...]}
 ```
 
-Paths are canonical (links and `..` resolved once), dates are UTC days. Schema:
+Paths are canonical (links and `..` resolved once), dates are UTC days, and `device` is the device
+number of the store, or of the folder a workspace is made in, when it was recorded. Schema:
 [replay-inventory.schema.yml](../schemas/replay-inventory.schema.yml); the tool is the authority
-and also checks what a schema cannot: each store and leave once, each workspace path and each run
-(type and id) once, no workspace inside another, a leave withdrawn once and never by itself, a
-leave or a workspace purged at most once, a purge only of registered workspaces and never of
-nothing (RI03).
+and also checks what a schema cannot (RI03): each store and leave once, each workspace path and
+each run (type and id) once, no workspace inside another or inside a store, no store or workspace
+inside the repository (checked each time the inventory is read, not only when an entry is
+written), a store's transitions one-to-one (one from a leave, one to a leave, never to itself)
+and without a cycle, a leave withdrawn once and never by itself, a leave or a workspace purged at
+most once, a purge only of registered workspaces and never of nothing. A decision ref is text,
+never null, in a list too (RI02).
 
-Every reader reads it whole, opened without following a link, a regular file, a key given twice
-refused. One that is absent is an engagement where nothing was recorded yet; one that is there
-and cannot be read or is not whole is never taken for absent: processing refuses (RT17), and
-`withdraw`, `purge-check` and `register_workspace()` refuse with its RI reason.
+Every reader reads it whole, under the one policy for the control files (the record and the
+inventory alike): opened from the repository's root down, folder by folder, each folder and the
+file never through a symbolic link, the file a regular one and the one checked, a key given twice
+refused. One that cannot be read or is not whole is never taken for absent: processing refuses
+(RT17), and `withdraw`, `reauthorize`, `purge-check` and `register_workspace()` refuse with its
+RI reason.
 
 **Processing reads it.** The retention check refuses (RT16) when the inventory records a
-withdrawal of the record's `decision_ref` or a purge of its data. A record restored from before
-the withdrawal (`withdrawn_ref: null`) is a stale copy, and restoring it never resumes
-processing. A new leave is a new decision of the register with its own `decision_ref`.
+withdrawal or a purge of the record's `decision_ref`, or of a leave the store's data passed
+through to reach it. A record restored from before the withdrawal (`withdrawn_ref: null`) is a
+stale copy, and restoring it never resumes processing. Retained data is bound to the leave it was
+retained under (RT18): each store entry is written with the leave of the snapshot that wrote the
+manifest, under the lock, before the snapshot copies anything; the record's `decision_ref` must
+be that leave, or the end of the recorded transitions from it, for every entry of the store not
+purged, and with a manifest there at least one entry must exist. A record repointed by hand to
+another decision refuses.
+
+### What the inventory guarantees
+
+- **Against a stale record.** While `replay/inventory.yml` is intact, a withdrawal or a purge
+  recorded in it refuses processing whatever `replay/retention.yml` says (RT16).
+- **Against a stale inventory, only what git can show.** The processing check compares the
+  working inventory with the copy committed at HEAD (one `git cat-file`): every part must start
+  with the committed part, since entries are only ever added, and a missing inventory while HEAD
+  holds one refuses (RT17). An older copy restored before the newer one was committed, an older
+  copy committed again, history rewritten, or a copy on another branch only, is not detected:
+  commit the inventory after every command that writes it.
+- **Missing is not empty.** A missing inventory refuses processing while a manifest of either
+  type is there (RT17). A retention record on its own is not replay activity: nothing writes the
+  inventory before the first snapshot, which creates it under the lock.
+- **Fresh engagements only.** Data retained by an earlier release has no store entry, and
+  processing refuses (RT17 with no inventory, RT18 with one); `reauthorize` refuses it too (RA09).
+  Delete it (`purge-check` lists the store the record names), then snapshot again.
+- **Durability.** An entry counts as written once it is renamed or linked into place and
+  `replay/` is flushed to disk. When the flush fails the outcome is reported as not established
+  (the entry may be there): the command refuses as if nothing were written, and nothing that
+  depends on it runs (no copy into the store, no workspace, no rewrite of the record). A
+  temporary file that cannot be removed after a durable publication is reported apart, and the
+  command goes on.
+- **Path-based checks have limits.** `purge-check` sees only what the paths and devices recorded
+  show (below): data copied elsewhere, a store moved and its folder recreated on the same device,
+  backups and provider copies are the person's to attest.
 
 ### withdraw
 
 `withdraw D-NN` is the mandatory transition for a withdrawal: the person records the withdrawal
-in the register first, then runs it. It takes the engagement's lock (RW08), and under it checks,
+in the register first, then runs it. The tool checks that `D-NN` is exactly one decision of the
+register, not what it says: that the decision withdraws this leave is the person's judgment, as
+is recording it in the register. It takes the engagement's lock (RW08), and under it checks,
 before anything is written: the inventory whole (RI01 to RI03); the record a regular file in
-`replay/` (never through a link), YAML, a mapping without a key given twice, whose
+`replay/` (read under the control files' policy), YAML, a mapping without a key given twice, whose
 `decision_ref` names the leave (RW06; its other fields are not checked, so a damaged record is
 withdrawn all the same); `D-NN` not the leave's own decision (RW02) and exactly one decision of
 the register, by the gate's register rules (RW03 to RW05); and the leave not withdrawn by another
 decision, in the inventory or in the record (RW07).
 
 Then it publishes, the inventory first: the withdrawal, with its date, is the durable evidence,
-and refuses processing on its own (RT16). Then `withdrawn_ref: D-NN` in the record, rewriting that
-line only (every other line, comments included, as it was; the line is added when absent), and
-only when the result reads as the same record with `withdrawn_ref` set; otherwise the record is
-left as it is and the output says so. A crash or a failure between the two leaves the
-inventory's entry, so processing already refuses; running `withdraw D-NN` again completes the
-record. A retry with the same decision keeps the first entry and its date and writes nothing
-when both already say so; another decision refuses (RW07). Calling `stop` for running runs comes
-with story 1.2b.
+and refuses processing on its own (RT16). Only once it is durably written (RW09 otherwise, the
+record left as it is), `withdrawn_ref: D-NN` in the record, rewriting that line only (every other
+line, comments included, as it was; the line is added when absent), and only when the result
+reads as the same record with `withdrawn_ref` set; otherwise the record is left as it is and the
+output says why, on a retry too. A crash or a failure between the two leaves the inventory's
+entry, so processing already refuses; running `withdraw D-NN` again completes the record. A
+retry with the same decision keeps the first entry and its date and writes nothing when both
+already say so; another decision refuses (RW07). Calling `stop` for running runs comes with story
+1.2b.
+
+### reauthorize
+
+`reauthorize D-NN` transfers the data retained in the record's store from the record's leave to a
+later decision of the register, which then authorizes processing it (decided for story 1.2a). As
+with `withdraw`, the tool checks that `D-NN` is one decision of the register; that it authorizes
+this data is the person's judgment. It takes the engagement's lock (RA11), and under it checks,
+before anything is written: the inventory whole (RI01 to RI03); the record names its leave and an
+absolute store (RA06); `D-NN` exactly one decision of the register (RA03 to RA05). A transition
+recorded from the record's leave to another decision refuses until it is completed (RA10); one to
+`D-NN` is a retry, below. Otherwise: `D-NN` is not the record's leave (RA02); the leave, and every
+leave the data passed through, is neither withdrawn nor purged, in the inventory or the record
+(RA07: withdrawal means deletion, never a transfer); `D-NN` is neither withdrawn nor purged, and
+the data never passed through it (RA08: no cycle); a manifest is there and every store entry not
+purged leads to the leave (RA09: no data from before the inventory, nothing retained under
+another leave).
+
+Then it publishes, the inventory first: the transition (the store, the leave it leads from and
+to, the day, and the leave the record named). From then on the data refuses processing under the
+old leave (RT18), whatever the record says. Only once it is durably written (RA12 otherwise),
+`decision_ref: D-NN` in the record, that line only; from then on processing goes on under
+`D-NN`. A crash between the two leaves the data usable under neither: not under the old leave
+(the transition is recorded), not under the new one before the transition is (the record changes
+last). Running `reauthorize D-NN` again completes the record, the first entry and its date kept;
+when both already say so nothing is written. Transitions chain: D-14 to D-16, then D-16 to D-18;
+processing accepts the store when they lead one-to-one from the leave the data was retained
+under to the record's `decision_ref`. Every processing command checks the chain (RT16, RT18).
+`purge-check` lists by store whatever the chain, and its confirmation covers every decision in
+it.
 
 ### Registering a workspace
 
-`register_workspace(retention, assessment, run, path, held, seen, today=None)` is for story 3.1's
-`prepare`: after its retention check, under the engagement's lock (held, the descriptor
-`engagement_lock()` returned, its identity in seen), before it makes the workspace or copies any
-client data into it. It returns the canonical path once its entry is published, or the
-refusals, and then nothing is written. Each phase stops at its first refusal: the lock (the
-descriptor is the repository folder's and holds its flock, RI04); the type and the run id (RI05);
-the path absolute and apart from the repository and the store (RI06); nothing at the path yet
-(RI07: a workspace is registered before it is made, so nothing at its path escapes the
-inventory); the inventory whole (RI01 to RI03), the leave neither withdrawn nor purged there
-(RI09), the path apart from every store it lists (RI06), the path and the run not registered, and
-the path neither inside a registered workspace nor holding one (RI08); then the entry (RI10).
+`register_workspace(retention, assessment, run, path, held, seen, today=None, decisions=None)` is
+for story 3.1's `prepare`: under the engagement's lock (held, the descriptor `engagement_lock()`
+returned, its identity in seen), before it makes the workspace or copies any client data into it.
+It does not trust the caller's retention: once the lock is checked it runs the retention check
+again, for the type, under the lock, and uses that result. It returns the canonical path once its
+entry is durably published, or the refusals, and then nothing is written and the caller makes
+nothing. Each phase stops at its first refusal: the lock (the descriptor is the repository
+folder's and holds its flock, RI04); the type (RI05); the retention check (RI09 names its
+reasons); the run id (RI05); the path absolute and apart from the repository and the store
+(RI06); nothing at the path yet (RI07: a workspace is registered before it is made, so nothing at
+its path escapes the inventory); the inventory whole (RI01 to RI03), the path apart from every
+store it lists (RI06), the path and the run not registered, and the path neither inside a
+registered workspace nor holding one (RI08); the folder it is made in there, its device recorded
+(RI07); then the entry, durably (RI10).
 
 ### purge-check
 
 `purge-check` needs no retention check and takes no lock to list: it works with the record
 expired, withdrawn, missing or malformed. It lists every store of the inventory and the one the
-record names, when it names one, with both types' store folders in each (`stage-4/`,
-`sre/stage-4/`); every registered workspace; and what the tool cannot see, which a person attests:
-backups of the store, copies the model provider retains under its own terms, and any other item
-the leave names (`--attest TEXT`, repeatable). It then checks what it can see, without following
-a link or reading a file's content: a store is deleted when it is gone or empty, a workspace when
-nothing is at its path. Anything left refuses (RP02, RP03), and so does a path that cannot be
-checked (RP04), never taken for deleted. Exit 0 when nothing it can see is left.
+record names, when it names one and the record can be read under the control files' policy, with
+both types' store folders in each (`stage-4/`, `sre/stage-4/`); every registered workspace; and
+what the tool cannot see, which a person attests: backups of the store, copies the model provider
+retains under its own terms, and any other item the leave names (`--attest TEXT`, repeatable). It
+then checks what it can see, without following a link or reading a file's content, each path
+pinned to what was recorded:
+
+- a store is verified deleted when it is empty, opened once without following a link, on the
+  device recorded, listed through that descriptor and still the folder at its path after the
+  listing; or when nothing is at its path, its folder is there, reached without a link, and on the
+  device recorded;
+- a workspace is verified deleted when nothing is at its path and its folder is there, reached
+  without a link, on the device recorded.
+
+Anything left refuses (RP02, RP03). A path unavailable (its folder gone too: a volume not
+mounted), changed (another device, reached through a link now, replaced while it was checked) or
+that cannot be checked refuses apart (RP04), never taken for deleted. The record's store, which
+the inventory may not list, has no device recorded: it is checked by its path alone. Exit 0 when
+nothing it can see is left.
 
 `--confirm --attested-by NAME`, after the person has deleted everything listed, takes the
-engagement's lock (RP07), checks again under it, and records one dated confirmation: who attests,
-the leaves it ends, the stores and workspaces checked deleted, the items attested. Any listed file
-left refuses the confirmation, and nothing is written. Processing under a leave whose purge is
-recorded refuses for good (RT16). A confirmation whose stores, workspaces and leaves are all
-confirmed already is kept as it is, its date and attester included: nothing is written.
+engagement's lock (RP07), checks again under it, and records one dated confirmation, durably
+(RP08): who attests, the leaves it ends (every decision of the stores' transitions too), the
+stores and workspaces checked deleted, the items attested. The items are those given with
+`--confirm`: give every `--attest` item again there, since a listing records nothing. Any listed
+file left refuses the confirmation, and nothing is written. Processing under a leave whose purge
+is recorded refuses for good (RT16). A confirmation whose stores, workspaces and leaves are all
+confirmed already is kept as it is, its date and attester included: nothing is written when every
+item attested now is attested in it; an item that is not refuses (RP09), since it would be
+recorded nowhere.
 
 The inventory itself stays: it is the record that the data was deleted.
 
 | ID | Refuses when |
 |---|---|
-| RI01 | `replay/inventory.yml` cannot be read: a symbolic link (or `replay/` one, for the commands that write it), not a regular file, not YAML, a key given twice |
-| RI02 | The inventory is not a whole record of its form: a field missing or extra, `inventory` not 1, a part not a list, an entry without exactly its fields, a field malformed (a path not absolute and normalized, a day not `YYYY-MM-DD` and a real date, an unknown type, a run id of another form, a decision ref not one line of text or a placeholder, no attested item) |
-| RI03 | Its entries contradict each other (above) |
+| RI01 | `replay/inventory.yml` cannot be read: a symbolic link, `replay/` one, not a regular file, not YAML, a key given twice |
+| RI02 | The inventory is not a whole record of its form: a field missing or extra, `inventory` not 1, a part not a list, an entry without exactly its fields, a field malformed (a path not absolute and normalized, a device not a number, a day not `YYYY-MM-DD` and a real date, an unknown type, a run id of another form, a decision ref null, not one line of text or a placeholder, in a list too, no attested item) |
+| RI03 | Its entries contradict each other, or a store or workspace overlaps the repository (above) |
 | RI04 | `register_workspace()` is called without the engagement's lock: the descriptor is not the repository folder's, or another holds its flock, or the repository is not the folder locked |
 | RI05 | The workspace's type is not `observability` or `sre`, or its run id is not letters, digits, `.`, `_` and `-` (first a letter or digit, at most 64) |
 | RI06 | The workspace's path is not absolute, or overlaps the repository, the record's store or a store the inventory lists |
-| RI07 | Something is at the workspace's path already, or whether it is cannot be checked |
+| RI07 | Something is at the workspace's path already, its folder is not there, or either cannot be checked |
 | RI08 | The path, or the run (type and id), is registered already, or the path is inside a registered workspace or holds one |
-| RI09 | The inventory records the leave withdrawn or its data purged |
-| RI10 | The inventory cannot be written: the registration is not published, and a temporary file that could not be removed is named |
+| RI09 | The retention check, run again under the lock for the type, refuses (its reasons named) |
+| RI10 | The registration cannot be written, or its flush to disk fails (it may be there; the caller makes nothing); a temporary file that could not be removed is named |
 | RW01 | `--repo` is not inside a git repository |
 | RW02 | The decision given is not usable text (empty or a placeholder), or is the leave's own `decision_ref` |
 | RW03 | The register cannot be read, or has no table with ID and Decided by |
@@ -1031,15 +1132,28 @@ The inventory itself stays: it is the record that the data was deleted.
 | RW06 | The record does not name the leave: missing, a symbolic link, not a regular file, not YAML, a key given twice, not a mapping, or its `decision_ref` missing or not usable text |
 | RW07 | The leave is withdrawn already by another decision: in the inventory (its entry and date are kept) or in the record's `withdrawn_ref` |
 | RW08 | The engagement's replay lock cannot be taken, or the repository is not the folder locked |
-| RW09 | The withdrawal cannot be written: in the inventory (nothing is written), or in the record after the inventory (the withdrawal holds; run `withdraw` again to complete the record) |
+| RW09 | The withdrawal cannot be written: in the inventory, or its flush fails (the record is left as it is), or in the record after the inventory (the withdrawal holds; run `withdraw` again to complete the record) |
+| RA01 | `--repo` is not inside a git repository |
+| RA02 | The decision given is not usable text, or is the record's `decision_ref` already |
+| RA03 | The register cannot be read, or has no table with ID and Decided by |
+| RA04 | The decision is not in the register |
+| RA05 | The decision is in the register more than once |
+| RA06 | The record does not name its leave (as for RW06), or its `store` is not an absolute path |
+| RA07 | The leave, or a leave the data passed through, is withdrawn or its data purged, in the inventory or the record: never transferred |
+| RA08 | The new decision is withdrawn or its data purged, or the store's data passed through it already |
+| RA09 | No manifest is there (nothing retained to transfer), or the store's entries are none or do not all lead to the leave |
+| RA10 | A transition from the record's leave to another decision is recorded and the record does not name it yet: complete it first |
+| RA11 | The engagement's replay lock cannot be taken, or the repository is not the folder locked |
+| RA12 | The transition cannot be written (in the inventory, or its flush fails: nothing else is written), or the record cannot be rewritten after it (run `reauthorize` again) |
 | RP01 | `--repo` is not inside a git repository |
 | RP02 | A store still holds something, is a symbolic link (never followed) or is not a folder |
 | RP03 | A registered workspace is still there |
-| RP04 | A store or a workspace cannot be checked, a store overlaps the repository, or the record names a store that is not an absolute path: never taken for deleted |
+| RP04 | A store or a workspace is unavailable, changed or cannot be checked; a store overlaps the repository, the inventory records one store on two devices, a workspace overlaps the record's store, or the record names a store that is not an absolute path: never taken for deleted |
 | RP05 | `--confirm` when no store and no workspace is known |
 | RP06 | `--confirm` without `--attested-by`, `--attested-by` without `--confirm`, or an empty `--attest` |
 | RP07 | `--confirm` cannot take the engagement's replay lock, or the repository is not the folder locked |
-| RP08 | The confirmation cannot be written (a temporary file that could not be removed is named) |
+| RP08 | The confirmation cannot be written, or its flush fails (a temporary file that could not be removed is named) |
+| RP09 | The purge is confirmed already and an item attested now is not attested in it |
 
 ## Rules this version decided
 
@@ -1130,7 +1244,8 @@ Story 2.4 (`eligibility`, `prepare`, `group`) takes these:
 - **Frozen rows and the record agree** (RM23): the hash says the file is the one frozen; the row
   check says the manifest's rows, which the other type reads alone, are that file's.
 
-Story 1.2a (`withdraw`, the deletion inventory, `register_workspace()`, `purge-check`) takes these:
+Story 1.2a (`withdraw`, `reauthorize`, the deletion inventory, `register_workspace()`,
+`purge-check`) takes these:
 
 - **One inventory for the engagement, apart from the record.** The plan writes the purge date
   into `runs.yml`; the run ledgers are per type and come with story 3.1, and the evidence of a
@@ -1139,8 +1254,14 @@ Story 1.2a (`withdraw`, the deletion inventory, `register_workspace()`, `purge-c
   3.1 refer to the workspaces registered there.
 - **The inventory first.** `withdraw` publishes the inventory's entry before it rewrites the
   record, so an interruption between them never leaves a withdrawal only in the replaceable file.
-- **A withdrawal and a purge are by leave.** RT16 compares the record's `decision_ref`: a stale
-  copy of the record names the withdrawn leave and refuses; a new leave is a new decision.
+- **A withdrawal and a purge are by leave.** RT16 compares the record's `decision_ref`, and every
+  leave the data passed through: a stale copy of the record names the withdrawn leave and refuses.
+- **Retained data stays with its leave unless a transition is recorded** (decided in the review of
+  story 1.2a). A record repointed to another decision refuses (RT18); `reauthorize` records the
+  transfer, inventory first, and never transfers a withdrawn or purged leave.
+- **The inventory is trusted as far as git shows it.** Continuity is checked against the copy at
+  HEAD only, and a missing inventory refuses once a manifest is there; older engagements are not
+  reconciled: fresh engagements only.
 - **The snapshot records its store.** The store is written only by `snapshot`; it records the
   store in the inventory before it copies anything, so purge-check lists it with the record gone.
   `purge-check` also lists the store the record names, when it names a usable one.
@@ -1149,7 +1270,8 @@ Story 1.2a (`withdraw`, the deletion inventory, `register_workspace()`, `purge-c
   deleted.
 - **A store is deleted when gone or empty.** The approved store may stay as an empty folder; any
   entry left in it, whatever it is, refuses the confirmation. Nothing is followed or read.
-- **Retries keep the first decision.** A repeated `withdraw` with the same decision, and a
-  repeated `--confirm` with nothing new, write nothing, whatever date or name they run with.
+- **Retries keep the first decision.** A repeated `withdraw` or `reauthorize` with the same
+  decision, and a repeated `--confirm` with nothing new, write nothing, whatever date or name they
+  run with; a confirmation is never changed (RP09).
 - **Not here.** `stop`, the runner's lifecycle and the watchdog are story 1.2b; making the
   workspace is story 3.1.

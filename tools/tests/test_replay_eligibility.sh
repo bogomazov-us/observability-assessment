@@ -37,7 +37,7 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # its checks, before it publishes): it creates PAUSE_DIR/reached, then waits for PAUSE_DIR/go;
 # BUSY_FILE is created the first time the command finds the lock held by another. NO_FCNTL runs
 # replay with no fcntl module, NO_DIR_FD as on a system without O_NOFOLLOW, O_DIRECTORY or dir_fd
-# (replay.DIR_FD false). LOCK_CHECK=FOLDER: when the command has ended, in its own process, whether
+# (replay.DIR_FD false once the retention check has run). LOCK_CHECK=FOLDER: when the command has ended, in its own process, whether
 # FOLDER's flock can be taken at once from another descriptor: `LOCK free` or `LOCK held`.
 cat >"$T/drive.py" <<'PY'
 import builtins, datetime, errno, fcntl, fnmatch, os, stat, subprocess, sys, time
@@ -186,8 +186,13 @@ def o_flock(fd, op):
 fcntl.flock = o_flock
 if os.environ.get("NO_FCNTL"):
     replay.fcntl = None
-if os.environ.get("NO_DIR_FD"):
-    replay.DIR_FD = False
+if os.environ.get("NO_DIR_FD"):  # after the retention check, which reads the record that way too (story 1.2a)
+    real_check = replay.check_retention
+    def late_check(*a, **k):
+        got = real_check(*a, **k)
+        replay.DIR_FD = False
+        return got
+    replay.check_retention = late_check
 def until(path, limit=60):  # a handshake: wait for path, bounded
     end = time.monotonic() + limit
     while not os.path.exists(path):
@@ -1423,7 +1428,7 @@ cpristine; cp "$T/c-cm" "$CM"
 # attribution consumer, which reads the other type's frozen records) and group work from the store
 # and the manifests, and git is asked only for the root.
 N="$T/control"; mkdir -p "$N/replay/sre"; git -C "$N" init -q
-cp "$C/replay/retention.yml" "$CM" "$N/replay/"; cp "$CSM" "$N/replay/sre/"; cp "$C/decisions.md" "$N/"
+cp "$C/replay/retention.yml" "$CM" "$C/replay/inventory.yml" "$N/replay/"; cp "$CSM" "$N/replay/sre/"; cp "$C/decisions.md" "$N/"
 chmod -R u+w "$C4"; rm -f "$CSH" "$CAT"
 mv "$C" "$T/combined-away"
 NR="$(cd "$N" && pwd -P)"; export REPO_WATCH="$NR"
@@ -1434,9 +1439,10 @@ cmd group "$N" sre
 IC="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["input"]["commit"])' "$N/replay/sre/manifest.yml")"
 [ $a1 -eq 0 ] && [ $a2 -eq 0 ] && [ $code -eq 0 ] && [ ! -e "$C" ] && ! git -C "$N" cat-file -e "$IC" 2>/dev/null \
   && grep -qF "F-019 sre, F-020 unresolved" <<<"$o2" && grep -q "^CONTROL open $NR/replay/manifest.yml$" <<<"$o2" \
-  && [ "$(grep '^GIT ' <<<"$o1$o2$out" | sort -u)" = "GIT rev-parse --show-toplevel" ] \
+  && [ "$(grep '^GIT ' <<<"$o1$o2$out" | sort -u)" = "GIT cat-file --batch
+GIT rev-parse --show-toplevel" ] \
   && frozen_in "$N/replay/sre/manifest.yml" \
-  && ok E-117 "combined: eligibility, prepare and group work with the source repository absent: the reference attribution is checked and frozen from the store and the manifests, the other type's read for its frozen records; git asked only for the root" \
+  && ok E-117 "combined: eligibility, prepare and group work with the source repository absent: the reference attribution is checked and frozen from the store and the manifests, the other type's read for its frozen records; git asked only for the root and the inventory's committed copy (story 1.2a)" \
   || ko E-117 "combined: source absent: $o1 / $o2 / $out"
 mv "$T/combined-away" "$C"; export REPO_WATCH="$CR"
 

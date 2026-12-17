@@ -57,6 +57,12 @@
         withdrawal recorded in the deletion inventory (ROOT/replay/inventory.yml), then
         withdrawn_ref in the record. A retry keeps the first entry and its date
 
+    tools/replay.py reauthorize D-NN [--repo DIR] [--decisions FILE]
+        story 1.2a: under the engagement's lock, the data retained in the record's store passes
+        from the record's leave to D-NN, one decision of the register, never from a withdrawn or
+        purged leave; the transition recorded in the inventory first, then decision_ref in the
+        record. A retry keeps the first entry and its date
+
     tools/replay.py purge-check [--repo DIR] [--attest TEXT]... [--confirm --attested-by NAME]
         story 1.2a, with no retention check: list every store of the inventory and the record,
         both types' store folders in each, every registered workspace and the items a person
@@ -64,7 +70,10 @@
         record one dated confirmation, kept as it is on a retry
 
 The retention check of every processing command also reads the deletion inventory: a withdrawal
-or a purge of the leave recorded there refuses (RT16) whatever the record says.
+or a purge of the leave recorded there refuses (RT16) whatever the record says; an inventory that
+cannot be read, does not continue the copy committed at HEAD, or is missing while a manifest is
+there refuses (RT17); retained data not bound to the record's leave through the recorded
+transitions refuses (RT18).
 register_workspace() registers a workspace there before story 3.1's prepare makes it.
 
 snapshot, eligibility and prepare, which publish, hold the engagement's lock (an exclusive flock
@@ -139,9 +148,12 @@ RULES = {
     "RT14": "the engagement repository's root cannot be found",
     "RT15": "the leave does not cover the command's assessment type",
     "RT16": "the deletion inventory records the leave withdrawn or its data purged",
-    "RT17": "the deletion inventory cannot be read or is not whole",
+    "RT17": "the deletion inventory cannot be read, is not whole, is missing while replay activity is known, or "
+            "does not continue the copies git holds",
+    "RT18": "retained data is not bound to the leave: no inventory entry for the store under it, or a manifest "
+            "made under another",
 }
-PROCESSING_ONLY = ("RT09", "RT10", "RT16", "RT17")
+PROCESSING_ONLY = ("RT09", "RT10", "RT16", "RT17", "RT18")
 
 # The state file of the engagement, from the repository root, as tools/agent/init-engagement.sh
 # lays it out by default; --state names another. Git paths, so always with /.
@@ -330,15 +342,21 @@ def repo_root(path):
     return os.path.realpath(top) if r.returncode == 0 and top else None
 
 
-def load_record(where):
-    """(the record as a mapping or None, refusals). The record is read, not checked."""
-    try:
-        with open(where, encoding="utf-8") as f:
-            text = f.read()
-    except FileNotFoundError:
+def load_record(root):
+    """(the record ROOT/replay/retention.yml as a mapping or None, refusals). The record is read,
+    not checked: through read_control(), the one policy for the replay/ control files (from the
+    root down, descriptor by descriptor, never through a symbolic link, a regular file, the file
+    opened the one checked)."""
+    where = os.path.join(root, RECORD)
+    data, _, why = read_control(root, RECORD)
+    if why:
+        return None, [Refusal(where, "RT01", f"the retention record cannot be read: {why}")]
+    if data is None:
         return None, [Refusal(where, "RT01", "no retention record: write replay/retention.yml with the fields of "
                                              "the leave's decision before any replay (tools/replay.md)")]
-    except (OSError, UnicodeError) as e:
+    try:
+        text = data.decode("utf-8")
+    except UnicodeError as e:
         return None, [Refusal(where, "RT01", f"the retention record cannot be read: {e}")]
     try:
         doc = yaml.load(text, Loader=Loader)
@@ -439,7 +457,7 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
                                             "(git rev-parse --show-toplevel) is where the record is read and "
                                             "what the store must stay apart from")]
     where = os.path.join(root, RECORD)
-    doc, out = load_record(where)
+    doc, out = load_record(root)
     if doc is None:
         return None, out
     out = field_refusals(doc, where)
@@ -483,17 +501,6 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
             r = type_refusal(doc, assessment, where)
             if r is not None:
                 out.append(r)
-        # The deletion inventory (story 1.2a), apart from the record: a withdrawal or a purge
-        # recorded there refuses whatever the record says, so a restored copy of the record never
-        # authorizes processing again; one that cannot be read is never taken for absent.
-        inv, _, why = read_inventory(root, strict=False)
-        if why:
-            out.append(Refusal(os.path.join(root, *INVENTORY.split("/")), "RT17",
-                               f"{why[0][0]} {why[0][1]}: processing refuses until the inventory is whole again"))
-        elif inv is not None and ref_text(ref) is not None:
-            hit = revoked(inv, ref_text(ref))
-            if hit:
-                out.append(Refusal(where, "RT16", hit))
 
     canonical = None
     s = doc.get("store")
@@ -516,6 +523,14 @@ def check_retention(repo, decisions=None, store=None, today=None, processing=Tru
                 elif used != canonical:
                     out.append(Refusal(where, "RT12", f"the store used ({store}, resolved: {used}) is not the one "
                                                       f"recorded ({s}, resolved: {canonical})"))
+    if processing:
+        # The deletion inventory (story 1.2a), apart from the record: a withdrawal or a purge
+        # recorded there refuses whatever the record says, so a restored copy of the record never
+        # authorizes processing again; retained data is bound to the leave it was retained under;
+        # an inventory that cannot be read, or is missing while replay activity is known, is never
+        # taken for an empty one (inventory_processing()).
+        for rule, msg in inventory_processing(root, ref_text(ref), canonical):
+            out.append(Refusal(where if rule == "RT16" else os.path.join(root, *INVENTORY.split("/")), rule, msg))
     if out:
         return None, out
     return Retention(doc, root, canonical), []
@@ -4016,22 +4031,23 @@ def cmd_group(a, today=None):
 # The engagement's deletion inventory (tools/replay.md, "Withdrawal and deletion"): control
 # metadata in the engagement repository, apart from the retention record, which a person may
 # replace. It lists every store the snapshot wrote to, every workspace registered before a run
-# copies client data into it, every withdrawal and every confirmed purge. Nothing ever removes an
-# entry: a withdrawal or a purge recorded here refuses processing under that leave (RT16) whatever
-# a restored copy of the record says, and purge-check reads it with the record missing or damaged.
+# copies client data into it, every withdrawal and every confirmed purge. Nothing ever removes an entry: a withdrawal or a purge recorded here refuses
+# processing under that leave (RT16) whatever a restored copy of the record says, and purge-check
+# reads it with the record missing or damaged.
 INVENTORY = "replay/inventory.yml"
 INVENTORY_NAME = "inventory.yml"
 INVENTORY_VERSION = 1
-INVENTORY_FIELDS = ("inventory", "stores", "workspaces", "withdrawals", "purges")
+INVENTORY_FIELDS = ("inventory", "stores", "workspaces", "transitions", "withdrawals", "purges")
 INVENTORY_ENTRIES = {  # part: the fields of each of its entries, each required
-    "stores": ("store", "decision_ref", "recorded"),
-    "workspaces": ("path", "assessment", "run", "decision_ref", "registered"),
+    "stores": ("store", "device", "decision_ref", "recorded"),
+    "workspaces": ("path", "device", "assessment", "run", "decision_ref", "registered"),
+    "transitions": ("store", "from_ref", "to_ref", "date", "record_ref"),
     "withdrawals": ("decision_ref", "withdrawn_ref", "date"),
     "purges": ("date", "attested_by", "decision_refs", "stores", "workspaces", "attested"),
 }
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # What the tool cannot see, which the person attests at a purge (with any other item the leave
-# names, --attest).
+# names, --attest, given again at the confirmation and recorded in it).
 ATTESTED = ("backups of the store, wherever they are kept",
             "copies the model provider retains under its own terms, as the leave names them")
 INVENTORY_HEAD = ("# The replay deletion inventory, written by tools/replay.py (tools/replay.md, \"Withdrawal and\n"
@@ -4042,14 +4058,14 @@ INVENTORY_HEAD = ("# The replay deletion inventory, written by tools/replay.py (
 INVENTORY_RULES = {
     "RI01": "the inventory cannot be read",
     "RI02": "the inventory is not a whole record of its form",
-    "RI03": "the inventory's entries contradict each other",
+    "RI03": "the inventory's entries contradict each other, or one is not apart from the repository",
     "RI04": "a workspace is registered without the engagement's lock",
     "RI05": "the workspace's type or run id is malformed",
     "RI06": "the workspace is not an absolute path apart from the repository and every store",
-    "RI07": "something is at the workspace's path already, or it cannot be checked",
+    "RI07": "something is at the workspace's path already, its folder is not there, or it cannot be checked",
     "RI08": "the workspace or its run is registered already, or overlaps a registered workspace",
-    "RI09": "the inventory records the leave withdrawn or its data purged",
-    "RI10": "the inventory cannot be written",
+    "RI09": "the retention check, run again under the lock, refuses",
+    "RI10": "the inventory cannot be written, or its write is not established on disk",
 }
 WITHDRAW_RULES = {
     "RW01": "the engagement repository's root cannot be found",
@@ -4060,18 +4076,39 @@ WITHDRAW_RULES = {
     "RW06": "the retention record does not name the leave",
     "RW07": "the leave is withdrawn already, by another decision",
     "RW08": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
-    "RW09": "the withdrawal cannot be written",
+    "RW09": "the withdrawal cannot be written, or its write is not established on disk",
 }
 PURGE_RULES = {
     "RP01": "the engagement repository's root cannot be found",
     "RP02": "a store still holds something",
     "RP03": "a registered workspace is still there",
-    "RP04": "a listed path cannot be checked",
+    "RP04": "a listed path is unavailable, changed, or cannot be checked: its deletion is not verified",
     "RP05": "nothing is known to delete",
     "RP06": "--confirm without --attested-by, or --attested-by without --confirm, or an empty item",
     "RP07": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
-    "RP08": "the confirmation cannot be written",
+    "RP08": "the confirmation cannot be written, or its write is not established on disk",
+    "RP09": "a confirmation is recorded already and the items attested now are not all attested in it",
 }
+REAUTHORIZE_RULES = {
+    "RA01": "the engagement repository's root cannot be found",
+    "RA02": "the decision given is not a decision id, or is the record's leave already",
+    "RA03": "the decision register cannot be read",
+    "RA04": "the decision is not in the register",
+    "RA05": "the decision is in the register more than once",
+    "RA06": "the retention record does not name the leave and an absolute store",
+    "RA07": "the leave is withdrawn or its data purged: it is never transferred",
+    "RA08": "the new decision is withdrawn or purged already, or the store's data passed through it already",
+    "RA09": "no data is retained under the leave, or what is retained is not bound to it",
+    "RA10": "a transition to another decision is recorded and the record does not name it yet",
+    "RA11": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
+    "RA12": "the transition cannot be written, or its write is not established on disk",
+}
+
+
+class Indeterminate(PublishError):
+    """The file was published (renamed or linked into place), but its folder could not be flushed
+    to disk: whether it survives a crash is not established. Callers treat it as a failure to
+    write, never as a durable registration, and say that it may be there."""
 
 
 def ref_text(v):
@@ -4082,16 +4119,25 @@ def ref_text(v):
     return v if v and "\n" not in v and not is_placeholder(v) else None
 
 
+def is_ref(v):
+    """v is a decision ref as the inventory keeps it, exactly: never None."""
+    return v is not None and ref_text(v) == v
+
+
 def empty_inventory():
-    return {"inventory": INVENTORY_VERSION, "stores": [], "workspaces": [], "withdrawals": [], "purges": []}
+    return {"inventory": INVENTORY_VERSION, "stores": [], "workspaces": [], "transitions": [], "withdrawals": [],
+            "purges": []}
 
 
-def inventory_refusals(doc):
+def inventory_refusals(doc, root=None):
     """[(rule, message)]: RI02 when doc is not a whole inventory of its form, every entry with
-    exactly its fields, each of its kind; then RI03 when its entries contradict each other: a
-    store and leave twice, a workspace path or a run (type and id) registered twice, workspaces
-    inside one another, a leave withdrawn twice or by itself, a workspace purged that is not
-    registered or purged twice, a leave purged twice, a purge of nothing."""
+    exactly its fields, each of its kind (a decision ref never null, in a list too); then RI03 when
+    its entries contradict each other: a store and leave twice, a store's transitions not
+    one-to-one (two from one leave, two to one leave, one to itself) or in a cycle, a workspace path or a run (type
+    and id) registered twice, workspaces inside one another or inside a store, a leave withdrawn twice or by itself, a workspace purged that is not registered or
+    purged twice, a leave purged twice, a purge of nothing; and, with root (every reader passes
+    the repository's), a store or a workspace that overlaps the repository. Containment is checked
+    each time the inventory is read, not only when an entry is written."""
     out = []
     if not isinstance(doc, dict):
         return [("RI02", "the inventory is a mapping of " + ", ".join(INVENTORY_FIELDS))]
@@ -4115,12 +4161,14 @@ def inventory_refusals(doc):
         return is_text(v) and bool(v.strip()) and not is_placeholder(v)
 
     kinds = {
-        "store": path, "path": path, "decision_ref": lambda v: ref_text(v) == v,
-        "withdrawn_ref": lambda v: ref_text(v) == v, "recorded": lambda v: as_day(v) is not None,
-        "registered": lambda v: as_day(v) is not None, "date": lambda v: as_day(v) is not None,
+        "store": path, "path": path, "decision_ref": is_ref, "withdrawn_ref": is_ref, "from_ref": is_ref,
+        "to_ref": is_ref, "record_ref": is_ref,
+        "device": lambda v: type(v) is int and v >= 0,
+        "recorded": lambda v: as_day(v) is not None, "registered": lambda v: as_day(v) is not None,
+        "date": lambda v: as_day(v) is not None,
         "assessment": lambda v: isinstance(v, str) and v in TYPES,
         "run": lambda v: isinstance(v, str) and RUN_ID.fullmatch(v) is not None, "attested_by": text,
-        "decision_refs": lambda v: isinstance(v, list) and all(ref_text(x) == x for x in v),
+        "decision_refs": lambda v: isinstance(v, list) and all(is_ref(x) for x in v),
         "stores": lambda v: isinstance(v, list) and all(path(x) for x in v),
         "workspaces": lambda v: isinstance(v, list) and all(path(x) for x in v),
         "attested": lambda v: isinstance(v, list) and len(v) > 0 and all(text(x) for x in v),
@@ -4156,6 +4204,31 @@ def inventory_refusals(doc):
         for b in ws[i + 1:]:
             if a != b and overlap(a, b):
                 out.append(("RI03", f"the workspaces {a} and {b} overlap: each is a folder of its own"))
+    stores = sorted({s["store"] for s in doc["stores"]})
+    for a in ws:
+        for s in stores:
+            if overlap(a, s):
+                out.append(("RI03", f"the workspace {a} and the store {s} overlap: a workspace is apart from every "
+                                    "store"))
+    if root is not None:
+        for x in stores + ws:
+            if overlap(x, root):
+                out.append(("RI03", f"{x} and the engagement repository {root} overlap: never a store or a "
+                                    "workspace of the inventory"))
+    twice([(t["store"], t["from_ref"]) for t in doc["transitions"]], "the transition from")
+    twice([(t["store"], t["to_ref"]) for t in doc["transitions"]], "the transition to")
+    for n, t in enumerate(doc["transitions"], 1):
+        if t["from_ref"] == t["to_ref"]:
+            out.append(("RI03", f"transitions entry {n} leads from {t['from_ref']} to itself"))
+    nxt = {(t["store"], t["from_ref"]): t["to_ref"] for t in doc["transitions"]}
+    for (st, r) in nxt:
+        walked = {r}
+        while (st, r) in nxt:
+            r = nxt[(st, r)]
+            if r in walked:
+                out.append(("RI03", f"the transitions of the store {st} run in a cycle through {r}"))
+                break
+            walked.add(r)
     twice([w["decision_ref"] for w in doc["withdrawals"]], "the withdrawal of")
     for w in doc["withdrawals"]:
         if w["withdrawn_ref"] == w["decision_ref"]:
@@ -4171,50 +4244,88 @@ def inventory_refusals(doc):
     return out
 
 
-def read_inventory(root, strict=True):
-    """The inventory at ROOT/replay/inventory.yml: (the record or None when confirmed absent, its
-    identity (device, inode) or None, [(rule, message)]). It is opened without following a link
-    (O_NOFOLLOW), must be a regular file, and is read whole (inventory_refusals()); a key given
-    twice refuses. strict (the commands that write it): replay/ itself must be a real folder too.
-    The retention check reads it with strict False, as it reads the record. One that cannot be
-    read, or is not whole, is never taken for absent: the caller refuses."""
-    where = os.path.join(root, *INVENTORY.split("/"))
-    if strict and os.path.lexists(os.path.join(root, "replay")):
-        bad = real_folders(root, "replay")
-        if bad:
-            return None, None, [("RI01", f"{bad[0]}: the inventory is in the repository's own replay/ folder, "
-                                         "never read or written through a link")]
+def read_control(root, rel, seen=None):
+    """ROOT/rel (replay/retention.yml, replay/inventory.yml, a type's manifest), a control file,
+    read under one policy: the root, then each folder of rel, each opened from the one before it
+    with O_NOFOLLOW and O_DIRECTORY (open_folder(), sub_folder(); identities into seen), the file
+    checked in its folder without following a link (a regular file), opened relative to it with
+    O_NOFOLLOW, and the file opened the one checked. (bytes, its stat, None); (None, None, None)
+    when a folder on the way or the file is confirmed absent; (None, None, why) otherwise: a link,
+    not a folder or not a regular file, changed while it was checked, or this system cannot open
+    this way."""
+    if not DIR_FD:
+        return None, None, ("this system cannot open a folder without following a symbolic link (O_NOFOLLOW, "
+                            "O_DIRECTORY and dir_fd), so no control file is read")
+    seen = {} if seen is None else seen
+    *folders, name = rel.split("/")
+    fd, why = open_folder(root, None, root, seen)
+    if why:
+        return None, None, why
+    path = root
+    for part in folders:
+        path = os.path.join(path, part)
+        try:
+            sub, why = sub_folder(fd, part, path, seen)
+        finally:
+            os.close(fd)
+        if why:
+            return None, None, f"{why}: a control file is read in the repository's own folders only"
+        if sub is None:
+            return None, None, None
+        fd = sub
+    path = os.path.join(path, name)
     try:
-        fd = os.open(where, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    except FileNotFoundError:
-        if os.path.lexists(where):
-            return None, None, [("RI01", f"{where} is a symbolic link that leads nowhere: the inventory is a "
-                                         "regular file")]
-        return None, None, []
-    except OSError as e:
-        why = "is a symbolic link" if os.path.islink(where) else f"cannot be opened ({e.strerror or e})"
-        return None, None, [("RI01", f"{where} {why}: the inventory is a regular file, never read through a link")]
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return None, None, [("RI01", f"{where} is not a regular file")]
-        chunks = []
-        while True:
-            b = os.read(fd, 1 << 16)
-            if not b:
-                break
-            chunks.append(b)
-    except OSError as e:
-        return None, None, [("RI01", f"{where} cannot be read ({e.strerror or e})")]
+        got, why = entry_in(fd, name)
+        if why:
+            return None, None, f"{path}: {why}"
+        if got is None:
+            return None, None, None
+        if stat.S_ISLNK(got[2]):
+            return None, None, f"{path} is a symbolic link: a control file is never read through one"
+        if not stat.S_ISREG(got[2]):
+            return None, None, f"{path} is not a regular file"
+        try:
+            ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        except OSError as e:
+            return None, None, f"{path} cannot be opened ({e.strerror or e})"
+        try:
+            st = os.fstat(ffd)
+            if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != got[:2]:
+                return None, None, f"{path} {CHANGED}"
+            chunks = []
+            while True:
+                b = os.read(ffd, 1 << 16)
+                if not b:
+                    break
+                chunks.append(b)
+        except OSError as e:
+            return None, None, f"{path} cannot be read ({e.strerror or e})"
+        finally:
+            os.close(ffd)
     finally:
         os.close(fd)
+    return b"".join(chunks), st, None
+
+
+def read_inventory(root):
+    """The inventory at ROOT/replay/inventory.yml, read with read_control(): (the record or None
+    when confirmed absent, its identity (device, inode) or None, [(rule, message)]). It is read
+    whole (inventory_refusals(), containment against the repository included); a key given twice
+    refuses. One that cannot be read, or is not whole, is never taken for absent: the caller
+    refuses."""
+    where = os.path.join(root, *INVENTORY.split("/"))
+    data, st, why = read_control(root, INVENTORY)
+    if why:
+        return None, None, [("RI01", f"{why}: the inventory cannot be read")]
+    if data is None:
+        return None, None, []
     try:
-        doc = yaml.load(b"".join(chunks).decode("utf-8"), Loader=Loader)
+        doc = yaml.load(data.decode("utf-8"), Loader=Loader)
     except DuplicateKey as e:
         return None, None, [("RI01", f"{where}: {e}")]
     except (yaml.YAMLError, UnicodeError, ValueError, TypeError, AttributeError, OverflowError, RecursionError) as e:
         return None, None, [("RI01", f"{where} is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}")]
-    wrong = inventory_refusals(doc)
+    wrong = inventory_refusals(doc, root)
     if wrong:
         return None, None, [(r, f"{where}: {m}") for r, m in wrong]
     return doc, (st.st_dev, st.st_ino), []
@@ -4236,13 +4347,19 @@ def revoked(inv, ref):
 
 
 def publish_control(root, name, text, ident, mode):
-    """ROOT/replay/NAME replaced by text, under the engagement's lock: written to a fresh temporary
-    file (.NAME.*.partial) in replay/, opened from the root down without following a link, given
-    mode, flushed (fsync) and published by rename over the file, which must still be the one read
-    (ident, its device and inode, checked before the temporary file is made and again just before
-    the rename). ident None: the file must still be absent, and is published by a hard link that
-    never replaces one. A failure removes the temporary file and raises PublishError, naming it
-    when it could not be removed."""
+    """ROOT/replay/NAME replaced by text, under the engagement's lock. Three outcomes, kept apart:
+    - not published: PublishError, raised before the file is in place; the temporary file is
+      removed, and named (residual) when it could not be;
+    - published but not established on disk: Indeterminate, when the folder cannot be flushed
+      after the rename or link: the new file may or may not survive a crash;
+    - durably committed: returns the list of temporary files left behind (normally none): a
+      cleanup failure after publication is reported apart, never as a failure to publish.
+    The text is written to a fresh temporary file (.NAME.*.partial) in replay/, opened from the
+    root down without following a link, given mode and flushed (fsync); it is published by
+    rename over the file, which must still be the one read (ident, its device and inode, checked
+    before the temporary file is made and again just before the rename), or, when ident is None
+    (the file absent when read), by a hard link that never replaces one; then replay/ itself is
+    flushed (fsync)."""
     fd, why = open_folders(root, "replay")
     if why:
         raise PublishError(why, [])
@@ -4257,7 +4374,7 @@ def publish_control(root, name, text, ident, mode):
         if ident is not None and (st is None or not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != ident):
             raise OSError(f"replay/{name} is not the file read (another is there now)")
 
-    tmp = None
+    tmp, left = None, []
     try:
         try:
             same()
@@ -4285,16 +4402,10 @@ def publish_control(root, name, text, ident, mode):
             same()
             if ident is None:
                 os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-                os.unlink(tmp, dir_fd=fd)
             else:
                 os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
-            tmp = None
-            try:
-                os.fsync(fd)
-            except OSError:
-                pass
+                tmp = None
         except OSError as e:
-            left = []
             if tmp is not None:
                 try:
                     os.unlink(tmp, dir_fd=fd)
@@ -4303,30 +4414,184 @@ def publish_control(root, name, text, ident, mode):
                 except OSError:
                     left.append(os.path.join(root, "replay", tmp))
             raise PublishError(e.strerror or str(e), left) from e
+        # Published. The temporary name a link left is removed; a failure there is reported apart.
+        if tmp is not None:
+            try:
+                os.unlink(tmp, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                left.append(os.path.join(root, "replay", tmp))
+        try:
+            os.fsync(fd)
+        except OSError as e:
+            raise Indeterminate(f"replay/{name} is published, but replay/ cannot be flushed to disk "
+                                f"({e.strerror or e}): whether it survives a crash is not established", left) from e
     finally:
         os.close(fd)
+    return left
 
 
 def write_inventory(root, doc, ident):
     """The inventory published (publish_control()), only as a whole record: one that
-    inventory_refusals() would refuse is never written (PublishError)."""
-    wrong = inventory_refusals(doc)
+    inventory_refusals() would refuse is never written (PublishError). Returns the temporary files
+    left behind after a durable publication."""
+    wrong = inventory_refusals(doc, root)
     if wrong:
         raise PublishError(f"the inventory would not be whole: {wrong[0][1]}", [])
     text = INVENTORY_HEAD + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=10000)
-    publish_control(root, INVENTORY_NAME, text, ident, 0o644)
+    return publish_control(root, INVENTORY_NAME, text, ident, 0o644)
 
 
 def publish_failure(e):
-    return (f"{e}; its temporary file could not be removed and is left: {', '.join(e.residual)}: delete it"
-            if e.residual else f"{e}; nothing is left of it")
+    """What a failed publication means, for its refusal: not written (nothing left of it, or its
+    temporary file named), or published but not established on disk."""
+    if isinstance(e, Indeterminate):
+        what = f"{e}: it may be there, and is not taken as written"
+    else:
+        what = f"{e}; it is not written"
+    return what + (f"; a temporary file could not be removed and is left: {', '.join(e.residual)}: delete it"
+                   if e.residual else ("" if isinstance(e, Indeterminate) else "; nothing is left of it"))
+
+
+def leftovers_note(left):
+    """The line a command prints after a durable publication that left a temporary file."""
+    if left:
+        print(f"  written; a temporary file could not be removed and is left: {', '.join(left)}: delete it")
+
+
+def committed_inventory(root):
+    """The inventory as committed at HEAD, read with one git command: (its text or None when HEAD
+    has none or there is no commit yet, None) or (None, why git cannot tell). Only the copy at
+    HEAD is compared: an inventory restored before it was ever committed, a copy restored and
+    committed again, or a copy on another branch only, is not seen (tools/replay.md, "What the
+    inventory guarantees")."""
+    try:
+        r = subprocess.run(["git", "-C", root, "cat-file", "--batch"], capture_output=True,
+                           input=f"HEAD:{INVENTORY}\n".encode())
+    except OSError as e:
+        return None, f"git cannot be run ({e.strerror or e})"
+    if r.returncode != 0:
+        return None, f"git cat-file fails: {(r.stderr.decode(errors='replace').strip().splitlines() or ['no reason'])[-1]}"
+    head, _, data = r.stdout.partition(b"\n")
+    f = head.split()
+    if len(f) == 2 and f[1] == b"missing":
+        return None, None
+    if len(f) != 3 or f[1] != b"blob" or not f[2].isdigit() or len(data) < int(f[2]):
+        return None, "git cat-file answered what is not a file"
+    return data[:int(f[2])].decode("utf-8", "replace"), None
+
+
+def inventory_continuity(root, inv):
+    """Why the working inventory inv (None: absent) does not continue the copy committed at HEAD,
+    or None. Entries are only ever added, so each part of the committed copy is the start of the
+    same part now; an absent inventory continues no committed one."""
+    text, why = committed_inventory(root)
+    if why:
+        return f"whether the inventory continues the copy committed at HEAD cannot be checked ({why})"
+    if text is None:
+        return None
+    try:
+        old = yaml.load(text, Loader=Loader)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+        old = None
+    if inventory_refusals(old):
+        return "the copy committed at HEAD is not a whole inventory: it cannot be compared"
+    if inv is None:
+        return ("HEAD holds the inventory and the working tree has none: a missing inventory is never taken for an "
+                "empty one; restore it from git")
+    for part in INVENTORY_ENTRIES:
+        if inv[part][:len(old[part])] != old[part]:
+            return (f"its {part} do not continue the copy committed at HEAD: an entry was removed or changed (an "
+                    "older copy restored?); entries are only ever added: restore the latest from git")
+    return None
+
+
+def manifests_there(root):
+    """The types whose manifest is in the repository, by its path alone (nothing is opened, so a
+    manifest is read only by its consumers): [types]. One whose presence cannot be told is taken
+    as there, never as absent: the inventory must then account for it, and its consumers refuse
+    it on their own."""
+    out = []
+    for t in TYPES:
+        try:
+            os.lstat(os.path.join(root, *MANIFESTS[t].split("/")))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            pass
+        out.append(t)
+    return out
+
+
+def chain(inv, store, start):
+    """The decisions retained data in store passes through from the leave start, following the
+    inventory's transitions (reauthorize): [start, ..., the current one]. inventory_refusals()
+    holds them one-to-one and without a cycle; a cycle met all the same ends the walk."""
+    nxt = {t["from_ref"]: t["to_ref"] for t in inv["transitions"] if t["store"] == store}
+    out = [start]
+    while out[-1] in nxt and nxt[out[-1]] not in out:
+        out.append(nxt[out[-1]])
+    return out
+
+
+def inventory_processing(root, ref, store):
+    """The inventory's part of the retention check for processing: [(rule, message)]. RT17: the
+    inventory cannot be read or is not whole; does not continue the copy committed at HEAD, or
+    is absent while HEAD holds one (inventory_continuity()); absent while a manifest is there
+    (replay activity known; a retention record on its own is not). RT16: a withdrawal or a purge
+    recorded of the leave ref, or of any leave the store's data passed through to reach it. RT18:
+    retained data not bound to the leave: a manifest there, and the store's entries (each written
+    with its manifest's leave, under the lock, before the snapshot copied anything; those of a
+    purged leave aside) are none, or one does not lead to ref through the recorded transitions.
+    An engagement whose data predates the inventory refuses so (fresh engagements only); a leave
+    reaches data retained under another only by a recorded transition (reauthorize)."""
+    inv, _, why = read_inventory(root)
+    if why:
+        return [("RT17", f"{why[0][0]} {why[0][1]}: processing refuses until the inventory is whole again")]
+    broken = inventory_continuity(root, inv)
+    if broken:
+        return [("RT17", broken)]
+    there = manifests_there(root)
+    if inv is None:
+        if there:
+            return [("RT17", f"the inventory is missing, and replay activity is known (the {' and '.join(there)} "
+                             "manifest): a missing inventory is never taken for an empty one; restore it, or, for "
+                             "data retained before the inventory existed, delete that data and snapshot again (fresh "
+                             "engagements only)")]
+        return []
+    if ref is None:
+        return []
+    purged = {r for p in inv["purges"] for r in p["decision_refs"]}
+    starts = sorted({s["decision_ref"] for s in inv["stores"] if s["store"] == store} - purged)
+    out = []
+    for r in sorted(set(x for st in starts for x in chain(inv, store, st)) | {ref}):
+        hit = revoked(inv, r)
+        if hit and (r == ref or ref in chain(inv, store, r)):
+            out.append(("RT16", hit))
+    if out:
+        return out
+    if there and not starts:
+        out.append(("RT18", f"the inventory records no store {store} for the leave {ref}, and replay activity is known "
+                            f"(the {' and '.join(there)} manifest): data retained before the inventory recorded it "
+                            "(fresh engagements only), or under another store; delete it and snapshot again"))
+    for st in starts:
+        path = chain(inv, store, st)
+        if path[-1] != ref:
+            out.append(("RT18", f"the store {store} holds data retained under the leave {st}"
+                                + (f", transferred to {path[-1]} ({' -> '.join(path)})" if len(path) > 1 else "")
+                                + f", not {ref}: a leave reaches data retained under another only by a recorded "
+                                  "transition (reauthorize)"))
+    return out
 
 
 def note_store(retention, today):
     """Under the engagement's lock, before the snapshot copies any client data into the store:
-    the store (canonical) and the leave recorded in the inventory, once, so that purge-check
-    lists it whatever later happens to the retention record. None when it is recorded (now or
-    before), else why not (the snapshot refuses, RS30, and writes nothing)."""
+    the store (canonical, with the device it is on) and the leave recorded in the inventory, once,
+    and durably, so that purge-check lists it whatever later happens to the retention record.
+    None when it is recorded (now or before), else why not (the snapshot refuses, RS30, and copies
+    nothing): the inventory unreadable, the store unavailable, a write that failed or whose
+    durability is not established."""
     inv, ident, why = read_inventory(retention.root)
     if why:
         return f"{why[0][0]} {why[0][1]}"
@@ -4334,26 +4599,35 @@ def note_store(retention, today):
     ref = ref_text(retention.record["decision_ref"])
     if any(s["store"] == retention.store and s["decision_ref"] == ref for s in doc["stores"]):
         return None
-    doc["stores"].append({"store": retention.store, "decision_ref": ref, "recorded": today.isoformat()})
     try:
-        write_inventory(retention.root, doc, ident)
+        dev = os.stat(retention.store, follow_symlinks=False).st_dev
+    except OSError as e:
+        return f"the store {retention.store} cannot be checked ({e.strerror or e})"
+    doc["stores"].append({"store": retention.store, "device": dev, "decision_ref": ref,
+                          "recorded": today.isoformat()})
+    try:
+        leftovers_note(write_inventory(retention.root, doc, ident))
     except PublishError as e:
         return publish_failure(e)
     return None
 
 
-def register_workspace(retention, assessment, run, path, held, seen, today=None):
+def register_workspace(retention, assessment, run, path, held, seen, today=None, decisions=None):
     """Register a run's workspace in the inventory before anything is made at its path or any
     client data is copied into it (story 3.1's prepare calls this, then makes the workspace).
-    retention is the Retention the caller's processing check returned, held the descriptor
-    engagement_lock() returned for its root (identity in seen): the caller holds the lock, and
-    the inventory is read and written under it. Each phase stops at its first refusal, before
-    the next reads anything: the lock (RI04); the type and the run id (RI05); the path absolute,
-    apart from the repository and every store, the recorded one and those in the inventory
-    (RI06); nothing at the path yet (RI07); the inventory whole (RI01 to RI03), the leave neither
-    withdrawn nor purged there (RI09), the path and the run not registered, the path inside no
-    registered workspace and none inside it (RI08). Then the entry is published (RI10).
-    (the canonical path registered, []) or (None, refusals), and nothing written on a refusal."""
+    held is the descriptor engagement_lock() returned for retention.root (its identity in seen):
+    the caller holds the lock. retention is the caller's; this function does not trust it to be
+    fresh: once the lock is checked, it runs the retention check again, for the type, and uses
+    that result (RI09 names the reason it refuses with). Each phase stops at its first refusal,
+    before the next reads anything: the lock (RI04); the type (RI05); the retention check for it
+    (RI09); the run id (RI05); the path absolute, apart from the repository and the store (RI06);
+    nothing at the path yet (RI07); the inventory whole (RI01 to RI03), the path apart from every
+    store it lists (RI06), the path and the run not registered, the path inside no registered
+    workspace and none inside it (RI08); the folder it is made in there, its device recorded
+    (RI07). Then the entry is published, durably (RI10).
+    (the canonical path registered, []) or (None, refusals); nothing is made at the path on any
+    refusal, and the caller makes nothing there either (RI10 includes a write whose durability is
+    not established)."""
     root = retention.root
     where = os.path.join(root, *INVENTORY.split("/"))
     day = today or today_utc()
@@ -4373,18 +4647,20 @@ def register_workspace(retention, assessment, run, path, held, seen, today=None)
             why = lock_holds(root, root, seen, "when the workspace was registered")
     if why:
         return None, [Refusal(where, "RI04", f"{why}: a workspace is registered under the engagement's lock only")]
-    out = []
     if not (isinstance(assessment, str) and assessment in TYPES):
-        out.append(Refusal(where, "RI05", f"the type is {' or '.join(TYPES)}, not {assessment!r}"))
+        return None, [Refusal(where, "RI05", f"the type is {' or '.join(TYPES)}, not {assessment!r}")]
+    fresh, refusals = check_retention(root, decisions, retention.store, day, assessment=assessment)
+    if refusals:
+        return None, [Refusal(where, "RI09", f"the retention check under the lock refuses: {r.rule} {r.message}")
+                      for r in refusals]
+    retention = fresh
     if not (isinstance(run, str) and RUN_ID.fullmatch(run)):
-        out.append(Refusal(where, "RI05", f"the run id is letters, digits, '.', '_' and '-', first a letter or a "
-                                          f"digit, at most 64; not {run!r}"))
-    if out:
-        return None, out
+        return None, [Refusal(where, "RI05", f"the run id is letters, digits, '.', '_' and '-', first a letter or a "
+                                             f"digit, at most 64; not {run!r}")]
     if not (isinstance(path, str) and path_ok(path) and os.path.isabs(path)):
         return None, [Refusal(where, "RI06", f"the workspace is an absolute path, not {path!r}")]
     canonical = os.path.realpath(path)
-    stores = [retention.store]
+    out = []
     if overlap(canonical, root):
         out.append(Refusal(where, "RI06", f"the workspace {canonical} and the engagement repository {root} overlap: "
                                           "client data stays out of its git history"))
@@ -4408,11 +4684,7 @@ def register_workspace(retention, assessment, run, path, held, seen, today=None)
         return None, [Refusal(where, r, m) for r, m in why]
     doc = inv or empty_inventory()
     ref = ref_text(retention.record["decision_ref"])
-    hit = revoked(doc, ref)
-    if hit:
-        return None, [Refusal(where, "RI09", f"{hit}: no workspace is registered under it")]
-    stores += [s["store"] for s in doc["stores"]]
-    for s in sorted(set(stores[1:])):
+    for s in sorted({s["store"] for s in doc["stores"]}):
         if overlap(canonical, s):
             out.append(Refusal(where, "RI06", f"the workspace {canonical} and the store {s} the inventory lists "
                                               "overlap"))
@@ -4426,10 +4698,18 @@ def register_workspace(retention, assessment, run, path, held, seen, today=None)
                                               f"({w['path']}): a run id is never reused"))
     if out:
         return None, out
-    doc["workspaces"].append({"path": canonical, "assessment": assessment, "run": run, "decision_ref": ref,
-                              "registered": day.isoformat()})
+    parent = os.path.dirname(canonical)
     try:
-        write_inventory(root, doc, ident)
+        pst = os.stat(parent, follow_symlinks=False)
+        if not stat.S_ISDIR(pst.st_mode):
+            raise NotADirectoryError(errno.ENOTDIR, "not a folder")
+    except OSError as e:
+        return None, [Refusal(where, "RI07", f"the workspace's folder {parent} is not there or cannot be checked "
+                                             f"({e.strerror or e}): it is made before the workspace is registered")]
+    doc["workspaces"].append({"path": canonical, "device": pst.st_dev, "assessment": assessment, "run": run,
+                              "decision_ref": ref, "registered": day.isoformat()})
+    try:
+        leftovers_note(write_inventory(root, doc, ident))
     except PublishError as e:
         return None, [Refusal(where, "RI10", f"the workspace cannot be registered ({publish_failure(e)}): make "
                                              "nothing at its path")]
@@ -4438,34 +4718,21 @@ def register_workspace(retention, assessment, run, path, held, seen, today=None)
 
 def read_record_file(root):
     """The retention record for withdraw, which rewrites it: (text, its identity, its permission
-    bits, the record as a mapping, None) or (None, None, None, None, why). Opened without
-    following a link (replay/ is checked a real folder before, by read_inventory()), a regular
-    file; parsed with the record's loader (a key given twice refuses); its decision_ref must be usable text, the
-    leave the withdrawal names. Its other fields are not checked: a damaged record is still
+    bits, the record as a mapping, None) or (None, None, None, None, why). Read with
+    read_control() (never through a link, a regular file, the file opened the one checked); parsed
+    with the record's loader (a key given twice refuses); its decision_ref must be usable text,
+    the leave the withdrawal names. Its other fields are not checked: a damaged record is still
     withdrawn."""
     where = os.path.join(root, RECORD)
-    try:
-        fd = os.open(where, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    except FileNotFoundError:
+    data, st, why = read_control(root, RECORD)
+    if why:
+        return None, None, None, None, why
+    if data is None:
         return None, None, None, None, f"there is no record at {where}"
-    except OSError as e:
-        why = "is a symbolic link" if os.path.islink(where) else f"cannot be opened ({e.strerror or e})"
-        return None, None, None, None, f"{where} {why}: the record is a regular file, never rewritten through a link"
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return None, None, None, None, f"{where} is not a regular file"
-        chunks = []
-        while True:
-            b = os.read(fd, 1 << 16)
-            if not b:
-                break
-            chunks.append(b)
-        text = b"".join(chunks).decode("utf-8")
-    except (OSError, UnicodeError) as e:
-        return None, None, None, None, f"{where} cannot be read ({getattr(e, 'strerror', None) or e})"
-    finally:
-        os.close(fd)
+        text = data.decode("utf-8")
+    except UnicodeError as e:
+        return None, None, None, None, f"{where} cannot be read ({e})"
     try:
         doc = yaml.load(text, Loader=Loader)
     except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError, RecursionError) as e:
@@ -4478,34 +4745,55 @@ def read_record_file(root):
     return text, (st.st_dev, st.st_ino), stat.S_IMODE(st.st_mode), doc, None
 
 
-WITHDRAWN_LINE = re.compile(r"withdrawn_ref[ \t]*:")
-
-
-def record_withdrawn(text, doc, ref):
-    """The record's text with withdrawn_ref set to ref, every other line as it was (comments
-    kept): (text, None), or (None, why) when the line cannot be rewritten so that the result
-    reads as the same record with withdrawn_ref ref and nothing else changed."""
+def record_set(text, doc, key, ref):
+    """The record's text with key (withdrawn_ref, decision_ref) set to ref, every other line as it
+    was (comments kept): (text, None), or (None, why) when the line cannot be rewritten so that
+    the result reads as the same record with key ref and nothing else changed. A key not there
+    is added as the last line."""
+    line = re.compile(re.escape(key) + r"[ \t]*:")
     lines = text.splitlines(keepends=True)
-    hits = [i for i, x in enumerate(lines) if WITHDRAWN_LINE.match(x)]
+    hits = [i for i, x in enumerate(lines) if line.match(x)]
     if hits:
         i = hits[0]
         nxt = lines[i + 1] if i + 1 < len(lines) else ""
         if nxt[:1] in (" ", "\t", "-"):
-            return None, "withdrawn_ref's value runs over more than one line"
-        lines[i] = f"withdrawn_ref: {ref}\n"
+            return None, f"{key}'s value runs over more than one line"
+        lines[i] = f"{key}: {ref}\n"
     else:
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
-        lines.append(f"withdrawn_ref: {ref}\n")
+        lines.append(f"{key}: {ref}\n")
     new = "".join(lines)
     try:
         got = yaml.load(new, Loader=Loader)
     except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
         got = None
-    if (not isinstance(got, dict) or got.get("withdrawn_ref") != ref or set(got) != set(doc) | {"withdrawn_ref"}
-            or any(repr(got[k]) != repr(doc[k]) for k in doc if k != "withdrawn_ref")):
-        return None, "the rewritten record would not read as the same record with withdrawn_ref set"
+    if (not isinstance(got, dict) or got.get(key) != ref or set(got) != set(doc) | {key}
+            or any(repr(got[k]) != repr(doc[k]) for k in doc if k != key)):
+        return None, f"the rewritten record would not read as the same record with {key} set"
     return new, None
+
+
+def register_refusal(root, decisions, ref, where, rules, what):
+    """Whether ref is exactly one decision of the register (ROOT/decisions.md unless decisions),
+    for withdraw and reauthorize: None, or the Refusal, under rules (unreadable, absent, listed
+    more than once). what names the act the decision records."""
+    reg_path = decisions or os.path.join(root, REGISTER)
+    try:
+        with open(reg_path, encoding="utf-8") as f:
+            register = parse_decisions(f.read())
+    except (OSError, UnicodeError) as e:
+        return Refusal(where, rules[0], f"cannot read the register {reg_path}: {e}")
+    if register is None:
+        return Refusal(where, rules[0], f"{reg_path} has no table with ID and Decided by")
+    state = register_lookup(ref, register)
+    if state == "absent":
+        return Refusal(where, rules[1], f"{ref} is not in the decision register {reg_path}: the {what} is recorded "
+                                        "as a decision first")
+    if state == "duplicate":
+        return Refusal(where, rules[2], f"{ref} is in the decision register {reg_path} more than once: a {what} "
+                                        "names one decision")
+    return None
 
 
 def cmd_withdraw(a, today=None):
@@ -4537,7 +4825,9 @@ def cmd_withdraw(a, today=None):
 
 
 def withdraw_locked(root, ref, decisions, day):
-    """withdraw, under the engagement's lock. Every check runs before anything is written: the
+    """withdraw, under the engagement's lock. The tool checks that ref is one decision of the
+    register, not what it says: that the decision withdraws the leave is the person's judgment
+    (tools/replay.md, "Withdrawal and deletion"). Every check runs before anything is written: the
     inventory whole (RI01 to RI03); the record names the leave (RW06); ref is not the leave's
     own decision (RW02); ref is exactly one decision of the register (RW03 to RW05); the leave is
     not withdrawn by another decision, in the inventory or in the record (RW07). Then the
@@ -4562,24 +4852,9 @@ def withdraw_locked(root, ref, decisions, day):
         print(Refusal(where, "RW02", f"{ref} is the leave itself: a later decision of the register withdraws it"),
               file=sys.stderr)
         return 1
-    reg_path = decisions or os.path.join(root, REGISTER)
-    try:
-        with open(reg_path, encoding="utf-8") as f:
-            register = parse_decisions(f.read())
-    except (OSError, UnicodeError) as e:
-        print(Refusal(where, "RW03", f"cannot read the register {reg_path}: {e}"), file=sys.stderr)
-        return 1
-    if register is None:
-        print(Refusal(where, "RW03", f"{reg_path} has no table with ID and Decided by"), file=sys.stderr)
-        return 1
-    state = register_lookup(ref, register)
-    if state == "absent":
-        print(Refusal(where, "RW04", f"{ref} is not in the decision register {reg_path}: the withdrawal is recorded "
-                                     "as a decision first"), file=sys.stderr)
-        return 1
-    if state == "duplicate":
-        print(Refusal(where, "RW05", f"{ref} is in the decision register {reg_path} more than once: a withdrawal "
-                                     "names one decision"), file=sys.stderr)
+    wrong = register_refusal(root, decisions, ref, where, ("RW03", "RW04", "RW05"), "withdrawal")
+    if wrong:
+        print(wrong, file=sys.stderr)
         return 1
     doc = inv or empty_inventory()
     earlier = next((w for w in doc["withdrawals"] if w["decision_ref"] == leave), None)
@@ -4593,18 +4868,18 @@ def withdraw_locked(root, ref, decisions, day):
         print(Refusal(where, "RW07", f"the record says the leave {leave} is withdrawn by {ref_text(w)}: one "
                                      "withdrawal is kept; nothing is written"), file=sys.stderr)
         return 1
-    new_text, why_not = (None, None) if ref_text(w) == ref else record_withdrawn(text, rec, ref)
+    new_text, why_not = (None, None) if ref_text(w) == ref else record_set(text, rec, "withdrawn_ref", ref)
     if earlier is None:
         doc["withdrawals"].append({"decision_ref": leave, "withdrawn_ref": ref, "date": day.isoformat()})
         try:
-            write_inventory(root, doc, inv_ident)
+            leftovers_note(write_inventory(root, doc, inv_ident))
         except PublishError as e:
-            print(Refusal(inv_at, "RW09", f"the withdrawal cannot be recorded ({publish_failure(e)}): nothing is "
-                                          "written; run withdraw again"), file=sys.stderr)
+            print(Refusal(inv_at, "RW09", f"the withdrawal cannot be recorded ({publish_failure(e)}); the record is "
+                                          "left as it is: run withdraw again"), file=sys.stderr)
             return 1
     if new_text is not None:
         try:
-            publish_control(root, os.path.basename(RECORD), new_text, ident, mode)
+            leftovers_note(publish_control(root, os.path.basename(RECORD), new_text, ident, mode))
         except PublishError as e:
             print(Refusal(where, "RW09", f"the withdrawal is recorded in {INVENTORY}, which refuses processing under "
                                          f"{leave} (RT16); the record cannot be rewritten ({publish_failure(e)}): "
@@ -4612,8 +4887,10 @@ def withdraw_locked(root, ref, decisions, day):
             return 1
     when = as_day(earlier["date"]) if earlier is not None else day
     if earlier is not None and new_text is None:
-        print(f"withdraw: the leave {leave} was withdrawn by {ref} on {when}; the record and the inventory say so "
-              "already, nothing is written")
+        print(f"withdraw: the leave {leave} was withdrawn by {ref} on {when}; nothing is written")
+        print(f"  inventory: {INVENTORY} records it")
+        print(f"  record: {RECORD} " + (f"left as it is ({why_not}); the inventory refuses processing on its own "
+                                        "(RT16)" if why_not else "says so already"))
     else:
         print(f"withdrawn: the leave {leave}, by {ref}, on {when}" + (" (recorded then, kept)" if earlier else ""))
         print(f"  inventory: {INVENTORY}" + (" (already)" if earlier else ""))
@@ -4625,6 +4902,148 @@ def withdraw_locked(root, ref, decisions, day):
             print(f"  record: {RECORD} says so already")
     print("  processing refuses from now on (RT10, RT16); stopping and deleting stay possible: "
           "purge-check lists what to delete")
+    return 0
+
+
+def cmd_reauthorize(a, today=None):
+    """reauthorize D-NN: the engagement's lock (RA11), then, under it, reauthorize_locked()."""
+    root = repo_root(a.repo)
+    if root is None:
+        print(Refusal(a.repo, "RA01", "not inside a git repository: the record and the inventory are read at its "
+                                      "root (git rev-parse --show-toplevel)"), file=sys.stderr)
+        return 1
+    ref = ref_text(a.decision)
+    if ref is None:
+        print(Refusal("reauthorize", "RA02", f"the transition names one decision of the register, as text: not "
+                                             f"{a.decision!r}"), file=sys.stderr)
+        return 1
+    seen = {}
+    lock, why = engagement_lock(root, seen)
+    if why:
+        print(Refusal(root, "RA11", why), file=sys.stderr)
+        return 1
+    try:
+        locked, root = root, repo_root(a.repo)
+        why = lock_holds(locked, root, seen, "after the lock was taken") if root else "the repository is gone"
+        if why:
+            print(Refusal(locked, "RA11", why), file=sys.stderr)
+            return 1
+        return reauthorize_locked(root, ref, a.decisions, today or today_utc())
+    finally:
+        release(lock)
+
+
+def reauthorize_locked(root, to, decisions, day):
+    """reauthorize, under the engagement's lock: the data retained in the record's store under
+    its leave passes to the decision to, which the record then names. The tool checks that to is
+    one decision of the register, not what it says: that it authorizes this data is the person's
+    judgment. Every check runs before anything is written: the inventory whole (RI01 to RI03);
+    the record names its leave and an absolute store (RA06); to is one decision of the register
+    (RA03 to RA05). A transition recorded from the record's leave to another decision refuses
+    (RA10), to this one is a retry: the record is completed, the first entry and its date kept;
+    the record naming to after a transition to it: nothing is written. Otherwise: to is not the
+    record's leave (RA02); the leave, or any leave the data passed through, is not withdrawn or
+    purged, in the inventory or the record (RA07: withdrawal means deletion); to is not withdrawn
+    or purged and the data never passed through it (RA08); the store's data is there, every entry
+    of it leading to the leave (RA09). Then the transition is published, the inventory first (the
+    data refuses processing under the old leave from then on, RT18), then decision_ref in the
+    record (from then on processing goes on under to)."""
+    where = os.path.join(root, RECORD)
+    inv_at = os.path.join(root, *INVENTORY.split("/"))
+    inv, inv_ident, why = read_inventory(root)
+    if why:
+        for r, m in why:
+            print(Refusal(inv_at, r, m), file=sys.stderr)
+        return 1
+    text, ident, mode, rec, why = read_record_file(root)
+    s = rec.get("store") if rec is not None else None
+    if not why and not (is_text(s) and not holds_malformed(s) and path_ok(s.strip()) and os.path.isabs(s.strip())):
+        why = f"the record's store {s!r} is not an absolute path"
+    if why:
+        print(Refusal(where, "RA06", f"{why}: the transition is recorded for the store and leave the record names"),
+              file=sys.stderr)
+        return 1
+    store, cur = os.path.realpath(s.strip()), ref_text(rec["decision_ref"])
+    wrong = register_refusal(root, decisions, to, where, ("RA03", "RA04", "RA05"), "transition")
+    if wrong:
+        print(wrong, file=sys.stderr)
+        return 1
+    doc = inv or empty_inventory()
+    ts = [t for t in doc["transitions"] if t["store"] == store]
+    pending = next((t for t in ts if t["from_ref"] == cur), None)
+    if pending is not None and pending["to_ref"] != to:
+        print(Refusal(inv_at, "RA10", f"the data in {store} was transferred from {cur} to {pending['to_ref']} on "
+                                      f"{as_day(pending['date'])}, and the record does not name it yet: run "
+                                      f"reauthorize {pending['to_ref']} to complete it; nothing is written"),
+              file=sys.stderr)
+        return 1
+    done = next((t for t in ts if t["to_ref"] == cur), None)
+    if pending is None and cur == to and done is not None:
+        print(f"reauthorize: the data in {store} passed from {done['from_ref']} to {to} on {as_day(done['date'])}; "
+              "the record and the inventory say so already, nothing is written")
+        return 0
+    if pending is None:
+        if cur == to:
+            print(Refusal(where, "RA02", f"{to} is the record's leave already: a transition names another decision"),
+                  file=sys.stderr)
+            return 1
+        purged = {r for p in doc["purges"] for r in p["decision_refs"]}
+        starts = sorted({x["decision_ref"] for x in doc["stores"] if x["store"] == store} - purged)
+        passed = sorted({r for st in starts for r in chain(doc, store, st)} | {cur})
+        w = rec.get("withdrawn_ref")
+        if ref_text(w) is not None:
+            print(Refusal(where, "RA07", f"the record says the leave {cur} is withdrawn by {ref_text(w)}: withdrawal "
+                                         "means deletion, never a transfer; nothing is written"), file=sys.stderr)
+            return 1
+        for r in passed:
+            hit = revoked(doc, r)
+            if hit:
+                print(Refusal(inv_at, "RA07", f"{hit}; withdrawal means deletion: the data is never transferred; "
+                                              "nothing is written"), file=sys.stderr)
+                return 1
+        hit = revoked(doc, to)
+        if hit or to in passed or any(to in (t["from_ref"], t["to_ref"]) for t in ts):
+            print(Refusal(inv_at, "RA08", (hit or f"the data in {store} passed through {to} already") + ": a "
+                                          "transition leads to a decision never withdrawn, purged or passed through; "
+                                          "nothing is written"), file=sys.stderr)
+            return 1
+        there = manifests_there(root)
+        bound = [st for st in starts if chain(doc, store, st)[-1] == cur]
+        if not there or not bound or len(bound) != len(starts):
+            print(Refusal(inv_at, "RA09", (f"no data is retained in {store}: no manifest is there" if not there else
+                                           f"the inventory has no entry of {store} leading to {cur}" if not bound else
+                                           f"data in {store} is retained under a leave that does not lead to {cur}")
+                                          + "; nothing is written"), file=sys.stderr)
+            return 1
+    new_text, why_not = record_set(text, rec, "decision_ref", to)
+    if new_text is None:
+        print(Refusal(where, "RA12", f"the record's decision_ref cannot be rewritten ({why_not}): "
+                                     + ("the transition is recorded in the inventory; complete the record by hand, "
+                                        f"decision_ref: {to}" if pending else "nothing is written")),
+              file=sys.stderr)
+        return 1
+    if pending is None:
+        doc["transitions"].append({"store": store, "from_ref": cur, "to_ref": to, "date": day.isoformat(),
+                                   "record_ref": cur})
+        try:
+            leftovers_note(write_inventory(root, doc, inv_ident))
+        except PublishError as e:
+            print(Refusal(inv_at, "RA12", f"the transition cannot be recorded ({publish_failure(e)}); the record is "
+                                          "left as it is: run reauthorize again"), file=sys.stderr)
+            return 1
+    try:
+        leftovers_note(publish_control(root, os.path.basename(RECORD), new_text, ident, mode))
+    except PublishError as e:
+        print(Refusal(where, "RA12", f"the transition is recorded in {INVENTORY}, which refuses processing under "
+                                     f"{cur} (RT18); the record cannot be rewritten ({publish_failure(e)}): run "
+                                     f"reauthorize {to} again to complete it"), file=sys.stderr)
+        return 1
+    when = as_day(pending["date"]) if pending is not None else day
+    print(f"reauthorized: the data in {store}, from {cur} to {to}, on {when}"
+          + (" (recorded then, kept)" if pending is not None else ""))
+    print(f"  inventory: {INVENTORY}" + (" (already)" if pending is not None else ""))
+    print(f"  record: {RECORD}, decision_ref: {to}")
+    print(f"  processing goes on under {to} only (RT18); purge-check lists the store whatever the chain")
     return 0
 
 
@@ -4667,23 +5086,73 @@ def cmd_purge_check(a, today=None):
         release(lock)
 
 
-def store_left(store):
-    """What is left of a store: ([entries left], None), [] when it is gone or empty, or (None, why
-    it cannot be checked). Nothing is followed or opened for its content."""
+def path_left(path, device):
+    """Whether what is at path is gone, pinned to the folder it was recorded in: ("gone", None),
+    ("there", st) or ("unverified", why). Gone is verified only when nothing is at path, its
+    parent folder is there, reached without a symbolic link (its canonical path is itself), and,
+    when the device was recorded (device not None), on that device, so an unmounted volume or a
+    folder put in place of the recorded one never reads as a deletion. Nothing is followed."""
     try:
-        st = os.lstat(store)
+        st = os.lstat(path)
     except FileNotFoundError:
-        return [], None
+        st = None
     except OSError as e:
-        return None, f"cannot be checked ({e.strerror or e})"
-    if stat.S_ISLNK(st.st_mode):
-        return [f"{store} (a symbolic link; nothing is followed)"], None
-    if not stat.S_ISDIR(st.st_mode):
-        return [f"{store} (not a folder)"], None
+        return "unverified", f"cannot be checked ({e.strerror or e})"
+    if st is not None:
+        return "there", st
+    parent = os.path.dirname(path)
     try:
-        names = sorted(os.listdir(store))
+        pst = os.stat(parent, follow_symlinks=False)
     except OSError as e:
-        return None, f"cannot be listed ({e.strerror or e})"
+        return "unverified", (f"is not there, nor is its folder {parent} ({e.strerror or e}): unavailable (a volume "
+                              "not mounted?), not verified deleted")
+    if not stat.S_ISDIR(pst.st_mode) or os.path.realpath(parent) != parent:
+        return "unverified", f"is not there, and its folder {parent} is not the folder recorded (a link or not a folder)"
+    if device is not None and pst.st_dev != device:
+        return "unverified", (f"is not there, and its folder {parent} is on another device than the one recorded: "
+                              "changed or unavailable, not verified deleted")
+    return "gone", None
+
+
+def store_left(store, device):
+    """What is left of a store, its identity pinned: ([entries left], None), [] when it is
+    verified gone or empty, or (None, why) when it is unavailable, changed or cannot be checked.
+    The store is opened once without following a link (O_NOFOLLOW, O_DIRECTORY), checked to be
+    on the device recorded, listed through that descriptor, and its path checked to still be the
+    folder opened after the listing; nothing in it is opened."""
+    how, got = path_left(store, device)
+    if how == "gone":
+        return [], None
+    if how == "unverified":
+        return None, got
+    if stat.S_ISLNK(got.st_mode):
+        return [f"{store} (a symbolic link; nothing is followed)"], None
+    if not stat.S_ISDIR(got.st_mode):
+        return [f"{store} (not a folder)"], None
+    if os.path.realpath(store) != store:
+        return None, "is reached through a symbolic link now: changed, not the folder recorded"
+    try:
+        fd = os.open(store, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        return None, f"cannot be opened ({e.strerror or e})"
+    try:
+        st = os.fstat(fd)
+        if (st.st_dev, st.st_ino) != (got.st_dev, got.st_ino):
+            return None, CHANGED
+        if device is not None and st.st_dev != device:
+            return None, "is on another device than the one recorded: changed, not the store recorded"
+        try:
+            names = sorted(os.listdir(fd))
+        except OSError as e:
+            return None, f"cannot be listed ({e.strerror or e})"
+    finally:
+        os.close(fd)
+    try:
+        again = os.lstat(store)
+    except OSError:
+        again = None
+    if again is None or (again.st_dev, again.st_ino) != (st.st_dev, st.st_ino):
+        return None, CHANGED
     return [os.path.join(store, n) for n in names], None
 
 
@@ -4692,10 +5161,14 @@ def purge_locked(root, attested, by, day):
     confirmation. Listed: every store of the inventory and the one the record names, read as far
     as it can be (the record missing, damaged, expired or withdrawn); both types' store folders
     in each; every registered workspace; the items a person attests. A store is deleted when it
-    is gone or empty, a workspace when nothing is at its path. Anything left (RP02, RP03), or
-    that cannot be checked (RP04), refuses the confirmation and nothing is written. A
-    confirmation whose stores, workspaces and leaves are all confirmed already is kept as it is:
-    nothing is written."""
+    is verified gone or empty, a workspace when nothing is at its path, each pinned to the folder
+    and device recorded (store_left(), path_left()). Anything left (RP02, RP03), or unavailable,
+    changed or that cannot be checked (RP04), refuses the confirmation and nothing is written.
+    The inventory's containment is checked as it is read (read_inventory()); the record's store
+    is checked against the repository and every workspace here. A confirmation whose stores,
+    workspaces and leaves are all confirmed already is kept as it is, nothing written, when every
+    item attested now is attested in it; an item that is not refuses (RP09): it would be
+    recorded nowhere."""
     inv_at = os.path.join(root, *INVENTORY.split("/"))
     inv, ident, why = read_inventory(root)
     if why:
@@ -4704,7 +5177,7 @@ def purge_locked(root, attested, by, day):
         return 1
     doc = inv or empty_inventory()
     out = []
-    rdoc, rwhy = load_record(os.path.join(root, RECORD))
+    rdoc, rwhy = load_record(root)
     if rdoc is not None:
         rwhy = field_refusals(rdoc, os.path.join(root, RECORD))
     rref = ref_text(rdoc.get("decision_ref")) if rdoc is not None else None
@@ -4717,6 +5190,9 @@ def purge_locked(root, attested, by, day):
             out.append(Refusal(os.path.join(root, RECORD), "RP04", f"the record's store {s!r} is not an absolute "
                                                                    "path: what it names cannot be checked"))
     stores = sorted({s["store"] for s in doc["stores"]} | ({rstore} if rstore else set()))
+    devices = {}
+    for s in doc["stores"]:
+        devices.setdefault(s["store"], set()).add(s["device"])
     print(f"purge-check: {root}")
     if rdoc is None:
         state = f"cannot be read ({rwhy[0].rule})"
@@ -4731,7 +5207,12 @@ def purge_locked(root, attested, by, day):
         if overlap(s, root):
             out.append(Refusal(s, "RP04", f"overlaps the engagement repository {root}: never listed as a store"))
             continue
-        left, why = store_left(s)
+        if len(devices.get(s, ())) > 1:
+            out.append(Refusal(s, "RP04", f"the inventory records the store on {len(devices[s])} devices: which "
+                                          "folder is the store is not established, never taken for deleted"))
+            print(f"  store {s}: cannot be checked")
+            continue
+        left, why = store_left(s, next(iter(devices[s])) if s in devices else None)
         if why:
             out.append(Refusal(s, "RP04", f"the store {why}: never taken for deleted"))
             print(f"  store {s}: cannot be checked")
@@ -4744,14 +5225,17 @@ def purge_locked(root, attested, by, day):
             out.append(Refusal(s, "RP02", f"{x} is still there: delete the store's content"))
     for w in doc["workspaces"]:
         p = w["path"]
-        try:
-            os.lstat(p)
-        except FileNotFoundError:
+        if rstore and overlap(p, rstore):
+            out.append(Refusal(p, "RP04", f"the workspace and the record's store {rstore} overlap: what is deleted "
+                                          "where is not established, never taken for deleted"))
+            print(f"  workspace {w['assessment']} {w['run']}: {p} cannot be checked")
+            continue
+        how, why = path_left(p, w["device"])
+        if how == "gone":
             print(f"  workspace {w['assessment']} {w['run']}: {p} deleted")
             continue
-        except OSError as e:
-            out.append(Refusal(p, "RP04", f"whether the workspace is there cannot be checked ({e.strerror or e}): "
-                                          "never taken for deleted"))
+        if how == "unverified":
+            out.append(Refusal(p, "RP04", f"the workspace {why}: never taken for deleted"))
             print(f"  workspace {w['assessment']} {w['run']}: {p} cannot be checked")
             continue
         print(f"  workspace {w['assessment']} {w['run']}: {p} left")
@@ -4770,6 +5254,7 @@ def purge_locked(root, attested, by, day):
     workspaces = {w["path"] for w in doc["workspaces"]}
     refs = {s["decision_ref"] for s in doc["stores"]} | {w["decision_ref"] for w in doc["workspaces"]}
     refs |= {rref} if rref else set()
+    refs |= {t[k] for t in doc["transitions"] for k in ("from_ref", "to_ref")}
     done_paths = {x for p in doc["purges"] for x in p["stores"]}
     done_ws = {x for p in doc["purges"] for x in p["workspaces"]}
     done_refs = {r for p in doc["purges"] for r in p["decision_refs"]}
@@ -4777,19 +5262,27 @@ def purge_locked(root, attested, by, day):
     if by is None:
         print("  nothing the tool can see is left; "
               + ("the purge is confirmed already (above)" if confirmed else
-                 "once the attested items are deleted too, confirm with --confirm --attested-by NAME"))
+                 "once the attested items are deleted too, confirm with --confirm --attested-by NAME, "
+                 "giving every --attest item again: the confirmation records the items given with it"))
         return 0
     if not paths and not workspaces:
         print(Refusal(inv_at, "RP05", "no store and no workspace is known: nothing is confirmed"), file=sys.stderr)
         return 1
     if confirmed:
+        before = {x for p in doc["purges"] for x in p["attested"]}
+        new = [x for x in attested if x not in before]
+        if new:
+            print(Refusal(inv_at, "RP09", f"the purge is confirmed already, and {', '.join(map(repr, new))} is not "
+                                          "attested in it: a confirmation is never changed; nothing is written"),
+                  file=sys.stderr)
+            return 1
         print("  confirmed already: the confirmation above is kept as it is; nothing is written")
         return 0
     doc["purges"].append({"date": day.isoformat(), "attested_by": by, "decision_refs": sorted(refs - done_refs),
                           "stores": sorted(paths), "workspaces": sorted(workspaces - done_ws),
                           "attested": attested})
     try:
-        write_inventory(root, doc, ident)
+        leftovers_note(write_inventory(root, doc, ident))
     except PublishError as e:
         print(Refusal(inv_at, "RP08", f"the confirmation cannot be written ({publish_failure(e)})"), file=sys.stderr)
         return 1
@@ -4843,6 +5336,11 @@ def main(argv=None, today=None):
     wd.add_argument("decision", metavar="D-NN", help="the register decision that withdraws the leave")
     wd.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
     wd.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
+    ra = sub.add_parser("reauthorize", help="record that the retained data passes to a later decision: in the "
+                                            "deletion inventory, then in the record")
+    ra.add_argument("decision", metavar="D-NN", help="the register decision the retained data passes to")
+    ra.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
+    ra.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
     pc = sub.add_parser("purge-check", help="list what to delete, check what the tool can see, and with --confirm "
                                             "record the dated confirmation")
     pc.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
@@ -4862,6 +5360,8 @@ def main(argv=None, today=None):
         return {"eligibility": cmd_eligibility, "prepare": cmd_prepare, "group": cmd_group}[a.cmd](a, today)
     if a.cmd == "withdraw":
         return cmd_withdraw(a, today)
+    if a.cmd == "reauthorize":
+        return cmd_reauthorize(a, today)
     if a.cmd == "purge-check":
         return cmd_purge_check(a, today)
     return cmd_retention(a, today)

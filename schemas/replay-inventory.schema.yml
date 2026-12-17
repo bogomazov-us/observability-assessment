@@ -2,9 +2,12 @@
 # JSON Schema (draft-07), written in YAML, for a replay's deletion inventory (replay/inventory.yml
 # in the engagement repository; planning/replay, story 1.2a). tools/replay.py writes it and is the
 # authority (tools/replay.md, "Withdrawal and deletion"): it also checks the relations between
-# entries (each store and leave once, each workspace and run once, no workspace inside another, a
-# leave withdrawn and purged at most once, a purge only of registered workspaces), which a schema
-# cannot. tools/tests/test_replay_withdrawal.sh keeps the fields here equal to the tool's.
+# entries (each store and leave once, each workspace and run once, a store's transitions
+# one-to-one and without a cycle, no workspace inside another or inside a store, a leave
+# withdrawn and purged at most once, a purge only of registered workspaces, no store or workspace
+# inside the repository), the continuation of the copy committed at HEAD, and the binding of
+# retained data to its leave (RT17, RT18), which a schema cannot.
+# tools/tests/test_replay_withdrawal.sh keeps the fields here equal to the tool's.
 $schema: http://json-schema.org/draft-07/schema#
 title: Replay deletion inventory
 description: >-
@@ -15,37 +18,60 @@ description: >-
   missing or damaged.
 type: object
 additionalProperties: false
-required: [inventory, stores, workspaces, withdrawals, purges]
+required: [inventory, stores, workspaces, transitions, withdrawals, purges]
 properties:
   inventory:
     description: The version of this form.
     const: 1
   stores:
-    description: Each store a snapshot wrote to, with the leave it wrote under; recorded before anything is copied.
+    description: >-
+      Each store a snapshot wrote to, with the device it is on and the leave it wrote under;
+      recorded, durably, before anything is copied.
     type: array
     items:
       type: object
       additionalProperties: false
-      required: [store, decision_ref, recorded]
+      required: [store, device, decision_ref, recorded]
       properties:
         store: {$ref: '#/definitions/path'}
+        device: {$ref: '#/definitions/device'}
         decision_ref: {$ref: '#/definitions/ref'}
         recorded: {$ref: '#/definitions/day'}
   workspaces:
-    description: Each run's workspace, registered before anything was made at its path.
+    description: >-
+      Each run's workspace, registered before anything was made at its path; device is the device
+      of the folder it is made in.
     type: array
     items:
       type: object
       additionalProperties: false
-      required: [path, assessment, run, decision_ref, registered]
+      required: [path, device, assessment, run, decision_ref, registered]
       properties:
         path: {$ref: '#/definitions/path'}
+        device: {$ref: '#/definitions/device'}
         assessment: {enum: [observability, sre]}
         run:
           type: string
           pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
         decision_ref: {$ref: '#/definitions/ref'}
         registered: {$ref: '#/definitions/day'}
+  transitions:
+    description: >-
+      Each transition of a store's retained data from one leave to a later decision (reauthorize),
+      on which day (UTC), with the leave the record named then; per store one-to-one, without a
+      cycle. Processing under a leave goes on only when the transitions lead to it from the leave
+      the data was retained under (RT18).
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [store, from_ref, to_ref, date, record_ref]
+      properties:
+        store: {$ref: '#/definitions/path'}
+        from_ref: {$ref: '#/definitions/ref'}
+        to_ref: {$ref: '#/definitions/ref'}
+        date: {$ref: '#/definitions/day'}
+        record_ref: {$ref: '#/definitions/ref'}
   withdrawals:
     description: Each leave withdrawn, by which decision, on which day (UTC); the first entry is kept.
     type: array
@@ -91,6 +117,12 @@ definitions:
     description: A decision-register id, one line, stripped.
     type: string
     pattern: '^(?!\[[^\n]*\]$)\S(?:[^\n]*\S)?$'
+  device:
+    description: >-
+      The device number (st_dev) recorded with the path, so purge-check never takes an unmounted
+      volume, or a folder put in place of the recorded one, for a deletion.
+    type: integer
+    minimum: 0
   path:
     description: An absolute, normalized path.
     type: string

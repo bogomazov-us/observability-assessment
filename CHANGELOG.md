@@ -202,10 +202,20 @@ GitHub are taken from the section of the tagged version.
   it lists both types' store folders in every store of the inventory and the record, every
   registered workspace and the items a person attests (`--attest`), refuses while anything it can
   see is left or cannot be checked (RP02 to RP04), and with `--confirm --attested-by NAME`
-  records one dated confirmation (RP05 to RP08), kept as it is on a retry. The inventory is read
-  whole, never through a link (RI01 to RI03). Stopping running runs is story 1.2b. Tests:
+  records one dated confirmation (RP05 to RP08), kept as it is on a retry and never changed (RP09);
+  each path is checked against the folder and device recorded, and one unavailable or changed is
+  never taken for deleted (RP04). `replay.py reauthorize D-NN` passes the retained data to a later
+  decision, inventory first, never from a withdrawn or purged leave (RA01 to RA12); processing
+  refuses data not bound to the record's leave through the recorded transitions (RT18), and an
+  inventory missing while a manifest is there, or not continuing the copy committed at HEAD
+  (RT17): fresh engagements only. Every write is durable before anything depends on it (a failed
+  flush of `replay/` refuses), and every control file is read under one descriptor-relative
+  policy. The inventory is read whole, never through a link (RI01 to RI03), its containment
+  checked on every read. Stopping running runs is story 1.2b. Tests:
   `tools/tests/test_replay_withdrawal.sh`; `test_replay_snapshot.sh` and
-  `test_replay_boundary.sh` expect the inventory beside the manifest.
+  `test_replay_boundary.sh` expect the inventory beside the manifest; the 2.3 and 2.4 suites
+  expect the record read under the control files' policy and the one `git cat-file` of the
+  continuity check.
 
 ## 0.23.0 — 2026-12-07
 
