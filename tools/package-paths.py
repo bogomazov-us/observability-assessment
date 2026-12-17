@@ -135,8 +135,9 @@ def main():
     for directory in excluded:
         if within(root, directory):
             sys.exit("package: repository lies inside the replay store")
-        if directory != root / "replay" and directory.is_relative_to(root):
-            sys.stdout.buffer.write(os.fsencode(directory.relative_to(root)) + b"\0")
+        # Send absolute names even when the spelling of the repository root
+        # differs. take() checks existing ancestors by filesystem identity too.
+        sys.stdout.buffer.write(os.fsencode(directory) + b"\0")
 
 
 if __name__ == "__main__":

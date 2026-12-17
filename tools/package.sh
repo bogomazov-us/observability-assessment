@@ -112,10 +112,19 @@ ROOT="$(git -C "$BASE" rev-parse --show-toplevel)"
 python3 -IB "$HERE/package-paths.py" "$ROOT" "$SHA" "$MANIFEST" "$OUTDIR" > "$TMP/exclusions" ||
   refuse "could not establish replay boundaries"
 take() {
-  local excluded
+  local excluded ancestor
   case "/$1/" in */replay/*) refuse "$1 is a replay path" ;; esac
   while IFS= read -r -d '' excluded; do
-    case "$1/" in "$excluded/"*) refuse "$1 is inside the replay store" ;; esac
+    case "$ROOT/$1/" in "$excluded/"*) refuse "$1 is inside the replay store" ;; esac
+    # On a case-insensitive volume Git and retention can spell the same
+    # directory differently. Check every existing ancestor before cat-file.
+    ancestor="$1"
+    while [ -n "$ancestor" ]; do
+      if [ "$ROOT/$ancestor" -ef "$excluded" ]; then
+        refuse "$1 is inside the replay store"
+      fi
+      case "$ancestor" in */*) ancestor="${ancestor%/*}" ;; *) break ;; esac
+    done
   done < "$TMP/exclusions"
   mkdir -p "$(dirname "$SNAP/$2")"
   git -C "$BASE" cat-file blob "$SHA:$1" > "$SNAP/$2"

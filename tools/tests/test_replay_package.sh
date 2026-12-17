@@ -79,6 +79,13 @@ for part in deliver report evidence; do
   echo "$part store/report.md" > "$A/list"; commit "$part store"
   deny 'inside the replay store' pkg
 done
+if [ "$A/STORE" -ef "$A/store" ]; then
+  echo "store: $A/STORE" > "$E/replay/retention.yml"
+  printf 'deliver store/report.md\ndeliver missing\n' > "$A/list"; commit case-alias
+  deny 'assessment/store/report.md is inside the replay store' pkg
+  echo "✓ alternate case of a Git source ancestor refused before the next manifest line"
+  echo "store: $A/store" > "$E/replay/retention.yml"
+fi
 echo 'deliver store-neighbour/report.md' > "$A/list"; commit neighbour
 deny 'inside the replay store' pkg --decisions assessment/store/report.md
 echo "store: $S" > "$E/replay/retention.yml"
