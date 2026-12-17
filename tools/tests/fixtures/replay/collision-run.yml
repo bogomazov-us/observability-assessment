@@ -1,0 +1,21 @@
+# Synthetic completed run for grouping only. These two catalogs describe the
+# same checks under both identical and different stage 4 ids. Their entries
+# belong to separate reads. Only E-101 comes from the frozen input.
+run: candidate-collision
+input: [E-101]
+reference_catalog:
+  E-401: count untraced nearby-docks errors
+  E-402: count unlock refusals
+  E-404: count failed retries
+run_catalog:
+  E-401: count untraced nearby-docks errors
+  E-403: count unlock refusals
+  E-404: count failed retries
+reference:
+  F-001: "**What we see.** J1.1 S-01 E-401"
+  F-002: "**What we see.** J1.2 S-02 E-402"
+  F-003: "**What we see.** J1.3 S-03 E-404 E-101"
+replay:
+  F-001: "**What we see.** J1.1 S-01 E-401"
+  F-002: "**What we see.** J1.2 S-02 E-403"
+  F-003: "**What we see.** J1.3 S-03 E-404 E-101"
