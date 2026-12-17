@@ -218,7 +218,11 @@ GitHub are taken from the section of the tagged version.
   every consumer of a snapshot binds the manifest it reads to its inventory entry, date and
   device (RT18); a workspace there is named for deletion only at the location registered; the
   publication stays in the repository folder the lock is held on; an attestation belongs to the
-  confirmation it was recorded with (RP09). Stopping running runs is story 1.2b. Tests:
+  confirmation it was recorded with, and a retry is checked against the confirmation retried
+  (RP09). A store is one device per incarnation (its entries not purged); `reauthorize` verifies
+  the retained snapshot itself; the snapshot's copy is bracketed by identity checks of the
+  repository and the store (RS31); every writer checks continuity on the inventory it appends
+  to. Stopping running runs is story 1.2b. Tests:
   `tools/tests/test_replay_withdrawal.sh`; `test_replay_snapshot.sh` and
   `test_replay_boundary.sh` expect the inventory beside the manifest; the 2.3 and 2.4 suites
   expect the record read under the control files' policy and the one `git cat-file` of the

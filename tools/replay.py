@@ -1117,6 +1117,7 @@ SNAPSHOT_RULES = {
     "RS29": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
     "RS30": "the store cannot be recorded in the deletion inventory, its entry is not established on disk, or the "
             "store is not on the device recorded",
+    "RS31": "the repository or the store is not the folder registered when the copy starts or ends",
 }
 # The reasons a command that reads a manifest refuses it (tools/replay.md, "The manifest"): story
 # 2.3's verify and every later consumer call read_manifest().
@@ -2941,6 +2942,25 @@ def write_snapshot(store, root, snap, text):
     return final, target
 
 
+def copy_target_refusal(retention, root, seen, when):
+    """Why the snapshot's copy would not go, or did not go, where the store was registered: the
+    repository is not the folder the lock is held on (lock_holds()), or the store at its path is
+    not the folder note_store() checked (its identity in seen: device and inode, not through a
+    link). None when both hold."""
+    why = lock_holds(retention.root, root, seen, when)
+    if why:
+        return why
+    store = retention.store
+    try:
+        st = os.stat(store, follow_symlinks=False)
+    except OSError as e:
+        return f"the store {store} cannot be checked {when} ({e.strerror or e})"
+    if (not stat.S_ISDIR(st.st_mode) or os.path.realpath(store) != store
+            or (st.st_dev, st.st_ino) != seen.get(store)):
+        return f"the store {store} is not the folder registered in the inventory (another folder is there now; found {when})"
+    return None
+
+
 def cmd_snapshot(a, today=None):
     """snapshot: the retention check, then the engagement's lock (RS29 when it cannot be taken),
     held while the other type's manifest is read (its frozen records, RS24) and the snapshot is
@@ -3041,6 +3061,13 @@ def snapshot_locked(a, today, retention, seen):
         print(Refusal("snapshot", "RS30", f"the store cannot be recorded in the deletion inventory ({why}): nothing "
                                           "is written"), file=sys.stderr)
         return 1
+    # The copy goes where the store was registered: the repository the lock is held on and the
+    # store note_store() checked (their identities in seen), looked at again just before and just
+    # after the copy (RS31); write_snapshot() itself works by path in between.
+    why = copy_target_refusal(retention, held.root, seen, "before the copy")
+    if why:
+        print(Refusal("snapshot", "RS31", f"{why}: nothing is copied"), file=sys.stderr)
+        return 1
     try:
         final, target = write_snapshot(retention.store, held.root, snap, text)
     except PublishError as e:
@@ -3050,6 +3077,12 @@ def snapshot_locked(a, today, retention, seen):
         else:
             left = "what it had written is removed"
         print(Refusal("snapshot", "RS12", f"the snapshot cannot be written ({e}): {left}"), file=sys.stderr)
+        return 1
+    why = copy_target_refusal(retention, held.root, seen, "after the copy")
+    if why:
+        print(Refusal("snapshot", "RS31", f"{why}: the snapshot was written to {final} and {target}, which are not "
+                                          "established as the store and the repository registered; check them, and "
+                                          "delete what is there under the leave"), file=sys.stderr)
         return 1
     for rule, what in snap.checks:
         print(f"  ok {rule}: {what}")
@@ -4133,8 +4166,8 @@ INVENTORY_RULES = {
     "RI08": "the workspace or its run is registered already, or overlaps a registered workspace",
     "RI09": "the retention check, run again under the lock, refuses",
     "RI10": "the inventory cannot be written, or its write is not established on disk",
-    "RI11": "the inventory does not continue the copy committed at HEAD, or that cannot be checked: nothing is "
-            "appended to it",
+    "RI11": "the inventory appended to does not continue the copy committed at HEAD, or that cannot be checked: "
+            "nothing is appended to it",
 }
 WITHDRAW_RULES = {
     "RW01": "the engagement repository's root cannot be found",
@@ -4156,7 +4189,7 @@ PURGE_RULES = {
     "RP06": "--confirm without --attested-by, or --attested-by without --confirm, or an empty item",
     "RP07": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
     "RP08": "the confirmation cannot be written, or its write is not established on disk",
-    "RP09": "a confirmation is recorded already and the items attested now are not all attested in it",
+    "RP09": "a confirmation is recorded already and the items attested now are not all attested in the one retried",
 }
 REAUTHORIZE_RULES = {
     "RA01": "the engagement repository's root cannot be found",
@@ -4714,13 +4747,29 @@ def note_store(retention, today, seen=None):
     inv, ident, why = read_inventory(retention.root, seen)
     if why:
         return f"{why[0][0]} {why[0][1]}"
+    broken = inventory_continuity(retention.root, inv)
+    if broken:  # the very inventory appended to, not only the one the retention check read
+        return f"RI11 {broken}"
     doc = inv or empty_inventory()
     ref = ref_text(retention.record["decision_ref"])
     try:
-        dev = os.stat(retention.store, follow_symlinks=False).st_dev
+        st = os.stat(retention.store, follow_symlinks=False)
     except OSError as e:
         return f"the store {retention.store} cannot be checked ({e.strerror or e})"
+    dev = st.st_dev
+    if seen is not None and seen.setdefault(retention.store, (st.st_dev, st.st_ino)) != (st.st_dev, st.st_ino):
+        return f"the store {retention.store} {CHANGED}"
     found = next((s for s in doc["stores"] if s["store"] == retention.store and s["decision_ref"] == ref), None)
+    # The store's current incarnation is its entries not purged: one device. A purged entry is
+    # history (its deletion was verified when it was confirmed), so a new volume at the same path
+    # starts a new incarnation only once everything retained on the old one is purged.
+    purged = {r for p in doc["purges"] for r in p["decision_refs"]}
+    other = sorted({s["device"] for s in doc["stores"] if s["store"] == retention.store
+                    and s["decision_ref"] not in purged and s["device"] != dev})
+    if found is None and other:
+        return (f"the inventory records data in the store {retention.store} not yet purged on device "
+                f"{', '.join(map(str, other))}, and the store is on device {dev} now: one store is on one device "
+                "until what it retained there is purged")
     if found is not None:
         if found["device"] != dev:
             return (f"the inventory records the store {retention.store} under {ref} on device {found['device']}, and "
@@ -4806,6 +4855,10 @@ def register_workspace(retention, assessment, run, path, held, seen, today=None,
     inv, ident, why = read_inventory(root, seen)
     if why:
         return None, [Refusal(where, r, m) for r, m in why]
+    broken = inventory_continuity(root, inv)
+    if broken:  # the very inventory appended to, not only the one the retention check read
+        return None, [Refusal(where, "RI11", f"{broken}: the workspace is not registered in it; make nothing at its "
+                                             "path")]
     doc = inv or empty_inventory()
     ref = ref_text(retention.record["decision_ref"])
     for s in sorted({s["store"] for s in doc["stores"]}):
@@ -5172,6 +5225,22 @@ def reauthorize_locked(root, to, decisions, day, seen=None):
                                        f"data in {store} is retained under a leave that does not lead to {cur}")
                                       + "; nothing is written"), file=sys.stderr)
         return 1
+    # The data itself, not only its metadata: each type's snapshot is there whole and its
+    # provenance holds (verify_store(), every hash included), under the leave it is bound to now:
+    # cur, or to once a pending transition is recorded.
+    try:
+        held = Retention(dict(rec, decision_ref=to if pending is not None else cur), root, store)
+    except (TypeError, ValueError) as e:
+        print(Refusal(where, "RA09", f"the record cannot be read to verify the retained data ({e}); nothing is "
+                                     "written"), file=sys.stderr)
+        return 1
+    for t in there:
+        _, _, rs = verify_store(held, t, seen, locked=True)
+        if rs:
+            for r in rs:
+                print(Refusal(inv_at, "RA09", f"the {t} snapshot retained in {store} is not there whole, or not "
+                                              f"bound to {held.record['decision_ref']}: {r}; nothing is written"), file=sys.stderr)
+            return 1
     new_text, why_not = record_set(text, rec, "decision_ref", to)
     if new_text is None:
         print(Refusal(where, "RA12", f"the record's decision_ref cannot be rewritten ({why_not}): "
@@ -5372,9 +5441,16 @@ def purge_locked(root, attested, by, day, seen=None):
             out.append(Refusal(os.path.join(root, RECORD), "RP04", f"the record's store {s!r} is not an absolute "
                                                                    "path: what it names cannot be checked"))
     stores = sorted({s["store"] for s in doc["stores"]} | ({rstore} if rstore else set()))
-    devices = {}
+    # Each store's current incarnation: its entries not purged (one device; note_store() keeps it
+    # so), or, when every entry is purged, its latest. A purged entry on another device is history.
+    gone_refs = {r for p in doc["purges"] for r in p["decision_refs"]}
+    devices, latest = {}, {}
     for s in doc["stores"]:
-        devices.setdefault(s["store"], set()).add(s["device"])
+        latest[s["store"]] = s["device"]
+        if s["decision_ref"] not in gone_refs:
+            devices.setdefault(s["store"], set()).add(s["device"])
+    for s, d in latest.items():
+        devices.setdefault(s, {d})
     print(f"purge-check: {root}")
     if rdoc is None:
         state = f"cannot be read ({rwhy[0].rule})"
@@ -5392,8 +5468,8 @@ def purge_locked(root, attested, by, day, seen=None):
             out.append(Refusal(s, "RP04", f"overlaps the engagement repository {root}: never listed as a store"))
             continue
         if len(devices.get(s, ())) > 1:
-            out.append(Refusal(s, "RP04", f"the inventory records the store on {len(devices[s])} devices: which "
-                                          "folder is the store is not established, never taken for deleted"))
+            out.append(Refusal(s, "RP04", f"the inventory records the store's data not purged on "
+                                          f"{len(devices[s])} devices: which folder is the store is not established, never taken for deleted"))
             print(f"  store {s}: cannot be checked")
             continue
         left, names, why = store_left(s, next(iter(devices[s])) if s in devices else None)
@@ -5408,7 +5484,7 @@ def purge_locked(root, attested, by, day, seen=None):
             top = store_folder(t).split("/")[0]
             folder = os.path.join(s, *store_folder(t).split("/"))
             print(f"    {t}: " + (f"{folder} not there" if top not in names else f"{folder} left" if
-                                  top == store_folder(t) else f"{os.path.join(s, top)} left (it holds {folder})"))
+                                  top == store_folder(t) else f"{os.path.join(s, top)} left (what it holds is not looked at)"))
         for x in left:
             out.append(Refusal(s, "RP02", f"{x} is still there: delete the store's content"))
     for w in doc["workspaces"]:
@@ -5461,7 +5537,9 @@ def purge_locked(root, attested, by, day, seen=None):
     if confirmed:
         covering = [p for p in doc["purges"]
                     if paths & set(p["stores"]) or workspaces & set(p["workspaces"]) or refs & set(p["decision_refs"])]
-        for p in covering:
+        # The confirmation retried is the latest of them: an item it does not hold refuses; one an
+        # earlier confirmation lacks does not (that one recorded its own deletion).
+        for p in covering[-1:]:
             new = [x for x in attested if x not in p["attested"]]
             if new:
                 print(Refusal(inv_at, "RP09", f"the purge is confirmed already, and {', '.join(map(repr, new))} is not "
