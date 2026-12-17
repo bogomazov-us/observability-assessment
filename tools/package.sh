@@ -269,6 +269,8 @@ PY
 
 # Publish. The new package is assembled in DIR; an earlier one is moved aside to a backup that
 # the exit trap does not remove, and moved back if the new one cannot be put in place.
+python3 -IB "$HERE/package-paths.py" "$ROOT" "$SHA" "$MANIFEST" "$OUTDIR" \
+  "$OUTDIR/$PKG" "$OUTDIR/$PKG.zip" >/dev/null || refuse "unsafe publication path"
 mkdir -p "$OUTDIR" 2>/dev/null || refuse "cannot create $OUTDIR"
 if [ $REPLACE -eq 0 ] && { [ -e "$OUTDIR/$PKG" ] || [ -e "$OUTDIR/$PKG.zip" ]; }; then
   refuse "$OUTDIR/$PKG already exists; pass --replace to replace it"

@@ -123,8 +123,9 @@ decision.
    is built by `tools/package.sh`: the two PDFs, the files on the manifest's `deliver` lines and
    their SHA256SUMS. Only the files the package reads are taken from one commit: the manifest,
    its sources, the state files and the decision register. The package excludes paths under
-   `replay/` and the store named in `replay/retention.yml` (both the committed and working
-   records). This applies to drafts too. Original deliverables still package even if a replay
+   `replay/` and the store named in `replay/retention.yml`. Earlier stores and workspaces in
+   `replay/inventory.yml` remain protected even without the retention record. The check covers
+   committed and working records, including the trees replaced by `--replace`. This applies to drafts too. Original deliverables still package even if a replay
    snapshot holds identical copies. A final package opens with the
    summary (`report summary.md` is its first report line), so G21 runs on it, and is built only
    from a `ready_for_delivery` or `accepted` record that passes G18, every recorded answer with

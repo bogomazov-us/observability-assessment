@@ -84,6 +84,12 @@ deny 'inside the replay store' pkg --decisions assessment/store/report.md
 echo "store: $S" > "$E/replay/retention.yml"
 deny 'inside the replay store' pkg --decisions assessment/store/report.md
 deny 'under replay/' pkg --out-dir "$S/out"
+if [ "$T/STORE" -ef "$S" ]; then
+  deny 'under replay/' pkg --out-dir "$T/STORE"
+  deny 'under replay/' pkg --out-dir "$T/STORE/missing"
+  [ ! -e "$S/missing" ]
+  echo "✓ case-insensitive store alias and child refused"
+fi
 echo "✓ replay and both committed and live store paths refused before publication"
 
 # Source export, fixed template copies and the kit's release list.
@@ -104,6 +110,20 @@ init() { tools/agent/init-engagement.sh --repo "$T/new" --code "$E" --assessment
 deny 'replay/ is reserved' init --work replay/output
 ln -s replay "$T/new/alias"
 deny 'replay/ is reserved' init --instructions alias/template
+mkdir -p "$T/new/assessment" "$T/new/replay" "$T/new/.agents/skills"
+echo keep > "$T/new/replay/marker"
+ln -s ../replay "$T/new/assessment/sre"
+deny 'replay/ is reserved' tools/agent/init-engagement.sh --repo "$T/new" --code "$E" --assessment sre
+[ ! -e "$T/new/.scratch" ] && [ ! -e "$T/new/assessment/owner-questions.md" ] || exit 1
+[ "$(ls -A "$T/new/replay")" = marker ]
+unlink "$T/new/assessment/sre"
+skill="$T/new/.agents/skills/oa-sre-stage-1-inventory"
+ln -s ../../replay "$skill"
+deny 'replay/ is reserved' init --skills .agents/skills --force
+[ -L "$skill" ] && [ ! -e "$T/new/.scratch" ] || exit 1
+[ "$(cat "$T/new/replay/marker")" = keep ]
+unlink "$skill"
+mv "$T/new/replay" "$T/old-replay"
 init --skills .agents/skills > "$T/init.log"
 [ ! -e "$T/new/replay" ]
 if grep -r -F "$marker" "$T/new" || G grep -F "$marker" HEAD; then exit 1; fi
@@ -134,3 +154,41 @@ for pdf in "$T/unpacked/"*/*.pdf; do
   if grep -F "$marker" "$T/text"; then exit 1; fi
 done
 echo "✓ combined delivery packages the original files identical to frozen ones, no canary"
+
+
+# The live record is outside the clean assessment subtree. Each replacement
+# would remove a store nested inside the old package directory or zip path.
+for suffix in "" ".zip"; do
+  destination="$T/publish/delivery-$(G rev-parse --short HEAD)-draft$suffix"
+  mkdir -p "$destination/store"
+  echo "$marker" > "$destination/store/marker"
+  if [ -z "$suffix" ]; then
+    echo "store: $destination/store" > "$E/replay/retention.yml"
+  else
+    # The previous store remains protected by the inventory alone.
+    unlink "$E/replay/retention.yml"
+    cat > "$E/replay/inventory.yml" <<EOF
+inventory: 1
+stores:
+  - store: $destination/store
+workspaces:
+  - path: $T/runner
+EOF
+  fi
+  rc=0
+  pkg --name delivery --out-dir "$T/publish" --replace > "$T/log" 2>&1 || rc=$?
+  if [ "$rc" != 1 ] || ! grep -qF 'overlaps replay/' "$T/log"; then
+    cat "$T/log"; echo "✗ replacement accepted a protected destination"; exit 1
+  fi
+  [ "$(cat "$destination/store/marker")" = "$marker" ]
+done
+echo "✓ replacement preserves nested stores in both destinations"
+# Committed inventory still protects the old workspace after the live
+# inventory changes and the retention record names another store.
+commit inventory
+echo "store: $S" > "$E/replay/retention.yml"
+printf 'stores: []\nworkspaces: []\n' > "$E/replay/inventory.yml"
+rc=0
+pkg --out-dir "$T/runner/delivery" > "$T/log" 2>&1 || rc=$?
+[ "$rc" = 1 ] && grep -qF 'under replay/' "$T/log" && [ ! -e "$T/runner" ] || exit 1
+echo "✓ committed workspace stays protected after a change of leave"
