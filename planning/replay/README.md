@@ -4,6 +4,10 @@ Planning documents for backlog item 33, replay on a new harness version. They ar
 pages: the PDF build leaves `planning/` out. What is decided here moves into the method, the
 tools and the templates as the work is done.
 
+[D14](03-architecture.md#frozen-reference-evidence-d14) was confirmed on 2026-12-17.
+[Story 2.6](https://github.com/bogomazov-us/observability-assessment/issues/172) implements it
+before grouping integration. Manifest v3 is planned until that story merges.
+
 ## Phases
 
 | Phase | Document | State |

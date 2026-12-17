@@ -1,7 +1,7 @@
 # Replay: requirements (phase 2)
 
 **Status:** draft, revision 2 after the first architecture review. Decisions D1 to D12 were
-confirmed by the owner on 2026-12-07, D13 on 2026-12-14. **Inputs:** [01-brief.md](01-brief.md),
+confirmed by the owner on 2026-12-07, D13 on 2026-12-14 and D14 on 2026-12-17. **Inputs:** [01-brief.md](01-brief.md),
 [open-questions.md](open-questions.md).
 
 ## What changed in revision 2
@@ -57,6 +57,7 @@ be repeated. The first version replays stage 4 of either type (D13).
 | D11 | What the tool decides | The tool groups findings that may correspond and flags structural differences (severity, dimension, model, evidence). Whether two findings say the same thing is adjudicated by a person: equivalent, partial or different. No language model judges agreement in the first version | confirmed 2026-12-07 |
 | D12 | Execution boundary | The replay agent runs where client credentials, client tool servers, git remotes and every network endpoint other than the approved model endpoint are absent; the frozen inputs and the kit are read-only; the confirmed reference is not present. A preflight check verifies this before each run. The technology (container, virtual machine, separate account) is the person's choice | confirmed 2026-12-07 |
 | D13 | Assessment types | The first version covers stage 4 of either assessment type, observability or SRE. A combined engagement is replayed once per type: each type has its own state file, boundaries, snapshot, reference, eligibility sheet, runs and report, under the one retention record of the engagement. A replay reads one type's stage 4 only; results are never pooled across types, as they are never pooled across engagements (D7). A finding belongs to the population of the stage that produced it, read from the history or attributed by a person; its Model line describes it and never decides membership. The leave lists the types it covers | confirmed 2026-12-14 |
+| D14 | Frozen reference evidence provenance | At snapshot time extract only the defined stage 4 evidence IDs from the pinned reference catalogue into a separate per-type index in the store. Bind it to manifest v3 and verify it offline. The runner never sees the index. Grouping uses it to distinguish reference-local evidence from unresolved citations | confirmed 2026-12-17 |
 
 ## Functional requirements
 
@@ -103,10 +104,12 @@ be repeated. The first version replays stage 4 of either type (D13).
   type's population, outside agreement and the discovery measures, and listed apart.
   Supplied and context identities are frozen by original id (architecture, "Assessment types").
 - FR5. The reference is written from the reference commit, kept apart from the snapshot and
-  never placed where the replay agent can read it.
+  never placed where the replay agent can read it. The same isolation applies to the separate
+  [reference evidence index](03-architecture.md#frozen-reference-evidence-d14) (D14).
 - FR6. Before every run the manifest is verified against the stored files: a missing, changed
   or unexpected file stops the run. Verification does not depend on the original repository
-  still holding the files.
+  still holding the files. Verification covers the index and its binding to the reference
+  commit and assessment type, including when the catalogue was explicitly empty.
 - FR7. A person records the eligibility of each reference finding (D10) before the first run:
   every reference finding exactly once, no other id. `prepare` refuses until it is complete; its
   hash, and in a combined engagement the reference attribution record's, is then frozen in the manifest, both arms run under the same hash, and grouping refuses if

@@ -1,7 +1,7 @@
 # Replay: architecture (phase 3)
 
 **Status:** revision 2, on the decisions confirmed in [02-prd.md](02-prd.md) (D1 to D12), amended
-for D13 (both assessment types), confirmed 2026-12-14.
+for D13 (both assessment types), confirmed 2026-12-14, and D14 (reference evidence), confirmed 2026-12-17.
 It proposes answers to open questions 4, 6 and 8; they are proposals until the decisions are
 confirmed. The last section says what moves if a decision changes.
 
@@ -41,7 +41,7 @@ One tool with subcommands, like `stagegate.py`. Standard library and PyYAML; no 
 
 A replay covers stage 4 of one assessment type: observability, or SRE
 ([sre/README.md](../../sre/README.md)). A combined engagement is replayed once per type, each on
-its own boundaries, with its own snapshot, reference, eligibility sheet, runs and report. The
+its own boundaries, with its own snapshot, reference, reference evidence index, eligibility sheet, runs and report. The
 two are never pooled, and a finding is grouped only in the replay of the type whose population it
 belongs to.
 
@@ -66,7 +66,7 @@ name another. The option chooses and the state file verifies: its `assessment` f
 means observability, as `stagegate.py` reads it) must name the chosen type at the input and at the
 reference commit, or `snapshot` refuses (RS21). The type is recorded as `assessment:` in the
 manifest and on every entry of the run ledger, and every consuming command checks it
-([The manifest, version 2](#the-manifest-version-2)).
+([The manifest, version 3](#the-manifest-version-3)).
 
 **The leave names its types.** `replay/retention.yml` gains `assessments`, the list of types the
 leave covers, which the person writes from the leave as for every other field: a non-empty list
@@ -108,7 +108,7 @@ layout (RS22), which the kit does not define.
 | Retention record | `replay/retention.yml`, one per engagement | the same file |
 | Manifest | `replay/manifest.yml` | `replay/sre/manifest.yml` |
 | Run ledger | `replay/runs.yml` | `replay/sre/runs.yml` |
-| In the store | `stage-4/`: snapshot, reference, eligibility, attribution, runs, groups, review, report | `sre/stage-4/`, the same parts |
+| In the store | `stage-4/`: snapshot, reference, reference evidence index, eligibility, attribution, runs, groups, review, report | `sre/stage-4/`, the same parts |
 
 The layout mirrors the kit's (observability at the top, SRE under `sre/`), so story 2.2's paths
 stand. Against FR1 to FR6:
@@ -257,7 +257,7 @@ leaving it out would change what the stage reads and let a run reuse an id. It i
 never grouped and never in the reference. `collect` checks that a run left it unchanged, and the
 report lists any the run changed or dropped, as it does supplied findings.
 
-### The manifest, version 2
+### The manifest, version 3
 
 Story 2.2 writes `manifest: 1`, for observability alone. Story 2.5 writes `manifest: 2`:
 
@@ -273,8 +273,14 @@ Story 2.2 writes `manifest: 1`, for observability alone. Story 2.5 writes `manif
 - after the first `prepare`, the hashes of the eligibility sheet and the reference attribution
   record.
 
+Story 2.6 retains these fields and adds the required `reference_evidence` binding
+([D14](#frozen-reference-evidence-d14)). Version 2 cannot prove which IDs were defined
+at the reference. After 2.6, refuse v2 for processing with guidance to create a fresh
+snapshot under valid leave. Never modify an existing snapshot in place or treat a missing
+index as empty. Stopping runs and checking deletion remain available for old stores.
+
 Every consuming command (`verify`, `eligibility`, `prepare`, `preflight`, `collect`, `group`,
-`report`, and `harness-metrics.py`) refuses a manifest that is not version 2 (RM02), one whose
+`report`, and `harness-metrics.py`) refuses a manifest that is not version 3 (RM02), one whose
 `assessment` differs from `--assessment` (RM03) or from the folder it was read from (RM04), one
 whose store folders are not its type's (RM05), one that is not a whole record of its form
 (RM06, story 2.3), and a
@@ -354,6 +360,7 @@ the reasons are recorded beside the checks, not instead of them. Then:
 | Findings a person wrote before stage 4 started | input commit | snapshot, marked `supplied` | yes |
 | Stage 4 drafts, notes, reviews, progress logs | — | nowhere | no |
 | Stage 4 findings with verdicts | reference commit | reference | no |
+| Stage 4 catalogue definitions (IDs only, D14) | reference commit | separate reference evidence index | no |
 
 Every file is checked against the input commit's tree: a stage 4 output present at the input
 commit (the boundary was named too late) stops the snapshot and names the file. The manifest
@@ -375,6 +382,32 @@ sheet covers every reference finding exactly once and names no other id; the fir
 freezes the sheet's hash in the manifest. Both arms run under that hash, and `group` refuses if
 the sheet has changed since: eligibility cannot be adjusted after seeing results. Supplied findings are listed apart: reproducing one is reported, never counted as a
 discovery.
+
+### Frozen reference evidence (D14)
+
+A citation alone cannot distinguish a locally defined `E-401` from an unknown ID.
+Story 2.6 freezes that distinction while the original repository is available.
+
+1. Under the engagement lock and retention checks, read the catalogue at the **reference
+   commit** from the type's working folder (`stage-4-notes.md` or `sre/stage-4-notes.md`).
+   Extract definitions only. Ignore citations in findings and elsewhere in the notes.
+   A valid empty catalogue gives `evidence_ids: []`. Refuse a missing, unreadable or
+   malformed catalogue before publishing anything.
+2. Publish `reference-evidence.yml` alongside `reference/` in the same atomic publication.
+   The index contains only `version: 1`, `assessment`, `stage: 4`, the full `source_commit`
+   and sorted unique `evidence_ids`. Do not copy notes, queries, results or observations.
+3. Manifest v3 records `reference_evidence.path` relative to the store, `sha256` over the
+   exact index bytes and `source_commit` equal to `reference.commit`. The only permitted
+   paths are `stage-4/reference-evidence.yml` for observability and
+   `sre/stage-4/reference-evidence.yml` for SRE. The index is neither a finding nor
+   agent input. It shares the store's retention, withdrawal and deletion lifecycle.
+4. Apply the same folder identity, regular-file and hash checks as for other frozen files.
+   Verify the schema, assessment, stage and commit from the verified bytes. Reject missing,
+   replaced, linked or inconsistent data. No fallback to live Git or guessed provenance.
+5. Story 4.2b passes three separate ID sets to 4.2a from the frozen input catalogues, this
+   verified reference index and the collected run catalogue. An ID defined by both the input
+   and its side's catalogue is unresolved on that side, as is an ID defined by neither.
+   Two sides defining their own `E-401` do not share evidence.
 
 ## The runner and the workspace (FR8 to FR11, D12; open question 8)
 
@@ -423,8 +456,8 @@ status** (prepared, running, collected, discarded).
 | No client credentials | Environment variables and credential files from a known list absent |
 | No client tool servers | The agent tool's server configuration lists none (an adapter per agent tool) |
 | No git remote | `git remote` in the workspace is empty; no other repository mounted |
-| Reference unreachable | The reference path in the store cannot be read from the runner, for either type |
-| Other type unreachable | Nothing of the other type's store folder (snapshot, reference, eligibility, attribution, runs, groups, reviews, report) and no other run of this type can be read from the runner; the workspace holds this type's snapshot only |
+| Reference unreachable | Neither the reference folder nor the separate reference evidence index of either type can be read from the runner |
+| Other type unreachable | Nothing of the other type's store folder (snapshot, reference, reference evidence index, eligibility, attribution, runs, groups, reviews, report) and no other run of this type can be read from the runner; the workspace holds this type's snapshot only |
 | Inputs and kit read-only | A write to each read-only file fails; working copies match the manifest |
 | Network limited to the model endpoint | The environment's declaration, attested by the person and recorded; not probed by the tool (NFR1) |
 | Fresh context | No earlier run's output in the workspace; agent memory and session files empty |
@@ -543,7 +576,7 @@ A finding that cites no `E-` id is malformed and becomes a group of its own, sen
 holds for both types: the finding form requires `E-` ids under *What we see* (`recordcheck.py`,
 RC04), whatever else a statement cites.
 
-**Evidence identity.** An `E-` id names the same evidence on both sides only when it comes from
+**Evidence identity.** Use the [frozen reference index](#frozen-reference-evidence-d14) for the reference side. An `E-` id names the same evidence on both sides only when it comes from
 the frozen input (the catalogs of stages 1 to 3 in the snapshot; for SRE, those in
 `sre/inventory.md` and `sre/stage-3-gap.md`). Ids written during stage 4 are
 local to where they were written: the reference's stage 4 catalog and each run's own catalog
@@ -691,3 +724,4 @@ write outputs into the workspace. Cases:
 | D11 (person adjudicates) | A model judge would be a second instrument to validate first |
 | D12 (enforced boundary) | Preflight checks follow the chosen runner |
 | D13 (both types) | Back to observability alone: `--assessment`, `assessments` in the record, the SRE class table, provenance and attribution and the SRE unit go; the observability paths do not move |
+| D14 (reference evidence) | Without a verified index, grouping cannot distinguish local definitions from unresolved citations offline. Revisit FR5, FR6, FR12 and the manifest before changing the source |

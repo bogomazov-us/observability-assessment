@@ -13,14 +13,14 @@ fixes, with three P3 items, since closed.
 | FR2 store outside git history | Retention and storage, "What goes where" | 1.1, 5.2 |
 | FR3 expiry, withdrawal, stop, deletion | Retention and storage, "Deletion" | 1.2 |
 | FR4 boundaries and artifact classes | Snapshot and reference; Assessment types | 2.1, 2.2, 2.5 |
-| FR5 reference kept apart | Snapshot and reference; preflight "Reference unreachable" | 2.2, 3.2 |
-| FR6 verify from the store | Snapshot and reference | 2.3 |
+| FR5 reference kept apart | Snapshot and reference; preflight "Reference unreachable" | 2.2, 2.6, 3.2 |
+| FR6 verify from the store | Snapshot and reference | 2.3, 2.6 |
 | FR7 eligibility complete and frozen | Snapshot and reference; Assessment types, "Attribution records" | 2.4, 2.5 |
 | FR8 unchanged prompts, adapter, fresh context | The runner and the workspace | 3.1, 3.3 |
 | FR9 run identity, outcome and collection status | The runner and the workspace; Assessment types | 3.1, 3.4 |
 | FR10 blocked runs are results | Workflow adapter; Adjudication and the report | 3.3, 4.4 |
 | FR11 would ask, would check | The runner and the workspace (last paragraph) | 3.4 |
-| FR12 groups | Grouping | 4.1, 4.2 |
+| FR12 groups | Frozen reference evidence and grouping | 2.6, 4.1, 4.2a, 4.2b |
 | FR13 flags | Grouping | 4.2 |
 | FR14 per-finding adjudication | Adjudication and the report | 4.3 |
 | FR15 report | Adjudication and the report | 4.4 |
@@ -33,6 +33,7 @@ fixes, with three P3 items, since closed.
 | NFR4 review time | (pilot hypothesis) | 6.1 |
 | D12 enforced boundary | Preflight | 3.2 |
 | D13 both assessment types | Assessment types; the type rows of the runner, Grouping, the report and Measures | 1.1 follow-up, 5.5, 2.5, 2.3, 2.4, 3.1 to 3.4, 4.1, 4.2, 4.4, 5.1, 5.6 |
+| D14 frozen reference evidence (confirmed 2026-12-17) | Frozen reference evidence, manifest v3, preflight and grouping | 2.6, 3.2, 4.2a, 4.2b |
 
 Every requirement has a section and a story; no section is without a requirement.
 
