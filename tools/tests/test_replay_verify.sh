@@ -579,8 +579,8 @@ cat >"$T/no-dir-fd.py" <<'PY'
 import datetime, os, sys
 sys.path.insert(0, sys.argv[1])
 import replay
-if sys.argv[3] != "all":  # the support goes after the publication check, or after the manifest
-    step = replay.publication_refusals if sys.argv[3] == "after-publication" else replay.read_manifest
+if sys.argv[3] != "all":  # the support goes after the publication check, or after the manifest and its provenance
+    step = replay.publication_refusals if sys.argv[3] == "after-publication" else replay.provenance_refusals
     def late(*a, **k):
         got = step(*a, **k)
         replay.DIR_FD = False

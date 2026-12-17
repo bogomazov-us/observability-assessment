@@ -211,7 +211,14 @@ GitHub are taken from the section of the tagged version.
   (RT17): fresh engagements only. Every write is durable before anything depends on it (a failed
   flush of `replay/` refuses), and every control file is read under one descriptor-relative
   policy. The inventory is read whole, never through a link (RI01 to RI03), its containment
-  checked on every read. Stopping running runs is story 1.2b. Tests:
+  and its transitions' relation to retained data checked on every read. A retry relies on an
+  entry it finds only once it is flushed to disk again; `withdraw`, `reauthorize` and
+  `purge-check --confirm` append nothing to an inventory that does not continue the copy at HEAD
+  (RI11); completing a pending transition checks the leave, the new decision and the data again;
+  every consumer of a snapshot binds the manifest it reads to its inventory entry, date and
+  device (RT18); a workspace there is named for deletion only at the location registered; the
+  publication stays in the repository folder the lock is held on; an attestation belongs to the
+  confirmation it was recorded with (RP09). Stopping running runs is story 1.2b. Tests:
   `tools/tests/test_replay_withdrawal.sh`; `test_replay_snapshot.sh` and
   `test_replay_boundary.sh` expect the inventory beside the manifest; the 2.3 and 2.4 suites
   expect the record read under the control files' policy and the one `git cat-file` of the

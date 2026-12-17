@@ -759,6 +759,16 @@ has RS17 "$CS/sre is a symbolic link" && ! grep -q "Traceback\|AssertionError" <
   && ok "combined: STORE/sre a symbolic link refuses (RS17) before the attribution record is opened" || ko "combined: RS17 link: $out"
 only RS17
 rm "$CS/sre"; mv "$T/sre-elsewhere" "$CS/sre"
+# Story 1.2a: replay/sre a symbolic link when the SRE snapshot publishes: RS17 (the publication's
+# own folders), the manifest never written through it. The record, read through replay/ alone,
+# holds, so the snapshot reaches the check.
+sre_clean "$CS" "$C"
+mkdir -p "$C/replay/sre"; mv "$C/replay/sre" "$T/replay-sre-elsewhere"; ln -s "$T/replay-sre-elsewhere" "$C/replay/sre"
+snapshot "$C" sre sre-input sre-reference
+has RS17 "$C/replay/sre is a symbolic link" && [ ! -e "$T/replay-sre-elsewhere/manifest.yml" ] && [ ! -e "$CS/sre/stage-4" ] \
+  && ok "combined: replay/sre a symbolic link refuses (RS17), the manifest never written through it" || ko "combined: RS17 replay/sre: $out"
+only RS17
+rm "$C/replay/sre"; mv "$T/replay-sre-elsewhere" "$C/replay/sre"
 
 
 # ---- round 2 regressions ----

@@ -37,6 +37,9 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # with a permission error. DENY_GIT=cat-file: that git command fails (exit 128). LOCK_WAIT sets
 # replay.LOCK_WAIT (seconds); BUSY_FILE is created the first time the command finds the lock held
 # by another (a handshake: the command is waiting, its repository folder already opened).
+# SWAP_PUBLISH=1: the first time the command publishes a control file (publish_control()), the
+# repository folder is first moved to REPO.old and a copy put in its place: a replacement after the
+# lock was checked, before the publication.
 cat >"$T/drive.py" <<'PY'
 import datetime, errno, fcntl, fnmatch, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -115,6 +118,15 @@ def o_flock(fd, op):
             open(busy, "w").close()
         raise
 fcntl.flock = o_flock
+if os.environ.get("SWAP_PUBLISH"):
+    import shutil
+    real_publish = replay.publish_control
+    def o_publish(root, *a, **k):
+        if not os.path.exists(root + ".old"):
+            os.rename(root, root + ".old")
+            shutil.copytree(root + ".old", root, symlinks=True)
+        return real_publish(root, *a, **k)
+    replay.publish_control = o_publish
 sys.exit(replay.main(sys.argv[3:], today=datetime.date.fromisoformat(sys.argv[2])))
 PY
 # The registration driver, as story 3.1's prepare will call it: the engagement's lock, then, under
@@ -126,6 +138,9 @@ PY
 # REG_CHECK=lenient takes the Retention from the check stop and purge-check use (processing=False):
 # a check the caller got wrong, which register_workspace() must not trust (it checks again). SWAP_ROOT moves the
 # repository folder away after the lock is taken, and makes an empty folder in its place.
+# REG_SWAP_PUBLISH=1 does that at the publication instead (as SWAP_PUBLISH for drive.py), the
+# folder moved to REPO.old and a copy put in its place. REG_BREAK_INV=TEXT writes TEXT over the
+# inventory just after register_workspace()'s own retention check holds: what it reads next.
 cat >"$T/reg.py" <<'PY'
 import datetime, errno, fcntl, fnmatch, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -169,6 +184,22 @@ replay.LOCK_WAIT = 0.2
 if os.environ.get("SWAP_ROOT"):  # the repository folder replaced after the lock was taken
     os.rename(retention.root, retention.root + ".old")
     os.mkdir(retention.root)
+if os.environ.get("REG_BREAK_INV"):
+    real_check = replay.check_retention
+    def o_check(*a, **k):
+        got = real_check(*a, **k)
+        open(os.path.join(retention.root, "replay", "inventory.yml"), "w").write(os.environ["REG_BREAK_INV"])
+        return got
+    replay.check_retention = o_check
+if os.environ.get("REG_SWAP_PUBLISH"):
+    import shutil
+    real_publish = replay.publish_control
+    def o_publish(root, *a, **k):
+        if not os.path.exists(root + ".old"):
+            os.rename(root, root + ".old")
+            shutil.copytree(root + ".old", root, symlinks=True)
+        return real_publish(root, *a, **k)
+    replay.publish_control = o_publish
 got, refusals = replay.register_workspace(retention, assessment, run, path, held, seen, today=day)
 for r in refusals:
     print(r, file=sys.stderr)
@@ -870,7 +901,7 @@ REG_STALE_REF=D-13 reg observability baseline-8 "$WS/obs-8"
 # a confirmation is never changed: an item attested later is refused, not reported confirmed
 base; cp "$T/inv-purged" "$INV"; before="$(state)"
 DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool" --attest "a printed copy"
-has RP09 "'a printed copy' is not attested in it" && [ "$before" = "$(state)" ] \
+has RP09 "'a printed copy' is not attested in the confirmation of 2027-07-01" && [ "$before" = "$(state)" ] \
   && ok E-178 "--confirm again with an item the confirmation does not hold: RP09, nothing written" || ko E-178 "attest later: $out"
 only RP09
 DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool"
@@ -886,6 +917,9 @@ rp reauthorize D-16 --repo "$E"
   && inv_has "doc['transitions'] == [$TR]" \
   && ok E-190 "reauthorize D-16: the inventory records the transition (store, from, to, date, what the record said), then the record names D-16, every other line kept" \
   || ko E-190 "reauthorize: $code $out; $(cat "$INV")"
+grep -qF "processing under D-16 still needs the retention check to hold" <<<"$out" && ! grep -qF "processing goes on" <<<"$out" \
+  && ok E-254 "  it says the transfer is recorded, and that processing under D-16 still needs the retention check, never that it goes on" \
+  || ko E-254 "reauthorize wording: $out"
 cp "$R" "$T/r-reauth"; cp "$INV" "$T/inv-reauth"
 rp retention --repo "$E"
 [ $code -eq 0 ] && ok E-191 "  processing goes on under D-16: the transitions lead from the manifest's leave to the record's" || ko E-191 "chain: $out"
@@ -989,16 +1023,23 @@ base; with_data; cp "$T/inv-store" "$INV"; before="$(state)"
 DENY_RENAME="$E/replay/inventory.yml" rp reauthorize D-16 --repo "$E"
 has RA12 "the transition cannot be recorded" && [ "$before" = "$(state)" ] && ok E-212 "the inventory cannot be written: RA12, the record untouched" || ko E-212 "write: $out"
 only RA12
-# a purged leave's entry is set aside: a new leave snapshots into the same store
-base; with_data; perl -pi -e 's/^decision_ref:.*/decision_ref: D-16/' "$R"
-python3 - "$T/inv-purged" "$INV" "$STORE" "$DEV" <<'PY'
-import sys, yaml
-doc = yaml.safe_load(open(sys.argv[1]))
-doc["stores"].append({"store": sys.argv[3], "device": int(sys.argv[4]), "decision_ref": "D-16", "recorded": "2027-08-02"})
-open(sys.argv[2], "w").write(yaml.safe_dump(doc, sort_keys=False))
-PY
-rp retention --repo "$E"
-[ $code -eq 0 ] && ok E-225 "the store's data under D-14 purged, a new snapshot under D-16 recorded: processing goes on under D-16" || ko E-225 "after purge: $out"
+# a purged leave's entry is set aside: a new leave snapshots into the same store, and only its own
+# snapshot is processed there
+base; fresh_store; rm -f "$E/replay/manifest.yml"; cp "$T/inv-purged" "$INV"; perl -pi -e 's/^decision_ref:.*/decision_ref: D-16/' "$R"
+snap() { rp snapshot --repo "$E" --input-commit input --reference-commit reference --reason-input a --reason-reference b \
+  --supplied F-001,F-002; }
+DAY=2027-08-02 snap
+s_code=$code; s_out="$out"
+DAY=2027-08-02 rp verify --repo "$E"
+[ $s_code -eq 0 ] && [ $code -eq 0 ] && grep -q "^decision_ref: D-16" "$E/replay/manifest.yml" \
+  && inv_has "doc['stores'][-1] == {'store': '$STORE', 'device': $DEV, 'decision_ref': 'D-16', 'recorded': '2027-08-02'} and doc['purges'][0]['decision_refs'] == ['D-14']" \
+  && ok E-225 "the store's data under D-14 purged, a new snapshot written under D-16 (its entry recorded first): verify reads it under D-16" \
+  || ko E-225 "after purge: $s_code $s_out / $code $out; $(cat "$INV")"
+fresh_store; cp -Rp "$T/store-snapshot/." "$STORE/"; cp "$T/manifest-1" "$E/replay/manifest.yml"
+DAY=2027-08-02 rp verify --repo "$E"
+has RT18 "the manifest was written under D-14, whose data the inventory records purged" \
+  && ok E-238 "  the purged D-14 snapshot restored from a backup in its place: verify refuses it (RT18), though the store is D-16's" || ko E-238 "restored: $out"
+only RT18
 base; with_data; printf 'inventory: 1\n' >"$INV"; before="$(state)"
 rp reauthorize D-16 --repo "$E"
 has RI02 "stores is missing" && [ "$before" = "$(state)" ] && ok E-226 "reauthorize with an inventory that is not whole: RI02, nothing written" || ko E-226 "inv: $out"
@@ -1008,6 +1049,192 @@ base; cp "$T/inv-chain" "$INV"; cp "$T/r-chain" "$R"; fresh_store
 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
 [ $code -eq 0 ] && inv_has "sorted(doc['purges'][0]['decision_refs']) == ['D-14', 'D-15', 'D-16'] and doc['purges'][0]['stores'] == ['$STORE']" \
   && ok E-219 "a purge confirmed after a chain covers D-14, D-16 and D-15" || ko E-219 "purge chain: $out; $(cat "$INV")"
+
+# ---- the transaction's boundaries: retries, continuity, provenance, devices, the lock ----
+# a retry relies on an entry found only once it is established on disk
+base; fresh_store; rm -f "$E/replay/manifest.yml"; cp "$T/inv-store" "$INV"; sbefore="$(fp "$STORE")"
+DENY_FSYNC="$E/replay" snap
+has RS30 "cannot be flushed to disk" && [ "$sbefore" = "$(fp "$STORE")" ] && [ ! -e "$E/replay/manifest.yml" ] \
+  && ok E-229 "the snapshot again, its store entry found but not established on disk: RS30, nothing copied" || ko E-229 "settle snapshot: $out"
+only RS30
+base; cp "$T/inv-withdrawn" "$INV"; cp "$T/r-withdrawn" "$R"; before="$(state)"
+DENY_FSYNC="$E/replay" rp withdraw D-15 --repo "$E"
+has RW09 "the withdrawal is in the inventory, but it is not established on disk" && [ "$before" = "$(state)" ] \
+  && ok E-230 "withdraw again, all recorded but the inventory not established on disk: RW09, never reported as done" || ko E-230 "settle withdraw done: $out"
+only RW09
+base; cp "$T/inv-withdrawn" "$INV"; before="$(state)"
+DENY_FSYNC="$E/replay" rp withdraw D-15 --repo "$E"
+has RW09 "it is not established on disk" && grep -q "^withdrawn_ref: null" "$R" && [ "$before" = "$(state)" ] \
+  && ok E-231 "withdraw again to complete the record, the inventory not established on disk: RW09, the record not rewritten" || ko E-231 "settle withdraw record: $out"
+only RW09
+base; with_data; cp "$T/inv-reauth" "$INV"; before="$(state)"
+DENY_FSYNC="$E/replay" rp reauthorize D-16 --repo "$E"
+has RA12 "the transition is in the inventory, but it is not established on disk" && grep -q "^decision_ref: D-14" "$R" && [ "$before" = "$(state)" ] \
+  && ok E-232 "reauthorize again to complete a pending transition not established on disk: RA12, the record not rewritten" || ko E-232 "settle reauth: $out"
+only RA12
+base; fresh_store; rm -f "$E/replay/manifest.yml"; rm -rf "$WS/obs-1" "$WS/sre-1"; cp "$T/inv-purged" "$INV"; before="$(state)"
+DENY_FSYNC="$E/replay" DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+has RP08 "the confirmation is in the inventory, but it is not established on disk" && [ "$before" = "$(state)" ] \
+  && ok E-233 "--confirm again, the confirmation found but not established on disk: RP08, never reported as confirmed" || ko E-233 "settle purge: $out"
+only RP08
+# the authoritative entries are appended only to an inventory that continues the committed copy
+base; with_data; cp "$T/inv-ws3" "$INV"; git -C "$E" add -f replay/inventory.yml; git -C "$E" commit -q -m "the inventory" -- replay/inventory.yml
+cp "$T/inv-store" "$INV"; before="$(state)"
+rp withdraw D-15 --repo "$E"
+has RI11 "its workspaces do not continue the copy committed at HEAD" && [ "$before" = "$(state)" ] \
+  && ok E-234 "withdraw on an older inventory restored over the committed one: RI11, nothing written" || ko E-234 "continuity withdraw: $out"
+only RI11
+rp reauthorize D-16 --repo "$E"
+has RI11 "its workspaces do not continue the copy committed at HEAD" && [ "$before" = "$(state)" ] \
+  && ok E-235 "reauthorize on it: RI11, nothing written" || ko E-235 "continuity reauth: $out"
+only RI11
+fresh_store; rm -f "$E/replay/manifest.yml"; before="$(state)"
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+has RI11 "a confirmation is never recorded against it" && [ "$before" = "$(state)" ] \
+  && ok E-236 "--confirm on it (the workspaces it omits would never be confirmed): RI11, nothing written" || ko E-236 "continuity purge: $out"
+only RI11
+rp purge-check --repo "$E"
+[ $code -eq 0 ] && grep -qF "listed as it is, and --confirm refuses until it is restored (RI11)" <<<"$out" && grep -qF "store $STORE: deleted" <<<"$out" \
+  && ok E-237 "  the listing alone still runs on it, for recovery, and says the confirmation refuses" || ko E-237 "continuity listing: $code $out"
+git -C "$E" reset -q --soft HEAD~1; git -C "$E" reset -q -- replay/inventory.yml
+# the snapshot read is bound to its own entry: leave, date, device
+base; with_data; cp "$T/inv-store" "$INV"
+perl -pi -e 's/^decision_ref:.*/decision_ref: D-16/' "$E/replay/manifest.yml"
+rp verify --repo "$E"
+has RT18 "the manifest was written under D-16, and the inventory records no store $STORE under it" \
+  && ok E-239 "a manifest written under a leave the inventory records no store for: verify refuses (RT18)" || ko E-239 "no entry: $out"
+only RT18
+cp "$T/manifest-1" "$E/replay/manifest.yml"; pinned "doc['stores'][0]['recorded'] = '2027-07-05'"
+DAY=2027-07-06 rp verify --repo "$E"
+has RT18 "before the store's entry under D-14 was recorded (2027-07-05)" \
+  && ok E-240 "a manifest dated before its store's entry was recorded (an older snapshot): verify refuses (RT18)" || ko E-240 "older: $out"
+only RT18
+pinned "doc['stores'][0]['device'] = 999999"
+rp verify --repo "$E"
+has RT18 "on device 999999, and it is on device $DEV now" \
+  && ok E-241 "the store on another device than its entry records: verify refuses to use it (RT18)" || ko E-241 "device use: $out"
+only RT18
+fresh_store; rm -f "$E/replay/manifest.yml"; sbefore="$(fp "$STORE")"
+snap
+has RS30 "on device 999999, and it is on device $DEV now" && [ "$sbefore" = "$(fp "$STORE")" ] && [ ! -e "$E/replay/manifest.yml" ] \
+  && ok E-242 "the snapshot, its store entry found on another device: RS30, nothing copied" || ko E-242 "device note: $out"
+only RS30
+base; with_data; cp "$T/inv-reauth" "$INV"; cp "$T/r-reauth" "$R"
+rp verify --repo "$E"
+[ $code -eq 0 ] && ok E-243 "a snapshot written under D-14, transferred to D-16: verify reads it under D-16" || ko E-243 "chain verify: $out"
+# completing a pending transition checks again what may have changed since it was recorded
+pend() { base; with_data; python3 - "$T/inv-reauth" "$INV" "$1" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+exec(sys.argv[3])
+open(sys.argv[2], "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
+before="$(state)"; }
+pend "doc['withdrawals'].append({'decision_ref': 'D-14', 'withdrawn_ref': 'D-15', 'date': '2027-07-02'})"
+rp reauthorize D-16 --repo "$E"
+has RA07 "records the withdrawal of the leave D-14 by D-15" && grep -q "^decision_ref: D-14" "$R" && [ "$before" = "$(state)" ] \
+  && ok E-244 "a pending transition, the leave withdrawn since: completing it refuses (RA07), the record not rewritten" || ko E-244 "pending withdrawn: $out"
+only RA07
+pend "doc['purges'].append({'date': '2027-07-02', 'attested_by': 'the lead', 'decision_refs': ['D-16'], 'stores': ['$T/old'], 'workspaces': [], 'attested': ['backups']})"
+rp reauthorize D-16 --repo "$E"
+has RA08 "records the purge of the leave D-16's data" && grep -q "^decision_ref: D-14" "$R" && [ "$before" = "$(state)" ] \
+  && ok E-245 "a pending transition, the new decision's data purged since: RA08" || ko E-245 "pending purged: $out"
+only RA08
+pend "pass"; fresh_store; rm -f "$E/replay/manifest.yml"; before="$(state)"
+rp reauthorize D-16 --repo "$E"
+has RA09 "no data is retained in $STORE" && grep -q "^decision_ref: D-14" "$R" && [ "$before" = "$(state)" ] \
+  && ok E-246 "a pending transition, the data deleted since: RA09" || ko E-246 "pending gone: $out"
+only RA09
+# a workspace that is there is a deletion target only at the location registered
+base; fresh_store; mkdir -p "$T/real-vol/ws"; ln -s "$T/real-vol" "$T/vol-link"
+pinned "doc['workspaces'] = [{'path': '$T/vol-link/ws', 'device': $WDEV, 'assessment': 'observability', 'run': 'baseline-1', 'decision_ref': 'D-14', 'registered': '2027-07-01'}]"
+rp purge-check --repo "$E"
+has RP04 "the workspace is there, but its folder $T/vol-link is not the folder recorded" && grep -qF "not verified as the location registered" <<<"$out" \
+  && ok E-247 "a workspace there, its folder reached through a symbolic link now: unverified (RP04), never named the registered one" || ko E-247 "ws link: $out"
+only RP04
+rm -rf "$T/vol-link" "$T/real-vol"; mkdir -p "$WS/obs-1"
+pinned "doc['workspaces'] = [{'path': '$WS/obs-1', 'device': 999999, 'assessment': 'observability', 'run': 'baseline-1', 'decision_ref': 'D-14', 'registered': '2027-07-01'}]"
+rp purge-check --repo "$E"
+has RP04 "the workspace is there, but its folder $WS is on another device than the one recorded" \
+  && ok E-248 "a workspace there, its folder on another device than recorded: unverified (RP04), not RP03" || ko E-248 "ws device: $out"
+only RP04
+rmdir "$WS/obs-1"
+# the publication stays in the repository the lock is held on
+repo_back() { chmod -R u+w "$E" 2>/dev/null; rm -rf "$E"; mv "$E.old" "$E"; }
+base; cp "$T/inv-store" "$INV"
+SWAP_PUBLISH=1 rp withdraw D-15 --repo "$E"
+has RW09 "changed while it was checked" && cmp -s "$INV" "$T/inv-store" && cmp -s "$E.old/replay/inventory.yml" "$T/inv-store" \
+  && grep -q "^withdrawn_ref: null" "$E.old/replay/retention.yml" \
+  && ok E-249 "withdraw, the repository replaced after the lock was checked, before the publication: RW09, nothing written in either" || ko E-249 "swap publish withdraw: $out"
+repo_back
+base; with_data; cp "$T/inv-store" "$INV"
+SWAP_PUBLISH=1 rp reauthorize D-16 --repo "$E"
+has RA12 "changed while it was checked" && cmp -s "$INV" "$T/inv-store" && cmp -s "$E.old/replay/inventory.yml" "$T/inv-store" \
+  && ok E-250 "reauthorize, the repository replaced before the publication: RA12, nothing written in either" || ko E-250 "swap publish reauth: $out"
+repo_back
+base; fresh_store; rm -f "$E/replay/manifest.yml"; cp "$T/inv-store" "$INV"
+SWAP_PUBLISH=1 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+has RP08 "changed while it was checked" && cmp -s "$INV" "$T/inv-store" && cmp -s "$E.old/replay/inventory.yml" "$T/inv-store" \
+  && ok E-251 "--confirm, the repository replaced before the publication: RP08, nothing written in either" || ko E-251 "swap publish purge: $out"
+repo_back
+base; fresh_store; rm -f "$E/replay/manifest.yml"; sbefore="$(fp "$STORE")"
+SWAP_PUBLISH=1 snap
+has RS30 "changed while it was checked" && [ ! -e "$INV" ] && [ ! -e "$E.old/replay/inventory.yml" ] && [ "$sbefore" = "$(fp "$STORE")" ] \
+  && ok E-260 "the snapshot, the repository replaced before its store entry is published: RS30, nothing written or copied" || ko E-260 "swap publish snapshot: $out"
+repo_back
+base; cp "$T/inv-store" "$INV"
+REG_SWAP_PUBLISH=1 reg observability baseline-7 "$WS/obs-7"
+has RI10 "changed while it was checked" && cmp -s "$INV" "$T/inv-store" && cmp -s "$E.old/replay/inventory.yml" "$T/inv-store" \
+  && ok E-261 "register_workspace(), the repository replaced before the publication: RI10, nothing written in either" || ko E-261 "swap publish reg: $out"
+repo_back
+base; cp "$T/inv-store" "$INV"
+REG_BREAK_INV="inventory: 1
+" reg observability baseline-7 "$WS/obs-7"
+has RI02 "stores is missing" && [ "$(cat "$INV")" = "inventory: 1" ] && [ ! -e "$WS/obs-7" ] \
+  && ok E-263 "register_workspace(): the inventory not whole when it reads it, after its check held: RI02, nothing written" || ko E-263 "reg inv read: $out"
+only RI02
+# the checks a direct caller cannot get past: the chain in provenance_refusals(), the identity in settle()
+base; cp "$T/inv-store" "$INV"
+python3 - "$kit/tools" "$E" "$STORE" <<'PY' && ok E-259 "provenance_refusals() on its own: a manifest whose leave does not lead to the record's refuses (RT18)" || ko E-259 "provenance chain"
+import sys
+sys.path.insert(0, sys.argv[1])
+import replay
+ret = replay.Retention({"decision_ref": "D-16"}, sys.argv[2], sys.argv[3])
+got = replay.provenance_refusals(ret, {"decision_ref": "D-14", "written_on": "2027-07-01"})
+sys.exit(0 if [r.rule for r in got] == ["RT18"] and "written under D-14, not D-16" in str(got[0]) else 1)
+PY
+python3 - "$kit/tools" "$E" <<'PY' && ok E-262 "settle(): an inventory that is not the file read is never flushed and relied on" || ko E-262 "settle ident"
+import sys
+sys.path.insert(0, sys.argv[1])
+import replay
+why = replay.settle(sys.argv[2], (0, 0))
+sys.exit(0 if why and why.endswith(replay.CHANGED) else 1)
+PY
+# a transition carries retained data, and records the leave it leads from
+form E-252 "with a transition whose record_ref is not its from_ref" 'd["transitions"] = [dict(store="/s/a", from_ref="D-14", to_ref="D-16", date="2027-07-01", record_ref="D-13")]' RI03 "transitions entry 1: record_ref D-13 is not its from_ref D-14"
+form E-253 "with a transition of data it does not hold" 'd["transitions"] = [dict(store="/s/b", from_ref="D-14", to_ref="D-16", date="2027-07-01", record_ref="D-14")]' RI03 "transitions entry 1 carries data the inventory does not hold: its chain starts at D-14, and the store /s/b has no entry under it"
+# attestations belong to the deletion they were recorded with
+base; cp "$T/inv-purged" "$INV"; perl -pi -e 's/^decision_ref:.*/decision_ref: D-16/' "$R"; fresh_store; rm -f "$E/replay/manifest.yml"
+DAY=2027-08-02 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+before="$(state)"
+DAY=2027-08-03 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --attest "the copy in the review tool"
+has RP09 "'the copy in the review tool' is not attested in the confirmation of 2027-08-02" && [ "$before" = "$(state)" ] \
+  && ok E-255 "an item attested with the first purge only, given again after a second: RP09, never taken as attested for the second" || ko E-255 "per event: $out; $(cat "$INV")"
+only RP09
+# the store's folders, as listed
+base; cp "$T/inv-ws3" "$INV"; fresh_store; mkdir -p "$T/store-real/stage-4"; rmdir "$STORE"; ln -s "$T/store-real" "$STORE"
+rp purge-check --repo "$E"
+has RP02 "(a symbolic link; nothing is followed)" && ! grep -qF "observability: $STORE/stage-4" <<<"$out" \
+  && ok E-256 "the store a symbolic link: no type's folder is reported through it (nothing listed, nothing said)" || ko E-256 "link folders: $out"
+rm -f "$STORE"; rm -rf "$T/store-real"; mkdir "$STORE"
+# a record nested deeper than the parser goes is not YAML, and purge-check goes on
+base; cp "$T/inv-ws3" "$INV"; python3 -c 'import sys; open(sys.argv[1], "w").write("decision_ref: " + "[" * 5000 + "]" * 5000 + "\n")' "$R"
+rp purge-check --repo "$E"
+grep -qF "retention record: cannot be read (RT02)" <<<"$out" && grep -qF "store $STORE: deleted" <<<"$out" && ! grep -q Traceback <<<"$out" \
+  && ok E-257 "a record nested too deep for the parser: purge-check lists from the inventory (RT02), never a traceback" || ko E-257 "deep: $out"
+rp retention --repo "$E"
+has RT02 "not YAML" && ! grep -q Traceback <<<"$out" && ok E-258 "  and the retention check refuses it (RT02)" || ko E-258 "deep retention: $out"
+only RT02
 
 # ---- publication ----
 base; cp "$T/inv-store" "$INV"
@@ -1078,11 +1305,11 @@ doc = yaml.safe_load(open(sys.argv[2]))
 errors = list(Draft7Validator(schema).iter_errors(doc))
 sys.exit(1 if errors else 0)
 PY
-python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI10, RW01 to RW09, RP01 to RP09, RA01 to RA12" || ko E-141 "rules"
+python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI11, RW01 to RW09, RP01 to RP09, RA01 to RA12" || ko E-141 "rules"
 import sys
 sys.path.insert(0, sys.argv[1])
 import replay
-assert set(replay.INVENTORY_RULES) == {f"RI{n:02d}" for n in range(1, 11)}
+assert set(replay.INVENTORY_RULES) == {f"RI{n:02d}" for n in range(1, 12)}
 assert set(replay.WITHDRAW_RULES) == {f"RW{n:02d}" for n in range(1, 10)}
 assert set(replay.PURGE_RULES) == {f"RP{n:02d}" for n in range(1, 10)}
 assert set(replay.REAUTHORIZE_RULES) == {f"RA{n:02d}" for n in range(1, 13)}

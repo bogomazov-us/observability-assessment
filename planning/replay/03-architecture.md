@@ -340,7 +340,9 @@ processing whatever a restored copy of the record says. Retained data stays boun
 it was retained under: a record repointed to another decision refuses, and only `reauthorize
 D-NN` passes the data to a later decision, inventory first, never from a withdrawn or purged
 leave (withdrawal means deletion); purge-check lists by store whatever the transitions, and a
-purge covers every decision they passed through. The inventory is trusted as far as git shows
+purge covers every decision they passed through. Every consumer binds the snapshot it reads to
+its own entry (its leave, date and the store's device), so a snapshot restored under a purged
+leave is never processed. The inventory is trusted as far as git shows
 it (the copy at HEAD), a missing one refuses once a manifest is there, and data from before the
 inventory is not reconciled: fresh engagements only
 ([replay.md](../../tools/replay.md#what-the-inventory-guarantees)). The
