@@ -61,7 +61,7 @@ fi
 bad=0
 for f in "${TRACKED[@]}"; do
   case "$f" in
-    *.md|*.sh|*.css|*.yml|*.py|*.pl|LICENSE|LICENSE-CODE|.gitignore|requirements.txt|ruff.toml) ;;
+    *.md|*.sh|*.css|*.yml|*.py|*.pl|LICENSE|LICENSE-CODE|.gitignore|.gitattributes|requirements.txt|ruff.toml) ;;
     *) echo "  unexpected file: $f"; bad=1 ;;
   esac
 done

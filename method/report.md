@@ -122,7 +122,10 @@ decision.
    wherever the client reads the report, so only the accepted pair remains. What is handed over
    is built by `tools/package.sh`: the two PDFs, the files on the manifest's `deliver` lines and
    their SHA256SUMS. Only the files the package reads are taken from one commit: the manifest,
-   its sources, the state files and the decision register. A final package opens with the
+   its sources, the state files and the decision register. The package excludes paths under
+   `replay/` and the store named in `replay/retention.yml` (both the committed and working
+   records). This applies to drafts too. Original deliverables still package even if a replay
+   snapshot holds identical copies. A final package opens with the
    summary (`report summary.md` is its first report line), so G21 runs on it, and is built only
    from a `ready_for_delivery` or `accepted` record that passes G18, every recorded answer with
    a known actor; in a combined engagement both state files have six confirmed stages and no

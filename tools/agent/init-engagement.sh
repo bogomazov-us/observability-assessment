@@ -77,7 +77,19 @@ for i in "${!CODE[@]}"; do
   [ -d "${CODE[$i]}" ] || { echo "--code: no such directory: ${CODE[$i]}" >&2; exit 2; }
   CODE[$i]="$(abs "${CODE[$i]}")"
 done
-SCRATCH="${SCRATCH:-$REPO/.scratch}"; mkdir -p "$SCRATCH"; SCRATCH="$(abs "$SCRATCH")"
+SCRATCH="${SCRATCH:-$REPO/.scratch}"
+# The project can already have a replay. Keep explicit destinations and
+# aliases of them away from its control files, even when refreshing skills.
+python3 -I - "$REPO" "$SCRATCH" "$WORK" "$FACTS" "$DECISIONS" "$RISKS" "$NAME" "$SKILLS" <<'PYTHON'
+from pathlib import Path
+import sys
+repo, scratch = map(Path, sys.argv[1:3])
+protected = (repo / "replay").resolve()
+for dest in [scratch, *(repo / p for p in sys.argv[3:] if p)]:
+    if dest.resolve().is_relative_to(protected) or dest.is_relative_to(repo / "replay"):
+        sys.exit("init: replay/ is reserved for replay")
+PYTHON
+mkdir -p "$SCRATCH"; SCRATCH="$(abs "$SCRATCH")"
 # Without --assessment: observability, and instructions without the "Types" block, as in 0.14.
 has() { case " ${TYPES[*]-} " in *" $1 "*) return 0 ;; esac; return 1; }
 OBS=1; [ ${#TYPES[@]} -gt 0 ] && ! has observability && OBS=0
