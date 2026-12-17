@@ -48,8 +48,12 @@ does not evict an existing worker. The workflow never merges, closes issues or t
 
 Configure REPLAY_PROJECT_TOKEN in repository Actions secrets for project write and
 repository read access to issues, PRs and checks. Merge the workflow to main.
-Run the Replay board workflow with sync for the initial reconciliation. PR, review,
-issue and ci workflow events trigger subsequent updates. A half-hourly schedule
-repairs missed events and dependency edits. Run `python3 scripts/replay-board.py`
+Run the Replay board workflow with sync for the initial reconciliation.
+The ci workflow triggers reconciliation on PR open, reopen and push, and again when
+checks finish. Replay events covers PR edits, draft transitions, closure and reviews.
+It runs without permissions, checkout or secrets. Its completion triggers Replay board
+on main, which queries GitHub directly and consumes no PR artifacts. Issue closure
+and reopening also trigger updates. A half-hourly schedule repairs missed events
+and dependency edits. Run `python3 scripts/replay-board.py`
 with an authorized gh session for a read-only preview. Use the serialized workflow
 for writes. Run `bash tools/tests/test_replay_board.sh` for offline tests.
