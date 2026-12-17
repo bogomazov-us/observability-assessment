@@ -26,19 +26,25 @@ unknown or repeated type, or not a list, refuses; a record without the field pas
 `observability` and refuses `sre` with RT15, as does `[observability]`; `stop` and `purge-check`
 work for both types under any list; `cross_type_context` that is not a boolean refuses.
 
-**1.2 Stop, withdraw, purge-check (M).** `withdraw D-NN` writes `withdrawn_ref` and calls `stop`;
-`stop` ends running runs (outcome `stopped`) and lists their workspaces; the runner's watchdog
-ends a run at the end of `delete_by`; `purge-check` lists the store, registered workspaces and
-the attested items, checks what it can see after deletion, records the attestation and the date.
-`withdraw` is the mandatory transition for a withdrawal: it validates the `D-` ref against the
-register, writes the record atomically, and a stale copy of the record must never authorise
-processing again. `stop` and `purge-check` work when the retention record is missing or
-malformed as well (story 1.1's check refuses such a record even with `processing=False`).
-The record is the engagement's, so `stop` and `purge-check` cover both types' ledgers and store
-folders.
-*Done when:* both commands work after expiry and after withdrawal, when processing refuses; a
-run past `delete_by` is stopped without another command; purge-check fails while a listed file
-remains.
+**1.2a Withdrawal and deletion inventory (M).** Validate `withdraw D-NN` against the register.
+Publish the withdrawal atomically under the engagement lock. Keep durable evidence of revocation
+independent of the replaceable retention file. Register each workspace before copying any client
+data. Keep the inventory available independently of the retention file, through deletion.
+`purge-check` lists both types' store folders, workspaces and attested items, verifies visible
+deletions and records dated confirmation.
+*Done when:* restoring an old record cannot resume processing. With expired, revoked, missing
+or malformed leave the inventory remains usable. Any remaining listed file prevents confirmation.
+Retrying withdrawal or confirmation preserves the original decision and audit trail.
+
+**1.2b Runner lifecycle, stop and watchdog (M).** The launcher owns the transition from
+`prepared` to `running`. Require a successful preflight (3.2) before launching an agent.
+Use a stub for lifecycle tests until then. Serialize launch and withdrawal, recheck leave at
+launch and each progress round, and call `stop` immediately on withdrawal. End running processes
+of both types, record outcome `stopped`, list workspaces for deletion and skip collection.
+*Done when:* the watchdog stops a run at the end of delete_by UTC without a command. Race
+withdrawal against launch and restart the controller mid-run. No run escapes revocation or
+loses its workspace registration. Repeated stop works after expiry or withdrawal and with
+missing or malformed leave. Test withdrawal again after a crash between recording it and stop.
 
 ## Epic 2. Snapshot
 
@@ -78,7 +84,7 @@ refuse; in a combined engagement the reference attribution record is frozen with
 it after the first `prepare` makes `group` refuse, and a record that contradicts the other
 type's frozen one refuses `prepare`; the reference record refuses on the same row checks as the
 input record of 2.5 (duplicate, unknown id, invalid type, missing field, creation commit).
-*Status:* implemented, in review. Ids: the plan named none; the three commands continue the
+*Status:* merged in #142. Ids: the plan named none; the three commands continue the
 consumers' RM series: RM13 to RM15 for the sheet, RM16 (the input record's row checks, the same
 code) and RM17 (a contradiction) for the reference attribution record, RM18 (changed since the
 freeze) and RM19 (nothing frozen), RM20 and RM21 for writing. `prepare` and `group` are their
@@ -159,8 +165,10 @@ paths (state file in `assessment/sre/`, findings and questions in `assessment/`)
 context findings in the writable `findings/`.
 *Done when:* run ids never repeat within a ledger; a reused id refuses; working copies match the
 manifest when created; a run of one type cannot be prepared from the other type's manifest.
+Extend the 2.4 eligibility gate. Interrupt preparation before and after registration and before
+ledger publication. Every workspace with client data remains discoverable by purge-check.
 
-**3.2 Preflight (M).** The checks of the architecture's table, with an adapter per agent tool for
+**3.2 Preflight (L).** The checks of the architecture's table, with an adapter per agent tool for
 its server configuration; the state file differs from the snapshot only in permitted changes;
 network attestation recorded. Reference unreachable covers both types' references in the store,
 whichever type runs; nothing of the other type's store folder and no other run can be read
@@ -179,17 +187,21 @@ binds without appending (`sre/agent/reference/stage-4-reference.md`,
 `tools/agent/reference/evidence-sources.md`) are byte-identical in the workspace's kit and at the
 arm's commit; the template states every row of the adapter table, for each type.
 
-**3.4 Collect (S).** Known output paths only; symlinks and paths outside the workspace refused;
-collection status `collected`, outcome kept; workspace deleted; would ask and would check
-counted against the input (questions by `Q-` id, checks by kind, source, query or path, and
+**3.4a Collect outputs (M).** Collect only known output paths for the type, including the
+context copies and state needed for 3.4b before workspace deletion. Preserve the
+execution outcome in its ledger, including blocked. Publish outputs before marking collected
+and deleting the workspace. Keep registration until deletion succeeds.
+*Done when:* refuse symlinks, traversal and unknown files. A blocked run collects as blocked.
+Interrupt publication and retry without duplicates or loss. Expiry during collection stops
+processing, leaves no partial result marked collected and keeps remaining paths discoverable.
+
+**3.4b Compare collected outputs (M).** Compare proposed questions and checks
+against the input (questions by `Q-` id, checks by kind, source, query or path, and
 purpose; a missing catalog field gives "comparability unknown"); a re-asked open question is an
 event citing its `Q-` id. For SRE the known paths are the SRE ones and the checks are compared with
 the SRE frozen catalogs only; context findings are checked unchanged against the manifest by
-original id, and a changed or dropped one is recorded, never reclassified. The execution outcome
-(blocked included) is recorded in the type's run ledger; the notes explain it but are not its
-record.
-*Done when:* a symlink, a traversal path and an unknown file are refused; a blocked run collects
-with outcome `blocked`; an old question is not counted as new, and asking it again adds an event,
+original id, and a changed or dropped one is recorded, never reclassified. Use the ledger for the outcome, even when notes disagree.
+*Done when:* An old question is not counted as new, and asking it again adds an event,
 not a second question record; a check gets each of the three classes from an exact match, an
 incomplete compatible entry, and entries that differ on a known field; precedence holds when an
 exact match sits beside an incomplete entry (not new), when the only incomplete entry has a known
@@ -200,9 +212,14 @@ catalog holds is new; in the combined fixture a new question takes the next id a
 questions, a re-asked question the other type opened is one event citing its `Q-` id and is not
 new, also when the run lists it in its own state file, and a context finding edited to name the SRE model stays context.
 
+**3.5 Offline runner smoke test (S).** Exercise snapshot → verify → eligibility → prepare →
+preflight → stub run → collect with the real command interfaces.
+*Done when:* observability, SRE and combined fixtures reproduce expected outcomes, per-type
+ledger entries and cleanup without network access. Keep the full report checks in 5.6.
+
 ## Epic 4. Comparison
 
-**4.1 Finding reader (S).** Read the unit ids (function ids for observability; for SRE the `S-`
+**4.1 Finding reader (M).** Read the unit ids (function ids for observability; for SRE the `S-`
 ids that are rows of the frozen catalogue), `E-` ids under *What we see*, severity, dimension
 and model from finding files, reusing `recordcheck.py`'s parsing and `harness-metrics.py`'s
 reading of the Model line. The Model line is descriptive: which findings are read comes from
@@ -300,7 +317,7 @@ own checker.
 fixture checker passes on the ground truth and fails on broken copies of it. Built before 2.5,
 whose tests use it.
 
-**5.6 SRE and combined end to end (S).** The full flow, snapshot to report and measures, on the
+**5.6 SRE and combined end to end (M).** The full flow, snapshot to report and measures, on the
 fixtures of 5.5, in `test-tools.sh` without network.
 *Done when:* the SRE engagement and each type of the combined one run from snapshot to the
 `replay` section of `harness-metrics.py`, and every value of the ground truth is reproduced: the
@@ -310,14 +327,46 @@ Runs after 5.1.
 ## Epic 6. Pilot (phase 6, in the engagement's repository)
 
 **6.1 First real run (L).** On the pilot engagement, with the leave recorded and an isolated
-runner: snapshot, eligibility, both arms three runs each, grouping, adjudication, report. Record
+runner. Before launch, record the review time budget, minimum reviewed share, acceptable
+variation across repeats, ambiguity threshold and what improvement would justify reuse.
+Run snapshot, eligibility, both arms three runs each, grouping, adjudication, report. Record
 finding counts, the reviewed share, the person's hours (NFR4) and every harness note.
 *Done when:* the report exists in the store, the kit's lessons are written without client names,
+the report compares results with the predeclared criteria and records a reuse decision,
 and the store is purged on its date.
 
-## Order
+## Delivery tracker
 
-5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 → 2.4 → 1.2 → 3.1 → 3.3 → 3.2 → 3.4 →
-4.1 → 4.2 → 4.3 → 4.4 → 5.1 → 5.6 → 5.2 → 5.3 → 6.1. Epics 1 to 5 fit one minor release (0.24.0);
-6.1 follows it. 5.4, 1.1, 2.1 are merged; 2.2 is in review for observability alone, and 2.5
-brings SRE into what 2.1 and 2.2 built.
+Check the [live board](https://github.com/orgs/bogomazov-us/projects/1/views/2) before starting work.
+Follow the [session claim procedure](../board.md). Track blockers in [GitHub Issues](https://github.com/bogomazov-us/observability-assessment/issues?q=is%3Aissue+Replay+in%3Atitle).
+Use the session prompts for [4.1](../prompts/4.1.md) and [5.2](../prompts/5.2.md).
+Mark merged only after merge.
+Dependencies govern integration. Independent readers, templates and fixture tests can be drafted
+earlier. Coordinate edits to shared CLI code and test registration through one owner at a time.
+
+Merged through [2.4 (#142)](https://github.com/bogomazov-us/observability-assessment/pull/142)
+in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 → 2.4.
+
+| Story | Depends on | Status at handoff / owner / PR |
+|---|---|---|
+| [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 Eligibility | 2.3 | Merged · [#142](https://github.com/bogomazov-us/observability-assessment/pull/142) |
+| [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a Withdrawal and inventory | [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 engagement lock | In Progress · Core · arno49 · `replay-withdrawal` |
+| [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1 Finding reader | 2.3, 5.5 | Ready in parallel · separate module and tests |
+| [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 Packaging | 2.3 | Ready in parallel · recheck final paths before release |
+| [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 Prepare | 2.4, 1.2a | Waiting |
+| [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3 Instructions | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 | Template can start now |
+| [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b Lifecycle | 1.2a, 3.1 | Waiting |
+| [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2 Preflight | 3.1, 1.2b | Waiting |
+| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | 3.2, 3.3 | Waiting |
+| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b Comparison | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a | Waiting |
+| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b | Waiting |
+| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2 Grouping | 2.4, 4.1, 3.5 | Pure grouping tests can start after 4.1 |
+| [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 Adjudication | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2 | Waiting |
+| [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 Report | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 | Waiting |
+| [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 | Waiting |
+| [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6 Full offline cycle | 5.1, 3.5 | Waiting |
+| [#159](https://github.com/bogomazov-us/observability-assessment/issues/159) · 5.3 Method and SOW | 5.6, 5.2 | Draft in parallel after 1.2a |
+| [#160](https://github.com/bogomazov-us/observability-assessment/issues/160) · 0.24.0 | All stories in epics 1–5 merged, CI green | Explicit tag approval required |
+| [#161](https://github.com/bogomazov-us/observability-assessment/issues/161) · 6.1 Pilot | 0.24.0, recorded leave and isolated runner | Engagement repository only |
+
+Planning estimate for one developer including review: 5–7 weeks before the pilot.
