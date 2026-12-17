@@ -537,12 +537,14 @@ workspace.
 | RS26 | `--supplied` is given and the input is in a combined engagement |
 | RS27 | At the input or the reference, `scope.combined` disagrees with the other type's state file being in the commit (true without it, absent or false with it), or is not `true` or `false`, or `scope` is not a mapping |
 | RS28 | `--decisions` names one of the other type's files, or a folder holding one |
-| RS29 | The engagement's replay lock cannot be taken: another command holds it past the wait, or this system cannot lock (story 2.4; "One publication at a time") |
+| RS29 | The engagement's replay lock cannot be taken: another command holds it past the wait, or this system cannot lock (no `flock`, or no way to open a folder without following a link); or, once it is held, the repository is no longer the folder locked (story 2.4; "One publication at a time") |
 
 Every reason found is reported. RS21 to RS28 are story 2.5's (RS27 and RS28 came from its review): the plan first proposed RS13 to
 RS17 for the first five, ids story 2.2 had already given, so they took the next free numbers. The
 retention check runs first, then the engagement's lock is taken (RS29; story 2.4, "One
-publication at a time"), held until `snapshot` returns, and the boundary checks run third; any of
+publication at a time"), held until `snapshot` returns; under it the retention check runs again,
+and the repository must still be the folder locked (RS29); the boundary checks run third, on that
+folder; any of
 them refusing stops `snapshot` before a file is read or the store is looked at, so a past
 `delete_by` refuses with RT09 alone even when a snapshot exists. Exit 0 when the snapshot is
 written (it prints the checks that held, the counts by class, the supplied ids and the
@@ -756,7 +758,9 @@ outside this type's population, and `unresolved` keeps it out of both.
 
 1. The retention check, for the type (RT, RT15 included), before the manifest or the store is read.
 2. For `eligibility` and `prepare`, which publish, the engagement's lock (below; RM22 when it
-   cannot be taken), held until the command returns. `group` publishes nothing and takes none.
+   cannot be taken), held until the command returns. Under it the retention check runs again, and
+   its result is the one used; the repository must still be the folder locked (RM22). `group`
+   publishes nothing and takes none.
 3. `verify_store()` whole: the publication, the manifest through `read_manifest()`, shared context
    for a combined manifest, the inventory and every hash (RM01 to RM12). Each consumer reuses
    `verify_store()` rather than calling `read_manifest()` itself: the sheet is generated from the
@@ -810,7 +814,9 @@ manifest alone.
 **After the freeze** (`group`, and every later `prepare`) the files are checked against it in
 phases, each stopping at its first refusal: nothing frozen (RM19); the bytes, each file's hash the
 frozen one (RM18); then, where the record is there, its rows read as the first `prepare` read them
-are the manifest's frozen rows, row for row (RM23), since the other type reads those rows alone;
+are the manifest's frozen rows, finding by finding (RM23; matched by id, since neither record
+fixes the order of its rows), since the other type reads those rows alone; when no row differs,
+whatever the order,
 then the frozen sheet holds against those rows, its population the type's reference findings and
 the candidates the rows give it (RM23). The other type's store is never needed: its manifest is
 read alone.
@@ -827,8 +833,19 @@ that reading the manifests, checking for a freeze, checking (the other type's fr
 included) and publishing are one step: of two commands that would publish contradicting
 attributions, or two first `prepare`s of one type, the second reads what the first published and
 refuses, or runs under the first one's freeze (RM17, RM18, RS24). The lock is released when the
-command returns, and by the system when its process ends, however it ends.
+command returns, refusing or not, and by the system when its process ends, however it ends.
 
+- **Checked again under the lock.** The retention check runs before the lock is taken, so that
+  an engagement whose leave has lapsed refuses at once, and again once it is held: a leave
+  withdrawn, or expired, while the command waited refuses then (RT), before a manifest or the
+  store is read. The repository must still be the folder locked, by path and by identity (device
+  and inode): one moved, replaced or relinked while the command waited refuses (RM22, RS29), and
+  that folder is the only one the command processes.
+- **One folder, not every copy.** The lock is on one physical folder. Another clone, worktree or
+  copy of the engagement repository is another folder with its own lock, and a command run there
+  is not ordered against one run here, though both may publish to the same store. Every command
+  that may publish for an engagement at the same time as another must run against the same
+  control repository.
 - **Bounded wait.** A command waits up to 60 seconds for the lock, then refuses (RM22; RS29 for
   `snapshot`) and reads nothing: run it again when the other has finished.
 - **Fail closed.** Where `flock` does not exist, or the file system does not support it, the
@@ -839,7 +856,10 @@ command returns, and by the system when its process ends, however it ends.
   a manifest by hand is not stopped by it; the freeze checks (RM18, RM23) and the manifest's
   identity check (RM21) are what catch that.
 - `verify` and `group` publish nothing and take no lock: a manifest is replaced by a rename, so
-  they read either the old one or the new one, whole.
+  they read either the old one or the new one, whole. Unlocked, they check a file's identity more
+  than once; a legitimate replacement (a `prepare` freezing) that lands between two of those checks
+  makes them refuse with RM09 (it "changed while it was checked"). That refusal is safe, nothing
+  is taken from a half-read state, and running the command again reads the new manifest whole.
 
 | ID | Refuses when |
 |---|---|
@@ -852,8 +872,8 @@ command returns, and by the system when its process ends, however it ends.
 | RM19 | `group` runs before the first `prepare`: nothing is frozen |
 | RM20 | `eligibility` runs when the sheet or the record is already there, or the sheet is frozen |
 | RM21 | A file cannot be written: the sheet or record (what was written is removed; what could not be is named as left), or the freeze (the manifest is left as it was, and it is replaced only when it is still the file read; a temporary file that could not be removed is named as left) |
-| RM22 | The engagement's replay lock cannot be taken (`eligibility`, `prepare`): another command holds it past the 60-second wait, or this system cannot lock |
-| RM23 | After the freeze: the reference attribution record, whose hash is the frozen one, does not give the manifest's frozen rows, row for row; or the frozen sheet does not hold against the frozen rows (its population) |
+| RM22 | The engagement's replay lock cannot be taken (`eligibility`, `prepare`): another command holds it past the 60-second wait, or this system cannot lock (no `flock`, or no way to open a folder without following a link); or, once it is held, the repository is no longer the folder locked |
+| RM23 | After the freeze: the reference attribution record, whose hash is the frozen one, does not give the manifest's frozen rows, by finding id (their order is not compared); or the frozen sheet does not hold against the frozen rows (its population) |
 
 RM07 (in `verify_store()`) also refuses, for `eligibility` and `prepare`, which run under the
 lock, a temporary `.freeze.*.partial` beside the manifest: a freeze that failed or was interrupted

@@ -35,7 +35,10 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # handshakes make races deterministic, with no sleep standing in for an order: PAUSE=FUNCTION and
 # PAUSE_DIR stop the command when it calls replay.FUNCTION (inside the engagement's lock, after
 # its checks, before it publishes): it creates PAUSE_DIR/reached, then waits for PAUSE_DIR/go;
-# BUSY_FILE is created the first time the command finds the lock held by another.
+# BUSY_FILE is created the first time the command finds the lock held by another. NO_FCNTL runs
+# replay with no fcntl module, NO_DIR_FD as on a system without O_NOFOLLOW, O_DIRECTORY or dir_fd
+# (replay.DIR_FD false). LOCK_CHECK=FOLDER: when the command has ended, in its own process, whether
+# FOLDER's flock can be taken at once from another descriptor: `LOCK free` or `LOCK held`.
 cat >"$T/drive.py" <<'PY'
 import builtins, datetime, errno, fcntl, fnmatch, os, stat, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
@@ -181,6 +184,10 @@ def o_flock(fd, op):
             open(busy, "w").close()
         raise
 fcntl.flock = o_flock
+if os.environ.get("NO_FCNTL"):
+    replay.fcntl = None
+if os.environ.get("NO_DIR_FD"):
+    replay.DIR_FD = False
 def until(path, limit=60):  # a handshake: wait for path, bounded
     end = time.monotonic() + limit
     while not os.path.exists(path):
@@ -206,6 +213,14 @@ except SystemExit as e:
     code = e.code
 for s in seen:
     print(s, file=sys.stderr)
+if os.environ.get("LOCK_CHECK"):
+    lfd = real["open"](os.environ["LOCK_CHECK"], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        real["flock"](lfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        print("LOCK free", file=sys.stderr)
+    except BlockingIOError:
+        print("LOCK held", file=sys.stderr)
+    os.close(lfd)
 sys.exit(code)
 PY
 # cmd COMMAND REPO TYPE [ARGS...]: eligibility, prepare, group or verify on day DAY (default 2027-07-16)
@@ -656,6 +671,187 @@ has RS29 "flock is not supported there" && [ ! -e "$M" ] && [ -z "$(ls -A "$ST")
   && ok E-127 "observability: where flock is not supported snapshot refuses (RS29) and writes nothing" || ko E-127 "observability: snapshot no flock: $out"
 only RS29
 chmod -R u+w "$ST"; rm -rf "$ST"; mv "$T/store-aside" "$ST"; rm -f "$M"; mv "$T/m-aside" "$M"
+# Where the system cannot lock at all, the command refuses: no fcntl module, or no way to open the
+# folder without following a symbolic link.
+opristine; cp "$T/o-sheet-filled" "$SH"
+NO_FCNTL=1 cmd prepare "$E" observability
+has RM22 "this system has no flock, so the engagement's replay lock cannot be held" && unmanifested && unwritten && ! frozen_in "$M" \
+  && ok E-166 "observability: with no fcntl module prepare refuses (RM22), never run unlocked" || ko E-166 "observability: no fcntl: $out"
+only RM22
+NO_FCNTL=1 snapshot "$E" observability input reference --supplied F-001,F-002
+has RS29 "this system has no flock" && unwritten && ok E-167 "  and snapshot refuses (RS29), writing nothing" || ko E-167 "  snapshot, no fcntl: $out"
+only RS29
+NO_DIR_FD=1 cmd prepare "$E" observability
+has RM22 "this system cannot open a folder without following a symbolic link (O_NOFOLLOW, O_DIRECTORY and dir_fd), so the engagement's replay lock is not taken" \
+  && unmanifested && unwritten && ! frozen_in "$M" \
+  && ok E-168 "observability: without O_NOFOLLOW, O_DIRECTORY or dir_fd prepare refuses (RM22) before the lock" || ko E-168 "observability: no dir_fd: $out"
+only RM22
+NO_DIR_FD=1 snapshot "$E" observability input reference --supplied F-001,F-002
+has RS29 "this system cannot open a folder without following a symbolic link" && unwritten \
+  && ok E-169 "  and snapshot refuses (RS29), writing nothing" || ko E-169 "  snapshot, no dir_fd: $out"
+only RS29
+
+# A refusal under the lock releases it at once (LOCK_CHECK: in the same process, after the command).
+opristine; cp "$T/o-sheet-filled" "$SH"; touch "$E/replay/.freeze.1.0a.partial"
+LOCK_CHECK="$ER" cmd prepare "$E" observability
+has RM07 ".freeze.1.0a.partial" && grep -qx "LOCK free" <<<"$out" && unwritten \
+  && ok E-162 "observability: prepare refused by verification under the lock (RM07) releases the lock" || ko E-162 "observability: lock after a verification refusal: $out"
+LOCK_CHECK="$ER" cmd eligibility "$E" observability
+has RM07 ".freeze.1.0a.partial" && grep -qx "LOCK free" <<<"$out" && unwritten \
+  && ok E-163 "  and eligibility too" || ko E-163 "  eligibility: $out"
+rm -f "$E/replay/.freeze.1.0a.partial"; cp "$T/o-sheet-blank" "$SH"
+LOCK_CHECK="$ER" cmd prepare "$E" observability
+[ $code -eq 1 ] && grep -qE ": RM1[345] " <<<"$out" && grep -qx "LOCK free" <<<"$out" && unwritten \
+  && ok E-164 "observability: prepare refused on the sheet under the lock releases it" || ko E-164 "observability: lock after a sheet refusal: $out"
+cp "$T/o-sheet-filled" "$SH"
+LOCK_CHECK="$ER" cmd prepare "$E" observability
+[ $code -eq 0 ] && frozen_in "$M" && grep -qx "LOCK free" <<<"$out" \
+  && ok E-165 "observability: a prepare that freezes releases the lock as it returns" || ko E-165 "observability: lock after a freeze: $out"
+
+# hold FOLDER DIR: another process holds FOLDER's flock (DIR/held when it does) until DIR/go
+cat >"$T/hold.py" <<'PY'
+import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(os.path.join(sys.argv[2], "held"), "w").close()
+end = time.monotonic() + 60
+while not os.path.exists(os.path.join(sys.argv[2], "go")) and time.monotonic() < end:
+    time.sleep(0.01)
+PY
+hold() { python3 "$T/hold.py" "$1" "$2" & }
+# withdraw RECORD: the leave withdrawn (withdrawn_ref filled)
+withdraw() { python3 -c 'import sys; p = sys.argv[1]; t = open(p).read(); assert "withdrawn_ref: null" in t; open(p, "w").write(t.replace("withdrawn_ref: null", "withdrawn_ref: D-15"))' "$1"; }
+# lockwait NAME REPO CHECK: snapshot ($c is snapshot) or $c, in the background, waiting for the lock
+lockwait() {
+  if [ $c = snapshot ]; then
+    LOCK_CHECK="$3" BUSY_FILE="$P/busy" bgrun "$1" 2027-07-15 snapshot --repo "$2" --assessment observability --input-commit input \
+      --reference-commit reference --reason-input "the last commit before stage 4 began drafting" \
+      --reason-reference "the confirmation that closed that run" --supplied F-001,F-002
+  else
+    LOCK_CHECK="$3" BUSY_FILE="$P/busy" bgrun "$1" 2027-07-16 $c --repo "$2" --assessment observability
+  fi
+}
+# The leave withdrawn while a command waits for the lock: the retention check runs again under the
+# lock, and the command refuses before it reads a manifest or the store.
+for c in prepare eligibility snapshot; do
+  opristine; cp "$T/o-sheet-filled" "$SH"; before="$(fp "$ST"; shasum -a 256 "$M")"
+  race "withdrawn-$c"
+  hold "$ER" "$P"
+  wait_for "$P/held" || ko "E-155-$c" "$c: the lock was never held"
+  lockwait rb "$E" "$ER"
+  busy=0; wait_for "$P/busy" 15 || busy=$?
+  withdraw "$E/replay/retention.yml"
+  touch "$P/go"
+  outcome rb
+  [ $busy -eq 0 ] && has RT10 "" && unmanifested && untouched && sheetless && unwritten && grep -qx "LOCK free" <<<"$out" \
+    && [ "$before" = "$(fp "$ST"; shasum -a 256 "$M")" ] \
+    && ok "E-155-$c" "observability: the leave withdrawn while $c waits for the lock: it refuses under the lock (RT10) before it reads a manifest or the store, and releases the lock" \
+    || ko "E-155-$c" "observability: $c, leave withdrawn during the wait (busy $busy): $out"
+  only RT10
+done
+opristine
+
+# The repository relinked, or another folder put at its path, while a command waits for the lock:
+# it refuses, never processing a folder other than the one it locked.
+E2="$T/eng-relinked"; rm -rf "$E2"; cp -Rp "$E" "$E2"; E2R="$(cd "$E2" && pwd -P)"; L="$T/eng-link"
+for c in prepare snapshot; do
+  opristine; cp "$T/o-sheet-filled" "$SH"; before="$(fp "$ST"; fp "$E/replay"; fp "$E2/replay")"
+  rm -f "$L"; ln -s "$E" "$L"
+  [ $c = snapshot ] && rule=RS29 || rule=RM22
+  race "relink-$c"
+  hold "$ER" "$P"
+  wait_for "$P/held" || ko "E-158-$c" "$c: the lock was never held"
+  lockwait rb "$L" "$ER"
+  busy=0; wait_for "$P/busy" 15 || busy=$?
+  rm "$L"; ln -s "$E2" "$L"
+  touch "$P/go"
+  outcome rb
+  [ $busy -eq 0 ] && has $rule "the engagement repository is now $E2R, and the engagement's lock is held on $ER (found after the lock was taken)" && unmanifested && untouched \
+    && unwritten && grep -qx "LOCK free" <<<"$out" && [ "$before" = "$(fp "$ST"; fp "$E/replay"; fp "$E2/replay")" ] \
+    && ok "E-158-$c" "observability: the repository path relinked to another repository while $c waits for the lock: it refuses ($rule), processing neither" \
+    || ko "E-158-$c" "observability: $c, relinked during the wait (busy $busy): $out"
+  only $rule
+done
+E3="$T/eng-replaced"
+for c in prepare snapshot; do
+  opristine; cp "$T/o-sheet-filled" "$SH"
+  rm -rf "$E3" "$E3-old"; cp -Rp "$E" "$E3"; E3R="$(cd "$E3" && pwd -P)"; before="$(fp "$ST")"
+  [ $c = snapshot ] && rule=RS29 || rule=RM22
+  race "replace-$c"
+  hold "$E3R" "$P"
+  wait_for "$P/held" || ko "E-160-$c" "$c: the lock was never held"
+  lockwait rb "$E3" "$E3-old"
+  busy=0; wait_for "$P/busy" 15 || busy=$?
+  mv "$E3" "$E3-old"; cp -Rp "$E3-old" "$E3"; after_copy="$(fp "$E3/replay")"
+  touch "$P/go"
+  outcome rb
+  [ $busy -eq 0 ] && has $rule "$E3R is not the folder the engagement's lock is held on (another folder is there now; found after the lock was taken)" \
+    && ! grep -q "^CONTROL open .*/replay/manifest\.yml$" <<<"$out" && untouched && grep -qx "LOCK free" <<<"$out" \
+    && [ "$before" = "$(fp "$ST")" ] && [ "$after_copy" = "$(fp "$E3/replay")" ] \
+    && ok "E-160-$c" "observability: another folder put at the repository's path while $c waits for the lock: it refuses ($rule), processing neither" \
+    || ko "E-160-$c" "observability: $c, replaced during the wait (busy $busy): $out"
+  only $rule
+done
+# snapshot looks again after its boundary checks and once more just before it publishes: another
+# folder put at the path while it runs refuses there (RS29), and nothing is written.
+for x in "check_boundaries E-159 after the boundary checks" "manifest E-161 before publishing"; do
+  set -- $x; fn=$1 id=$2; shift 2; when="$*"
+  opristine; chmod -R u+w "$ST"; mv "$ST" "$T/store-aside"; mkdir "$ST"
+  rm -rf "$E3" "$E3-old"; cp -Rp "$E" "$E3"; rm "$E3/replay/manifest.yml"; E3R="$(cd "$E3" && pwd -P)"
+  race "late-$fn"
+  LOCK_CHECK="$E3-old" PAUSE=$fn PAUSE_DIR="$P" bgrun rb 2027-07-15 snapshot --repo "$E3" --assessment observability --input-commit input \
+    --reference-commit reference --reason-input "the last commit before stage 4 began drafting" \
+    --reason-reference "the confirmation that closed that run" --supplied F-001,F-002
+  wait_for "$P/reached" || ko "$id" "snapshot never reached $fn"
+  mv "$E3" "$E3-old"; cp -Rp "$E3-old" "$E3"
+  touch "$P/go"
+  outcome rb
+  has RS29 "$E3R is not the folder the engagement's lock is held on (another folder is there now; found $when)" \
+    && [ -z "$(ls -A "$ST")" ] && [ ! -e "$E3/replay/manifest.yml" ] && [ ! -e "$E3-old/replay/manifest.yml" ] && grep -qx "LOCK free" <<<"$out" \
+    && ok "$id" "observability: another folder put at the repository's path while snapshot runs is found $when: it refuses (RS29), writing nothing" \
+    || ko "$id" "observability: snapshot, replaced while it ran ($fn): $out"
+  only RS29
+  chmod -R u+w "$ST"; rm -rf "$ST"; mv "$T/store-aside" "$ST"
+done
+# The path given relinked while snapshot runs, after it locked: the boundary checks and the
+# publication use the root it validated and locked, never the path again.
+opristine; chmod -R u+w "$ST"; mv "$ST" "$T/store-aside"; mkdir "$ST"
+rm -rf "$E3" "$E2"; cp -Rp "$E" "$E3"; cp -Rp "$E" "$E2"; rm "$E3/replay/manifest.yml" "$E2/replay/manifest.yml"
+rm -f "$L"; ln -s "$E3" "$L"
+race "relink-run"
+PAUSE=check_boundaries PAUSE_DIR="$P" bgrun rb 2027-07-15 snapshot --repo "$L" --assessment observability --input-commit input \
+  --reference-commit reference --reason-input "the last commit before stage 4 began drafting" \
+  --reason-reference "the confirmation that closed that run" --supplied F-001,F-002
+wait_for "$P/reached" || ko E-171 "snapshot never reached its boundary checks"
+rm "$L"; ln -s "$E2" "$L"
+touch "$P/go"
+outcome rb
+[ $code -eq 0 ] && [ -e "$E3/replay/manifest.yml" ] && [ ! -e "$E2/replay/manifest.yml" ] && [ -n "$(ls -A "$ST")" ] \
+  && ok E-171 "observability: the path given relinked while snapshot runs: it reads and publishes in the repository it validated and locked" \
+  || ko E-171 "observability: snapshot, relinked while it ran: $out"
+chmod -R u+w "$ST"; rm -rf "$ST"; mv "$T/store-aside" "$ST"
+rm -rf "$E2" "$E3" "$E3-old" "$L"
+# Two snapshots of one type: the one that holds the lock publishes; the other, waiting, then finds
+# the snapshot written and refuses (RS09), writing nothing.
+opristine; chmod -R u+w "$ST"; mv "$ST" "$T/store-aside"; mkdir "$ST"; mv "$M" "$T/m-aside"
+race snapshots
+for n in ra rb; do
+  if [ $n = ra ]; then export PAUSE=write_snapshot PAUSE_DIR="$P"; else unset PAUSE PAUSE_DIR; export BUSY_FILE="$P/busy"; fi
+  bgrun $n 2027-07-15 snapshot --repo "$E" --assessment observability --input-commit input --reference-commit reference \
+    --reason-input "the last commit before stage 4 began drafting" --reason-reference "the confirmation that closed that run" \
+    --supplied F-001,F-002
+  [ $n = rb ] || wait_for "$P/reached" || ko E-170 "the first snapshot never reached its publication"
+done
+unset BUSY_FILE
+busy=0; wait_for "$P/busy" 15 || busy=$?
+touch "$P/go"
+outcome ra; oa="$out" ca=$code; outcome rb
+[ $busy -eq 0 ] && [ $ca -eq 0 ] && grep -qF "manifest: $ER/replay/manifest.yml" <<<"$oa" && has RS09 "the store already holds" \
+  && has RS10 "replay/manifest.yml already exists" && unwritten && [ -e "$M" ] \
+  && ok E-170 "observability: two competing snapshots: the one that holds the lock publishes, the other waits, then refuses on that snapshot (RS09), writing nothing" \
+  || ko E-170 "observability: competing snapshots (busy $busy): A $ca: $oa / B $code: $out"
+only RS09 RS10
+chmod -R u+w "$ST"; rm -rf "$ST"; mv "$T/store-aside" "$ST"; rm -f "$M"; mv "$T/m-aside" "$M"
 
 # The manifest's mode: the freeze keeps it, never broadens it.
 opristine; cp "$T/o-sheet-filled" "$SH"; chmod 0640 "$M"
@@ -990,6 +1186,35 @@ cmd group "$C" sre
 has RM23 "$CSH: RM23 the sheet frozen on 2027-07-16 does not hold against the frozen reference attribution (RM14): F-020 has no row" \
   && ok E-139 "combined: a frozen sheet whose population disagrees with the frozen attribution makes group refuse (RM23)" || ko E-139 "combined: sheet vs rows: $out"
 only RM23
+# The rows are matched by id, never by order: the same rows in another order are no difference,
+# and the sheet is still checked against them.
+cfrozen
+fill_record "$CAT" "$fx/combined/attribution.yml" 'r[1]["type"] = "sre"'
+fzedit 'rows[1]["type"] = "sre"; rows.reverse(); fz["attribution"]["sha256"] = h(sys.argv[3])'
+cmd group "$C" sre
+has RM23 "$CSH: RM23 the sheet frozen on 2027-07-16 does not hold against the frozen reference attribution (RM14): F-020 has no row" \
+  && ! grep -qF "the manifest's frozen row is" <<<"$out" \
+  && ok E-150 "combined: the frozen rows in another order than the record's: the sheet is still checked against them, and group refuses (RM23)" \
+  || ko E-150 "combined: reordered rows, sheet vs rows: $out"
+only RM23
+cmd prepare "$C" sre
+has RM23 "$CSH: RM23 the sheet frozen on 2027-07-16 does not hold against the frozen reference attribution (RM14): F-020 has no row" && unwritten \
+  && ok E-151 "  and prepare refuses too (RM23)" || ko E-151 "  prepare, reordered rows: $out"
+only RM23
+cfrozen
+fzedit 'rows.reverse()'
+cmd group "$C" sre
+[ $code -eq 0 ] && grep -qF "are the ones frozen on 2027-07-16" <<<"$out" \
+  && ok E-152 "combined: a consistent record and sheet with the frozen rows in another order: group holds" || ko E-152 "combined: reordered frozen rows: $out"
+cp "$CSM" "$T/c-csm-reordered"
+cmd prepare "$C" sre
+[ $code -eq 0 ] && unwritten && cmp -s "$CSM" "$T/c-csm-reordered" \
+  && ok E-153 "  and prepare holds, writing nothing" || ko E-153 "  prepare, reordered frozen rows: $out"
+cfrozen
+fill_record "$CAT" "$fx/combined/attribution.yml" 'r.reverse()'
+fzedit 'fz["attribution"]["sha256"] = h(sys.argv[3])'
+cmd group "$C" sre
+[ $code -eq 0 ] && ok E-154 "combined: the record file's rows in another order than the frozen rows: group holds" || ko E-154 "combined: reordered record: $out"
 cfrozen
 
 # ---- eligibility: the pair is written whole or not at all (RM21) ----

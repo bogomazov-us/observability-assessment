@@ -1064,7 +1064,7 @@ SNAPSHOT_RULES = {
     "RS26": "--supplied is given in a combined engagement",
     "RS27": "the combined marker disagrees with the other type's state file, or is malformed",
     "RS28": "the decision register is one of the other type's files",
-    "RS29": "the engagement's replay lock cannot be taken",
+    "RS29": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
 }
 # The reasons a command that reads a manifest refuses it (tools/replay.md, "The manifest"): story
 # 2.3's verify and every later consumer call read_manifest().
@@ -1094,7 +1094,7 @@ MANIFEST_RULES = {
     "RM19": "nothing is frozen yet: the first prepare freezes the sheet",
     "RM20": "the eligibility sheet or the reference attribution record is already written, or frozen",
     "RM21": "a file cannot be written",
-    "RM22": "the engagement's replay lock cannot be taken",
+    "RM22": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
     "RM23": "the frozen rows, the frozen reference attribution record and the frozen sheet disagree",
 }
 
@@ -1538,6 +1538,9 @@ def engagement_lock(root, seen=None):
     supported on that file system). A command never runs unlocked."""
     if fcntl is None or not hasattr(fcntl, "flock"):
         return None, "this system has no flock, so the engagement's replay lock cannot be held"
+    if not DIR_FD:
+        return None, ("this system cannot open a folder without following a symbolic link (O_NOFOLLOW, "
+                      "O_DIRECTORY and dir_fd), so the engagement's replay lock is not taken")
     fd, why = open_folder(root, None, root, seen)
     if why:
         return None, f"{why}: the engagement's replay lock is held on that folder"
@@ -1557,6 +1560,26 @@ def engagement_lock(root, seen=None):
             return None, (f"another replay command of this engagement holds its lock ({root}) and did not release "
                           f"it within {wait:g} seconds: run this again when it has finished")
         time.sleep(LOCK_POLL)
+
+
+def lock_holds(locked, root, seen, when):
+    """After the lock is taken and the retention check run again under it: None when the
+    engagement repository the command now resolves (root, canonical) is the folder the lock is
+    held on (locked, its identity in seen); else why it is not: another path, or another folder
+    at that path (moved, replaced or relinked while the command waited). The command refuses
+    then (RM22, RS29), never processing a repository other than the one it locked; when says at
+    which check it was found."""
+    if root != locked:
+        return (f"the engagement repository is now {root}, and the engagement's lock is held on {locked} (found "
+                f"{when}): the command processes only the repository it locked")
+    try:
+        st = os.stat(root, follow_symlinks=False)
+    except OSError as e:
+        return f"{root} cannot be checked ({e.strerror or e}) {when}: the command processes only the repository it locked"
+    if not stat.S_ISDIR(st.st_mode) or (st.st_dev, st.st_ino) != seen.get(locked):
+        return (f"{root} is not the folder the engagement's lock is held on (another folder is there now; found "
+                f"{when}): the command processes only the repository it locked; run it again")
+    return None
 
 
 def attribution_folder_refusals(store, assessment):
@@ -2871,21 +2894,35 @@ def cmd_snapshot(a, today=None):
     held while the other type's manifest is read (its frozen records, RS24) and the snapshot is
     published, so that no prepare of the other type freezes in between."""
     retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
-    lock, why = engagement_lock(retention.root)
+    seen = {}
+    lock, why = engagement_lock(retention.root, seen)
     if why:
         print(Refusal("snapshot", "RS29", why), file=sys.stderr)
         return 1
     try:
-        return snapshot_locked(a, today, retention)
+        # Under the lock: the retention check again (the leave may have changed while it waited),
+        # and the repository still the folder locked; from here on it is the only root used.
+        locked = retention.root
+        retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
+        why = lock_holds(locked, retention.root, seen, "after the lock was taken")
+        if why:
+            print(Refusal("snapshot", "RS29", why), file=sys.stderr)
+            return 1
+        return snapshot_locked(a, today, retention, seen)
     finally:
         release(lock)
 
 
-def snapshot_locked(a, today, retention):
+def snapshot_locked(a, today, retention, seen):
     assessment = a.assessment
     state = a.state or STATES[assessment]
-    held, refusals = check_boundaries(a.repo, a.input_commit, a.reference_commit, a.reason_input,
+    held, refusals = check_boundaries(retention.root, a.input_commit, a.reference_commit, a.reason_input,
                                       a.reason_reference, state)
+    if held is not None:
+        why = lock_holds(retention.root, held.root, seen, "after the boundary checks")
+        if why:
+            print(Refusal("snapshot", "RS29", why), file=sys.stderr)
+            return 1
     if refusals:
         for r in refusals:
             print(r, file=sys.stderr)
@@ -2943,6 +2980,10 @@ def snapshot_locked(a, today, retention):
         return 1
     text = MANIFEST_HEAD + yaml.safe_dump(manifest(held, retention, snap, today), sort_keys=False,
                                           allow_unicode=True, width=10000)
+    why = lock_holds(retention.root, held.root, seen, "before publishing")
+    if why:  # the last look before anything is written
+        print(Refusal("snapshot", "RS29", why), file=sys.stderr)
+        return 1
     try:
         final, target = write_snapshot(retention.store, held.root, snap, text)
     except PublishError as e:
@@ -3523,8 +3564,9 @@ def frozen_check(retention, assessment, m, seen):
     2. the bytes: RM18 when the sheet's or the record's SHA-256 is not the frozen one, when one is
        gone, or when a record is there and none was frozen; RM09 when one cannot be checked or read;
     3. the record's rows (RM23): the record file, read as the first prepare read it (its rows as
-       reference_record_refusals() gives them), is the manifest's frozen rows, row for row; the
-       other type reads those rows alone, so they must be the file's;
+       reference_record_refusals() gives them), is the manifest's frozen rows, finding by finding
+       (matched by id: their order is not compared); the other type reads those rows alone, so
+       they must be the file's. When no row differs, phase 4 runs, whatever the order;
     4. the sheet's population (RM23): the frozen sheet holds against the frozen rows as
        sheet_refusals() checks it (every finding of the type's population once, the candidates the
        rows give to the type included, no other id).
@@ -3562,15 +3604,15 @@ def frozen_check(retention, assessment, m, seen):
         if bad:
             return [Refusal(path, "RM23", f"the reference attribution record frozen on {fz['date']} does not hold "
                                           f"against the manifest ({r.rule}): {r.message}") for r in bad]
-        rows = [good[k] for k in sorted(good)]
-        if rows != frozen_rows:
-            by_file, by_manifest = {r["id"]: r for r in rows}, {r["id"]: r for r in frozen_rows}
-            for fid in sorted(set(by_file) | set(by_manifest)):
-                f, g = by_file.get(fid), by_manifest.get(fid)
-                if f != g:
-                    out.append(Refusal(path, "RM23", f"{fid}: the manifest's frozen row is {g!r}, the record's "
-                                                     f"{f!r}: the rows the manifest froze are the record's, and the "
-                                                     "other type reads them alone"))
+        # By finding id: the order of the rows is not part of either record (RM06 does not fix it).
+        by_file, by_manifest = good, {r["id"]: r for r in frozen_rows}
+        for fid in sorted(set(by_file) | set(by_manifest)):
+            f, g = by_file.get(fid), by_manifest.get(fid)
+            if f != g:
+                out.append(Refusal(path, "RM23", f"{fid}: the manifest's frozen row is {g!r}, the record's "
+                                                 f"{f!r}: the rows the manifest froze are the record's, and the "
+                                                 "other type reads them alone"))
+        if out:
             return out
     path, data = got[ELIGIBILITY]
     bad = sheet_refusals(data, m, assessment, {r["id"]: r["type"] for r in frozen_rows}, path)
@@ -3748,7 +3790,9 @@ def consumer(a, today, lock=False):
     RM22 when it cannot be taken); then verify_store() (the publication, the manifest through
     read_manifest(), shared context, the inventory, every hash), before any file of the type's
     stage-4 folder is read. (retention, manifest, seen, the lock's descriptor or None) or the
-    refusals printed and exit 1 (the lock is released as the process ends)."""
+    refusals printed and exit 1. Under the lock the retention check runs again, and the repository
+    must still be the folder locked (lock_holds(); RM22). The lock is released on every refusal
+    here, before the SystemExit propagates; after it returns, the caller releases it (release())."""
     retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
     seen, held = {}, None
     if lock:
@@ -3756,11 +3800,24 @@ def consumer(a, today, lock=False):
         if why:
             print(Refusal(retention.root, "RM22", why), file=sys.stderr)
             sys.exit(1)
-    m, _, rs = verify_store(retention, a.assessment, seen, locked=lock)
-    if rs:
-        for r in rs:
-            print(r, file=sys.stderr)
-        sys.exit(1)
+    try:
+        if lock:
+            # The leave may have been withdrawn, or have expired, while the command waited: the
+            # retention check runs again under the lock, and its result is the one used.
+            locked = retention.root
+            retention = require_retention(a.repo, a.decisions, None, today, assessment=a.assessment)
+            why = lock_holds(locked, retention.root, seen, "after the lock was taken")
+            if why:
+                print(Refusal(retention.root, "RM22", why), file=sys.stderr)
+                sys.exit(1)
+        m, _, rs = verify_store(retention, a.assessment, seen, locked=lock)
+        if rs:
+            for r in rs:
+                print(r, file=sys.stderr)
+            sys.exit(1)
+    except BaseException:  # a refusal (SystemExit) too: the lock is released before it propagates
+        release(held)
+        raise
     return retention, m, seen, held
 
 

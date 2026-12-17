@@ -177,7 +177,9 @@ GitHub are taken from the section of the tagged version.
   `eligibility` and `prepare` hold one engagement lock (an exclusive `flock` on the repository's
   top folder, a bounded wait, refusing where it cannot be held: RM22, RS29) from before they read
   a manifest until they publish, so a freeze is written once and both types' attributions are
-  checked and published one at a time; a temporary file a failed freeze left refuses the next
+  checked and published one at a time; under the lock the retention check runs again, and the
+  repository must still be the folder locked; a refusal releases it at once; frozen rows are
+  matched to the record's by id, not by order; a temporary file a failed freeze left refuses the next
   `prepare` (RM07). Each command runs the retention check for its type and `verify_store()`
   first, works from the store with the source repository absent, and reads the sheet and the
   record from folders held to the identities verify checked (RM09). `read_manifest()` takes the
