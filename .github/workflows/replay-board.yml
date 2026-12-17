@@ -1,12 +1,8 @@
 name: Replay board
 run-name: Replay board ${{ inputs.operation || 'sync' }} ${{ inputs.issue }} ${{ inputs.session_id }}
 on:
-  pull_request_target:
-    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft, closed]
-  pull_request_review:
-    types: [submitted, dismissed, edited]
   workflow_run:
-    workflows: [ci]
+    workflows: [ci, Replay events]
     types: [requested, completed]
   issues:
     types: [closed, reopened]
@@ -40,7 +36,10 @@ jobs:
     if: >-
       github.repository == 'bogomazov-us/observability-assessment' &&
       (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
-      (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name != 'workflow_run' ||
+       github.event.workflow_run.name == 'ci' ||
+       (github.event.action == 'completed' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

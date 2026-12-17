@@ -73,3 +73,31 @@ issue.update(number=143, state="OPEN")
 check("Done")
 print("✓ Replay board transitions and serialized session claims")
 PY
+
+# The workflow holding the project token must always run trusted code.
+python3 - <<'PY'
+from pathlib import Path
+import yaml
+
+folder = Path(".github/workflows")
+def workflow(name):
+    return yaml.load((folder / name).read_text(), Loader=yaml.BaseLoader)
+
+board = workflow("replay-board.yml")
+events = workflow("replay-events.yml")
+ci = workflow("ci.yml")
+assert set(board["on"]) == {"workflow_run", "workflow_dispatch", "schedule", "issues"}
+trigger = board["on"]["workflow_run"]
+assert set(trigger["workflows"]) == {ci["name"], events["name"]}
+assert set(trigger["types"]) == {"requested", "completed"}
+assert "pull_request" in ci["on"]
+assert set(events["on"]["pull_request"]["types"]) == {
+    "edited", "ready_for_review", "converted_to_draft", "closed"}
+assert set(events["on"]["pull_request_review"]["types"]) == {"submitted", "dismissed", "edited"}
+assert events["permissions"] == {}
+assert "secrets." not in str(events) and "uses" not in events["jobs"]["notify"]["steps"][0]
+steps = board["jobs"]["sync"]["steps"]
+assert steps[0]["with"]["ref"] == "refs/heads/main"
+assert steps[0]["with"]["persist-credentials"] == "false"
+print("✓ Replay PR events and trusted workflow separation")
+PY
