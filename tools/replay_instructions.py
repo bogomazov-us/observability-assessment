@@ -21,10 +21,8 @@ import replay
 TEMPLATE = Path(__file__).resolve().parents[1] / "templates/replay-instructions.md"
 
 
-def code(text, *, cell=False):
-    """Keep valid Git names inside their Markdown code span and table cell."""
-    if cell:
-        text = text.replace("|", r"\|")
+def code(text):
+    """Fence a literal path or command outside tables, preserving its raw text."""
     fence = "`"
     while fence in text:
         fence += "`"
@@ -50,11 +48,11 @@ def render(assessment, state_path=None):
     return template.substitute(
         assessment=assessment, state=code(state), work=code(work or "."),
         findings=code(posixpath.join(work, "findings/")),
-        questions=code(posixpath.join(work, "owner-questions.md"), cell=True),
-        notes=code(posixpath.join(folder, "stage-4-notes.md"), cell=True),
+        questions=code(posixpath.join(work, "owner-questions.md")),
+        notes=code(posixpath.join(folder, "stage-4-notes.md")),
         progress=code(posixpath.join(folder, "progress/stage-4.md")),
         prompt="kit/tools/agent/prompt.sh " + ("--assessment sre " if sre else "") + "4",
-        gate=code(shlex.join(["python3", "kit/tools/stagegate.py", "check", gate_path, "4"]), cell=True),
+        gate=code(shlex.join(["python3", "kit/tools/stagegate.py", "check", gate_path, "4"])),
         references=("Read both binding references in the arm's kit, "
                     "`kit/sre/agent/reference/stage-4-reference.md` and "
                     "`kit/tools/agent/reference/evidence-sources.md`.\n" if sre else ""),

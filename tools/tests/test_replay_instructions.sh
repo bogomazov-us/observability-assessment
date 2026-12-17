@@ -37,7 +37,7 @@ from replay_instructions import render
 
 temp = Path(sys.argv[1])
 for kind, sub, flags in (("observability", "", ""), ("sre", "sre/", "--assessment sre ")):
-    for work in ("assessment/", "custom path/team/", ""):
+    for work in ("assessment/", "custom path/team/", "mixed|dir/", ""):
         folder = work + sub
         state = folder + "engagement-state.yml"
         doc = render(kind, state)
@@ -48,13 +48,17 @@ for kind, sub, flags in (("observability", "", ""), ("sre", "sre/", "--assessmen
         for path in (state, work + "findings/", folder + "progress/stage-4.md"):
             assert f"`{path}`" in doc, path
         assert f"`kit/tools/agent/prompt.sh {flags}4`" in doc
-        gate = shlex.join(["python3", "kit/tools/stagegate.py", "check", state, "4"])
+        section = doc.split("## Workspace commands and paths\n", 1)[1].split("## Workflow adapter", 1)[0]
+        raw = section.split("- Gate command: `", 1)[1].split("`", 1)[0]
+        assert shlex.split(raw) == ["python3", "kit/tools/stagegate.py", "check", state, "4"], raw
+        assert f"- Shared questions: `{work}owner-questions.md`" in section
+        assert f"- Stage notes: `{folder}stage-4-notes.md`" in section
         expected = {
-            "Stage gate": [f"`{gate}`", "frozen state", "stop", "`blocked`", "reason"],
+            "Stage gate": ["[gate command](#workspace-commands-and-paths)", "frozen state", "stop", "`blocked`", "reason"],
             "A required input missing": ["stop", "`blocked`", "incomplete", "reason"],
-            "An owner question": [f"`{work}owner-questions.md`", "Nobody answers", "continue"],
+            "An owner question": ["[shared questions file](#workspace-commands-and-paths)", "Nobody answers", "continue"],
             "A read of the code or the estate": [
-                f"`{folder}stage-4-notes.md`", "Do not perform", "Would check", "Draft nothing"],
+                "[stage notes](#workspace-commands-and-paths)", "Do not perform", "Would check", "Draft nothing"],
             "Commits": ["only", "local repository", "Never push"],
             "Handing over": ["End the run", "Do not hand anything to the client"],
             "Agent mode": ["approvals throughout"],
@@ -77,7 +81,7 @@ for kind, sub, flags in (("observability", "", ""), ("sre", "sre/", "--assessmen
     print(f"✓ {kind}: all adapter controls and paths at default, custom and root layouts")
 
 special = render("observability", "a`|b/state.yml")
-assert r"a`\|b/owner-questions.md" in special
+assert "a`|b/owner-questions.md" in special
 assert "``a`|b/state.yml``" in special
 assert "check ./-state.yml 4" in render("observability", "-state.yml")
 
