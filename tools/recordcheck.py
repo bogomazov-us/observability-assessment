@@ -225,6 +225,17 @@ def verdict_batch(path):
     return out
 
 
+def finding_model(text):
+    """The Model label shared with harness metrics. Its value describes the finding."""
+    return re.search(r"\*\*Model:\*\*\s*([a-z]+)", text, re.I)
+
+
+def finding_severity(line):
+    """The priority and its reason, before the decision fields."""
+    rest = line[len("**Severity:**"):].split(" · **")[0]
+    return re.match(r"\s*(P[123])\b(.*)$", rest)
+
+
 def check_finding(path, rep, ctx):
     lines = read(path)
     name = os.path.basename(path)
@@ -261,8 +272,7 @@ def check_finding(path, rep, ctx):
     if sev is None:
         rep.error(path, 1, "RC03", "no **Severity:** line")
     else:
-        rest = sev[1][len("**Severity:**"):].split(" · **")[0]
-        mm = re.match(r"\s*(P[123])\b(.*)$", rest)
+        mm = finding_severity(sev[1])
         if not mm:
             rep.error(path, sev[0], "RC03", "severity must be P1, P2 or P3")
         elif not re.search(r"[^\W\d_]", mm.group(2)):

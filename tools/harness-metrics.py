@@ -35,6 +35,7 @@ except ImportError:
     sys.exit(2)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from recordcheck import finding_model  # noqa: E402
 from parties import LEAD_ROLES, lead_names, normalize, parts_of, validate_scope  # noqa: E402  (shared with stagegate.py)
 
 STAGES = {1: "Inventory", 2: "Target model", 3: "Gap", 4: "Findings", 5: "Maturity", 6: "Recommendations"}
@@ -257,7 +258,7 @@ def read_verdict(path):
 
 def read_model(path):
     with open(path, encoding="utf-8") as f:
-        m = re.search(r"\*\*Model:\*\*\s*([a-z]+)", f.read(), re.I)
+        m = finding_model(f.read())
     return m.group(1).lower() if m else None
 
 

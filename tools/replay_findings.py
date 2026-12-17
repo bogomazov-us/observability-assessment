@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Stage 4 inputs for grouping (Replay 4.1). No filesystem discovery or CLI.
+
+After verify_store and frozen_check, give FindingReader the checked manifest and,
+for SRE, the text of the snapshot's service-catalogue.md. reference(load) calls
+load(entry) only for selected manifest entries. run(outputs) takes collected text
+by original finding id. Both return {id: Finding}. The caller owns safe store
+access, hash checks and retention. Evidence ids remain local to each side until
+story 4.2 qualifies them.
+"""
+from dataclasses import dataclass
+import re
+
+import recordcheck
+import replay
+
+
+@dataclass(frozen=True)
+class Finding:
+    units: frozenset[str]
+    unknown_services: frozenset[str]
+    evidence: frozenset[str]
+    severity: str | None
+    dimension: str | None
+    model: str | None
+
+    @property
+    def malformed(self):
+        return not self.evidence
+
+
+def service_ids(catalogue):
+    """Only service rows count, regardless of tier or confirmation status."""
+    ids = set()
+    for head, rows in recordcheck.tables(catalogue.splitlines()):
+        if "id" not in head or "service" not in head:
+            continue
+        column = head.index("id")
+        for _, cells in rows:
+            if column < len(cells):
+                value = cells[column].strip("`")
+                if re.fullmatch(rf"S-{recordcheck.ID}", value):
+                    ids.add(value)
+    return frozenset(ids)
+
+
+def parse_finding(text, services=None):
+    """None selects function units. Even an empty service catalogue selects SRE."""
+    lines = text.splitlines()
+    _, seen = recordcheck.section(lines, "What we see")
+    evidence = frozenset(re.findall(rf"\bE-{recordcheck.ID}\b", seen or ""))
+    if services is None:
+        units = frozenset(re.findall(r"\bJ\d+\.\d+\b", text))
+        unknown = frozenset()
+    else:
+        cited = frozenset(re.findall(rf"\bS-{recordcheck.ID}\b", text))
+        units, unknown = cited & services, cited - services
+    severity = next((recordcheck.finding_severity(line) for line in lines
+                     if line.startswith("**Severity:**")), None)
+    model = recordcheck.finding_model(text)
+    # Preserve the dimension wording (including a model version) for comparison.
+    dimension = None
+    if model:
+        # Wrapped model lines are common in Markdown. Stop at the next label
+        # or paragraph, even if there is no blank line before a decision.
+        tail = re.split(r"\n\s*\n|\*\*", text[model.end():], maxsplit=1)[0]
+        dimension = " ".join(tail.split()).strip(" ,·") or None
+    return Finding(units, unknown, evidence, severity[1] if severity else None,
+                   dimension, model[1].lower() if model else None)
+
+
+class FindingReader:
+    def __init__(self, manifest, catalogue=None):
+        assessment = manifest["assessment"]
+        if assessment not in replay.TYPES or (assessment == "sre") != (catalogue is not None):
+            raise ValueError("only SRE requires the frozen service catalogue")
+        self.services = service_ids(catalogue) if catalogue is not None else None
+        self.context = set(manifest["input"]["context"]) | set(manifest["input"]["unresolved"])
+        selected, candidates, _ = replay.population(manifest)
+        attribution = manifest["frozen"]["attribution"]
+        for row in attribution["rows"] if attribution else ():
+            if row["type"] == assessment:
+                selected[row["id"]] = candidates[row["id"]]
+        self.entries = selected
+
+    def reference(self, load):
+        return {fid: parse_finding(load(entry), self.services) for fid, entry in self.entries.items()}
+
+    def run(self, outputs):
+        return {fid: parse_finding(text, self.services) for fid, text in outputs.items()
+                if fid not in self.context}
