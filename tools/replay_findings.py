@@ -44,6 +44,25 @@ def service_ids(catalogue):
     return frozenset(ids)
 
 
+def dimension_ref(tail):
+    """Comparison key after the Model name, independent of Markdown decoration.
+
+    templates/finding.md gives an observability id or a versioned number.
+    sre/example/worked-example.md uses a number. Preserve explicit versions:
+    replay arms can use different kits, so never assume the current numbering.
+    """
+    # End at a field label, not at emphasis around the dimension itself.
+    paragraph = re.split(r"\n\s*\n|·|\*\*[^*\n]+:\*\*|\n\*\*[^*\n]+\.\*\* ", tail, maxsplit=1)[0]
+    plain = " ".join(paragraph.replace("**", "").replace("`", "").split()).strip(" .,;")
+    number = re.fullmatch(r"dimension (\d+)(?:,? *model version (\d+))?", plain, re.I)
+    if number:
+        version = f", model version {number[2]}" if number[2] else ""
+        return f"dimension {number[1]}{version}"
+    # The fixture uses "dimension `id`". The template also allows a bare id.
+    named = re.fullmatch(r"(?:dimension\s+)?([a-z][a-z0-9_]*)", plain, re.I)
+    return f"dimension {named[1]}" if named else None
+
+
 def parse_finding(text, services=None):
     """None selects function units. Even an empty service catalogue selects SRE."""
     lines = text.splitlines()
@@ -58,13 +77,7 @@ def parse_finding(text, services=None):
     severity = next((recordcheck.finding_severity(line) for line in lines
                      if line.startswith("**Severity:**")), None)
     model = recordcheck.finding_model(text)
-    # Preserve the dimension wording (including a model version) for comparison.
-    dimension = None
-    if model:
-        # Wrapped model lines are common in Markdown. Stop at the next label
-        # or paragraph, even if there is no blank line before a decision.
-        tail = re.split(r"\n\s*\n|\*\*", text[model.end():], maxsplit=1)[0]
-        dimension = " ".join(tail.split()).strip(" ,·") or None
+    dimension = dimension_ref(text[model.end():]) if model else None
     return Finding(units, unknown, evidence, severity[1] if severity else None,
                    dimension, model[1].lower() if model else None)
 

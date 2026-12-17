@@ -38,17 +38,13 @@ def compare(found, folder, excluded):
         assert f.units == e["functions"], (folder, fid, f.units, e["functions"])
         assert f.evidence == {v.split(":")[-1] for v in e["evidence"]}, (folder, fid)
         assert f.malformed == (not e["cites"]), (folder, fid)
-        for field in ("model", "dimension", "severity"):
+        dimension = e["dimension"].replace("`", "") if e["dimension"] else None
+        assert f.dimension == dimension, (folder, fid, f.dimension, dimension)
+        for field in ("model", "severity"):
             assert getattr(f, field) == e[field], (folder, fid, field, f, e)
 
 
 def exercise(kind, decision):
-    sre, combined = kind != "observability", kind == "combined"
-    source = fx / kind if sre else fx
-    truth = load(source / "reference.yml")["findings"]
-    selected = {k for k, f in truth.items()
-                if f.get("class", "reference_finding") in ("reference_finding", "supplied_finding")}
-    t = "sre" if sre else "observability"
     repo = Path(sys.argv[1]).resolve() / kind
     store = repo.with_name(kind + "-store")
     subprocess.run(["bash", fx / "build.sh", "--engagement", kind, repo], check=True)
@@ -57,7 +53,24 @@ def exercise(kind, decision):
     save(repo / "replay/retention.yml", dict(
         decision_ref=decision, store=str(store), environment="isolated", model_provider="approved",
         responsible="lead", data_categories=["findings"], delete_by="2027-10-31", withdrawn_ref=None,
-        assessments=["observability", "sre"] if combined else [t]))
+        assessments=["observability", "sre"] if kind == "combined" else [kind]))
+
+    if kind == "combined":
+        # The earlier observability boundary of the same repository predates
+        # scope.combined and has the standalone observability ground truth.
+        check_side(repo, store, "observability")
+        check_side(repo, store, "combined")
+    else:
+        check_side(repo, store, kind)
+
+
+def check_side(repo, store, kind):
+    sre, combined = kind != "observability", kind == "combined"
+    source = fx / kind if sre else fx
+    truth = load(source / "reference.yml")["findings"]
+    selected = {k for k, f in truth.items()
+                if f.get("class", "reference_finding") in ("reference_finding", "supplied_finding")}
+    t = "sre" if sre else "observability"
 
     def command(name, *args):
         rc = replay.main([name, "--repo", str(repo), "--assessment", t, *args],
@@ -115,7 +128,7 @@ def exercise(kind, decision):
         folder = source / "stub" / run["run"] / "assessment/findings"
         outputs = {path.stem: path.read_text() for path in folder.glob("F-*.md")}
         compare(reader.run(outputs), folder, {fid for fid, f in truth.items() if f.get("class") == "context_finding"})
-    print("✓", kind, "reference and runs")
+    print("✓", repo.name, t, "reference and runs")
 
 
 services = service_ids("""| ID | Service | Tier | Upstream |
@@ -138,7 +151,17 @@ assert not parse_finding("**What we see.** S-99 E-101", services).units
 assert not parse_finding("**What we see.** B-01 T-01 G-01 E-102", services).units
 wrapped = parse_finding("**Model:** SRE,\ndimension 6 · **Decision:** proposed")
 assert wrapped.model == "sre" and wrapped.dimension == "dimension 6"
+for ref in ("dimension 6", "dimension 6.", "**dimension 6**", "**dimension 6.**",
+            "Dimension 6 · **Decision:** proposed", "dimension 6\n**Links.** S-04"):
+    assert parse_finding("**Model:** sre, " + ref).dimension == "dimension 6", ref
+for ref in ("`error_semantics`", "dimension error_semantics.", "error_semantics\n**Decision:** proposed", "dimension `error_semantics`",
+            "**dimension error_semantics** · **Decision:** proposed"):
+    assert parse_finding("**Model:** observability, " + ref).dimension == "dimension error_semantics", ref
+for version in (1, 2):
+    ref = parse_finding(f"**Model:** observability, **dimension 4**, model\nversion {version}.")
+    assert ref.dimension == f"dimension 4, model version {version}"
 assert parse_finding("**Model:** sre\n\n**Links.** none").dimension is None
+assert parse_finding("**Model:** sre · **Decision:** proposed").dimension is None
 assert not parse_finding("**What we see.** E-301").malformed
 for kind, decision in [("observability", "D-14"), ("sre", "D-11"), ("combined", "D-22")]:
     exercise(kind, decision)
