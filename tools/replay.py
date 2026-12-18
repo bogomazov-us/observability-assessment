@@ -52,6 +52,16 @@
         change. group, in this version its first check only, refuses before the freeze and when
         either file changed since, or the frozen rows, the record and the sheet disagree
 
+    tools/replay.py prepare --arm baseline|candidate --kit-commit C --runner DIR [--kit DIR] ...
+        story 3.1: under the engagement's lock, the type's run ledger (ROOT/replay/runs.yml, SRE:
+        ROOT/replay/sre/runs.yml) read whole, one to one with the inventory, continuing HEAD and
+        under the freeze; the kit read at C with git; the eligibility gate; then the run id
+        ARM-N assigned, the workspace DIR/TYPE-RUN registered in the deletion inventory before it
+        is made, made by handle (the snapshot's files verified, the working copies writable, the
+        state with stage 4 in draft and a replay block, CLAUDE.md from the 3.3a renderer, the kit
+        read-only, a local git repository with no remote), and the run appended to the ledger
+        last. A failure removes what was made; the registration stays for purge-check
+
     tools/replay.py withdraw D-NN [--repo DIR] [--decisions FILE]
         story 1.2a: under the engagement's lock, D-NN exactly one decision of the register and
         not the leave's own, the record naming the leave, no other withdrawal of it; then the
@@ -79,7 +89,7 @@ cannot be read, does not continue the copy committed at HEAD, or is missing whil
 there refuses (RT17); retained data not bound to the record's leave through the recorded
 transitions refuses (RT18). Every consumer of a snapshot (verify_store()) binds the manifest it
 reads to the inventory too: its leave, its date and the store's device (RT18).
-register_workspace() registers a workspace there before story 3.1's prepare makes it.
+register_workspace() registers a workspace there before prepare --arm (story 3.1) makes it.
 
 snapshot, eligibility and prepare, which publish, hold the engagement's lock (an exclusive flock
 on the repository's top folder; engagement_lock()) from after the retention check until they
@@ -3034,77 +3044,61 @@ def fresh_name(dir_fd, prefix, make):
     raise FileExistsError(f"no fresh temporary name with the prefix {prefix}")
 
 
-def write_snapshot(store, root, snap, text, seen, still=None):
-    """Publish in two steps, each to a name this invocation made itself: the type's stage-4
-    folder, built under a fresh temporary name in the type's store folder with the INCOMPLETE
-    marker first, renamed into place; then the manifest, written to a fresh temporary file in the
-    type's replay/ folder and hard-linked to its name, which never replaces a file; last, the
-    marker is removed. The type's folders (sre/ in the store and under replay/) are made when
-    absent.
+class Publication:
+    """The rollback ledger of a publication made by handle, shared by write_snapshot() and
+    prepare (story 3.1): every folder opened (closed at close()), the path each is expected at and
+    its identity, and every object made, folder or file, at any depth, in the order made (a folder
+    before what it holds): [parent descriptor, name, is a folder, (device, inode) or None while
+    unverified, its own descriptor or None]. Each object is recorded the moment it is made, its
+    identity once read. still(when), when given, says why the publication's base folders are no
+    longer where they were registered (or None); seen holds the identities folders are opened to.
+    staged and marker are write_snapshot()'s stage-4 folder and its INCOMPLETE marker; prepare
+    has neither."""
 
-    Every step works by handle: the store and replay/ are opened as registered (seen: the store
-    as note_store() checked it, the repository and replay/ as the lock found them; open_folder(),
-    never through a link), and every folder, file, rename, link and removal is relative to them.
-    So the snapshot lands in the registered folders and nowhere else, wherever they are moved
-    meanwhile. still() is asked before the rename into place, before the marker is removed and
-    after: a reason (the folders are no longer at their paths) undoes the publication (Moved).
-    Every object it makes, folder or file at any depth, is recorded the moment it is made, its
-    identity once read. A failure removes what this invocation made, and only that, by the same
-    handles (undo()), and raises PublishError with whatever could not be removed, named where it
-    is now. An interruption
-    between the steps leaves the marker, or one half, which the next snapshot refuses (RS18)."""
-    t = snap.assessment
-    if not WRITE_FD:
-        raise PublishError("this system cannot write relative to a folder opened without following a link "
-                           "(dir_fd for mkdir, rename, link, unlink, rmdir): nothing is written", [])
-    sub = TYPE_DIRS[t]
-    in_store = os.path.join(store, sub) if sub else store
-    final = os.path.join(in_store, STORE_STAGE)
-    replay_dir = os.path.join(root, "replay")
-    in_repo = os.path.join(replay_dir, sub) if sub else replay_dir
-    target = os.path.join(root, *MANIFESTS[t].split("/"))
-    fds, where, idents = [], {}, {}  # the folders opened (closed at the end), the path each is expected at, its identity
-    # every object made, folder or file, at any depth, in the order made (a folder before what it
-    # holds): [parent descriptor, name, is a folder, (device, inode) or None while unverified,
-    # its own descriptor or None]
-    made = []
-    staged = marker = None  # the entries of the stage-4 folder and of its INCOMPLETE marker
+    def __init__(self, seen, still=None):
+        self.seen, self.still = seen, still
+        self.fds, self.where, self.idents, self.made = [], {}, {}, []
+        self.staged = self.marker = None
 
-    def opened(fd, path):
-        fds.append(fd)
-        where[fd] = path
+    def close(self):
+        for fd in self.fds:
+            os.close(fd)
+
+    def opened(self, fd, path):
+        self.fds.append(fd)
+        self.where[fd] = path
         st = os.fstat(fd)
-        idents[fd] = (st.st_dev, st.st_ino)
+        self.idents[fd] = (st.st_dev, st.st_ino)
         return fd
 
-    def created(parent, name, is_dir):
+    def created(self, parent, name, is_dir):
         """Record an object the moment it is made, before anything else is done with it: until
         its identity is read it is unverified, which the undo leaves and never counts removed."""
         entry = [parent, name, is_dir, None, None]
-        made.append(entry)
+        self.made.append(entry)
         return entry
 
-    def file_made(parent, name, pin=False):
+    def file_made(self, parent, name, pin=False):
         """write_at()'s hook: the file is recorded as made, then its identity read from its
         descriptor."""
         def hook(fd):
-            entry = created(parent, name, False)
+            entry = self.created(parent, name, False)
             st = os.fstat(fd)
             entry[3] = (st.st_dev, st.st_ino)
             if pin:  # keep the inode allocated through the last identity check
-                fds.append(os.dup(fd))
+                self.fds.append(os.dup(fd))
         return hook
 
-    def require_file(entry):
+    def require_file(self, entry):
         parent, name, _, ident, _ = entry
         got, why = entry_in(parent, name)
         if why or got is None or got[:2] != ident:
-            raise OSError(f"{shown(parent, name)}: {why or 'no longer the file made here'}")
+            raise OSError(f"{self.shown(parent, name)}: {why or 'no longer the file made here'}")
 
-    def restore_marker():
+    def restore_marker(self):
         # Use the original descriptor even if the stage folder moved. Never
         # overwrite another entry, including a replacement marker.
-        fd = staged[4]
+        fd = self.staged[4]
         try:
             got, why = entry_in(fd, INCOMPLETE)
             if why:
@@ -3112,11 +3106,11 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             if got is not None:
                 return None
             write_at(fd, INCOMPLETE, b"", 0o600)
-            return f"{shown(fd, INCOMPLETE)} (restored after incomplete rollback)"
+            return f"{self.shown(fd, INCOMPLETE)} (restored after incomplete rollback)"
         except Exception as x:
-            return f"{where.get(fd, '?')}/{INCOMPLETE} (could not confirm or restore the incomplete marker: {x})"
+            return f"{self.where.get(fd, '?')}/{INCOMPLETE} (could not confirm or restore the incomplete marker: {x})"
 
-    def folder(parent, name, path):
+    def folder(self, parent, name, path):
         """name in the folder parent, made when absent (recorded at once, its identity once it is
         opened), opened by handle."""
         got, why = entry_in(parent, name)
@@ -3125,35 +3119,33 @@ def write_snapshot(store, root, snap, text, seen, still=None):
         entry = None
         if got is None:
             os.mkdir(name, 0o700, dir_fd=parent)
-            entry = created(parent, name, True)
-        fd, why = sub_folder(parent, name, path, seen)
+            entry = self.created(parent, name, True)
+        fd, why = sub_folder(parent, name, path, self.seen)
         if why or fd is None:
             raise OSError(why or f"{path} does not exist")
-        opened(fd, path)
+        self.opened(fd, path)
         if entry is not None:
-            entry[3], entry[4] = idents[fd], fd
+            entry[3], entry[4] = self.idents[fd], fd
         return fd
 
-    def shown(parent, name):
-        registered = os.path.join(where[parent], name)
+    def shown(self, parent, name):
+        registered = os.path.join(self.where[parent], name)
         now = where_now(parent)
-        if now == where[parent]:
+        if now == self.where[parent]:
             return registered
         return (f"{registered} (its folder is no longer there: it is now at {now})" if now else
                 f"{registered} (its folder is no longer there, and where it is now cannot be told)")
 
-    def moved(when):
-        """Why a folder of the publication is not where it is expected: the repository or the
-        store at its path (still()), or any folder opened here (replay/, the type's folders,
-        the stage-4 folder and the folders under it) no longer the one opened. None when all
-        hold."""
-        why = still(when) if still is not None else None
+    def moved(self, when):
+        """Why a folder of the publication is not where it is expected: the base folders at their
+        paths (still()), or any folder opened here no longer the one opened. None when all hold."""
+        why = self.still(when) if self.still is not None else None
         if why:
             return why
-        for fd, path in where.items():
+        for fd, path in self.where.items():
             try:
                 st = os.stat(path, follow_symlinks=False)
-                same = (st.st_dev, st.st_ino) == idents[fd] and os.path.realpath(path) == path
+                same = (st.st_dev, st.st_ino) == self.idents[fd] and os.path.realpath(path) == path
             except OSError:
                 same = False
             if not same:
@@ -3161,24 +3153,28 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                         f"found {when})")
         return None
 
-    def check(when):
-        why = moved(when)
+    def check(self, when):
+        why = self.moved(when)
         if why:
             raise Moved(why)
 
-    def undo(e):
-        """Remove what this invocation made, and only that; never raises. Whether a folder was
-        moved is checked first, before anything is removed, so a folder the undo removes is never
-        taken for one moved. Then each object made is decided, a folder before what it holds: it
-        is left when it is unverified (made, its identity never read), when its name holds
-        another object or none (moved or deleted by someone else: never taken for removed, its
-        location given when it can be told), or when it cannot be checked; what a folder left
-        holds is left with it. The rest is removed, what a folder holds before the folder, each
-        only if its name still holds the object made (device, inode), and a folder only if empty: a
-        folder holding anything else, or anything left, is left too. What is not removed is
-        named, with why, a folder before what it holds."""
+    def undo(self, e):
+        """Remove what this invocation made, and only that; never raises an OSError of its own:
+        it raises PublishError, with the original failure. Whether a folder was moved is checked
+        first, before anything is removed, so a folder the undo removes is never taken for one
+        moved. Then each object made is decided, a folder before what it holds: it is left when it
+        is unverified (made, its identity never read), when its name holds another object or none
+        (moved or deleted by someone else: never taken for removed, its location given when it
+        can be told), or when it cannot be checked; what a folder left holds is left with it. A
+        folder kept is given its write permission back (0700), by its own descriptor, so that
+        what it holds can be removed (prepare makes the kit's folders read-only). The rest is
+        removed, what a folder holds before the folder, each only if its name still holds the
+        object made (device, inode), and a folder only if empty: a folder holding anything else,
+        or anything left, is left too. What is not removed is named, with why, a folder before
+        what it holds."""
+        made, staged, marker, where, shown = self.made, self.staged, self.marker, self.where, self.shown
         try:
-            why = str(e) if isinstance(e, Moved) else moved("after the failure")
+            why = str(e) if isinstance(e, Moved) else self.moved("after the failure")
         except Exception as x:
             why = f"whether the folders are still where they were opened cannot be checked after the failure ({x})"
         residual = {}  # the index of an object left in made: why
@@ -3205,6 +3201,12 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                 residual[i] = f"{os.path.join(where.get(parent, '?'), name)} (it cannot be checked: {x})"
             if i in residual and own is not None:
                 inside.add(own)
+        for i, (parent, name, is_dir, ident, own) in enumerate(made):
+            if is_dir and own is not None and i not in residual:
+                try:
+                    os.fchmod(own, 0o700)
+                except Exception:  # its removal below says what is left, and why
+                    pass
         under = set()  # the stage-4 folder and the folders made in it
         for m in made:
             if m is staged or m[0] in under:
@@ -3237,11 +3239,43 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                 residual[i] = f"{os.path.join(where.get(parent, '?'), name)} (its removal failed: {x})"
         left = [residual[i] for i in sorted(residual) if residual[i]]
         if staged is not None and staged[4] is not None and any(made[i] is staged for i in residual):
-            message = restore_marker()
+            message = self.restore_marker()
             if message:
                 left.append(message)
         raise PublishError(str(e), left, why) from e
 
+
+def write_snapshot(store, root, snap, text, seen, still=None):
+    """Publish in two steps, each to a name this invocation made itself: the type's stage-4
+    folder, built under a fresh temporary name in the type's store folder with the INCOMPLETE
+    marker first, renamed into place; then the manifest, written to a fresh temporary file in the
+    type's replay/ folder and hard-linked to its name, which never replaces a file; last, the
+    marker is removed. The type's folders (sre/ in the store and under replay/) are made when
+    absent.
+
+    Every step works by handle: the store and replay/ are opened as registered (seen: the store
+    as note_store() checked it, the repository and replay/ as the lock found them; open_folder(),
+    never through a link), and every folder, file, rename, link and removal is relative to them.
+    So the snapshot lands in the registered folders and nowhere else, wherever they are moved
+    meanwhile. still() is asked before the rename into place, before the marker is removed and
+    after: a reason (the folders are no longer at their paths) undoes the publication (Moved).
+    Every object it makes, folder or file at any depth, is recorded the moment it is made, its
+    identity once read (Publication). A failure removes what this invocation made, and only that,
+    by the same handles (Publication.undo()), and raises PublishError with whatever could not be
+    removed, named where it is now. An interruption
+    between the steps leaves the marker, or one half, which the next snapshot refuses (RS18)."""
+    t = snap.assessment
+    if not WRITE_FD:
+        raise PublishError("this system cannot write relative to a folder opened without following a link "
+                           "(dir_fd for mkdir, rename, link, unlink, rmdir): nothing is written", [])
+    sub = TYPE_DIRS[t]
+    in_store = os.path.join(store, sub) if sub else store
+    final = os.path.join(in_store, STORE_STAGE)
+    replay_dir = os.path.join(root, "replay")
+    in_repo = os.path.join(replay_dir, sub) if sub else replay_dir
+    target = os.path.join(root, *MANIFESTS[t].split("/"))
+    p = Publication(seen, still)
+    made, where, opened, created, file_made, folder = p.made, p.where, p.opened, p.created, p.file_made, p.folder
     try:
         try:
             sfd, why = open_folders(store, "", seen)
@@ -3254,11 +3288,11 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             opened(rfd, replay_dir)
             tfd = folder(sfd, sub, in_store) if sub else sfd
             tmp = fresh_name(tfd, f".{STORE_STAGE}.", lambda n: os.mkdir(n, 0o700, dir_fd=tfd))
-            staged = created(tfd, tmp, True)
+            staged = p.staged = created(tfd, tmp, True)
             top = opened(os.open(tmp, FOLDER_FLAGS, dir_fd=tfd), os.path.join(in_store, tmp))
-            staged[3], staged[4] = idents[top], top
+            staged[3], staged[4] = p.idents[top], top
             write_at(top, INCOMPLETE, b"", 0o600, file_made(top, INCOMPLETE, pin=True))
-            marker = made[-1]
+            marker = p.marker = made[-1]
             write_at(top, REFERENCE_EVIDENCE, snap.evidence, 0o444, file_made(top, REFERENCE_EVIDENCE))
             for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
                 inner = {"": folder(top, base, os.path.join(where[top], base))}
@@ -3271,7 +3305,7 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                             inner[nxt] = folder(inner[at], part, os.path.join(where[inner[at]], part))
                         at = nxt
                     write_at(inner[at], parts[-1], data, 0o444, file_made(inner[at], parts[-1]))  # never written again
-            check("before the snapshot is renamed into place")
+            p.check("before the snapshot is renamed into place")
             got, why = entry_in(tfd, STORE_STAGE)
             if why or got is not None:
                 raise FileExistsError(f"{final} appeared while the snapshot was written")
@@ -3294,35 +3328,39 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             part = fresh_name(mfd, ".manifest.", manifest_file)
             partial = made[-1]
             name = posixpath.basename(MANIFESTS[t])
-            require_file(partial)
+            p.require_file(partial)
             os.link(part, name, src_dir_fd=mfd, dst_dir_fd=mfd, follow_symlinks=False)
             made.append([mfd, name, False, partial[3], None])  # the same file, linked to its name
             linked = made[-1]
-            require_file(partial)
+            p.require_file(partial)
             os.unlink(part, dir_fd=mfd)
             made[:] = [m for m in made if m is not partial]
-            check("before the marker is removed")
-            require_file(linked)
-            require_file(marker)
+            p.check("before the marker is removed")
+            p.require_file(linked)
+            p.require_file(marker)
             os.unlink(INCOMPLETE, dir_fd=top)
             made[:] = [m for m in made if m is not marker]  # removed on purpose: never looked for by the undo
-            check("after the snapshot was published")
+            p.check("after the snapshot was published")
         except BaseException as e:  # an interruption too: what was made is removed
-            undo(e)
+            p.undo(e)
     finally:
-        for fd in fds:
-            os.close(fd)
+        p.close()
     return final, target
 
 
 def write_at(dir_fd, name, data, mode, made=None):
     """A new file name in the folder dir_fd, never an existing one and never through a link,
     flushed to disk. made(descriptor), when given, is called as soon as the file exists, before
-    anything is written (write_snapshot() records it there)."""
+    anything is written (write_snapshot() records it there). Its permission bits are mode exactly,
+    set on the descriptor (fchmod) and read back, whatever the process's umask: OSError otherwise."""
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
     with os.fdopen(fd, "wb") as f:
         if made is not None:
             made(f.fileno())
+        os.fchmod(f.fileno(), mode)
+        got = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
+        if got != mode:
+            raise OSError(errno.EPERM, f"{name} has the mode {got:o}, not {mode:o}")
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
@@ -3701,7 +3739,22 @@ def stored_hash(dir_fd, name, ident):
 
 
 def verify_store(retention, assessment, seen=None, locked=False):
-    """Story 2.3, FR6: the type's snapshot in the store against its manifest, from the store
+    """verify_store_metadata(), then verify_payload(): (the manifest or None, counts, refusals)."""
+    seen = {} if seen is None else seen
+    m, counts, out, todo = verify_store_metadata(retention, assessment, seen, locked)
+    if out:
+        return None, counts, out
+    out = verify_payload(retention.store, assessment, m, seen, todo)
+    return (None if out else m), counts, out
+
+
+def verify_store_metadata(retention, assessment, seen=None, locked=False):
+    """Steps 1 to 5 below, which open no stored file (folders are listed, entries checked with
+    lstat): (the manifest or None, counts, refusals, the files step 6 opens). prepare runs these
+    before the eligibility gate and step 6 (verify_payload()) after it (story 3.1), so that no
+    client payload is read for a run the gate refuses.
+
+    Story 2.3, FR6: the type's snapshot in the store against its manifest, from the store
     alone; no git, and nothing of the source repository is read. (the manifest or None, counts,
     refusals). Run after the retention check, and in this order; a step that refuses stops verify
     there, so that the manifest is never read for a publication that is not complete, and no
@@ -3728,18 +3781,18 @@ def verify_store(retention, assessment, seen=None, locked=False):
     seen = {} if seen is None else seen
     out = publication_refusals(store, root, assessment, seen, locked)
     if out:
-        return None, {}, out
+        return None, {}, out, []
     m, out = read_manifest(root, assessment, seen=seen)
     if out:
-        return None, {}, out
+        return None, {}, out, []
     out = provenance_refusals(retention, m, seen)
     if out:
-        return None, {}, out
+        return None, {}, out, []
     if any(m["combined"].values()) and not retention.shared_context:
         return None, {}, [Refusal("verify", "RM08", "the manifest is combined (" + ", ".join(
             k for k, v in m["combined"].items() if v) + "): its snapshot holds the other type's findings as "
             "context, and the leave does not cover shared context; the record lists both types in assessments, "
-            "or sets cross_type_context: true when the leave covers them")]
+            "or sets cross_type_context: true when the leave covers them")], []
     folder = store_folder(assessment)
     todo = []  # (shown path, folder from the store, name, (device, inode), sha256)
     counts = {}
@@ -3812,7 +3865,15 @@ def verify_store(retention, assessment, seen=None, locked=False):
                 os.close(fd)
         counts["attribution"] = 1
     if out:
-        return None, counts, out  # the inventory does not hold: no stored file is opened
+        return None, counts, out, []  # the inventory does not hold: no stored file is opened
+    return m, counts, [], todo
+
+
+def verify_payload(store, assessment, m, seen, todo):
+    """Step 6 of verify_store(): each file verify_store_metadata() listed (todo) opened from the
+    store down, held to the identities it recorded, and hashed (RM09 to RM11); then the reference
+    evidence index (D14), read and checked whole. [Refusal]."""
+    out = []
     for full, rel, name, ident, want in todo:
         fd, why = open_folders(store, rel, seen)
         if why:
@@ -3832,7 +3893,7 @@ def verify_store(retention, assessment, seen=None, locked=False):
         _, refusal = reference_evidence_ids(store, assessment, m, seen)
         if refusal:
             out.append(refusal)
-    return (None if out else m), counts, out
+    return out
 
 
 def provenance_refusals(retention, m, seen=None):
@@ -4359,7 +4420,7 @@ def record_text(m, assessment):
     return "".join(lines)
 
 
-def consumer(a, today, lock=False):
+def consumer(a, today, lock=False, payload=True):
     """The start every story 2.4 command shares: the retention check for the type; then, for a
     command that publishes (lock: eligibility, prepare), the engagement's lock (engagement_lock();
     RM22 when it cannot be taken); then verify_store() (the publication, the manifest through
@@ -4385,7 +4446,11 @@ def consumer(a, today, lock=False):
             if why:
                 print(Refusal(retention.root, "RM22", why), file=sys.stderr)
                 sys.exit(1)
-        m, _, rs = verify_store(retention, a.assessment, seen, locked=lock)
+        if payload:
+            m, _, rs = verify_store(retention, a.assessment, seen, locked=lock)
+            todo = None
+        else:  # prepare: the stored files are opened only once the eligibility gate holds
+            m, _, rs, todo = verify_store_metadata(retention, a.assessment, seen, locked=lock)
         if rs:
             for r in rs:
                 print(r, file=sys.stderr)
@@ -4393,7 +4458,7 @@ def consumer(a, today, lock=False):
     except BaseException:  # a refusal (SystemExit) too: the lock is released before it propagates
         release(held)
         raise
-    return retention, m, seen, held
+    return retention, m, seen, held, todo
 
 
 def release(held):
@@ -4403,7 +4468,7 @@ def release(held):
 
 
 def cmd_eligibility(a, today=None):
-    retention, m, seen, held = consumer(a, today, lock=True)
+    retention, m, seen, held, _ = consumer(a, today, lock=True)
     try:
         return eligibility_write(retention, m, seen, a.assessment)
     finally:
@@ -4476,34 +4541,82 @@ def eligibility_write(retention, m, seen, t):
 
 
 def cmd_prepare(a, today=None):
-    retention, m, seen, held = consumer(a, today, lock=True)
+    retention, m, seen, held, todo = consumer(a, today, lock=True, payload=False)
     try:
-        return prepare_locked(retention, m, seen, a.assessment, today)
+        return prepare_locked(retention, m, seen, a, today, held, todo)
     finally:
         release(held)
 
 
-def prepare_locked(retention, m, seen, t, today):
-    """prepare, under the engagement's lock, after verify_store() read the manifest: frozen, the
-    files against the freeze (frozen_check()); else the first prepare's check
-    (eligibility_gate(), the other type's frozen records read now, under the lock), then the freeze,
-    published once."""
-    target = os.path.join(retention.root, *MANIFESTS[t].split("/"))
+def prepare_locked(retention, m, seen, a, today, held, todo):
+    """prepare, under the engagement's lock, after verify_store() read the manifest, in phases; a
+    phase that refuses stops it. 1. The type's run ledger (story 3.1), read whole (RL01 to RL03),
+    continuing the copy committed at HEAD (RL04), every run registered in the inventory (RL03) and
+    prepared under the manifest's freeze (RL05: a ledger with runs and no freeze refuses before
+    anything is frozen). 2. With --arm, the kit at --kit-commit (RL06). 3. The eligibility gate:
+    frozen, the files against the freeze (frozen_check()); else the first prepare's check
+    (eligibility_gate(), the other type's frozen records read now, under the lock), then the
+    freeze, published once. The stored files are hashed (verify_payload(), todo from
+    verify_store_metadata()) only once the gate holds, before the freeze: no client payload is
+    read for a prepare the gate refuses. 4. With --arm, the run (prepare_run())."""
+    t = a.assessment
+
+    def payload_refused():
+        out = verify_payload(retention.store, t, m, seen, todo)
+        for r in out:
+            print(r, file=sys.stderr)
+        return bool(out)
+    root = retention.root
+    target = os.path.join(root, *MANIFESTS[t].split("/"))
+    ledger_at = os.path.join(root, *LEDGERS[t].split("/"))
+    doc, _, bad = read_ledger(root, t, seen)
+    inv = None
+    if not bad:
+        inv, _, why = read_inventory(root, seen)
+        bad = [("RL03", f"{why[0][0]} {why[0][1]}")] if why else []
+    if not bad:
+        broken = ledger_continuity(root, t, doc)
+        bad = [("RL04", f"{broken}: nothing is prepared")] if broken else []
+    if not bad and doc is not None:
+        bad = ledger_relations(doc, inv, m, t)
+    if bad:
+        for rule, msg in bad:
+            print(Refusal(ledger_at, rule, msg), file=sys.stderr)
+        return 1
+    kit = None
+    if a.arm:
+        kit, why = kit_at(a.kit, a.kit_commit)
+        if why:
+            print(Refusal(a.kit, "RL06", why), file=sys.stderr)
+            return 1
+        bound = next((e for e in (doc or {"runs": []})["runs"] if e["arm"] == a.arm), None)
+        if bound is not None and (bound["kit_commit"], bound["kit_tree"]) != (kit["commit"], kit["tree"]):
+            print(Refusal(ledger_at, "RL12", f"the {a.arm} arm runs the kit at {bound['kit_commit']} (tree "
+                                             f"{bound['kit_tree']}, its first run {bound['run']}), and --kit-commit "
+                                             f"gives {kit['commit']} (tree {kit['tree']}): an arm's runs share one "
+                                             "kit commit and tree"), file=sys.stderr)
+            return 1
     if m.get("frozen") is not None:
         out = frozen_check(retention, t, m, seen)
         if out:
             for r in out:
                 print(r, file=sys.stderr)
             return 1
+        if payload_refused():
+            return 1
         both = m["frozen"]["attribution"] is not None
         print(f"eligibility frozen on {m['frozen']['date']}: the sheet{' and the reference attribution record' if both else ''} "
               f"{'are' if both else 'is'} the frozen {'ones' if both else 'one'}")
-        print("  the workspace and the run ledger come with story 3.1")
-        return 0
+        if not a.arm:
+            print("  a run's workspace: prepare --arm baseline|candidate --kit-commit C --runner DIR")
+            return 0
+        return prepare_run(retention, m, seen, held, a, today, doc, inv, kit)
     sheet, record, good, out = eligibility_gate(retention, t, m, seen)
     if out:
         for r in out:
             print(r, file=sys.stderr)
+        return 1
+    if payload_refused():
         return 1
     new = dict(m)
     new["frozen"] = {
@@ -4518,14 +4631,13 @@ def prepare_locked(retention, m, seen, t, today):
         return 1
     text = MANIFEST_HEAD + yaml.safe_dump(new, sort_keys=False, allow_unicode=True, width=10000)
     try:
-        replace_manifest(retention.root, t, text, seen)
+        replace_manifest(root, t, text, seen)
     except PublishError as e:
         left = (f"; its temporary file could not be removed and is left: {', '.join(e.residual)}: delete it (the next "
                 "prepare refuses while it is there, RM07)" if e.residual else "; its temporary file is removed")
         print(Refusal(target, "RM21", f"the freeze cannot be written ({e}): the manifest is as it was{left}"),
               file=sys.stderr)
         return 1
-    mine, _, _ = population(m)
     print(f"eligibility frozen in {MANIFESTS[t]} on {new['frozen']['date']}")
     print(f"  sheet: {sheet_path(t)}, sha256 {new['frozen']['sheet']['sha256']}")
     if record is not None:
@@ -4533,12 +4645,14 @@ def prepare_locked(retention, m, seen, t, today):
               f"{new['frozen']['attribution']['sha256']}; "
               + (", ".join(f"{k} {good[k]['type']}" for k in sorted(good)) or "no row"))
     print("  both arms run under these hashes; group refuses if either changes")
-    print("  the workspace and the run ledger come with story 3.1")
-    return 0
+    if not a.arm:
+        print("  a run's workspace: prepare --arm baseline|candidate --kit-commit C --runner DIR")
+        return 0
+    return prepare_run(retention, new, seen, held, a, today, doc, inv, kit)
 
 
 def cmd_group(a, today=None):
-    retention, m, seen, _ = consumer(a, today)
+    retention, m, seen, _, _ = consumer(a, today)
     out = frozen_check(retention, a.assessment, m, seen)
     if out:
         for r in out:
@@ -4570,6 +4684,20 @@ INVENTORY_ENTRIES = {  # part: the fields of each of its entries, each required
     "withdrawals": ("decision_ref", "withdrawn_ref", "date"),
     "purges": ("date", "attested_by", "decision_refs", "stores", "workspaces", "attested"),
 }
+# Parts written only once they have an entry (an inventory without one reads as one with none;
+# story 3.1): a preparation pending, recorded before prepare makes anything at the registered
+# path; its settlement, once the run is prepared, the workspace retained, or what was made
+# verified removed; and what a failed preparation's rollback could not remove. A preparation
+# pending and not settled, or a cleanup, stays unresolved until a purge confirmation reconciles
+# its workspace (purge-check --resolved; the confirmation's resolved).
+INVENTORY_OPTIONAL = {
+    "pending": ("path", "assessment", "run", "recorded"),
+    "settled": ("path", "assessment", "run", "outcome", "recorded"),
+    "cleanups": ("path", "assessment", "run", "residual", "recorded"),
+}
+# Fields an entry holds only when they have a value: the workspaces a confirmation reconciled.
+INVENTORY_ENTRY_OPTIONAL = {"purges": ("resolved",)}
+SETTLED = ("prepared", "retained", "rolled_back")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # What the tool cannot see, which the person attests at a purge (with any other item the leave
 # names, --attest, given again at the confirmation and recorded in it).
@@ -4616,6 +4744,8 @@ PURGE_RULES = {
     "RP08": "the confirmation cannot be written, or its write is not established on disk",
     "RP09": "a confirmation is recorded already and the items attested now are not exactly the items of the one "
             "retried",
+    "RP10": "a workspace has an unresolved cleanup: what a failed prepare could not remove is not reconciled "
+            "(--resolved PATH), so its deletion is not verified, whatever is at its path",
 }
 REAUTHORIZE_RULES = {
     "RA01": "the engagement repository's root cannot be found",
@@ -4636,9 +4766,8 @@ REAUTHORIZE_RULES = {
 
 
 class Indeterminate(PublishError):
-    """The file was published (renamed or linked into place), but its folder could not be flushed
-    to disk: whether it survives a crash is not established. Callers treat it as a failure to
-    write, never as a durable registration, and say that it may be there."""
+    """The file may be in place, but publication or durability could not be confirmed.
+    Callers cannot rely on either its absence or a durable registration."""
 
 
 def ref_text(v):
@@ -4677,8 +4806,9 @@ def inventory_refusals(doc, root=None):
         if k not in doc:
             out.append(("RI02", f"{k} is missing"))
     for k in doc:
-        if k not in INVENTORY_FIELDS:
-            out.append(("RI02", f"{k!r} is not a field of the inventory ({', '.join(INVENTORY_FIELDS)})"))
+        if k not in INVENTORY_FIELDS and k not in INVENTORY_OPTIONAL:
+            out.append(("RI02", f"{k!r} is not a field of the inventory ({', '.join(INVENTORY_FIELDS)}, and "
+                                f"{', '.join(INVENTORY_OPTIONAL)} once it has an entry)"))
     if "inventory" in doc and (type(doc["inventory"]) is not int or doc["inventory"] != INVENTORY_VERSION):
         out.append(("RI02", f"inventory is {INVENTORY_VERSION}, the version of its form; not {doc['inventory']!r}"))
     if out:
@@ -4702,18 +4832,24 @@ def inventory_refusals(doc, root=None):
         "stores": lambda v: isinstance(v, list) and all(path(x) for x in v),
         "workspaces": lambda v: isinstance(v, list) and all(path(x) for x in v),
         "attested": lambda v: isinstance(v, list) and len(v) > 0 and all(text(x) for x in v),
+        "residual": lambda v: isinstance(v, list) and len(v) > 0 and all(text(x) for x in v),
+        "outcome": lambda v: isinstance(v, str) and v in SETTLED,
+        "resolved": lambda v: isinstance(v, list) and len(v) > 0 and all(path(x) for x in v),
     }
-    for part, fields in INVENTORY_ENTRIES.items():
+    parts = dict(INVENTORY_ENTRIES, **{k: f for k, f in INVENTORY_OPTIONAL.items() if k in doc})
+    for part, fields in parts.items():
         entries = doc[part]
         if not isinstance(entries, list):
             out.append(("RI02", f"{part} is a list (empty when there is none), not {entries!r}"))
             continue
+        extra = INVENTORY_ENTRY_OPTIONAL.get(part, ())
         for n, e in enumerate(entries, 1):
             label = f"{part} entry {n}"
-            if not isinstance(e, dict) or set(e) != set(fields):
-                out.append(("RI02", f"{label} has exactly the fields {', '.join(fields)}"))
+            if not isinstance(e, dict) or set(e) - set(extra) != set(fields):
+                out.append(("RI02", f"{label} has exactly the fields {', '.join(fields)}"
+                                    + (f" (and {', '.join(extra)} when it has one)" if extra else "")))
                 continue
-            for k in fields:
+            for k in list(fields) + [x for x in extra if x in e]:
                 if not kinds[k](e[k]):
                     out.append(("RI02", f"{label}: {k} is malformed: {e[k]!r}"))
     if out:
@@ -4786,6 +4922,79 @@ def inventory_refusals(doc, root=None):
         for x in p["workspaces"]:
             if x not in ws:
                 out.append(("RI03", f"purges entry {n} names the workspace {x}, which is not registered"))
+    reg = {w["path"]: (w["assessment"], w["run"]) for w in doc["workspaces"]}
+    for part, what in (("pending", "the preparation pending of"), ("settled", "the settlement of"),
+                       ("cleanups", "the cleanup of")):
+        twice([c["path"] for c in doc.get(part, [])], what)
+        for n, c in enumerate(doc.get(part, []), 1):
+            if reg.get(c["path"]) != (c["assessment"], c["run"]):
+                out.append(("RI03", f"{part} entry {n} names {c['path']}, which is not the workspace registered for "
+                                    f"the {c['assessment']} run {c['run']}"))
+    # A preparation's lifecycle (story 3.1): registered, then pending (recorded before anything is
+    # made), then at most one of: settled (prepared, retained, rolled_back), or reconciled (the
+    # path in the resolved of the one confirmation that confirms that workspace deleted). A
+    # cleanup belongs to a pending preparation and is never settled. Each step on or after the one
+    # before it.
+    registered = {w["path"]: as_day(w["registered"]) for w in doc["workspaces"]}
+    pending = {c["path"]: as_day(c["recorded"]) for c in doc.get("pending", [])}
+    cleaned = {c["path"]: as_day(c["recorded"]) for c in doc.get("cleanups", [])}
+    settled = {c["path"]: as_day(c["recorded"]) for c in doc.get("settled", [])}
+    resolved = {x: (n, as_day(p["date"])) for n, p in enumerate(doc["purges"], 1) for x in p.get("resolved", [])}
+    for n, c in enumerate(doc.get("pending", []), 1):
+        day = registered.get(c["path"])
+        if day and pending[c["path"]] < day:
+            out.append(("RI03", f"pending entry {n}: {c['path']} is pending from {pending[c['path']]}, before it was "
+                                f"registered ({day})"))
+    for part, days in (("settled", settled), ("cleanups", cleaned)):
+        for n, c in enumerate(doc.get(part, []), 1):
+            if c["path"] not in pending:
+                out.append(("RI03", f"{part} entry {n} {'settles' if part == 'settled' else 'cleans up after'} "
+                                    f"{c['path']}, which has no preparation pending"))
+            elif days[c["path"]] < pending[c["path"]]:
+                out.append(("RI03", f"{part} entry {n}: {c['path']} is recorded on {days[c['path']]}, before its "
+                                    f"preparation was pending ({pending[c['path']]})"))
+            if part == "settled" and c["path"] in cleaned:
+                out.append(("RI03", f"settled entry {n} settles {c['path']}, which has a cleanup: what rollback left "
+                                    "is reconciled at a purge, never settled"))
+            if part == "settled" and c["path"] in resolved:
+                out.append(("RI03", f"settled entry {n} settles {c['path']}, which purges entry "
+                                    f"{resolved[c['path']][0]} reconciles: a preparation is settled or reconciled, "
+                                    "never both"))
+    twice([x for p in doc["purges"] for x in p.get("resolved", [])], "the reconciliation of")
+    for n, p in enumerate(doc["purges"], 1):
+        for x in p["workspaces"]:
+            if x in pending and x not in settled and x not in p.get("resolved", []):
+                out.append(("RI03", f"purges entry {n} confirms {x} deleted, whose preparation is not settled, "
+                                    "without reconciling it"))
+            if x in settled and as_day(p["date"]) < settled[x]:
+                out.append(("RI03", f"purges entry {n} confirms {x} deleted on {as_day(p['date'])}, before its "
+                                    f"preparation was settled ({settled[x]})"))
+        for x in p.get("resolved", []):
+            if x not in pending:
+                out.append(("RI03", f"purges entry {n} reconciles {x}, which has no preparation pending"))
+                continue
+            if x not in p["workspaces"]:
+                out.append(("RI03", f"purges entry {n} reconciles {x}, a workspace it does not confirm deleted"))
+            last = max(pending[x], cleaned.get(x, pending[x]))
+            if resolved[x][1] < last:
+                out.append(("RI03", f"purges entry {n} reconciles {x} on {resolved[x][1]}, before what it "
+                                    f"reconciles was recorded ({last})"))
+    return out
+
+
+def preparations_to_reconcile(doc):
+    """{path: why}: each registered workspace whose preparation is pending and not settled, or has
+    a cleanup, reconciled by a purge confirmation or not. Until one reconciles it (its resolved),
+    purge-check never takes it for deleted and refuses the confirmation (RP10)."""
+    settled = {c["path"] for c in doc.get("settled", [])}
+    out = {}
+    for c in doc.get("pending", []):
+        if c["path"] not in settled:
+            out[c["path"]] = (f"the preparation of the {c['assessment']} run {c['run']}, pending since "
+                              f"{as_day(c['recorded'])}, never settled: whether what it made is removed is not known")
+    for c in doc.get("cleanups", []):
+        out[c["path"]] = (f"a failed prepare of the {c['assessment']} run {c['run']} could not remove: "
+                          f"{'; '.join(c['residual'])} (recorded {as_day(c['recorded'])})")
     return out
 
 
@@ -4892,8 +5101,17 @@ def revoked(inv, ref):
     return None
 
 
-def publish_control(root, name, text, ident, mode, seen=None):
-    """ROOT/replay/NAME replaced by text, under the engagement's lock. Three outcomes, kept apart:
+class LedgerCommit:
+    """Rollback is safe until a link or rename may have made this run visible."""
+
+    def __init__(self):
+        self.state = "unpublished"
+        self.temporary = None
+
+
+def publish_control(root, name, text, ident, mode, seen=None, folder="replay", ledger=None):
+    """ROOT/FOLDER/NAME (replay/ by default; a run ledger's folder for story 3.1) replaced by text,
+    under the engagement's lock. Three outcomes, kept apart:
     - not published: PublishError, raised before the file is in place; the temporary file is
       removed, and named (residual) when it could not be;
     - published but not established on disk: Indeterminate, when the folder cannot be flushed
@@ -4908,7 +5126,7 @@ def publish_control(root, name, text, ident, mode, seen=None):
     flushed (fsync). seen carries the transaction's identities (the repository folder the lock is
     held on, and replay/ as the reads found it): the folders opened to publish must still be those,
     or nothing is published (CHANGED)."""
-    fd, why = open_folders(root, "replay", seen)
+    fd, why = open_folders(root, folder, seen)
     if why:
         raise PublishError(why, [])
 
@@ -4918,9 +5136,9 @@ def publish_control(root, name, text, ident, mode, seen=None):
         except FileNotFoundError:
             st = None
         if ident is None and st is not None:
-            raise OSError(f"replay/{name} appeared while it was written")
+            raise OSError(f"{folder}/{name} appeared while it was written")
         if ident is not None and (st is None or not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != ident):
-            raise OSError(f"replay/{name} is not the file read (another is there now)")
+            raise OSError(f"{folder}/{name} is not the file read (another is there now)")
 
     tmp, left = None, []
     try:
@@ -4948,20 +5166,38 @@ def publish_control(root, name, text, ident, mode, seen=None):
             finally:
                 os.close(tfd)
             same()
+            if ledger is not None:
+                # An interrupt can arrive after the system call but before Python
+                # resumes. Only a definite syscall failure permits rollback.
+                ledger.temporary = os.path.join(root, *folder.split("/"), tmp)
+                ledger.state = "uncertain"
             if ident is None:
                 os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
             else:
                 os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
                 tmp = None
-        except OSError as e:
+        except (OSError, KeyboardInterrupt) as e:
+            if ledger is None and isinstance(e, KeyboardInterrupt):
+                raise
+            message = getattr(e, "strerror", None) or str(e) or type(e).__name__
+            if ledger is not None and ledger.state == "uncertain":
+                # Even an I/O error can arrive after a successful rename. Only
+                # roll back if the previous ledger (or its absence) is confirmed.
+                try:
+                    same()
+                except OSError as check:
+                    if tmp is None or entry_in(fd, tmp) == (None, None):
+                        ledger.temporary = None
+                    raise Indeterminate(f"{message}: {check}", []) from e
+                ledger.state = "unpublished"
             if tmp is not None:
                 try:
                     os.unlink(tmp, dir_fd=fd)
                 except FileNotFoundError:
                     pass
                 except OSError:
-                    left.append(os.path.join(root, "replay", tmp))
-            raise PublishError(e.strerror or str(e), left) from e
+                    left.append(os.path.join(root, *folder.split("/"), tmp))
+            raise PublishError(message, left) from e
         # Published. The temporary name a link left is removed; a failure there is reported apart.
         if tmp is not None:
             try:
@@ -4969,11 +5205,15 @@ def publish_control(root, name, text, ident, mode, seen=None):
             except FileNotFoundError:
                 pass
             except OSError:
-                left.append(os.path.join(root, "replay", tmp))
+                left.append(os.path.join(root, *folder.split("/"), tmp))
+        if ledger is not None and not left:
+            ledger.temporary = None
         try:
             os.fsync(fd)
+            if ledger is not None:
+                ledger.state = "committed"
         except OSError as e:
-            raise Indeterminate(f"replay/{name} is published, but replay/ cannot be flushed to disk "
+            raise Indeterminate(f"{folder}/{name} is published, but {folder}/ cannot be flushed to disk "
                                 f"({e.strerror or e}): whether it survives a crash is not established", left) from e
     finally:
         os.close(fd)
@@ -5038,15 +5278,16 @@ def settle(root, ident, seen=None):
     return None
 
 
-def committed_inventory(root):
-    """The inventory as committed at HEAD, read with one git command: (its text or None when HEAD
+def committed_inventory(root, rel=INVENTORY):
+    """The inventory (or another control file, rel: a run ledger, story 3.1) as committed at HEAD,
+    read with one git command: (its text or None when HEAD
     has none or there is no commit yet, None) or (None, why git cannot tell). Only the copy at
     HEAD is compared: an inventory restored before it was ever committed, a copy restored and
     committed again, or a copy on another branch only, is not seen (tools/replay.md, "What the
     inventory guarantees")."""
     try:
         r = subprocess.run(["git", "-C", root, "cat-file", "--batch"], capture_output=True,
-                           input=f"HEAD:{INVENTORY}\n".encode())
+                           input=f"HEAD:{rel}\n".encode())
     except OSError as e:
         return None, f"git cannot be run ({e.strerror or e})"
     if r.returncode != 0:
@@ -5078,8 +5319,8 @@ def inventory_continuity(root, inv):
     if inv is None:
         return ("HEAD holds the inventory and the working tree has none: a missing inventory is never taken for an "
                 "empty one; restore it from git")
-    for part in INVENTORY_ENTRIES:
-        if inv[part][:len(old[part])] != old[part]:
+    for part in list(INVENTORY_ENTRIES) + list(INVENTORY_OPTIONAL):
+        if inv.get(part, [])[:len(old.get(part, []))] != old.get(part, []):
             return (f"its {part} do not continue the copy committed at HEAD: an entry was removed or changed (an "
                     "older copy restored?); entries are only ever added: restore the latest from git")
     return None
@@ -5215,7 +5456,7 @@ def note_store(retention, today, seen=None):
 
 def register_workspace(retention, assessment, run, path, held, seen, today=None, decisions=None):
     """Register a run's workspace in the inventory before anything is made at its path or any
-    client data is copied into it (story 3.1's prepare calls this, then makes the workspace).
+    client data is copied into it (prepare --arm calls this, then makes the workspace).
     held is the descriptor engagement_lock() returned for retention.root (its identity in seen):
     the caller holds the lock. retention is the caller's; this function does not trust it to be
     fresh: once the lock is checked, it runs the retention check again, for the type, and uses
@@ -5742,8 +5983,9 @@ def cmd_purge_check(a, today=None):
                                       "(git rev-parse --show-toplevel)"), file=sys.stderr)
         return 1
     day = today or today_utc()
+    resolved = [os.path.normpath(x) if isinstance(x, str) and x else x for x in (a.resolved or [])]
     if not a.confirm:
-        return purge_locked(root, attested, None, day)
+        return purge_locked(root, attested, None, day, resolved=resolved)
     seen = {}
     lock, why = engagement_lock(root, seen)
     if why:
@@ -5755,7 +5997,7 @@ def cmd_purge_check(a, today=None):
         if why:
             print(Refusal(locked, "RP07", why), file=sys.stderr)
             return 1
-        return purge_locked(root, attested, a.attested_by.strip(), day, seen)
+        return purge_locked(root, attested, a.attested_by.strip(), day, seen, resolved)
     finally:
         release(lock)
 
@@ -5842,7 +6084,13 @@ def store_left(store, device):
     return [os.path.join(store, n) for n in names], names, None
 
 
-def purge_locked(root, attested, by, day, seen=None):
+def reconciled_item(path, why):
+    """The description a confirmation's attested items hold for a workspace it reconciles; the
+    reconciliation itself is the path in its resolved."""
+    return f"reconciled by hand, {path}: {why}"
+
+
+def purge_locked(root, attested, by, day, seen=None, resolved=()):
     """purge-check: list, then check what the tool can see, then (by, under the lock) record the
     confirmation. Listed: every store of the inventory and the one the record names, read as far
     as it can be (the record missing, damaged, expired or withdrawn); both types' store folders
@@ -5874,6 +6122,20 @@ def purge_locked(root, attested, by, day, seen=None):
         return 1
     doc = inv or empty_inventory()
     out = []
+    # A preparation pending and never settled, or what a failed prepare could not remove (a
+    # cleanup), is reconciled only by a person: --resolved PATH, recorded by path in the
+    # confirmation's resolved, its description among the items attested. Until a confirmation
+    # holds the path, the workspace is never taken for deleted, its path gone or not (RP10).
+    todo = preparations_to_reconcile(doc)
+    unknown = [x for x in resolved if x not in todo]
+    if unknown:
+        print(Refusal("purge-check", "RP06", f"--resolved {', '.join(map(str, unknown))}: the inventory records no "
+                                             "preparation pending or cleanup of that workspace"), file=sys.stderr)
+        return 1
+    resolved = sorted(set(resolved))
+    done_resolved = {x for p in doc["purges"] for x in p.get("resolved", [])}
+    attested = list(attested) + [reconciled_item(x, todo[x]) for x in resolved]
+    unresolved = {x: why for x, why in todo.items() if x not in done_resolved and x not in resolved}
     rdoc, rwhy = load_record(root)
     if rdoc is not None:
         rwhy = field_refusals(rdoc, os.path.join(root, RECORD))
@@ -5940,7 +6202,13 @@ def purge_locked(root, attested, by, day, seen=None):
                                           "where is not established, never taken for deleted"))
             print(f"  workspace {w['assessment']} {w['run']}: {p} cannot be checked")
             continue
+        pending = unresolved.get(p)
+        if pending is not None:
+            out.append(Refusal(p, "RP10", f"{pending}; delete what is left wherever it is now, then give --resolved {p}"))
         how, why = path_left(p, w["device"])
+        if how == "gone" and pending is not None:
+            print(f"  workspace {w['assessment']} {w['run']}: {p} not verified deleted: unresolved preparation")
+            continue
         if how == "gone":
             print(f"  workspace {w['assessment']} {w['run']}: {p} deleted")
             continue
@@ -5970,7 +6238,8 @@ def purge_locked(root, attested, by, day, seen=None):
     done_paths = {x for p in doc["purges"] for x in p["stores"]}
     done_ws = {x for p in doc["purges"] for x in p["workspaces"]}
     done_refs = {r for p in doc["purges"] for r in p["decision_refs"]}
-    confirmed = (paths or workspaces) and paths <= done_paths and workspaces <= done_ws and refs <= done_refs
+    confirmed = ((paths or workspaces) and paths <= done_paths and workspaces <= done_ws and refs <= done_refs
+                 and set(resolved) <= done_resolved)
     if by is None:
         print("  nothing the tool can see is left; "
               + ("the purge is confirmed already (above)" if confirmed else
@@ -5990,6 +6259,9 @@ def purge_locked(root, attested, by, day, seen=None):
         for p in covering[-1:]:
             new = [x for x in attested if x not in p["attested"]]
             lacking = [x for x in p["attested"] if x not in attested]
+            if set(p.get("resolved", [])) != set(resolved):  # also seen in the items: each has its description
+                new.append(f"resolved {', '.join(resolved) or 'nothing'}")
+                lacking.append(f"resolved {', '.join(p.get('resolved', [])) or 'nothing'}")
             if new or lacking:
                 what = "; ".join(
                     ([f"{', '.join(map(repr, new))} is not attested in it"] if new else [])
@@ -6008,9 +6280,16 @@ def purge_locked(root, attested, by, day, seen=None):
             return 1
         print("  confirmed already: the confirmation above is kept as it is; nothing is written")
         return 0
-    doc["purges"].append({"date": day.isoformat(), "attested_by": by, "decision_refs": sorted(refs - done_refs),
-                          "stores": sorted(paths), "workspaces": sorted(workspaces - done_ws),
-                          "attested": attested})
+    again = sorted(set(resolved) & done_resolved)
+    if again:  # a reconciliation belongs to the confirmation that recorded it, never to a later one
+        print(Refusal(inv_at, "RP06", f"--resolved {', '.join(again)}: reconciled already by an earlier confirmation; "
+                                      "nothing is written"), file=sys.stderr)
+        return 1
+    entry = {"date": day.isoformat(), "attested_by": by, "decision_refs": sorted(refs - done_refs),
+             "stores": sorted(paths), "workspaces": sorted(workspaces - done_ws), "attested": attested}
+    if resolved:
+        entry["resolved"] = list(resolved)
+    doc["purges"].append(entry)
     try:
         leftovers_note(write_inventory(root, doc, ident, seen))
     except PublishError as e:
@@ -6018,6 +6297,769 @@ def purge_locked(root, attested, by, day, seen=None):
         return 1
     print(f"purge confirmed on {day} by {by}: recorded in {INVENTORY}; processing under "
           f"{', '.join(sorted(refs - done_refs)) or 'no new leave'} refuses for good (RT16)")
+    return 0
+
+
+# ---- prepare: a run's workspace and the run ledger (story 3.1) ----
+
+# The run ledger of each type, in the engagement repository beside its manifest (control metadata,
+# no client data): every run prepare made, appended once, never removed. Run ids are per ledger.
+LEDGERS = {"observability": "replay/runs.yml", "sre": "replay/sre/runs.yml"}
+LEDGER_NAME = "runs.yml"
+LEDGER_VERSION = 1
+LEDGER_FIELDS = ("ledger", "assessment", "runs")
+RUN_FIELDS = ("run", "assessment", "arm", "kit_version", "kit_commit", "kit_tree", "workspace", "decision_ref",
+              "prepared", "frozen", "outcome", "collection")
+STATUS_FIELDS = ("outcome", "collection")  # set by later stories; the rest of an entry is its identity, never changed
+ARMS = ("baseline", "candidate")
+OUTCOMES = ("completed", "blocked", "failed", "stopped")  # null until the run ends
+COLLECTIONS = ("prepared", "running", "collected", "discarded")
+RUN_OF = re.compile(r"(baseline|candidate)-([1-9][0-9]{0,8})")
+KIT_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*")
+KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the kit this tool is part of
+KIT_DIR = "kit"
+INSTRUCTIONS = "CLAUDE.md"
+# git in a workspace or the kit reads no system or global configuration, and no replace ref.
+GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_REPLACE_OBJECTS": "1"}
+GIT_CONFIG = b"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n"
+LEDGER_HEAD = ("# The run ledger of a replay, written by tools/replay.py prepare (tools/replay.md, \"Prepare\").\n"
+               "# Control metadata, no client data: commit it, never edit or delete it. A run is appended once;\n"
+               "# its outcome and collection status are the only fields later steps set.\n")
+PREPARE_RULES = {
+    "RL01": "the run ledger cannot be read",
+    "RL02": "the run ledger is not a whole record of its form",
+    "RL03": "the ledger's runs contradict each other, its type, or the deletion inventory",
+    "RL04": "the ledger does not continue the copy committed at HEAD, or that cannot be checked",
+    "RL05": "the eligibility freeze does not hold for the ledger's runs",
+    "RL06": "the kit cannot be read at the arm's commit",
+    "RL07": "the run id is in the ledger or the inventory already",
+    "RL08": "a snapshot file cannot be copied into the workspace as the manifest lists it",
+    "RL09": "the state file's working copy cannot be made with only the permitted changes",
+    "RL10": "the workspace cannot be made",
+    "RL11": "the run cannot be appended to the ledger",
+    "RL12": "an arm's runs do not share one kit commit and tree",
+}
+
+
+class PrepareError(Exception):
+    """A step of making the workspace that refuses, under its rule; the undo keeps it as the cause."""
+
+    def __init__(self, rule, message):
+        super().__init__(message)
+        self.rule = rule
+
+
+def frozen_of(m):
+    """The freeze a run is prepared under, as its ledger entry records it: {sheet, attribution}
+    (the SHA-256 of the frozen sheet, and of the frozen reference attribution record or null), or
+    None when the manifest has no freeze."""
+    fz = m.get("frozen")
+    if fz is None:
+        return None
+    return {"sheet": fz["sheet"]["sha256"], "attribution": (fz["attribution"] or {}).get("sha256")}
+
+
+def ledger_refusals(doc, assessment):
+    """[(rule, message)]: RL02 when doc is not a whole run ledger of its form, every run with
+    exactly its fields, each of its kind; then RL03 when it contradicts itself or its type: a
+    ledger or a run of another type, a run id that is not its arm's (ARM-N), a run id or a
+    workspace given twice."""
+    if not isinstance(doc, dict):
+        return [("RL02", "the ledger is a mapping of " + ", ".join(LEDGER_FIELDS))]
+    if holds_malformed(doc):
+        return [("RL02", "the ledger holds a value its YAML tag cannot hold")]
+    out = [("RL02", f"{k} is missing") for k in LEDGER_FIELDS if k not in doc]
+    out += [("RL02", f"{k!r} is not a field of the ledger ({', '.join(LEDGER_FIELDS)})") for k in doc
+            if k not in LEDGER_FIELDS]
+    if "ledger" in doc and (type(doc["ledger"]) is not int or doc["ledger"] != LEDGER_VERSION):
+        out.append(("RL02", f"ledger is {LEDGER_VERSION}, the version of its form; not {doc['ledger']!r}"))
+    if "assessment" in doc and doc["assessment"] not in TYPES:
+        out.append(("RL02", f"assessment is {' or '.join(TYPES)}, not {doc['assessment']!r}"))
+    if "runs" in doc and not isinstance(doc["runs"], list):
+        out.append(("RL02", f"runs is a list (empty when there is none), not {doc['runs']!r}"))
+    if out:
+        return out
+
+    def sha(v):
+        return isinstance(v, str) and SHA256.fullmatch(v) is not None
+
+    kinds = {
+        "run": lambda v: isinstance(v, str) and RUN_OF.fullmatch(v) is not None,
+        "assessment": lambda v: isinstance(v, str) and v in TYPES,
+        "arm": lambda v: isinstance(v, str) and v in ARMS,
+        "kit_version": lambda v: isinstance(v, str) and KIT_VERSION.fullmatch(v) is not None,
+        "kit_commit": lambda v: isinstance(v, str) and COMMIT_ID.fullmatch(v) is not None,
+        "kit_tree": lambda v: isinstance(v, str) and COMMIT_ID.fullmatch(v) is not None,
+        "workspace": lambda v: isinstance(v, str) and path_ok(v) and os.path.isabs(v) and os.path.normpath(v) == v,
+        "decision_ref": is_ref,
+        "prepared": lambda v: as_day(v) is not None,
+        "frozen": lambda v: (isinstance(v, dict) and set(v) == {"sheet", "attribution"} and sha(v["sheet"])
+                             and (v["attribution"] is None or sha(v["attribution"]))),
+        "outcome": lambda v: v is None or (isinstance(v, str) and v in OUTCOMES),
+        "collection": lambda v: isinstance(v, str) and v in COLLECTIONS,
+    }
+    for n, e in enumerate(doc["runs"], 1):
+        if not isinstance(e, dict) or set(e) != set(RUN_FIELDS):
+            out.append(("RL02", f"runs entry {n} has exactly the fields {', '.join(RUN_FIELDS)}"))
+            continue
+        for k in RUN_FIELDS:
+            if not kinds[k](e[k]):
+                out.append(("RL02", f"runs entry {n}: {k} is malformed: {e[k]!r}"))
+    if out:
+        return out
+    if doc["assessment"] != assessment:
+        out.append(("RL03", f"the ledger is the {doc['assessment']} type's, and it is read for {assessment}: each type "
+                            "has its own ledger"))
+    ids, paths = set(), set()
+    for n, e in enumerate(doc["runs"], 1):
+        if e["assessment"] != doc["assessment"]:
+            out.append(("RL03", f"runs entry {n} ({e['run']}) is of the {e['assessment']} type, in the "
+                                f"{doc['assessment']} ledger"))
+        if RUN_OF.fullmatch(e["run"]).group(1) != e["arm"]:
+            out.append(("RL03", f"runs entry {n}: the run id {e['run']} is not of its arm, {e['arm']}"))
+        if e["run"] in ids:
+            out.append(("RL03", f"the run {e['run']} is listed twice: a run id is never reused"))
+        if e["workspace"] in paths:
+            out.append(("RL03", f"the workspace {e['workspace']} is listed twice"))
+        ids.add(e["run"])
+        paths.add(e["workspace"])
+    kits = {}
+    for e in doc["runs"]:
+        first = kits.setdefault(e["arm"], e)
+        if (e["kit_commit"], e["kit_tree"]) != (first["kit_commit"], first["kit_tree"]):
+            out.append(("RL12", f"the run {e['run']} runs the kit at {e['kit_commit']}, and the {e['arm']} arm's first "
+                                f"run {first['run']} at {first['kit_commit']}: an arm's runs share one kit commit and "
+                                "tree"))
+    return out
+
+
+def ledger_relations(doc, inv, m, assessment):
+    """[(rule, message)], the ledger's runs against the deletion inventory and the manifest, one to
+    one: RL03 when a run has no workspace registered for it in the inventory (the same type, run
+    id, path, leave and day); then RL05 when a run is in the ledger and the manifest has no freeze
+    (eligibility would be frozen after a run was prepared), or a run was prepared under another
+    freeze (its sheet's or record's hash not the manifest's) or before it."""
+    out = []
+    reg = {(w["assessment"], w["run"]): w for w in (inv or empty_inventory())["workspaces"]}
+    for e in doc["runs"]:
+        w = reg.get((assessment, e["run"]))
+        if w is None:
+            out.append(("RL03", f"the run {e['run']} has no workspace registered in the inventory ({INVENTORY}): a "
+                                "workspace is registered before it is made"))
+        elif (w["path"], w["decision_ref"], as_day(w["registered"])) != (e["workspace"], e["decision_ref"],
+                                                                           as_day(e["prepared"])):
+            out.append(("RL03", f"the run {e['run']} is not the workspace the inventory registered for it "
+                                f"({w['path']} under {w['decision_ref']} on {as_day(w['registered'])}; the ledger has "
+                                f"{e['workspace']} under {e['decision_ref']} on {e['prepared']})"))
+    if out or not doc["runs"]:
+        return out
+    fz = frozen_of(m)
+    if fz is None:
+        return [("RL05", f"the ledger holds {len(doc['runs'])} run(s), and the manifest has no freeze: eligibility is "
+                         "frozen at the first prepare, before any run, and never after one (a manifest from before "
+                         "the freeze restored?)")]
+    for e in doc["runs"]:
+        if e["frozen"] != fz:
+            out.append(("RL05", f"the run {e['run']} was prepared under the freeze {e['frozen']}, and the manifest's is "
+                                f"{fz}: both arms run under one freeze"))
+        elif as_day(e["prepared"]) < as_day(m["frozen"]["date"]):
+            out.append(("RL05", f"the run {e['run']} was prepared on {e['prepared']}, before the freeze of "
+                                f"{m['frozen']['date']}"))
+    return out
+
+
+def read_ledger(root, assessment, seen=None):
+    """The type's run ledger, read with read_control() (never through a link, a regular file, the
+    file opened the one checked): (the ledger or None when confirmed absent, its identity or None,
+    [(rule, message)]). A key given twice refuses (RL01); it is checked whole (ledger_refusals())."""
+    rel = LEDGERS[assessment]
+    where = os.path.join(root, *rel.split("/"))
+    data, st, why = read_control(root, rel, seen)
+    if why:
+        return None, None, [("RL01", f"{why}: the run ledger cannot be read")]
+    if data is None:
+        return None, None, []
+    try:
+        doc = yaml.load(data.decode("utf-8"), Loader=Loader)
+    except DuplicateKey as e:
+        return None, None, [("RL01", f"{where}: {e}")]
+    except (yaml.YAMLError, UnicodeError, ValueError, TypeError, AttributeError, OverflowError, RecursionError) as e:
+        return None, None, [("RL01", f"{where} is not YAML: {(str(e).splitlines() or [type(e).__name__])[0]}")]
+    wrong = ledger_refusals(doc, assessment)
+    if wrong:
+        return None, None, wrong
+    return doc, (st.st_dev, st.st_ino), []
+
+
+def ledger_continuity(root, assessment, doc):
+    """Why the working ledger doc (None: absent) does not continue the copy committed at HEAD, or
+    None. Runs are only ever appended, and a run's identity (every field but its outcome and
+    collection status) never changes: each committed run is the run at its place now."""
+    text, why = committed_inventory(root, LEDGERS[assessment])
+    if why:
+        return f"whether the ledger continues the copy committed at HEAD cannot be checked ({why})"
+    if text is None:
+        return None
+    try:
+        old = yaml.load(text, Loader=Loader)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+        old = None
+    if ledger_refusals(old, assessment):
+        return "the copy committed at HEAD is not a whole ledger of this type: it cannot be compared"
+    if doc is None:
+        return "HEAD holds the ledger and the working tree has none: a missing ledger is never taken for an empty one"
+    for n, e in enumerate(old["runs"]):
+        now = doc["runs"][n] if n < len(doc["runs"]) else None
+        if now is None or any(now[k] != e[k] for k in RUN_FIELDS if k not in STATUS_FIELDS):
+            return (f"the run {e['run']} committed at HEAD is not the run at its place now: a run was removed or "
+                    "changed (an older ledger restored?); runs are only ever appended")
+    return None
+
+
+def next_run(arm, doc, inv, assessment):
+    """The run id prepare assigns: ARM-N, N one more than the highest of the arm's ids in the
+    ledger and in the inventory's registrations of the type (a preparation that failed after its
+    registration keeps its id: it is never given again)."""
+    ns = [0]
+    for run in [e["run"] for e in (doc or {"runs": []})["runs"]] + [
+            w["run"] for w in (inv or empty_inventory())["workspaces"] if w["assessment"] == assessment]:
+        got = RUN_OF.fullmatch(run)
+        if got and got.group(1) == arm:
+            ns.append(int(got.group(2)))
+    return f"{arm}-{max(ns) + 1}"
+
+
+def kit_version(readme):
+    """The kit version from its README status table, as scripts/version.sh reads it (the third
+    column of the first row after the fourth line that holds a version), or None."""
+    for line in readme.decode("utf-8", "replace").splitlines()[4:]:
+        cells = line.split("|")
+        if len(cells) > 2 and re.search(r"[0-9]+\.[0-9]+\.[0-9]+", cells[2]):
+            v = re.sub(r"\s", "", cells[2])
+            return v if KIT_VERSION.fullmatch(v) else None
+    return None
+
+
+def kit_at(kit, rev):
+    """The kit at the arm's commit, read with git from the kit repository kit (nothing checked
+    out, no replace ref, no system or global configuration): ({commit, tree, version, files:
+    [(path, mode, bytes)]}, None) or (None, why). Every entry is a regular file at a safe path:
+    a symbolic link, a submodule or an unsafe path refuses, never followed or written."""
+    if not is_text(rev) or not rev.strip() or rev.startswith("-"):
+        return None, f"--kit-commit names no commit: {rev!r}"
+
+    def git(*args, data=None):
+        try:
+            r = subprocess.run(["git", "-C", kit, *args], capture_output=True, input=data, env=dict(os.environ, **GIT_ENV))
+        except OSError as e:
+            raise HistoryError(f"git cannot be run ({e.strerror or e})") from e
+        if r.returncode != 0:
+            raise HistoryError(f"git {args[0]} fails: "
+                               f"{(r.stderr.decode('utf-8', 'replace').strip().splitlines() or [f'exit {r.returncode}'])[-1]}")
+        return r.stdout
+
+    try:
+        commit = git("rev-parse", "--verify", "--quiet", "--end-of-options", f"{rev}^{{commit}}").decode().strip()
+        tree = git("rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}").decode().strip()
+        listing = git("ls-tree", "-r", "-z", "--full-tree", commit)
+    except HistoryError as e:
+        return None, f"the kit repository {kit} has no commit {rev!r} ({e})"
+    entries = []
+    for rec in listing.split(b"\0"):
+        if not rec:
+            continue
+        meta, _, raw = rec.partition(b"\t")
+        mode, kind, oid = meta.decode("ascii").split()
+        path, why = unsafe(raw)
+        if why:
+            return None, f"the kit's tree at {commit[:12]} holds an unsafe path {shown(raw)}: {why}"
+        if mode == "120000":
+            return None, f"the kit's tree at {commit[:12]} holds a symbolic link, {path}: never followed or written"
+        if kind != "blob" or mode not in ("100644", "100755"):
+            return None, f"the kit's tree at {commit[:12]} holds {path}, of mode {mode} ({kind}), not a file"
+        entries.append((path, mode, oid))
+    try:
+        out = git("cat-file", "--batch", data="".join(f"{oid}\n" for _, _, oid in entries).encode())
+    except HistoryError as e:
+        return None, f"the kit's files at {commit[:12]} cannot be read ({e})"
+    files, at = [], 0
+    for path, mode, oid in entries:
+        head_end = out.find(b"\n", at)
+        head = out[at:head_end].split() if head_end >= 0 else []
+        if len(head) != 3 or head[0].decode() != oid or head[1] != b"blob" or not head[2].isdigit():
+            return None, f"the kit's file {path} at {commit[:12]} cannot be read"
+        size = int(head[2])
+        data = out[head_end + 1:head_end + 1 + size]
+        if len(data) != size:
+            return None, f"the kit's file {path} at {commit[:12]} cannot be read whole"
+        files.append((path, mode, data))
+        at = head_end + 1 + size + 1
+    readme = next((d for p, _, d in files if p == "README.md"), None)
+    version = kit_version(readme) if readme is not None else None
+    if version is None:
+        return None, f"the kit at {commit[:12]} states no version (README.md's status table): not a kit commit"
+    return {"commit": commit, "tree": tree, "version": version, "files": files}, None
+
+
+def working_state(data, arm, run):
+    """The state file's working copy, from its bytes at the input (verified against the manifest
+    before): the same text with stage 4's status set to draft and, at the end, a replay block
+    (replay: {arm, run}); every other byte, comments included, as it was. (text, None), or
+    (None, why) when it cannot be made so that it reads as the input's state with exactly those
+    two changes: not UTF-8 or YAML, not a block mapping, a key twice, a replay block already, no
+    single stage 4 with a status, stage 4 confirmed."""
+    try:
+        text = data.decode("utf-8")
+        node = yaml.compose(text, Loader=Loader)
+        doc = yaml.load(text, Loader=Loader)
+    except (UnicodeError, yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError, RecursionError) as e:
+        return None, f"it is not YAML ({(str(e).splitlines() or [type(e).__name__])[0]})"
+    if not isinstance(doc, dict) or not isinstance(node, yaml.MappingNode) or node.flow_style or holds_malformed(doc):
+        return None, "it is not a block mapping of the state's form"
+    if "replay" in doc:
+        return None, "it has a replay block already: the state at the input is never a replay's"
+    stages = next((v for k, v in node.value if isinstance(k, yaml.ScalarNode) and k.value == "stages"), None)
+    found = []
+    for item in (stages.value if isinstance(stages, yaml.SequenceNode) else []):
+        if not isinstance(item, yaml.MappingNode):
+            continue
+        keys = {k.value: v for k, v in item.value if isinstance(k, yaml.ScalarNode)}
+        if isinstance(keys.get("number"), yaml.ScalarNode) and keys["number"].value == str(REPLAYED):
+            found.append(keys.get("status"))
+    if len(found) != 1 or not isinstance(found[0], yaml.ScalarNode):
+        return None, f"it has no single stage {REPLAYED} with a status"
+    status = found[0]
+    if status.value == "confirmed":
+        return None, f"stage {REPLAYED} is confirmed in it: not the state at the input"
+    new = text[:status.start_mark.index] + "draft" + text[status.end_mark.index:]
+    new += ("" if new.endswith("\n") else "\n") + f"replay:\n  arm: {arm}\n  run: {run}\n"
+    want = dict(doc)
+    want["stages"] = [dict(s, status="draft") if isinstance(s, dict) and s.get("number") == REPLAYED else s
+                      for s in doc["stages"]]
+    want["replay"] = {"arm": arm, "run": run}
+    try:
+        got = yaml.load(new, Loader=Loader)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+        got = None
+    if got != want:
+        return None, ("the working copy would not read as the input's state with only stage 4's status (draft) and "
+                      "the replay block changed")
+    return new, None
+
+
+def stored_file(store, rel, seen):
+    """A file of the store at rel (from the store), read from its folder opened from the store
+    down, never through a link, each folder the one verify_store() checked (seen): (bytes, None)
+    or (None, why)."""
+    fd, why = open_folders(store, posixpath.dirname(rel), seen)
+    if why:
+        return None, why
+    try:
+        try:
+            ffd = os.open(posixpath.basename(rel), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        except OSError as e:
+            return None, f"cannot be opened ({e.strerror or e})"
+        try:
+            if not stat.S_ISREG(os.fstat(ffd).st_mode):
+                return None, "is not a regular file"
+            chunks = []
+            while True:
+                chunk = os.read(ffd, 1 << 20)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            return b"".join(chunks), None
+        except OSError as e:
+            return None, f"cannot be read ({e.strerror or e})"
+        finally:
+            os.close(ffd)
+    finally:
+        os.close(fd)
+
+
+def workspace_layout(m, assessment):
+    """(the working folder, the paths of the working copies) of the manifest's snapshot: the state
+    file (class state), the shared owner questions in the working folder, and every finding
+    (supplied, context, unattributed), each in findings/ of the working folder; by class and path
+    as the verified manifest gives them, never by a file's content. The type folder is the state
+    file's; for SRE the working folder is its parent."""
+    folder = posixpath.dirname(m["state"])
+    work = posixpath.dirname(folder) if assessment == "sre" else folder
+    questions = posixpath.join(work, "owner-questions.md") if work else "owner-questions.md"
+    writable = {e["path"] for e in m["snapshot"]["files"]
+                if e["class"] == "state" or e["class"] in FINDING_CLASSES or e["path"] == questions}
+    return work, writable
+
+
+def make_workspace(retention, m, seen, path, assessment, arm, run, kit, entry):
+    """The workspace at path, registered already, made by handle (Publication): opened from the
+    runner folder it was registered in (its device the one recorded), never through a link, each
+    object recorded the moment it is made. In order: the snapshot's files at the engagement's own
+    paths, each read from the store by handle and checked against the manifest's SHA-256 before it
+    is written, and read back after (RL08): read-only (0444), but the working copies (0644), the
+    state file transformed (working_state(), RL09); the working folder's findings/; the
+    instructions file from the 3.3a renderer (0444); the kit at the arm's commit (files 0444, or
+    0555 when executable); a local git repository with no remote (.git written by hand: HEAD,
+    config, objects/, refs/), checked with git; then the kit's folders made read-only (0555);
+    last, publish the ledger entry. Undo only while the ledger is known to be unpublished.
+    Keep the workspace if publication has succeeded or its outcome is uncertain.
+    The registration stays in the inventory whatever happens: purge-check lists the path."""
+    store, root = retention.store, retention.root
+    parent, name = os.path.dirname(path), os.path.basename(path)
+    work, writable = workspace_layout(m, assessment)
+    base = f"{store_folder(assessment)}/{SNAPSHOT_DIR}"
+
+    def still(when):
+        return lock_holds(root, root, seen, when)
+    p = Publication(seen, still)
+    ledger = LedgerCommit()
+    hashes = {}
+
+    def located():
+        """None when the workspace is still the folder prepare made, at its registered path (the
+        runner folder it was made in, by identity, and the entry there, by identity); else why
+        not, or why that cannot be told. Never undoes anything: a run the ledger may name stays."""
+        if top is None or top[3] is None or rfd is None:
+            return "the workspace's identity was never read"
+        try:
+            fd, why = open_folder(parent, None, parent, {})
+            if why:
+                return f"the runner folder {why}"
+            try:
+                st = os.fstat(fd)
+                if (st.st_dev, st.st_ino) != p.idents[rfd]:
+                    return f"the runner folder {parent} is not the folder the workspace was made in"
+                got, why = entry_in(fd, name)
+            finally:
+                os.close(fd)
+        except OSError as x:
+            return f"whether it is there cannot be checked ({x.strerror or x})"
+        if why:
+            return f"whether it is there cannot be checked ({why})"
+        if got is None:
+            return "nothing is at that path"
+        if tuple(got[:2]) != tuple(top[3]):
+            return "what is at that path is not the folder prepare made"
+        return None
+
+    top = rfd = None
+
+    def check_workspace(when):
+        p.check(when)
+        for item in p.made:
+            parent, name, is_dir, ident, _ = item
+            if is_dir:
+                continue
+            p.require_file(item)
+            expected = hashes.get((parent, name))
+            if expected is not None:
+                digest, why = stored_hash(parent, name, ident)
+                if why or digest != expected:
+                    raise PrepareError("RL10", f"{p.shown(parent, name)}: {why or 'changed after copying'}")
+
+    try:
+        try:
+            inv, _, why = read_inventory(root, seen)
+            reg = next((w for w in (inv or empty_inventory())["workspaces"]
+                        if (w["assessment"], w["run"], w["path"]) == (assessment, run, path)), None) if not why else None
+            if reg is None:
+                raise PrepareError("RL10", f"the inventory holds no registration of {path} for the {assessment} run "
+                                           f"{run}: nothing is made at a path purge-check cannot list")
+            rfd, why = open_folder(parent, None, parent, seen)
+            if why:
+                raise PrepareError("RL10", f"the runner folder {why}")
+            p.opened(rfd, parent)
+            if p.idents[rfd][0] != reg["device"] or os.path.realpath(parent) != parent:
+                raise PrepareError("RL10", f"the runner folder {parent} is not on the device the inventory recorded "
+                                           f"({reg['device']}), or is reached through a link now")
+            got, why = entry_in(rfd, name)
+            if why or got is not None:
+                raise PrepareError("RL10", f"{path} {why or 'is there already'}: a workspace is made once, by prepare")
+            os.mkdir(name, 0o700, dir_fd=rfd)
+            top = p.created(rfd, name, True)
+            wfd, why = sub_folder(rfd, name, path, seen)
+            if why or wfd is None:
+                raise PrepareError("RL10", why or f"{path} is not there after it was made")
+            p.opened(wfd, path)
+            top[3], top[4] = p.idents[wfd], wfd
+            inner = {"": wfd}
+
+            def into(rel):
+                at = ""
+                for part in [x for x in rel.split("/") if x]:
+                    nxt = posixpath.join(at, part)
+                    if nxt not in inner:
+                        inner[nxt] = p.folder(inner[at], part, os.path.join(path, *nxt.split("/")))
+                    at = nxt
+                return inner[at]
+
+            def place(rel, data, mode, want, rule):
+                dfd, leaf = into(posixpath.dirname(rel)), posixpath.basename(rel)
+                write_at(dfd, leaf, data, mode, p.file_made(dfd, leaf))
+                hashes[dfd, leaf] = want
+                got, why = stored_hash(dfd, leaf, p.made[-1][3])
+                if why or got != want:
+                    raise PrepareError(rule, f"{os.path.join(path, *rel.split('/'))}: the copy written "
+                                             + (why or f"has the SHA-256 {got}, not {want}"))
+            copies = 0
+            for e in m["snapshot"]["files"]:
+                data, why = stored_file(store, f"{base}/{e['path']}", seen)
+                if why or sha256(data) != e["sha256"]:
+                    raise PrepareError("RL08", f"{os.path.join(store, *base.split('/'), *e['path'].split('/'))} "
+                                               + (why or f"has the SHA-256 {sha256(data)}, not the manifest's "
+                                                         f"{e['sha256']}") + ": nothing more is copied")
+                if e["class"] == "state":
+                    text, why = working_state(data, arm, run)
+                    if why:
+                        raise PrepareError("RL09", f"{e['path']}: {why}")
+                    data = text.encode("utf-8")
+                place(e["path"], data, 0o644 if e["path"] in writable else 0o444, sha256(data),
+                      "RL09" if e["class"] == "state" else "RL08")
+                copies += e["path"] in writable
+            into(posixpath.join(work, "findings"))
+            sys.modules.setdefault("replay", sys.modules[__name__])  # one module, run as a script too
+            import replay_instructions  # the 3.3a renderer, which imports this module as replay
+            try:
+                text = replay_instructions.render(assessment, m["state"])
+            except (KeyError, ValueError, OSError) as x:
+                raise PrepareError("RL10", f"the instructions cannot be rendered ({x})") from x
+            place(INSTRUCTIONS, text.encode("utf-8"), 0o444, sha256(text.encode("utf-8")), "RL10")
+            kit_folders = [into(KIT_DIR)]
+            for rel, mode, data in kit["files"]:
+                had = set(inner)
+                dfd = into(posixpath.join(KIT_DIR, posixpath.dirname(rel)))
+                kit_folders += [inner[x] for x in inner if x not in had]
+                leaf = posixpath.basename(rel)
+                write_at(dfd, leaf, data, 0o555 if mode == "100755" else 0o444, p.file_made(dfd, leaf))
+                hashes[dfd, leaf] = sha256(data)
+            gfd = into(".git")
+            for leaf, data in (("HEAD", b"ref: refs/heads/main\n"), ("config", GIT_CONFIG)):
+                write_at(gfd, leaf, data, 0o644, p.file_made(gfd, leaf))
+            for rel in (".git/objects/info", ".git/objects/pack", ".git/refs/heads", ".git/refs/tags"):
+                into(rel)
+            check_workspace("before the workspace's repository is checked")
+            env = dict(os.environ, **GIT_ENV)
+            try:
+                top_git = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True,
+                                         env=env)
+                remotes = subprocess.run(["git", "-C", path, "remote"], capture_output=True, env=env)
+            except OSError as x:
+                raise PrepareError("RL10", f"git cannot be run in the workspace ({x.strerror or x})") from x
+            if (top_git.returncode != 0 or os.path.realpath(top_git.stdout.decode("utf-8", "replace").strip()) != path
+                    or remotes.returncode != 0 or remotes.stdout.strip()):
+                raise PrepareError("RL10", f"{path} is not a git repository of its own with no remote")
+            for fd in kit_folders:
+                os.fchmod(fd, 0o555)
+            # The workspace established on disk before the ledger can name it: every folder made
+            # (its entries), then the runner folder (the workspace's own entry).
+            try:
+                for fd in list(dict.fromkeys(inner.values())) + [rfd]:
+                    os.fsync(fd)
+            except OSError as x:
+                raise PrepareError("RL10", f"{path}: the workspace cannot be flushed to disk ({x.strerror or x}): the "
+                                           "run is not appended") from x
+            publish_ledger(retention, m, seen, assessment, entry, ledger, check_workspace)
+            return copies, located()
+        except BaseException as e:
+            if ledger.state == "unpublished":
+                p.undo(e)
+            state = "durably published" if ledger.state == "committed" else "publication or durability is uncertain"
+            temporary = f"; check temporary path {ledger.temporary}" if ledger.temporary else ""
+            where = located()
+            err = PrepareError("RL11", f"{run}: ledger {state} ({str(e) or type(e).__name__}); " + (
+                f"workspace retained at {path}" if where is None else
+                f"the workspace is not undone, and is not established at {path}: {where}") + temporary)
+            err.located = where
+            raise err from e
+    finally:
+        p.close()
+
+
+def publish_ledger(retention, m, seen, assessment, entry, ledger=None, check_workspace=None):
+    """The run appended to the type's ledger, under the engagement's lock, once its workspace is
+    made: the ledger read again (read_ledger()), and on that very read, before anything is
+    appended: its continuity with HEAD (RL04), the run id in neither the ledger nor (for another
+    path) the inventory (RL07), and the new ledger whole against the inventory and the freeze
+    (RL03, RL05); then published (publish_control(), RL11). Raises PrepareError."""
+    root = retention.root
+    rel = LEDGERS[assessment]
+    doc, ident, why = read_ledger(root, assessment, seen)
+    if why:
+        raise PrepareError(why[0][0], why[0][1])
+    broken = ledger_continuity(root, assessment, doc)
+    if broken:
+        raise PrepareError("RL04", f"{broken}: nothing is appended to it")
+    doc = doc or {"ledger": LEDGER_VERSION, "assessment": assessment, "runs": []}
+    inv, _, why = read_inventory(root, seen)
+    if why:
+        raise PrepareError("RL03", f"{why[0][0]} {why[0][1]}")
+    if any(e["run"] == entry["run"] for e in doc["runs"]):
+        raise PrepareError("RL07", f"the run {entry['run']} is in the ledger already: a run id is never reused")
+    clash = [w for w in inv["workspaces"] if (w["assessment"], w["run"]) == (assessment, entry["run"])
+             and w["path"] != entry["workspace"]]
+    if clash:
+        raise PrepareError("RL07", f"the run {entry['run']} is registered for another workspace ({clash[0]['path']})")
+    new = dict(doc, runs=doc["runs"] + [entry])
+    wrong = ledger_refusals(new, assessment) or ledger_relations(new, inv, m, assessment)
+    if wrong:
+        raise PrepareError(wrong[0][0], f"the ledger would not hold with the run appended: {wrong[0][1]}")
+    text = LEDGER_HEAD + yaml.safe_dump(new, sort_keys=False, allow_unicode=True, width=10000)
+    if check_workspace is not None:
+        check_workspace("before the run is appended to the ledger")
+    try:
+        leftovers_note(publish_control(root, LEDGER_NAME, text, ident, 0o644, seen, posixpath.dirname(rel), ledger))
+    except Indeterminate as e:
+        if ledger is not None:
+            ledger.state = "uncertain"
+            if e.residual:
+                ledger.temporary = e.residual[0]
+        raise PrepareError("RL11", str(e)) from e
+    except PublishError as e:
+        raise PrepareError("RL11", f"the run cannot be appended to {rel} ({publish_failure(e)})") from e
+
+
+def preparation_note(retention, seen, part, entry):
+    """An entry appended to the deletion inventory's part (pending, settled, cleanups) under the
+    engagement's lock, on the inventory as read now, which must continue its copy at HEAD; the
+    whole inventory checked before it is written (write_inventory()). (None, False) when it is
+    recorded durably; else (why, uncertain): uncertain when it may be published (Indeterminate,
+    or a failure after which the inventory cannot be read again), "published" when the write
+    failed yet the inventory read again holds the entry (whether that survives a crash is not
+    established), False only when the inventory read again shows it is not written."""
+    root = retention.root
+    inv, ident, why = read_inventory(root, seen)
+    if why:
+        return f"{why[0][0]} {why[0][1]}", False
+    broken = inventory_continuity(root, inv)
+    if broken:
+        return broken, False
+    doc = dict(inv or empty_inventory())
+    doc[part] = list(doc.get(part, [])) + [entry]
+    try:
+        leftovers_note(write_inventory(root, doc, ident, seen))
+    except PublishError as e:
+        if isinstance(e, Indeterminate):
+            return publish_failure(e), True
+        # A failure is "not written" only when the inventory read again shows it: an error can
+        # arrive after the rename took effect, as for the ledger.
+        again, _, why = read_inventory(root, seen)
+        if why:
+            return (f"{e}; whether it was published cannot be told: the inventory cannot be read again "
+                    f"({why[0][0]} {why[0][1]})"), True
+        if entry in (again or {}).get(part, []):
+            return f"{e}; yet the inventory read again holds it", "published"
+        return publish_failure(e), False
+    return None, False
+
+
+def record_cleanup(retention, seen, assessment, run, path, residual, day):
+    """What a failed preparation's rollback could not remove, recorded in the inventory's cleanups
+    before prepare returns: purge-check refuses (RP10) until a person reconciles it. If this
+    fails, the preparation pending recorded before anything was made stays unsettled, and
+    purge-check refuses it the same way. As preparation_note()."""
+    return preparation_note(retention, seen, "cleanups", {
+        "path": path, "assessment": assessment, "run": run, "residual": [str(x) for x in residual],
+        "recorded": day.isoformat()})
+
+
+def settle_preparation(retention, seen, assessment, run, path, outcome, day):
+    """The preparation pending at path settled (outcome: prepared, retained, rolled_back): only
+    once the ledger is committed, the workspace retained whole, or what was made verified
+    removed. As preparation_note(): unless it is uncertain, a failure leaves it pending."""
+    return preparation_note(retention, seen, "settled", {
+        "path": path, "assessment": assessment, "run": run, "outcome": outcome, "recorded": day.isoformat()})
+
+
+def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
+    """prepare --arm, under the engagement's lock, once the ledger, the kit and the eligibility gate
+    hold (m is the frozen manifest): the run id assigned, the workspace registered
+    (register_workspace(): RI), made and verified (make_workspace()), and the run appended to the
+    ledger (publish_ledger()). 0 or 1."""
+    t, arm, day = a.assessment, a.arm, today or today_utc()
+    where = os.path.join(retention.root, *LEDGERS[t].split("/"))
+    run = next_run(arm, doc, inv, t)
+    runner = a.runner
+    path = os.path.join(runner, f"{t}-{run}")
+    canonical, out = register_workspace(retention, t, run, path, held, seen, day, a.decisions)
+    if out:
+        for r in out:
+            print(r, file=sys.stderr)
+        return 1
+    # The preparation pending, durably, before anything is made at the path: whatever happens next
+    # (a crash, a cleanup that cannot be recorded), purge-check refuses (RP10) until it is settled
+    # or a person reconciles it.
+    why, uncertain = preparation_note(retention, seen, "pending", {"path": canonical, "assessment": t, "run": run,
+                                                                    "recorded": day.isoformat()})
+    if why:
+        known = {"published": "; the inventory read again holds it pending, so purge-check refuses (RP10) until a "
+                              f"person gives --resolved {canonical}",
+                 True: "; whether it is recorded pending is not established: if it is, purge-check refuses (RP10) "
+                       f"until a person gives --resolved {canonical}"}.get(uncertain, "")
+        print(Refusal(canonical, "RL10", f"the preparation cannot be recorded as pending in {INVENTORY} ({why}): "
+                                         f"nothing is made at {canonical}; it stays registered, and the run id {run} "
+                                         f"is never given again{known}"), file=sys.stderr)
+        return 1
+    entry = {"run": run, "assessment": t, "arm": arm, "kit_version": kit["version"], "kit_commit": kit["commit"],
+             "kit_tree": kit["tree"], "workspace": canonical,
+             "decision_ref": ref_text(retention.record["decision_ref"]), "prepared": day.isoformat(),
+             "frozen": frozen_of(m), "outcome": None, "collection": "prepared"}
+
+    def settle(outcome, located=None):
+        """A settlement only of what is established: a workspace prepared or retained is settled
+        only while it is still the folder made at its registered path (located None)."""
+        if located is not None:
+            return (f" The preparation stays pending in {INVENTORY}: the workspace is not established at its "
+                    f"registered path ({located}), so purge-check refuses (RP10) until a person reconciles it "
+                    f"and gives --resolved {canonical}.")
+        why, uncertain = settle_preparation(retention, seen, t, run, canonical, outcome, day)
+        if why is None:
+            return ""
+        if uncertain == "published":
+            return (f" The settlement ({outcome}) is in {INVENTORY} as read again, though its write reported a "
+                    f"failure ({why}): whether it survives a crash is not established.")
+        if uncertain:
+            return (f" Whether the settlement ({outcome}) is recorded in {INVENTORY} is not established ({why}): if "
+                    f"it is not, the preparation is pending and purge-check refuses (RP10) until a person gives "
+                    f"--resolved {canonical}.")
+        return (f" The settlement could not be written to {INVENTORY} ({why}): the preparation stays pending, and "
+                f"purge-check refuses (RP10) until a person gives --resolved {canonical}.")
+    try:
+        copies, located = make_workspace(retention, m, seen, canonical, t, arm, run, kit, entry)
+    except PrepareError as e:  # the ledger may hold the run: the workspace is never undone
+        print(Refusal(where, e.rule, str(e) + settle("retained", getattr(e, "located", "not checked"))),
+              file=sys.stderr)
+        return 1
+    except PublishError as e:
+        cause = e.__cause__
+        rule = cause.rule if isinstance(cause, PrepareError) else "RL10"
+        left = "; what it had made is removed" + (settle("rolled_back") if not e.residual else "")
+        if e.residual:
+            why, uncertain = record_cleanup(retention, seen, t, run, canonical, e.residual, day)
+            left = (f"; what could not be removed is left: {'; '.join(e.residual)}; "
+                    + (f"it is recorded in the inventory as an unresolved cleanup: purge-check refuses (RP10) until "
+                       f"a person deletes it and gives --resolved {canonical}" if why is None else
+                       f"{ {'published': 'it is in the inventory as read again, though its write failed', True: 'whether it is recorded in the inventory is not established'}.get(uncertain, 'it could not be recorded in the inventory')} "
+                       f"({why}); either way the preparation stays pending there, never settled, so purge-check "
+                       f"refuses (RP10) until a person deletes it and gives --resolved {canonical}"))
+        print(Refusal(canonical if rule in ("RL08", "RL09", "RL10") else where, rule,
+                      f"{e}{left}. The workspace stays registered in the inventory ({INVENTORY}), so purge-check "
+                      f"lists {canonical}; the run id {run} is never given again"), file=sys.stderr)
+        return 1
+    if located is not None:
+        print(Refusal(canonical, "RL10", f"the run {run} is appended to the ledger, but once it was the workspace "
+                                         f"was no longer established at {canonical}: {located}."
+                                         + settle("prepared", located)), file=sys.stderr)
+        return 1
+    print(f"run {run} prepared ({t}, arm {arm}): workspace {canonical}")
+    print(f"  kit {kit['version']} at {kit['commit']} (tree {kit['tree']}), read-only in {KIT_DIR}/")
+    print(f"  snapshot: {len(m['snapshot']['files'])} files, each verified against the manifest; {copies} working "
+          f"copies writable, the rest read-only; state {m['state']} with stage {REPLAYED} in draft and replay: "
+          f"{{arm: {arm}, run: {run}}}")
+    print(f"  instructions: {INSTRUCTIONS}; a local git repository with no remote")
+    print(f"  ledger: {LEDGERS[t]}, outcome none, collection prepared; registered in {INVENTORY}")
+    note = settle("prepared")
+    if note:
+        print(f"  note:{note}")
     return 0
 
 
@@ -6053,8 +7095,8 @@ def main(argv=None, today=None):
                    help=f"the assessment type whose snapshot is verified (default: {DEFAULT_TYPE})")
     for name, what in (("eligibility", "write the type's eligibility sheet (and, combined, its reference attribution "
                                         "record) from the reference in the store"),
-                       ("prepare", "in this version: check the filled sheet and record, and freeze their hashes in the "
-                                   "manifest at the first prepare (the workspace comes with story 3.1)"),
+                       ("prepare", "check the filled sheet and record, and freeze their hashes in the manifest at the "
+                                   "first prepare; with --arm, make a run's workspace and append it to the run ledger"),
                        ("group", "in this version: the check group runs first, that the sheet and record are the "
                                  "frozen ones (grouping comes with story 4.2)")):
         c = sub.add_parser(name, help=what)
@@ -6062,6 +7104,12 @@ def main(argv=None, today=None):
         c.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
         c.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE,
                        help=f"the assessment type (default: {DEFAULT_TYPE})")
+        if name == "prepare":
+            c.add_argument("--arm", choices=ARMS, help="make a run of this arm: its workspace and its ledger entry")
+            c.add_argument("--kit-commit", metavar="C", help="with --arm: the kit commit the run uses (required)")
+            c.add_argument("--runner", metavar="DIR", help="with --arm: the runner's folder, where the workspace "
+                                                           "TYPE-RUN is made (required; absolute)")
+            c.add_argument("--kit", metavar="DIR", help=f"with --arm: the kit's git repository (default: this kit, {KIT})")
     wd = sub.add_parser("withdraw", help="record the leave's withdrawal: in the deletion inventory, then in the record")
     wd.add_argument("decision", metavar="D-NN", help="the register decision that withdraws the leave")
     wd.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
@@ -6078,6 +7126,10 @@ def main(argv=None, today=None):
     pc.add_argument("--attested-by", metavar="NAME", help="with --confirm: the person who attests the deletion")
     pc.add_argument("--attest", action="append", metavar="TEXT",
                     help="another item the leave names that the tool cannot see (repeatable)")
+    pc.add_argument("--resolved", action="append", metavar="PATH",
+                    help="a workspace whose preparation is pending and never settled, or whose cleanup (what a failed "
+                         "prepare could not remove) is recorded, that a person has reconciled by hand: recorded by "
+                         "path in the confirmation's resolved (repeatable)")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.repo):
         print(f"replay.py: {a.repo} is not a folder", file=sys.stderr)
@@ -6086,6 +7138,12 @@ def main(argv=None, today=None):
         return cmd_snapshot(a, today)
     if a.cmd == "verify":
         return cmd_verify(a, today)
+    if a.cmd == "prepare" and a.arm is None and (a.kit_commit, a.runner, a.kit) != (None, None, None):
+        ap.error("prepare: --kit-commit, --runner and --kit go with --arm")
+    if a.cmd == "prepare" and a.arm is not None and (a.kit_commit is None or a.runner is None):
+        ap.error("prepare --arm needs --kit-commit C and --runner DIR")
+    if a.cmd == "prepare" and a.arm is not None and a.kit is None:
+        a.kit = KIT
     if a.cmd in ("eligibility", "prepare", "group"):
         return {"eligibility": cmd_eligibility, "prepare": cmd_prepare, "group": cmd_group}[a.cmd](a, today)
     if a.cmd == "withdraw":

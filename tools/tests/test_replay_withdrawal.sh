@@ -774,6 +774,151 @@ has RP02 "$STORE/stage-4 is still there" && grep -qF "purge confirmed on 2027-07
   && ok E-117 "a file back after the confirmation: refused, the confirmation recorded kept" || ko E-117 "back: $out"
 rmdir "$STORE/stage-4"
 
+# a preparation pending and never settled, and a cleanup: reconciled by path, in one confirmation
+base; cat >"$INV" <<EOF
+inventory: 1
+stores:
+- {store: $STORE, device: $DEV, decision_ref: D-14, recorded: '2027-07-01'}
+workspaces:
+- {path: $WS/obs-8, device: $WDEV, assessment: observability, run: baseline-8, decision_ref: D-14, registered: '2027-07-01'}
+- {path: $WS/obs-9, device: $WDEV, assessment: observability, run: baseline-9, decision_ref: D-14, registered: '2027-07-01'}
+transitions: []
+withdrawals: []
+purges: []
+pending:
+- {path: $WS/obs-8, assessment: observability, run: baseline-8, recorded: '2027-07-01'}
+- {path: $WS/obs-9, assessment: observability, run: baseline-9, recorded: '2027-07-01'}
+cleanups:
+- {path: $WS/obs-9, assessment: observability, run: baseline-9, residual: [$TP/moved-9], recorded: '2027-07-01'}
+EOF
+before="$(state)"
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+has RP10 "the preparation of the observability run baseline-8, pending since 2027-07-01, never settled" \
+  && has RP10 "a failed prepare of the observability run baseline-9 could not remove: $TP/moved-9" \
+  && grep -qF "$WS/obs-8 not verified deleted: unresolved preparation" <<<"$out" && [ "$before" = "$(state)" ] \
+  && ok E-311 "a preparation pending and a cleanup: --confirm refuses (RP10), their paths gone, nothing written" || ko E-311 "unresolved: $out"
+only RP10
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --resolved "$WS/obs-9"
+has RP10 "baseline-8" && ! grep -qF "$WS/obs-9: RP10" <<<"$out" && [ "$before" = "$(state)" ] \
+  && ok E-312 "--resolved for one of them: the other still refuses (RP10), nothing written" || ko E-312 "partial: $out"
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --resolved "$WS/obs-9" --resolved "$WS/obs-8"
+[ $code -eq 0 ] && grep -qF "purge confirmed on 2027-07-01 by the engagement lead" <<<"$out" \
+  && python3 - "$kit/tools" "$INV" "$WS" <<'PY' && ok E-313 "--resolved for both: confirmed; the confirmation records their paths in resolved, each described among the items attested, and the inventory is whole" || ko E-313 "reconciled: $out; $(cat "$INV")"
+import sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay
+doc, ws = yaml.safe_load(open(sys.argv[2])), sys.argv[3]
+[p] = doc["purges"]
+assert p["resolved"] == [f"{ws}/obs-8", f"{ws}/obs-9"], p
+assert p["workspaces"] == [f"{ws}/obs-8", f"{ws}/obs-9"], p
+assert any(x.startswith(f"reconciled by hand, {ws}/obs-8: the preparation") for x in p["attested"]), p
+assert any(x.startswith(f"reconciled by hand, {ws}/obs-9: a failed prepare") for x in p["attested"]), p
+assert replay.inventory_refusals(doc) == [], replay.inventory_refusals(doc)
+assert replay.preparations_to_reconcile(doc).keys() == {f"{ws}/obs-8", f"{ws}/obs-9"}
+PY
+cp "$INV" "$T/inv-reconciled"; before="$(state)"
+rp purge-check --repo "$E"
+[ $code -eq 0 ] && ! grep -qF ": RP10 " <<<"$out" && grep -qF "the purge is confirmed already" <<<"$out" && [ "$before" = "$(state)" ] \
+  && ok E-314 "later, purge-check needs no --resolved: the confirmation's resolved reconciles them" || ko E-314 "later: $out"
+DAY=2027-07-20 rp purge-check --repo "$E" --confirm --attested-by "someone else" --resolved "$WS/obs-8" --resolved "$WS/obs-9"
+[ $code -eq 0 ] && grep -qF "confirmed already: the confirmation above is kept as it is; nothing is written" <<<"$out" && [ "$before" = "$(state)" ] \
+  && ok E-315 "the same --confirm again with the same --resolved: kept as it is, nothing written (RP09 retry)" || ko E-315 "retry: $out"
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --resolved "$WS/obs-9"
+r1=$code; o1="$out"
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+[ $r1 -eq 1 ] && grep -qF ": RP09 " <<<"$o1" && has RP09 "is attested in it and not given now" && [ "$before" = "$(state)" ] \
+  && ok E-316 "a retry with fewer --resolved, or none, is not that confirmation: RP09, nothing written" || ko E-316 "changed retry: $o1 / $out"
+python3 - "$INV" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1])); del doc["purges"][0]["resolved"]
+open(sys.argv[1], "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
+rp purge-check --repo "$E"
+has RI03 "confirms $WS/obs-8 deleted, whose preparation is not settled, without reconciling it" && has RI03 "$WS/obs-9 deleted" \
+  && ! grep -qF "confirmed already" <<<"$out" \
+  && ok E-317 "the description attested without the path in resolved reconciles nothing: such a confirmation is not a whole inventory (RI03); the text is never the key" || ko E-317 "text: $out"
+cp "$T/inv-reconciled" "$INV"
+item="$(python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); print(next(x for x in d["purges"][0]["attested"] if x.startswith("reconciled by hand, " + sys.argv[2])))' "$INV" "$WS/obs-8")"
+before="$(state)"
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --resolved "$WS/obs-9" --attest "$item"
+has RP09 "resolved $WS/obs-9' is not attested in it" && [ "$before" = "$(state)" ] \
+  && ok E-321 "a retry whose attested text is the confirmation's, word for word, with other --resolved paths: RP09, the paths compared as such" || ko E-321 "resolved set: $out"
+python3 - "$kit/tools" "$INV" "$WS" <<'PY' && ok E-318 "the inventory's resolved name only pending or cleaned-up workspaces, each once across confirmations; a settlement has a pending preparation and no cleanup (RI03)" || ko E-318 "relations"
+import copy, sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay
+doc, ws = yaml.safe_load(open(sys.argv[2])), sys.argv[3]
+def refused(d, text):
+    got = replay.inventory_refusals(d)
+    assert any(r == "RI03" and text in m for r, m in got), (text, got)
+d = copy.deepcopy(doc); d["purges"][0]["resolved"].append(f"{ws}/obs-1"); refused(d, "reconciles " + f"{ws}/obs-1, which has no preparation pending")
+d = copy.deepcopy(doc); d["purges"].append(dict(d["purges"][0])); refused(d, "listed twice")
+d = copy.deepcopy(doc)
+d["settled"] = [{"path": f"{ws}/obs-9", "assessment": "observability", "run": "baseline-9", "outcome": "prepared", "recorded": "2027-07-01"}]
+refused(d, "which has a cleanup")
+d = copy.deepcopy(doc); d["pending"] = d["pending"][1:]
+d["settled"] = [{"path": f"{ws}/obs-8", "assessment": "observability", "run": "baseline-8", "outcome": "prepared", "recorded": "2027-07-01"}]
+refused(d, f"settled entry 1 settles {ws}/obs-8, which has no preparation pending")
+d = copy.deepcopy(doc); d["purges"][0]["resolved"] = []
+assert any(r == "RI02" and "resolved is malformed" in m for r, m in replay.inventory_refusals(d))
+d = copy.deepcopy(doc); d["pending"] = d["pending"][:1]
+d["settled"] = [{"path": f"{ws}/obs-8", "assessment": "observability", "run": "baseline-8", "outcome": "done", "recorded": "2027-07-01"}]
+assert any(r == "RI02" and "outcome is malformed" in m for r, m in replay.inventory_refusals(d))
+PY
+python3 - "$kit/tools" "$INV" "$WS" <<'PY' && ok E-320 "a preparation's lifecycle is checked when the inventory is read (RI03): settled or reconciled, never both; reconciled only by the confirmation of its workspace, and that one must; a cleanup only of a pending preparation; each step dated on or after the one before" || ko E-320 "lifecycle"
+import copy, sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay
+doc, ws = yaml.safe_load(open(sys.argv[2])), sys.argv[3]
+w8, w9 = f"{ws}/obs-8", f"{ws}/obs-9"
+assert replay.inventory_refusals(doc) == []
+def only(d, text):
+    got = replay.inventory_refusals(d)
+    assert len(got) == 1 and got[0][0] == "RI03" and text in got[0][1], (text, got)
+def settle(d, path, run, day="2027-07-01"):
+    d.setdefault("settled", []).append({"path": path, "assessment": "observability", "run": run, "outcome": "retained",
+                                        "recorded": day})
+d = copy.deepcopy(doc); settle(d, w8, "baseline-8")
+only(d, f"settles {w8}, which purges entry 1 reconciles: a preparation is settled or reconciled, never both")
+d = copy.deepcopy(doc); d["purges"][0]["workspaces"].remove(w8)
+only(d, f"reconciles {w8}, a workspace it does not confirm deleted")
+d = copy.deepcopy(doc); d["purges"][0]["resolved"].remove(w8)
+only(d, f"confirms {w8} deleted, whose preparation is not settled, without reconciling it")
+d = copy.deepcopy(doc); d["purges"][0]["resolved"].remove(w8); settle(d, w8, "baseline-8")
+assert replay.inventory_refusals(d) == [], replay.inventory_refusals(d)
+d["settled"][0]["recorded"] = "2027-06-30"; d["workspaces"][0]["registered"] = d["pending"][0]["recorded"] = "2027-06-30"
+assert replay.inventory_refusals(d) == [], replay.inventory_refusals(d)
+d["pending"][0]["recorded"] = "2027-07-01"
+only(d, f"{w8} is recorded on 2027-06-30, before its preparation was pending (2027-07-01)")
+d = copy.deepcopy(doc); d["pending"][0]["recorded"] = "2027-06-30"
+only(d, f"{w8} is pending from 2027-06-30, before it was registered (2027-07-01)")
+d = copy.deepcopy(doc); d["pending"] = d["pending"][:1]; d["purges"][0]["resolved"].remove(w9)
+only(d, f"cleanups entry 1 cleans up after {w9}, which has no preparation pending")
+d = copy.deepcopy(doc); d["cleanups"][0]["recorded"] = "2027-06-30"
+only(d, f"{w9} is recorded on 2027-06-30, before its preparation was pending (2027-07-01)")
+d = copy.deepcopy(doc); d["cleanups"][0]["recorded"] = "2027-07-02"
+only(d, f"reconciles {w9} on 2027-07-01, before what it reconciles was recorded (2027-07-02)")
+# an ordinary confirmation of a settled workspace: on or after the settlement (same day, later day), never before
+d = copy.deepcopy(doc); d["purges"][0]["resolved"].remove(w8); settle(d, w8, "baseline-8", "2027-07-01")
+assert replay.inventory_refusals(d) == [], replay.inventory_refusals(d)
+d["purges"][0]["date"] = "2027-07-05"
+assert replay.inventory_refusals(d) == [], replay.inventory_refusals(d)
+d["settled"][0]["recorded"] = "2027-07-06"
+only(d, f"confirms {w8} deleted on 2027-07-05, before its preparation was settled (2027-07-06)")
+PY
+python3 - "$INV" "$WS" "$WDEV" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+doc["workspaces"].append({"path": f"{sys.argv[2]}/obs-7", "device": int(sys.argv[3]), "assessment": "observability",
+                          "run": "baseline-7", "decision_ref": "D-14", "registered": "2027-07-02"})
+open(sys.argv[1], "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
+before="$(state)"
+DAY=2027-07-03 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --resolved "$WS/obs-8"
+has RP06 "--resolved $WS/obs-8: reconciled already by an earlier confirmation" && [ "$before" = "$(state)" ] \
+  && ok E-319 "a later confirmation never reconciles again what an earlier one did (RP06): a reconciliation belongs to one deletion event" || ko E-319 "again: $out"
+cp "$T/inv-reconciled" "$INV"
+
 # the record expired, withdrawn, missing or damaged: the inventory still lists, checks and confirms
 leave_cases() {
   local id="$1" what="$2"
@@ -1734,13 +1879,13 @@ doc = yaml.safe_load(open(sys.argv[2]))
 errors = list(Draft7Validator(schema).iter_errors(doc))
 sys.exit(1 if errors else 0)
 PY
-python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI11, RW01 to RW09, RP01 to RP09, RA01 to RA13" || ko E-141 "rules"
+python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI11, RW01 to RW09, RP01 to RP10, RA01 to RA13" || ko E-141 "rules"
 import sys
 sys.path.insert(0, sys.argv[1])
 import replay
 assert set(replay.INVENTORY_RULES) == {f"RI{n:02d}" for n in range(1, 12)}
 assert set(replay.WITHDRAW_RULES) == {f"RW{n:02d}" for n in range(1, 10)}
-assert set(replay.PURGE_RULES) == {f"RP{n:02d}" for n in range(1, 10)}
+assert set(replay.PURGE_RULES) == {f"RP{n:02d}" for n in range(1, 11)}
 assert set(replay.REAUTHORIZE_RULES) == {f"RA{n:02d}" for n in range(1, 14)}
 PY
 

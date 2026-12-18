@@ -8,11 +8,12 @@ and the manifest, for either assessment type, observability or SRE (D13), `read_
 which every later command reads a manifest with, `verify`, which checks a type's snapshot in
 the store against its manifest, and the eligibility sheet (story 2.4): `eligibility` writes it,
 `prepare` checks it and freezes it at its first run, and `group` refuses when it changed since.
-In this version `prepare` and `group` are those checks only: the workspace comes with story 3.1,
-grouping with story 4.2. Story 1.2a adds the deletion side: `withdraw`, which records a
+Story 3.1 adds a run to `prepare`: with `--arm` it assigns a run id, registers and makes the
+run's workspace, and appends the run to the type's run ledger ([Prepare](#prepare)). `group` is
+its check only: grouping comes with story 4.2. Story 1.2a adds the deletion side: `withdraw`, which records a
 withdrawal so that no copy of the record authorizes processing again, the deletion inventory
 (`replay/inventory.yml`), `reauthorize`, which records that the retained data passes to a later
-decision, `register_workspace()`, which story 3.1 calls before it copies client
+decision, `register_workspace()`, which `prepare --arm` calls before it copies client
 data into a workspace, and `purge-check`, which lists what to delete, checks what it can see and
 records the confirmation ([Withdrawal and deletion](#withdrawal-and-deletion)). Stopping running
 runs (`stop`, the watchdog) is story 1.2b.
@@ -25,10 +26,11 @@ tools/replay.py snapshot [--assessment observability|sre] --input-commit A --ref
 tools/replay.py verify [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py eligibility [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py prepare [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+                        [--arm baseline|candidate --kit-commit C --runner DIR [--kit DIR]]
 tools/replay.py group [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py withdraw D-NN [--repo DIR] [--decisions FILE]
 tools/replay.py reauthorize D-NN [--repo DIR] [--decisions FILE]
-tools/replay.py purge-check [--repo DIR] [--attest TEXT]... [--confirm --attested-by NAME]
+tools/replay.py purge-check [--repo DIR] [--attest TEXT]... [--resolved PATH]... [--confirm --attested-by NAME]
 ```
 
 `retention` finds the engagement repository that holds `DIR` (default: the current folder): its
@@ -838,8 +840,10 @@ measured on. Three commands carry it, each for one type (`--assessment`, default
   so does a frozen sheet. It writes nothing else, and nothing in `snapshot/` or `reference/`.
 - `prepare`, the first time, checks the filled sheet and record and freezes their hashes in the
   manifest. Every later `prepare` runs under the frozen hashes: it refuses when either file
-  changed (RM18), and writes nothing. In this version that is all `prepare` does; the workspace,
-  the run id and the ledger come with story 3.1.
+  changed (RM18). Without `--arm` that is all it does, and it writes nothing after the freeze;
+  with `--arm` it then makes a run ([Prepare](#prepare)). Before either, it reads the type's run
+  ledger: once a run is in it, a manifest with no freeze refuses (RL05), so eligibility is never
+  frozen after a run was prepared.
 - `group` refuses before the first `prepare` (RM19), when the sheet or the record is not the
   file frozen (RM18), and when the frozen rows, the record and the sheet disagree (RM23). In this
   version that check is all it does; grouping comes with story 4.2.
@@ -877,7 +881,10 @@ outside this type's population, and `unresolved` keeps it out of both.
    its result is the one used; the repository must still be the folder locked (RM22). `group`
    publishes nothing and takes none.
 3. `verify_store()` whole: the publication, the manifest through `read_manifest()`, shared context
-   for a combined manifest, the inventory and every hash (RM01 to RM12). Each consumer reuses
+   for a combined manifest, the inventory and every hash (RM01 to RM12). `prepare` runs its
+   metadata part here (`verify_store_metadata()`: no stored file opened) and the hashing
+   (`verify_payload()`) only once the gate below holds, before the freeze or the run (story 3.1):
+   no client payload is read for a `prepare` the gate refuses. Each consumer reuses
    `verify_store()` rather than calling `read_manifest()` itself: the sheet is generated from the
    reference candidates and checked against their identities, so the stored candidates must be
    the ones the manifest lists before either is trusted, and the identities verify recorded for
@@ -940,7 +947,7 @@ read alone.
 
 The commands that publish attribution or a freeze, `snapshot`, `eligibility` and `prepare` for
 either type, and those that write the deletion inventory (`withdraw`, `reauthorize`, `purge-check --confirm`,
-and story 3.1's `prepare` when it calls `register_workspace()`; story 1.2a), take one lock for
+and `prepare --arm`, which registers a workspace and appends to a run ledger; stories 1.2a and 3.1), take one lock for
 the engagement: an exclusive advisory lock (`flock`) on the
 engagement repository's top folder, the folder `git rev-parse --show-toplevel` gives, opened as a
 folder and never through a link. It is the same folder for both types, and it is not a file the
@@ -999,6 +1006,162 @@ left it.
 Exit 0 when the sheet is written, frozen or found unchanged; 1 refused (one line per reason,
 `where: RULE message`, on standard error); 2 on a usage error.
 
+## Prepare
+
+`prepare --arm baseline|candidate --kit-commit C --runner DIR` makes one run of the type
+(`--assessment`): its workspace, under the runner folder, and its entry in the type's run ledger.
+`--kit` is the kit repository the arm's commit `C` is read from (default: the kit this tool is in);
+`--runner` an absolute folder on the runner, apart from the repository and the store, where the
+workspace is made as `TYPE-RUN` (`observability-baseline-1`). `--kit-commit`, `--runner` and
+`--kit` go with `--arm`, and `--arm` needs the first two (exit 2 otherwise). It runs under the
+engagement's lock ([One publication at a time](#one-publication-at-a-time)), after the retention
+check and the metadata part of `verify_store()` (below), in phases that each stop at their first
+refusal; nothing is registered or made before phase 5:
+
+1. **The ledger** (`replay/runs.yml`; `replay/sre/runs.yml` for SRE) read whole, never through a
+   link (RL01, RL02); its runs one to one with the type, each other and the deletion inventory
+   (RL03); continuing the copy committed at HEAD (RL04); prepared under the manifest's freeze
+   (RL05). A ledger not there is empty, unless HEAD holds one (RL04).
+2. **The kit** at `C`, read from its repository with git, nothing checked out (RL06): every entry a
+   regular file at a safe path, never a link or a submodule; its version from `README.md`'s status
+   table, as `scripts/version.sh` reads it. An arm runs one kit: once the ledger holds a run of the
+   arm, `C` must be that run's commit and tree (RL12), so an arm's runs never mix harness versions.
+3. **The eligibility gate** of story 2.4: the first `prepare` freezes the sheet and record, a later
+   one checks them against the freeze (RM13 to RM23). The run is prepared under that freeze. Only
+   once the gate holds are the stored files opened and hashed (`verify_payload()`, RM09 to RM11,
+   and the reference evidence index of D14): no file of the snapshot or the reference, nor the
+   index or the input attribution record, is read for a `prepare` the retention check or the gate
+   refuses. Before the gate, `verify_store_metadata()` checks the publication, the manifest, the
+   provenance, shared context and the store's inventory (folders listed, entries checked with
+   `lstat`), and opens no stored file.
+4. **The run id**: `ARM-N`, `N` one more than the highest of the arm's ids in the ledger and in the
+   inventory's registrations of the type. An id registered by a preparation that failed is not
+   given again, so a ledger may skip one; no id is in a ledger twice (RL03) or appended twice
+   (RL07). This holds while the inventory and the ledger continue their copies committed at HEAD
+   (RI11, RL04), as story 1.2a's guarantees do: a control file restored to an older state that
+   was never committed is not detected, and could give an id again.
+5. **The registration**: `register_workspace()` publishes the workspace's path in the deletion
+   inventory (RI04 to RI11) before anything is at it, so purge-check lists it whatever happens
+   next.
+6. **The workspace**, made by handle from the runner folder the registration recorded (its device
+   the one recorded, the path its own, nothing at it: RL10), every object recorded as it is made:
+   - the snapshot's files, at the engagement's own paths. Each is read from the store by handle,
+     its `sha256` hash checked against the manifest before it is written, and read back after (RL08);
+     nothing of the reference is copied. They are read-only (`0444`), but the **working copies**
+     (`0644`): the state file, `owner-questions.md` of the working folder, and every finding
+     (supplied, context, unattributed), chosen by the class and path the verified manifest gives,
+     never by a file's content. For SRE the state is in `assessment/sre/` and the findings and
+     owner questions in `assessment/`, so a combined engagement's context findings are writable
+     in `assessment/findings/`. The working folder's `findings/` is made when the snapshot has none;
+   - the **state file's working copy** is the input's text with stage 4's status set to `draft` and
+     a `replay:` block (`arm`, `run`) appended; every other byte, comments included, is kept, and
+     the copy must read as the input's state with exactly those two changes (RL09: not YAML, a key
+     twice, a flow mapping, a `replay` block already, no single stage 4, stage 4 confirmed);
+   - the **instructions**, `CLAUDE.md`, rendered by the running tool's renderer (story 3.3a,
+     `tools/replay_instructions.py`), read-only (RL10 when it cannot be rendered);
+   - the **kit** at `C` in `kit/`, each file the commit's bytes, read-only (`0444`, `0555` when
+     executable), its folders made read-only (`0555`) once filled;
+   - a **local git repository** of its own with no remote: `.git` written by hand (`HEAD` on
+     `main`, a `config` with no remote, empty `objects/` and `refs/`), with no commit; git must
+     give the workspace as the top level and list no remote (RL10);
+   - each file's mode is set on its descriptor (`fchmod`) and read back, whatever the process's
+     umask; a mode not as stated refuses (RL10);
+   - last, every folder of the workspace, then the runner folder, flushed to disk (`fsync`), so
+     the ledger never names a workspace whose entries a crash could lose; one that cannot be
+     refuses (RL10), and the registration stays.
+7. **The ledger entry**, appended last: the ledger read again under the lock, and on that read its
+   continuity with HEAD (RL04), the run id in neither the ledger nor, for another path, the
+   inventory (RL07), and the new ledger whole (RL03, RL05); then published as the inventory is,
+   a temporary file renamed over it (RL11).
+
+Before checking the local repository and again before publishing the ledger, `prepare`
+checks all workspace folders and files by path and identity. It also reads back and hashes
+the snapshot copies, instructions and kit files. A missing or replaced file, or a hash
+mismatch at these checks, stops publication (RL10).
+
+Once the workspace is registered, and before anything is made at its path, `prepare` records
+the preparation as **pending** in the inventory (its `pending`), durably; if that cannot be
+written, nothing is made (RL10). A pending preparation is **settled** (the inventory's
+`settled`) only once the run is in the ledger (`prepared`), the workspace is retained whole
+(`retained`), or everything made was verified removed (`rolled_back`). Prepared or retained is
+settled only after a last look establishes the workspace still where it was registered: the
+runner folder it was made in, by identity, holding at the workspace's name the folder prepare
+made, by identity. If it has moved, or that cannot be told, nothing is undone (the ledger may
+name the run) and the preparation stays pending, which the refusal says (RL10 after the run is
+appended, RL11 when publication is uncertain). A settlement that is not written leaves the
+preparation pending, and the message says so; one whose publication or durability is uncertain
+is reported as uncertain, never as pending. "Not written" is said only when the inventory read
+again shows the entry absent: a write that reports a failure is read again, as the ledger's is,
+and one whose entry is there is reported as in the inventory, its durability not established. Until then purge-check
+refuses the confirmation (RP10) and never takes that workspace for deleted, its path gone or
+not ([purge-check](#purge-check)): a crash, an interruption the command cannot handle, or a
+record that cannot be written all leave the preparation pending, so nothing between the first
+copy and the settlement can pass as an ordinary deleted workspace.
+
+While the ledger entry is known to be unpublished, a failure or interruption rolls back
+only objects this invocation made that still match their recorded identities. What it could
+not remove (an object moved, replaced or held) is recorded, before `prepare` returns, in the
+inventory's `cleanups` with the registered path, and the preparation is not settled: purge-check
+refuses (RP10) until a person deletes what is left and gives `--resolved PATH`. If that record
+cannot be written, the refusal says so and the preparation stays pending, which purge-check
+refuses the same way. In all cases the inventory retains the registration for `purge-check`.
+
+Once the ledger link or rename may have succeeded, `prepare` retains the workspace.
+An interruption around that operation or a failed directory flush leaves the outcome
+uncertain (RL11). If the directory flush succeeded and a later step failed, RL11 reports
+that the ledger was durably published. Check the ledger and any reported temporary path
+before retrying. The retained workspace remains subject to the same deletion policy.
+
+```yaml
+# replay/runs.yml
+ledger: 1
+assessment: observability
+runs:
+  - run: baseline-1
+    assessment: observability
+    arm: baseline
+    kit_version: 0.24.0                  # README.md's status table at kit_commit
+    kit_commit: 5f1c…                    # in full
+    kit_tree: 9a0e…
+    workspace: /srv/runner/observability-baseline-1   # as registered in replay/inventory.yml
+    decision_ref: D-14                   # the leave it was prepared under
+    prepared: '2027-07-16'               # UTC, the registration's day
+    frozen: {sheet: 3b7d…, attribution: null}   # the manifest's freeze it runs under
+    outcome: null                        # completed, blocked, failed or stopped when it ends
+    collection: prepared                 # running, collected or discarded later
+```
+
+Schema: [replay-ledger.schema.yml](../schemas/replay-ledger.schema.yml). The two status fields,
+`outcome` and `collection`, are the only ones that may change after `prepare` (stories 1.2b, 4.1);
+everything else is the run's identity and is checked against HEAD (RL04). A run's entry and its
+inventory registration match one to one: the same type, run id, path, leave and day (RL03).
+
+**What this version does not do.** It does not check the runner's environment before a run (no
+credentials, the agent mode, the network: story 3.2), start an agent, stop one (story 1.2b) or
+collect a run's outputs (story 4.1). The instructions are the running tool's rendering, not the
+arm's kit's; integrating them with each arm is story 3.3b. The workspace repository has no
+commit: a harness that reads its own version from git there finds none.
+
+| ID | Refuses when |
+|---|---|
+| RL01 | The run ledger cannot be read: it is a link, not a regular file, cannot be opened or decoded, is not YAML, or has a key twice |
+| RL02 | The ledger is not a whole record of its form: exactly `ledger` (1), `assessment` and `runs`, each run exactly its twelve fields, each of its kind |
+| RL03 | The ledger's runs contradict each other, its type or the inventory: the ledger or a run of the other type, a run id not of its arm, a run id or workspace listed twice, a run with no registration in the inventory or not the one registered (path, leave, day); or the inventory cannot be read when the run is appended |
+| RL04 | The ledger does not continue the copy committed at HEAD (a committed run removed, moved or with its identity changed; the ledger missing while HEAD holds one), or that cannot be checked |
+| RL05 | The eligibility freeze does not hold for the ledger's runs: runs in the ledger and no freeze in the manifest, or a run prepared under another freeze or before it |
+| RL06 | The kit cannot be read at the arm's commit: no such commit, a value that reads as an option, a link, submodule or unsafe path in its tree, a file that cannot be read whole, or no version in its README |
+| RL07 | The run id to append is in the ledger already, or registered in the inventory for another workspace |
+| RL08 | A snapshot file cannot be copied as the manifest lists it: the stored file cannot be read or is not the manifest's bytes, or the copy read back is not what was written |
+| RL09 | The state file's working copy cannot be made with only the permitted changes, or is not that text when read back |
+| RL10 | The workspace cannot be made: no registration for it, the runner folder not on the recorded device or reached through a link, something at its path already, a folder or file of it not the one made or not its bytes, a file's mode not the one stated, the instructions cannot be rendered, it is not a git repository of its own with no remote, or its folders cannot be flushed to disk |
+| RL11 | The ledger write failed, its outcome is uncertain, or preparation was interrupted after publication. The message identifies whether the workspace was retained |
+| RL12 | An arm's runs do not share one kit commit and tree: `--kit-commit` gives another commit or tree than the arm's runs in the ledger, or the ledger holds two for one arm |
+
+Exit 0 when the run is prepared; 1 refused (one line per reason, `where: RULE message`, on
+standard error; the kit repository's path for RL06, the workspace's for RL08 to RL10, the
+ledger's for the others);
+2 on a usage error.
+
 ## Withdrawal and deletion
 
 A leave ends by expiry or by a withdrawal, and then everything under it is deleted (FR3). Story
@@ -1029,6 +1192,19 @@ purges:            # each confirmed purge
   - {date: '2027-08-01', attested_by: the engagement lead, decision_refs: [D-14, D-16],
      stores: [/srv/replay-store/engagement-x], workspaces: [/runner/engagement-x/observability-baseline-1],
      attested: [backups of the store, wherever they are kept, ...]}
+     # resolved: [PATH, ...]: only when the confirmation reconciled a preparation (--resolved)
+pending:           # written once it has an entry: each preparation, before anything is made (story 3.1)
+  - {path: /runner/engagement-x/observability-baseline-1, assessment: observability, run: baseline-1,
+     recorded: '2027-07-01'}
+  - {path: /runner/engagement-x/observability-baseline-2, assessment: observability, run: baseline-2,
+     recorded: '2027-07-02'}
+settled:           # each pending preparation settled: prepared, retained or rolled_back
+  - {path: /runner/engagement-x/observability-baseline-1, assessment: observability, run: baseline-1,
+     outcome: prepared, recorded: '2027-07-01'}
+cleanups:          # written once it has an entry: what a failed prepare could not remove (story 3.1)
+  - {path: /runner/engagement-x/observability-baseline-2, assessment: observability, run: baseline-2,
+     residual: ['/runner/engagement-x/observability-baseline-2 (the one made is no longer at its name: ...)'],
+     recorded: '2027-07-02'}
 ```
 
 Paths are canonical (links and `..` resolved once), dates are UTC days, and `device` is the device
@@ -1040,8 +1216,18 @@ inside the repository (checked each time the inventory is read, not only when an
 written), a store's transitions one-to-one (one from a leave, one to a leave, never to itself)
 and without a cycle, each carrying retained data (followed back, its chain starts at an entry of
 the same store) and naming as `record_ref` the leave it leads from, a leave withdrawn once and never by itself, a leave or a workspace purged at
-most once, a purge only of registered workspaces and never of nothing. A decision ref is text,
-never null, in a list too (RI02).
+most once, a purge only of registered workspaces and never of nothing, a pending preparation, a
+settlement and a cleanup only of a registered workspace, its type and run the registration's, each
+once per path, a settlement only of a pending preparation and never of one with a cleanup, and a
+preparation's lifecycle whole: registered, then pending, then at most one of settled or
+reconciled (never both); a cleanup only of a pending preparation; a path in a confirmation's
+`resolved` only of a pending preparation, of a workspace that confirmation confirms deleted, once
+across all confirmations; a confirmation that confirms deleted a workspace whose preparation is
+not settled reconciles it; each step dated on or after the one before it (registration, pending,
+cleanup, settlement or the reconciling confirmation, and a confirmation of a settled workspace on
+or after its settlement). A decision ref is text, never null, in a list too (RI02). An inventory with no
+`pending`, `settled` or `cleanups` reads as one with none, and a confirmation with no `resolved`
+as one that reconciled nothing.
 
 Every reader reads it whole, under the one policy for the control files (the record and the
 inventory alike): opened from the repository's root down, folder by folder, each folder and the
@@ -1189,7 +1375,7 @@ it.
 ### Registering a workspace
 
 `register_workspace(retention, assessment, run, path, held, seen, today=None, decisions=None)` is
-for story 3.1's `prepare`: under the engagement's lock (held, the descriptor `engagement_lock()`
+for `prepare --arm` ([Prepare](#prepare)): under the engagement's lock (held, the descriptor `engagement_lock()`
 returned, its identity in seen), before it makes the workspace or copies any client data into it.
 It does not trust the caller's retention: once the lock is checked it runs the retention check
 again, for the type, under the lock, and uses that result. It returns the canonical path once its
@@ -1221,7 +1407,18 @@ pinned to what was recorded:
 - a workspace is verified deleted when nothing is at its path and its folder is there, reached
   without a link, on the device recorded; one that is there is named as the registered workspace
   to delete (RP03) under the same condition only, and otherwise its location is not verified
-  (RP04): what is at a changed location is never named as the registered one.
+  (RP04): what is at a changed location is never named as the registered one;
+- a workspace with an **unresolved preparation** (story 3.1: its preparation pending and never
+  settled, or a cleanup, what a failed `prepare` could not remove) is never verified deleted,
+  whatever is at its path: an object moved away is not at its path, and a path gone says nothing
+  of it. It refuses (RP10), naming the preparation or what was left, until a person has
+  reconciled it (deleted what is left, wherever it is) and gives `--resolved PATH` (the
+  registered path; repeatable). The confirmation records the path in its `resolved`, the key
+  of the reconciliation, and a description, `reconciled by hand, PATH: …`, among its attested
+  items; the description is never matched. Once a confirmation's `resolved` holds the path,
+  purge-check needs no `--resolved` for it again; a retry of that confirmation gives the same
+  `--resolved` (RP09), and a later confirmation never reconciles it again (RP06).
+  `--resolved` for a workspace with no pending preparation or cleanup refuses (RP06).
 
 What it says of each type's store folder comes from the store's one listing (nothing more is
 looked at; a store that is a link or not a folder is not listed, and nothing is said of its
@@ -1290,10 +1487,11 @@ The inventory itself stays: it is the record that the data was deleted.
 | RP03 | A registered workspace is still there |
 | RP04 | A store or a workspace is unavailable, changed or cannot be checked (a workspace there whose folder is reached through a link now or is on another device: its location not verified); a store overlaps the repository, the inventory records a store's data not purged on two devices, a workspace overlaps the record's store, or the record names a store that is not an absolute path: never taken for deleted |
 | RP05 | `--confirm` when no store and no workspace is known |
-| RP06 | `--confirm` without `--attested-by`, `--attested-by` without `--confirm`, or an empty `--attest` |
+| RP06 | `--confirm` without `--attested-by`, `--attested-by` without `--confirm`, an empty `--attest`, `--resolved` for a workspace with no pending preparation or cleanup recorded, or for one an earlier confirmation reconciled |
 | RP07 | `--confirm` cannot take the engagement's replay lock, or the repository is not the folder locked |
 | RP08 | The confirmation cannot be written, or its flush fails (a temporary file that could not be removed is named); on a retry, the confirmation found cannot be flushed to disk again; or the repository was replaced after the lock was checked |
 | RP09 | The purge is confirmed already and the items attested now are not exactly the items of the confirmation retried (the latest that covers what is listed now): one more, or one fewer |
+| RP10 | A registered workspace has an unresolved preparation (pending and never settled, or a cleanup recorded by a failed `prepare`) that no `--resolved PATH` or confirmation's `resolved` reconciles: its deletion is not verified, whether or not its path is gone |
 
 ## Rules this version decided
 
@@ -1416,3 +1614,46 @@ Story 1.2a (`withdraw`, `reauthorize`, the deletion inventory, `register_workspa
   never taken as attested for another.
 - **Not here.** `stop`, the runner's lifecycle and the watchdog are story 1.2b; making the
   workspace is story 3.1.
+
+Story 3.1 (`prepare --arm`, the run ledgers) takes these:
+
+- **Ids.** The run ledger is a new record, so its refusals are a new series, RL01 to RL11; the
+  gate keeps story 2.4's RM ids and the registration story 1.2a's RI ids.
+- **`prepare` without `--arm` stays story 2.4's** check and freeze; a run is made only when the arm
+  is named, with the kit commit and the runner folder. The workspace is `RUNNER/TYPE-RUN`.
+- **A run id is spent when registered.** A preparation that fails after `register_workspace()`
+  keeps its id: the next run gets the next one, so ids are never reused, and a ledger may skip.
+- **The ledger follows the inventory.** Each run's entry matches its registration one to one, and
+  the ledger continues its copy at HEAD as the inventory does; the two status fields are the only
+  ones that change.
+- **The state's working copy** is the input's text with two changes, stage 4 in `draft` and the
+  `replay:` block the plan names, made in the text so that every other byte stays.
+- **The workspace's repository** is made by hand, with no commit and no remote, so that nothing in
+  the workspace is git's own copy of client data.
+- **The instructions** are rendered by the tool that prepares, the 3.3a renderer; story 3.3b
+  integrates them with each arm's kit.
+- **Undo on failure, not on a crash.** An interruption the command handles removes what it made;
+  a process killed outright leaves a registered partial workspace, its preparation pending, which
+  purge-check refuses (RP10) until a person reconciles it.
+- **What undo cannot remove is recorded** (from the review of story 3.1): an optional `cleanups`
+  part of the inventory, so existing inventories stay valid; purge-check refuses it (RP10) until a
+  person reconciles it with `--resolved PATH`. RP10 is the next free id.
+- **A preparation is pending until settled** (from the second review of story 3.1): recorded in
+  the inventory before anything is made, settled only on a ledger commit, a retained workspace or
+  a verified rollback, so a crash or a cleanup that cannot be recorded still leaves purge-check a
+  reason to refuse. Optional parts again (`pending`, `settled`), so existing inventories stay valid.
+- **Settled only where it is** (from the third review): prepared or retained is settled only once
+  the workspace is established at its registered path by identity; otherwise it stays pending and
+  nothing is undone. The lifecycle (pending, then settled or reconciled, never both) is checked
+  whenever the inventory is read (RI03).
+- **A reconciliation is a path in the confirmation** (from the second review): `resolved` in the
+  purge entry is the key, checked against the pending preparation or cleanup; the attested text
+  only describes it, never matched across confirmations, so one attestation belongs to one
+  deletion event as in story 1.2a.
+- **No client payload before the gate** (from the review): `verify_store()` is split, its
+  metadata part before the eligibility gate and its hashing after, for `prepare` only;
+  `eligibility`, `verify`, `group` and `reauthorize` still run it whole.
+- **An arm runs one kit** (RL12, from the review): its first run in the ledger binds its commit
+  and tree.
+- **Modes by descriptor.** `write_at()`, shared with the snapshot, sets each file's mode with
+  `fchmod` and reads it back, so the umask never narrows it.

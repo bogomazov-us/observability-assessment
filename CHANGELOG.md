@@ -232,6 +232,44 @@ GitHub are taken from the section of the tagged version.
   `test_replay_boundary.sh` expect the inventory beside the manifest; the 2.3 and 2.4 suites
   expect the record read under the control files' policy and the one `git cat-file` of the
   continuity check.
+- **Replay prepare and the run ledger** (backlog 33, story 3.1; new
+  `schemas/replay-ledger.schema.yml`): `replay.py prepare --arm baseline|candidate --kit-commit C
+  --runner DIR [--kit DIR]` makes one run of the type. Under the engagement's lock it reads the
+  type's run ledger (`replay/runs.yml`, `replay/sre/runs.yml`) whole (RL01, RL02), one to one with
+  the deletion inventory and itself (RL03), continuing the copy at HEAD (RL04) and under the
+  manifest's eligibility freeze (RL05: a manifest with no freeze and runs in the ledger refuses,
+  so eligibility is never frozen after a run); reads the kit at `C` with git, every entry a
+  regular file and a version in its README (RL06); runs story 2.4's gate; assigns the run id
+  `ARM-N`, never reused, an id spent by a failed preparation included; registers the workspace
+  `DIR/TYPE-RUN` with `register_workspace()` before anything is made; makes it by handle: the
+  snapshot's files at the engagement's paths, each checked against the manifest before it is
+  written and read back after (RL08), read-only but the working copies (the state, the owner
+  questions, the findings, at the SRE paths for SRE), the state with stage 4 in `draft` and a
+  `replay:` block and every other byte kept (RL09), `CLAUDE.md` from the 3.3a renderer, the kit
+  read-only in `kit/`, and a local git repository with no remote (RL10); then appends the run
+  (type, arm, kit version, commit and tree, workspace, leave, day, freeze, `outcome` null,
+  `collection` prepared) to the ledger, checked again on the read it appends to (RL07, RL11). A
+  final check verifies workspace file identities and the bytes of copied files. Rollback
+  removes only what the command made while the ledger entry is known to be unpublished.
+  Once it may have been published, the workspace stays registered and intact for inspection
+  and deletion. Each preparation is recorded as pending in the deletion inventory (a new, optional
+  `pending` part) before anything is made, and settled (`settled`: prepared, retained or
+  rolled_back) only once the ledger is committed, the workspace retained (prepared or retained
+  only while the workspace is established at its registered path by identity), or what was made
+  verified removed; the lifecycle (pending, then settled or reconciled, never both, dates in
+  order) is checked whenever the inventory is read (RI03); what rollback cannot remove is recorded in an optional `cleanups` part. A
+  preparation pending and never settled, or a cleanup, makes `purge-check` refuse (RP10), never
+  taking that workspace for deleted, until a person reconciles it and gives `--resolved PATH`;
+  the confirmation records the path in its `resolved`, the attested text only describing it. The
+  workspace's folders and the runner folder are flushed to disk before the ledger is written. No
+  snapshot or reference payload is opened before the eligibility gate holds (the eligibility sheet
+  is read): `verify_store()` is split into
+  `verify_store_metadata()` and `verify_payload()`, which `prepare` runs after the gate. An arm
+  runs one kit commit and tree (RL12). `write_at()` sets each file's mode on its descriptor and
+  reads it back, whatever the umask. `prepare` without `--arm` is unchanged. The snapshot's
+  publication-and-undo code is now one class, `Publication`, which `prepare` reuses. Preflight
+  (story 3.2), running and stopping agents (1.2b) and collection (4.1) are not here. Tests:
+  `tools/tests/test_replay_prepare.sh`.
 
 ## 0.23.0 — 2026-12-07
 
