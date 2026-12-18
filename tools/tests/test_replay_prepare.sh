@@ -40,6 +40,10 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 #   DENY_LEDGER=1          the publication of a runs.yml fails (PublishError)
 #   LEDGER_SWAP=PATH       just before the run is appended, the ledger's bytes become PATH's
 #   WRONG_DEVICE=1         make_workspace() reads the registration with another device recorded
+#   RELOCATE=PATH          at the 5th write_at(), the workspace being made is moved to PATH
+#   READ_LOG=FILE          every file os.open() opens (not a folder) is logged to FILE, by its path
+#   FAKE_FCHMOD=1          fchmod() of a file does nothing (a mode the umask narrowed stays)
+#   DENY_DIRSYNC=1         flushing a folder under the runner fails (EIO)
 #   MOVE_RUNNER=PATH       at the 5th write_at(), the runner folder is moved to PATH and an empty
 #                          folder made in its place
 cat >"$T/drive.py" <<'PY'
@@ -86,6 +90,11 @@ def o_write_at(dir_fd, name, data, mode, made=None):
     if env("MOVE_RUNNER") and writes[0] == 5:
         os.rename(os.environ["RUNNER"], env("MOVE_RUNNER"))
         os.mkdir(os.environ["RUNNER"])
+    if env("RELOCATE") and writes[0] == 5:
+        top = full
+        while os.path.dirname(top) != os.environ["RUNNER"]:
+            top = os.path.dirname(top)
+        os.rename(top, env("RELOCATE"))
     got = real_write_at(dir_fd, name, data, mode, made)
     if env("DROP_QUESTIONS") and name == "CLAUDE.md":
         os.unlink("assessment/owner-questions.md", dir_fd=dir_fd)
@@ -159,6 +168,35 @@ if env("LEDGER_EVENT"):
             raise PermissionError("temporary file is stuck")
         return real_unlink(name, **kw)
     os.rename, os.fsync, os.unlink = rename, fsync, unlink
+if env("READ_LOG"):
+    real_open = os.open
+    def o_open(path, flags, *a, **k):
+        fd = real_open(path, flags, *a, **k)
+        if not flags & os.O_DIRECTORY:
+            try:
+                full = fdpath(fd)
+            except OSError:
+                full = str(path)
+            with open(env("READ_LOG"), "a") as log:
+                log.write(full + "\n")
+        return fd
+    os.open = o_open
+if env("FAKE_FCHMOD"):
+    import stat as _st
+    real_fchmod = os.fchmod
+    def o_fchmod(fd, mode):
+        if not _st.S_ISDIR(os.fstat(fd).st_mode):
+            return None
+        return real_fchmod(fd, mode)
+    os.fchmod = o_fchmod
+if env("DENY_DIRSYNC"):
+    import stat as _stat
+    real_dsync = os.fsync
+    def o_dsync(fd):
+        if _stat.S_ISDIR(os.fstat(fd).st_mode) and fdpath(fd).startswith(os.environ["RUNNER"]):
+            raise OSError(errno.EIO, "injected: a workspace folder cannot be flushed")
+        return real_dsync(fd)
+    os.fsync = o_dsync
 if env("DENY_LEDGER"):
     real_publish = replay.publish_control
     def o_publish(root, name, *a, **k):
@@ -240,6 +278,8 @@ git -C "$K" add -A; git -C "$K" commit -qm "kit"; K1="$(git -C "$K" rev-parse HE
 ln -s ../README.md "$K/docs/link.md"; git -C "$K" add -A; git -C "$K" commit -qm "link"; K2="$(git -C "$K" rev-parse HEAD)"
 git -C "$K" rm -q docs/link.md; printf '# A kit with no version\n' >"$K/README.md"; git -C "$K" commit -qam "no version"
 K3="$(git -C "$K" rev-parse HEAD)"
+printf '# A kit\n\n| Author | Version | Licence |\n|---|---|---|\n| someone | 9.2.0 | none |\n' >"$K/README.md"
+git -C "$K" commit -qam "another version"; K4="$(git -C "$K" rev-parse HEAD)"
 mkdir "$T/runner"; R="$(cd "$T/runner" && pwd -P)"
 export RUNNER="$R"
 # arm ARM [ARGS...]: prepare --arm ARM with the kit at K1 and the runner R, for observability on E
@@ -264,10 +304,19 @@ rp eligibility --repo "$E"; [ $code -eq 0 ] || { ko P-000 "eligibility: $out"; e
 cp "$M" "$T/m-unfrozen"
 
 before="$(snap)"
-arm baseline
+rm -f "$T/reads"; READ_LOG="$T/reads" arm baseline
 has RM15 "eligibility is not filled" && [ "$before" = "$(snap)" ] && [ ! -e "$L" ] \
   && ok P-001 "prepare --arm before the sheet is filled refuses in the eligibility gate (RM15): nothing registered, made or appended" || ko P-001 "gate: $out"
 only RM15
+# payload: what prepare opened of the snapshot, the reference, the reference evidence index (D14)
+# and the input attribution record
+payload() { grep -E "^$1/(sre/)?(stage-4/(snapshot|reference)/|stage-4/reference-evidence\.yml$|attribution-input\.yml$)" "$2" || true; }
+grep -qx "$ST/stage-4/eligibility.yml" "$T/reads" && [ -z "$(payload "$ST" "$T/reads")" ] \
+  && ok P-073 "the eligibility gate refuses before any client payload is read: the sheet is opened, and no file of the snapshot, the reference or the reference evidence index (verify_store_metadata() first, verify_payload() after the gate)" \
+  || ko P-073 "payload read before the gate: $(payload "$ST" "$T/reads" | head -3)"
+rm -f "$T/reads"; DAY=2027-11-01 READ_LOG="$T/reads" arm baseline
+has RT09 "after delete_by" && ! grep -q "^$ST/" "$T/reads" \
+  && ok P-074 "a retention refusal (RT09) opens no file of the store" || ko P-074 "retention: $(grep "^$ST/" "$T/reads" | head -3): $out"
 fill "$ST/stage-4/eligibility.yml" "$fx/reference.yml"
 
 arm baseline
@@ -386,6 +435,7 @@ ledger_case P-015 RL03 "the run baseline-1 is not the workspace the inventory re
 ledger_case P-016 RL03 "the ledger is the sre type's, and it is read for observability" 'doc["assessment"] = "sre"; [x.update(assessment="sre") for x in r]' "the other type's runs"
 ledger_case P-017 RL03 "the run id candidate-1 is not of its arm, baseline" 'r[2]["arm"] = "baseline"' "a run id not of its arm"
 ledger_case P-018 RL05 "the run baseline-2 was prepared under the freeze" 'r[1]["frozen"]["sheet"] = "0" * 64' "a run prepared under another freeze"
+ledger_case P-076 RL12 "an arm's runs share one kit commit and tree" 'r[1]["kit_commit"] = "f" * 40' "two runs of one arm on different kit commits"
 cp "$T/ledger-3" "$L"; cp "$M" "$T/m-frozen-16"
 python3 - "$M" <<'PY'
 import sys, yaml
@@ -717,12 +767,13 @@ cp "$T/c-obs" "$C/replay/manifest.yml"
 
 # ---- the default kit: this kit, at a commit of its own repository ----
 if git -C "$kit" rev-parse --verify -q HEAD >/dev/null; then
-  rp prepare --repo "$E" --assessment observability --arm candidate --kit-commit HEAD --runner "$R"
-  python3 - "$L" "$kit" <<'PY' && [ $code -eq 0 ] && ok P-057 "without --kit, the kit is this one's repository: its commit, tree and version (scripts/version.sh) recorded" || ko P-057 "default kit: $out"
+  mkdir "$T/runner-2"
+  rp prepare --repo "$S" --assessment sre --arm candidate --kit-commit HEAD --runner "$(cd "$T/runner-2" && pwd -P)"
+  python3 - "$S/replay/sre/runs.yml" "$kit" <<'PY' && [ $code -eq 0 ] && ok P-057 "without --kit, the kit is this one's repository: its commit, tree and version (scripts/version.sh) recorded" || ko P-057 "default kit: $out"
 import subprocess, sys, yaml
 run = yaml.safe_load(open(sys.argv[1]))["runs"][-1]
 git = lambda *a: subprocess.run(["git", "-C", sys.argv[2], *a], capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731
-assert run["run"] == "candidate-2" and run["kit_commit"] == git("rev-parse", "HEAD") and run["kit_tree"] == git("rev-parse", "HEAD^{tree}")
+assert run["run"] == "candidate-1" and run["kit_commit"] == git("rev-parse", "HEAD") and run["kit_tree"] == git("rev-parse", "HEAD^{tree}")
 assert run["kit_version"] == subprocess.run(["bash", f"{sys.argv[2]}/scripts/version.sh"], capture_output=True, text=True, check=True).stdout.strip()
 PY
 else
@@ -761,12 +812,104 @@ for event in interrupt flush committed io; do
     && ok "$id" "workspace retained after ledger event $event" || ko "$id" "ledger event $event: $out"
 done
 
+# ---- an arm on one kit (RL12), modes whatever the umask, the workspace flushed first ----
+b="$(snap)"
+KC="$K4" arm baseline
+has RL12 "an arm's runs share one kit commit and tree" && [ "$b" = "$(snap)" ] \
+  && ok P-077 "a baseline run on a second valid kit commit refuses (RL12) before anything is registered: an arm runs one kit" || ko P-077 "two kits: $out"
+only RL12
+# modes N: the run just prepared has the documented modes
+modes() {
+  local w="$R/observability-baseline-$1"
+  [ "$(stat -f %Lp "$w/assessment/findings/F-001.md" 2>/dev/null || stat -c %a "$w/assessment/findings/F-001.md")" = 644 ] \
+    && [ "$(stat -f %Lp "$w/assessment/scan.md" 2>/dev/null || stat -c %a "$w/assessment/scan.md")" = 444 ] \
+    && [ "$(stat -f %Lp "$w/CLAUDE.md" 2>/dev/null || stat -c %a "$w/CLAUDE.md")" = 444 ] \
+    && [ "$(stat -f %Lp "$w/kit/tools/agent/prompt.sh" 2>/dev/null || stat -c %a "$w/kit/tools/agent/prompt.sh")" = 555 ] \
+    && [ "$(stat -f %Lp "$w/kit/README.md" 2>/dev/null || stat -c %a "$w/kit/README.md")" = 444 ]
+}
+mask="$(umask)"
+for um in 077 000; do
+  n="$(next_id)"
+  umask "$um"; arm baseline; umask "$mask"
+  [ "$um" = 077 ] && id=P-078 || id=P-079
+  [ $code -eq 0 ] && modes "$n" && ok "$id" "under umask $um the working copies are 0644, the rest 0444, the kit's executables 0555: each set on its descriptor" \
+    || ko "$id" "umask $um: $(ls -l "$R/observability-baseline-$n/assessment/findings/" 2>&1 | head -3): $out"
+done
+umask 077; set +e; out="$(FAKE_FCHMOD=1 python3 "$T/drive.py" "$kit/tools" 2027-07-16 prepare --repo "$E" --assessment observability \
+  --arm baseline --kit-commit "$K1" --runner "$R" --kit "$K" 2>&1)"; code=$?; set -e; umask "$mask"
+has RL10 "has the mode 600, not 644" && grep -qF "what it had made is removed" <<<"$out" \
+  && ok P-088 "a file whose mode is not the one set (read back from its descriptor) refuses (RL10)" || ko P-088 "mode check: $out"
+made_case P-080 RL10 "the workspace cannot be flushed to disk" "a workspace folder that cannot be flushed before the ledger is written refuses" DENY_DIRSYNC=1
+
+# ---- what rollback cannot remove stays in the inventory (RI cleanups, RP10) ----
+n="$(next_id)"; W9="$R/observability-baseline-$n"; b="$(runs "$L")"
+RELOCATE="$T/relocated" arm baseline
+python3 - "$E/replay/inventory.yml" "$W9" <<'PY' && has RL10 "recorded in the inventory as an unresolved cleanup" && [ -d "$T/relocated" ] && [ ! -e "$W9" ] && [ "$b" = "$(runs "$L")" ] \
+  && ok P-081 "a workspace moved while it is made, which rollback cannot remove, is recorded in the inventory's cleanups with what is left" || ko P-081 "relocated: $out"
+import sys, yaml
+inv = yaml.safe_load(open(sys.argv[1]))
+c = [x for x in inv.get("cleanups", []) if x["path"] == sys.argv[2]]
+assert len(c) == 1 and c[0]["residual"] and c[0]["recorded"] == "2027-07-16", inv.get("cleanups")
+PY
+schema_ok "$E/replay/inventory.yml" replay-inventory.schema.yml && ok P-082 "  the inventory with its cleanups validates against schemas/replay-inventory.schema.yml" || ko P-082 "  schema"
+rp purge-check --repo "$E"
+grep -qF "$W9: RP10 a failed prepare of the observability run baseline-$n could not remove" <<<"$out" \
+  && grep -qF "$W9 not verified deleted: unresolved cleanup" <<<"$out" && ! grep -qF "$W9 deleted" <<<"$out" \
+  && ok P-083 "purge-check lists the unresolved cleanup (RP10) and never takes the workspace for deleted, though its path is gone" || ko P-083 "purge-check: $out"
+rp purge-check --repo "$E" --resolved "$R/observability-baseline-1"
+[ $code -eq 1 ] && grep -qF "RP06 --resolved $R/observability-baseline-1: the inventory records no cleanup" <<<"$out" \
+  && ok P-084 "--resolved for a workspace with no cleanup recorded refuses (RP06)" || ko P-084 "resolved unknown: $out"
+chmod -R u+w "$T/relocated"; rm -rf "$T/relocated"
+rp purge-check --repo "$E" --resolved "$W9"
+! grep -qF "$W9: RP10 " <<<"$out" && grep -qF "$W9 deleted" <<<"$out" && grep -qF "left by a failed prepare of $W9, deleted by hand" <<<"$out" \
+  && ok P-085 "once a person deletes what was left and gives --resolved, the cleanup is an attested item and the workspace is checked as any other" || ko P-085 "resolved: $out"
+python3 - "$kit/tools" "$E/replay/inventory.yml" <<'PY' && ok P-089 "the inventory's cleanups name registered workspaces only, with their type and run, each once (RI03)" || ko P-089 "cleanups relations"
+import sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay
+inv = yaml.safe_load(open(sys.argv[2]))
+c = inv["cleanups"][0]
+for change, text in ((dict(c, path=c["path"] + "-x"), "which is not the workspace registered"),
+                     (dict(c, run="baseline-999"), "which is not the workspace registered")):
+    got = replay.inventory_refusals(dict(inv, cleanups=[change]))
+    assert any(r == "RI03" and text in m for r, m in got), got
+got = replay.inventory_refusals(dict(inv, cleanups=[c, c]))
+assert any(r == "RI03" and "listed twice" in m for r, m in got), got
+assert not replay.inventory_refusals(dict(inv, cleanups=[c]))
+PY
+git -C "$E" add replay/inventory.yml replay/runs.yml; git -C "$E" commit -qm "the inventory with its cleanups"
+cp "$E/replay/inventory.yml" "$T/inv-cleanups"
+python3 - "$E/replay/inventory.yml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p)); d["cleanups"] = d["cleanups"][1:]
+open(p, "w").write(yaml.safe_dump(d, sort_keys=False))
+PY
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+has RI11 "its cleanups do not continue the copy committed at HEAD" \
+  && ok P-090 "a cleanup removed from the inventory since HEAD is caught by its continuity (RI11): never dropped quietly" || ko P-090 "cleanup removed: $out"
+cp "$T/inv-cleanups" "$E/replay/inventory.yml"
+chmod u+w "$ST/stage-4/snapshot/assessment/scan.md"; cp "$ST/stage-4/snapshot/assessment/scan.md" "$T/scan-saved"
+printf ' ' >>"$ST/stage-4/snapshot/assessment/scan.md"
+b="$(snap)"
+arm baseline
+has RM11 "scan.md: RM11 changed" && [ "$b" = "$(snap)" ] \
+  && ok P-087 "a stored file changed is refused once the gate holds (RM11, verify_payload()) before anything is registered" || ko P-087 "payload: $out"
+cp "$T/scan-saved" "$ST/stage-4/snapshot/assessment/scan.md"; chmod 444 "$ST/stage-4/snapshot/assessment/scan.md"
+
+# ---- an SRE run is not prepared from an observability manifest ----
+cp "$S/replay/sre/manifest.yml" "$T/s-own"; cp "$M" "$S/replay/sre/manifest.yml"
+b="$(cat "$S/replay/inventory.yml"; ls "$R")"
+prep "$S" sre --arm baseline --kit-commit "$K1" --runner "$R" --kit "$K"
+has RM03 "the manifest's assessment is 'observability', not sre" && [ "$b" = "$(cat "$S/replay/inventory.yml"; ls "$R")" ] \
+  && ok P-086 "an SRE run is not prepared from an observability manifest (RM03): nothing registered or made" || ko P-086 "sre from obs: $out"
+cp "$T/s-own" "$S/replay/sre/manifest.yml"
+
 # ---- the rule table and the schema ----
-python3 - "$kit/tools" "$kit/tools/replay.md" "$kit/schemas/replay-ledger.schema.yml" <<'PY' && ok P-058 "the rule table RL01 to RL11 is the tool's and tools/replay.md's; the schema's fields and values are the tool's" || ko P-058 "rules"
+python3 - "$kit/tools" "$kit/tools/replay.md" "$kit/schemas/replay-ledger.schema.yml" <<'PY' && ok P-058 "the rule table RL01 to RL12 is the tool's and tools/replay.md's; the schema's fields and values are the tool's" || ko P-058 "rules"
 import re, sys, yaml
 sys.path.insert(0, sys.argv[1])
 import replay
-assert set(replay.PREPARE_RULES) == {f"RL{n:02d}" for n in range(1, 12)}
+assert set(replay.PREPARE_RULES) == {f"RL{n:02d}" for n in range(1, 13)}
 doc = open(sys.argv[2]).read()
 for rule in replay.PREPARE_RULES:
     assert re.search(rf"^\| {rule} \|", doc, re.M), rule

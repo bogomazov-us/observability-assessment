@@ -1734,13 +1734,13 @@ doc = yaml.safe_load(open(sys.argv[2]))
 errors = list(Draft7Validator(schema).iter_errors(doc))
 sys.exit(1 if errors else 0)
 PY
-python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI11, RW01 to RW09, RP01 to RP09, RA01 to RA13" || ko E-141 "rules"
+python3 - "$kit/tools" <<'PY' && ok E-141 "the rule tables: RI01 to RI11, RW01 to RW09, RP01 to RP10, RA01 to RA13" || ko E-141 "rules"
 import sys
 sys.path.insert(0, sys.argv[1])
 import replay
 assert set(replay.INVENTORY_RULES) == {f"RI{n:02d}" for n in range(1, 12)}
 assert set(replay.WITHDRAW_RULES) == {f"RW{n:02d}" for n in range(1, 10)}
-assert set(replay.PURGE_RULES) == {f"RP{n:02d}" for n in range(1, 10)}
+assert set(replay.PURGE_RULES) == {f"RP{n:02d}" for n in range(1, 11)}
 assert set(replay.REAUTHORIZE_RULES) == {f"RA{n:02d}" for n in range(1, 14)}
 PY
 

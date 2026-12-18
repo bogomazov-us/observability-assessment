@@ -930,8 +930,10 @@ for c in eligibility prepare group; do
   record "$E" D-14 "$ST"
   w "$S4/snapshot/assessment/scan.md"; printf ' ' >>"$S4/snapshot/assessment/scan.md"
   cmd "$c" "$E" observability
-  has RM11 "$S4/snapshot/assessment/scan.md: RM11 changed" && sheetless && unwritten \
-    && ok "E-064-$c" "observability: $c on a store whose snapshot changed refuses in verify_store() (RM11); the sheet is never read" || ko "E-064-$c" "observability: $c RM11: $out"
+  # prepare checks the sheet before any stored file is hashed (story 3.1: no client payload
+  # before the eligibility gate), then refuses in verify_payload(); the others never read it.
+  has RM11 "$S4/snapshot/assessment/scan.md: RM11 changed" && { [ "$c" = prepare ] || sheetless; } && unwritten \
+    && ok "E-064-$c" "observability: $c on a store whose snapshot changed refuses (RM11), nothing written; eligibility and group never read the sheet, prepare reads it first (its gate)" || ko "E-064-$c" "observability: $c RM11: $out"
   only RM11
 done
 opristine

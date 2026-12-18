@@ -30,7 +30,7 @@ tools/replay.py prepare [--assessment observability|sre] [--repo DIR] [--decisio
 tools/replay.py group [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py withdraw D-NN [--repo DIR] [--decisions FILE]
 tools/replay.py reauthorize D-NN [--repo DIR] [--decisions FILE]
-tools/replay.py purge-check [--repo DIR] [--attest TEXT]... [--confirm --attested-by NAME]
+tools/replay.py purge-check [--repo DIR] [--attest TEXT]... [--resolved PATH]... [--confirm --attested-by NAME]
 ```
 
 `retention` finds the engagement repository that holds `DIR` (default: the current folder): its
@@ -881,7 +881,10 @@ outside this type's population, and `unresolved` keeps it out of both.
    its result is the one used; the repository must still be the folder locked (RM22). `group`
    publishes nothing and takes none.
 3. `verify_store()` whole: the publication, the manifest through `read_manifest()`, shared context
-   for a combined manifest, the inventory and every hash (RM01 to RM12). Each consumer reuses
+   for a combined manifest, the inventory and every hash (RM01 to RM12). `prepare` runs its
+   metadata part here (`verify_store_metadata()`: no stored file opened) and the hashing
+   (`verify_payload()`) only once the gate below holds, before the freeze or the run (story 3.1):
+   no client payload is read for a `prepare` the gate refuses. Each consumer reuses
    `verify_store()` rather than calling `read_manifest()` itself: the sheet is generated from the
    reference candidates and checked against their identities, so the stored candidates must be
    the ones the manifest lists before either is trusted, and the identities verify recorded for
@@ -1012,7 +1015,7 @@ Exit 0 when the sheet is written, frozen or found unchanged; 1 refused (one line
 workspace is made as `TYPE-RUN` (`observability-baseline-1`). `--kit-commit`, `--runner` and
 `--kit` go with `--arm`, and `--arm` needs the first two (exit 2 otherwise). It runs under the
 engagement's lock ([One publication at a time](#one-publication-at-a-time)), after the retention
-check and `verify_store()` as every `prepare` does, in phases that each stop at their first
+check and the metadata part of `verify_store()` (below), in phases that each stop at their first
 refusal; nothing is registered or made before phase 5:
 
 1. **The ledger** (`replay/runs.yml`; `replay/sre/runs.yml` for SRE) read whole, never through a
@@ -1021,13 +1024,22 @@ refusal; nothing is registered or made before phase 5:
    (RL05). A ledger not there is empty, unless HEAD holds one (RL04).
 2. **The kit** at `C`, read from its repository with git, nothing checked out (RL06): every entry a
    regular file at a safe path, never a link or a submodule; its version from `README.md`'s status
-   table, as `scripts/version.sh` reads it.
+   table, as `scripts/version.sh` reads it. An arm runs one kit: once the ledger holds a run of the
+   arm, `C` must be that run's commit and tree (RL12), so an arm's runs never mix harness versions.
 3. **The eligibility gate** of story 2.4: the first `prepare` freezes the sheet and record, a later
-   one checks them against the freeze (RM13 to RM23). The run is prepared under that freeze.
+   one checks them against the freeze (RM13 to RM23). The run is prepared under that freeze. Only
+   once the gate holds are the stored files opened and hashed (`verify_payload()`, RM09 to RM11,
+   and the reference evidence index of D14): no file of the snapshot or the reference, nor the
+   index or the input attribution record, is read for a `prepare` the retention check or the gate
+   refuses. Before the gate, `verify_store_metadata()` checks the publication, the manifest, the
+   provenance, shared context and the store's inventory (folders listed, entries checked with
+   `lstat`), and opens no stored file.
 4. **The run id**: `ARM-N`, `N` one more than the highest of the arm's ids in the ledger and in the
-   inventory's registrations of the type. An id registered by a preparation that failed is never
-   given again, so a ledger may skip one; no id is ever in a ledger twice (RL03) or appended twice
-   (RL07).
+   inventory's registrations of the type. An id registered by a preparation that failed is not
+   given again, so a ledger may skip one; no id is in a ledger twice (RL03) or appended twice
+   (RL07). This holds while the inventory and the ledger continue their copies committed at HEAD
+   (RI11, RL04), as story 1.2a's guarantees do: a control file restored to an older state that
+   was never committed is not detected, and could give an id again.
 5. **The registration**: `register_workspace()` publishes the workspace's path in the deletion
    inventory (RI04 to RI11) before anything is at it, so purge-check lists it whatever happens
    next.
@@ -1051,7 +1063,12 @@ refusal; nothing is registered or made before phase 5:
      executable), its folders made read-only (`0555`) once filled;
    - a **local git repository** of its own with no remote: `.git` written by hand (`HEAD` on
      `main`, a `config` with no remote, empty `objects/` and `refs/`), with no commit; git must
-     give the workspace as the top level and list no remote (RL10).
+     give the workspace as the top level and list no remote (RL10);
+   - each file's mode is set on its descriptor (`fchmod`) and read back, whatever the process's
+     umask; a mode not as stated refuses (RL10);
+   - last, every folder of the workspace, then the runner folder, flushed to disk (`fsync`), so
+     the ledger never names a workspace whose entries a crash could lose; one that cannot be
+     refuses (RL10), and the registration stays.
 7. **The ledger entry**, appended last: the ledger read again under the lock, and on that read its
    continuity with HEAD (RL04), the run id in neither the ledger nor, for another path, the
    inventory (RL07), and the new ledger whole (RL03, RL05); then published as the inventory is,
@@ -1063,9 +1080,13 @@ the snapshot copies, instructions and kit files. A missing or replaced file, or 
 mismatch at these checks, stops publication (RL10).
 
 While the ledger entry is known to be unpublished, a failure or interruption rolls back
-only objects this invocation made that still match their recorded identities. The tool
-reports anything it could not remove. A process killed outright leaves the workspace as
-it was. In all cases the inventory retains the registration for `purge-check`.
+only objects this invocation made that still match their recorded identities. What it could
+not remove (an object moved, replaced or held) is recorded, before `prepare` returns, in the
+inventory's `cleanups` with the registered path ([purge-check](#purge-check)): purge-check
+then refuses the confirmation (RP10) and never takes that workspace for deleted, its path
+gone or not, until a person deletes what is left and gives `--resolved PATH`. If that record
+cannot be written, the refusal says so. A process killed outright leaves the workspace as it
+was. In all cases the inventory retains the registration for `purge-check`.
 
 Once the ledger link or rename may have succeeded, `prepare` retains the workspace.
 An interruption around that operation or a failed directory flush leaves the outcome
@@ -1114,8 +1135,9 @@ commit: a harness that reads its own version from git there finds none.
 | RL07 | The run id to append is in the ledger already, or registered in the inventory for another workspace |
 | RL08 | A snapshot file cannot be copied as the manifest lists it: the stored file cannot be read or is not the manifest's bytes, or the copy read back is not what was written |
 | RL09 | The state file's working copy cannot be made with only the permitted changes, or is not that text when read back |
-| RL10 | The workspace cannot be made: no registration for it, the runner folder not on the recorded device or reached through a link, something at its path already, a folder of it not the one made, the instructions cannot be rendered, or it is not a git repository of its own with no remote |
+| RL10 | The workspace cannot be made: no registration for it, the runner folder not on the recorded device or reached through a link, something at its path already, a folder or file of it not the one made or not its bytes, a file's mode not the one stated, the instructions cannot be rendered, it is not a git repository of its own with no remote, or its folders cannot be flushed to disk |
 | RL11 | The ledger write failed, its outcome is uncertain, or preparation was interrupted after publication. The message identifies whether the workspace was retained |
+| RL12 | An arm's runs do not share one kit commit and tree: `--kit-commit` gives another commit or tree than the arm's runs in the ledger, or the ledger holds two for one arm |
 
 Exit 0 when the run is prepared; 1 refused (one line per reason, `where: RULE message`, on
 standard error; the kit repository's path for RL06, the workspace's for RL08 to RL10, the
@@ -1152,6 +1174,10 @@ purges:            # each confirmed purge
   - {date: '2027-08-01', attested_by: the engagement lead, decision_refs: [D-14, D-16],
      stores: [/srv/replay-store/engagement-x], workspaces: [/runner/engagement-x/observability-baseline-1],
      attested: [backups of the store, wherever they are kept, ...]}
+cleanups:          # written once it has an entry: what a failed prepare could not remove (story 3.1)
+  - {path: /runner/engagement-x/observability-baseline-2, assessment: observability, run: baseline-2,
+     residual: ['/runner/engagement-x/observability-baseline-2 (the one made is no longer at its name: ...)'],
+     recorded: '2027-07-02'}
 ```
 
 Paths are canonical (links and `..` resolved once), dates are UTC days, and `device` is the device
@@ -1163,8 +1189,9 @@ inside the repository (checked each time the inventory is read, not only when an
 written), a store's transitions one-to-one (one from a leave, one to a leave, never to itself)
 and without a cycle, each carrying retained data (followed back, its chain starts at an entry of
 the same store) and naming as `record_ref` the leave it leads from, a leave withdrawn once and never by itself, a leave or a workspace purged at
-most once, a purge only of registered workspaces and never of nothing. A decision ref is text,
-never null, in a list too (RI02).
+most once, a purge only of registered workspaces and never of nothing, a cleanup only of a
+registered workspace, its type and run the registration's, once per path. A decision ref is text,
+never null, in a list too (RI02). An inventory with no `cleanups` reads as one with none.
 
 Every reader reads it whole, under the one policy for the control files (the record and the
 inventory alike): opened from the repository's root down, folder by folder, each folder and the
@@ -1344,7 +1371,15 @@ pinned to what was recorded:
 - a workspace is verified deleted when nothing is at its path and its folder is there, reached
   without a link, on the device recorded; one that is there is named as the registered workspace
   to delete (RP03) under the same condition only, and otherwise its location is not verified
-  (RP04): what is at a changed location is never named as the registered one.
+  (RP04): what is at a changed location is never named as the registered one;
+- a workspace with an **unresolved cleanup** (the inventory's `cleanups`: what a failed
+  `prepare` could not remove, story 3.1) is never verified deleted, whatever is at its path: an
+  object moved away is not at its path, and a path gone says nothing of it. It refuses (RP10),
+  naming what was left, until a person has deleted that wherever it is and gives
+  `--resolved PATH` (the registered path; repeatable). The item
+  `left by a failed prepare of PATH, deleted by hand: …` is then attested with the others and
+  recorded with the confirmation; once a confirmation holds it, the cleanup is reconciled for
+  good. `--resolved` for a workspace with no cleanup refuses (RP06).
 
 What it says of each type's store folder comes from the store's one listing (nothing more is
 looked at; a store that is a link or not a folder is not listed, and nothing is said of its
@@ -1413,10 +1448,11 @@ The inventory itself stays: it is the record that the data was deleted.
 | RP03 | A registered workspace is still there |
 | RP04 | A store or a workspace is unavailable, changed or cannot be checked (a workspace there whose folder is reached through a link now or is on another device: its location not verified); a store overlaps the repository, the inventory records a store's data not purged on two devices, a workspace overlaps the record's store, or the record names a store that is not an absolute path: never taken for deleted |
 | RP05 | `--confirm` when no store and no workspace is known |
-| RP06 | `--confirm` without `--attested-by`, `--attested-by` without `--confirm`, or an empty `--attest` |
+| RP06 | `--confirm` without `--attested-by`, `--attested-by` without `--confirm`, an empty `--attest`, or `--resolved` for a workspace with no cleanup recorded |
 | RP07 | `--confirm` cannot take the engagement's replay lock, or the repository is not the folder locked |
 | RP08 | The confirmation cannot be written, or its flush fails (a temporary file that could not be removed is named); on a retry, the confirmation found cannot be flushed to disk again; or the repository was replaced after the lock was checked |
 | RP09 | The purge is confirmed already and the items attested now are not exactly the items of the confirmation retried (the latest that covers what is listed now): one more, or one fewer |
+| RP10 | A registered workspace has an unresolved cleanup, recorded by a failed `prepare` and not reconciled by `--resolved PATH` or a confirmation that holds it: its deletion is not verified, whether or not its path is gone |
 
 ## Rules this version decided
 
@@ -1559,3 +1595,14 @@ Story 3.1 (`prepare --arm`, the run ledgers) takes these:
   integrates them with each arm's kit.
 - **Undo on failure, not on a crash.** An interruption the command handles removes what it made;
   a process killed outright leaves a registered partial workspace for purge-check.
+- **What undo cannot remove is recorded** (from the review of story 3.1): an optional `cleanups`
+  part of the inventory, so existing inventories stay valid; purge-check refuses it (RP10) until a
+  person reconciles it with `--resolved PATH`, recorded as an attested item with the
+  confirmation. RP10 is the next free id.
+- **No client payload before the gate** (from the review): `verify_store()` is split, its
+  metadata part before the eligibility gate and its hashing after, for `prepare` only;
+  `eligibility`, `verify`, `group` and `reauthorize` still run it whole.
+- **An arm runs one kit** (RL12, from the review): its first run in the ledger binds its commit
+  and tree.
+- **Modes by descriptor.** `write_at()`, shared with the snapshot, sets each file's mode with
+  `fchmod` and reads it back, so the umask never narrows it.

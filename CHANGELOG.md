@@ -252,7 +252,14 @@ GitHub are taken from the section of the tagged version.
   final check verifies workspace file identities and the bytes of copied files. Rollback
   removes only what the command made while the ledger entry is known to be unpublished.
   Once it may have been published, the workspace stays registered and intact for inspection
-  and deletion. `prepare` without `--arm` is unchanged. The snapshot's
+  and deletion. What rollback cannot remove is recorded in a new, optional `cleanups` part of the
+  deletion inventory; `purge-check` refuses it (RP10), never taking that workspace for deleted,
+  until a person deletes it and gives `--resolved PATH`, recorded with the confirmation. The
+  workspace's folders and the runner folder are flushed to disk before the ledger is written. No
+  stored file is opened before the eligibility gate holds: `verify_store()` is split into
+  `verify_store_metadata()` and `verify_payload()`, which `prepare` runs after the gate. An arm
+  runs one kit commit and tree (RL12). `write_at()` sets each file's mode on its descriptor and
+  reads it back, whatever the umask. `prepare` without `--arm` is unchanged. The snapshot's
   publication-and-undo code is now one class, `Publication`, which `prepare` reuses. Preflight
   (story 3.2), running and stopping agents (1.2b) and collection (4.1) are not here. Tests:
   `tools/tests/test_replay_prepare.sh`.

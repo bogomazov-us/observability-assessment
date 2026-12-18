@@ -3351,11 +3351,16 @@ def write_snapshot(store, root, snap, text, seen, still=None):
 def write_at(dir_fd, name, data, mode, made=None):
     """A new file name in the folder dir_fd, never an existing one and never through a link,
     flushed to disk. made(descriptor), when given, is called as soon as the file exists, before
-    anything is written (write_snapshot() records it there)."""
+    anything is written (write_snapshot() records it there). Its permission bits are mode exactly,
+    set on the descriptor (fchmod) and read back, whatever the process's umask: OSError otherwise."""
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
     with os.fdopen(fd, "wb") as f:
         if made is not None:
             made(f.fileno())
+        os.fchmod(f.fileno(), mode)
+        got = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
+        if got != mode:
+            raise OSError(errno.EPERM, f"{name} has the mode {got:o}, not {mode:o}")
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
@@ -3734,7 +3739,22 @@ def stored_hash(dir_fd, name, ident):
 
 
 def verify_store(retention, assessment, seen=None, locked=False):
-    """Story 2.3, FR6: the type's snapshot in the store against its manifest, from the store
+    """verify_store_metadata(), then verify_payload(): (the manifest or None, counts, refusals)."""
+    seen = {} if seen is None else seen
+    m, counts, out, todo = verify_store_metadata(retention, assessment, seen, locked)
+    if out:
+        return None, counts, out
+    out = verify_payload(retention.store, assessment, m, seen, todo)
+    return (None if out else m), counts, out
+
+
+def verify_store_metadata(retention, assessment, seen=None, locked=False):
+    """Steps 1 to 5 below, which open no stored file (folders are listed, entries checked with
+    lstat): (the manifest or None, counts, refusals, the files step 6 opens). prepare runs these
+    before the eligibility gate and step 6 (verify_payload()) after it (story 3.1), so that no
+    client payload is read for a run the gate refuses.
+
+    Story 2.3, FR6: the type's snapshot in the store against its manifest, from the store
     alone; no git, and nothing of the source repository is read. (the manifest or None, counts,
     refusals). Run after the retention check, and in this order; a step that refuses stops verify
     there, so that the manifest is never read for a publication that is not complete, and no
@@ -3761,18 +3781,18 @@ def verify_store(retention, assessment, seen=None, locked=False):
     seen = {} if seen is None else seen
     out = publication_refusals(store, root, assessment, seen, locked)
     if out:
-        return None, {}, out
+        return None, {}, out, []
     m, out = read_manifest(root, assessment, seen=seen)
     if out:
-        return None, {}, out
+        return None, {}, out, []
     out = provenance_refusals(retention, m, seen)
     if out:
-        return None, {}, out
+        return None, {}, out, []
     if any(m["combined"].values()) and not retention.shared_context:
         return None, {}, [Refusal("verify", "RM08", "the manifest is combined (" + ", ".join(
             k for k, v in m["combined"].items() if v) + "): its snapshot holds the other type's findings as "
             "context, and the leave does not cover shared context; the record lists both types in assessments, "
-            "or sets cross_type_context: true when the leave covers them")]
+            "or sets cross_type_context: true when the leave covers them")], []
     folder = store_folder(assessment)
     todo = []  # (shown path, folder from the store, name, (device, inode), sha256)
     counts = {}
@@ -3845,7 +3865,15 @@ def verify_store(retention, assessment, seen=None, locked=False):
                 os.close(fd)
         counts["attribution"] = 1
     if out:
-        return None, counts, out  # the inventory does not hold: no stored file is opened
+        return None, counts, out, []  # the inventory does not hold: no stored file is opened
+    return m, counts, [], todo
+
+
+def verify_payload(store, assessment, m, seen, todo):
+    """Step 6 of verify_store(): each file verify_store_metadata() listed (todo) opened from the
+    store down, held to the identities it recorded, and hashed (RM09 to RM11); then the reference
+    evidence index (D14), read and checked whole. [Refusal]."""
+    out = []
     for full, rel, name, ident, want in todo:
         fd, why = open_folders(store, rel, seen)
         if why:
@@ -3865,7 +3893,7 @@ def verify_store(retention, assessment, seen=None, locked=False):
         _, refusal = reference_evidence_ids(store, assessment, m, seen)
         if refusal:
             out.append(refusal)
-    return (None if out else m), counts, out
+    return out
 
 
 def provenance_refusals(retention, m, seen=None):
@@ -4392,7 +4420,7 @@ def record_text(m, assessment):
     return "".join(lines)
 
 
-def consumer(a, today, lock=False):
+def consumer(a, today, lock=False, payload=True):
     """The start every story 2.4 command shares: the retention check for the type; then, for a
     command that publishes (lock: eligibility, prepare), the engagement's lock (engagement_lock();
     RM22 when it cannot be taken); then verify_store() (the publication, the manifest through
@@ -4418,7 +4446,11 @@ def consumer(a, today, lock=False):
             if why:
                 print(Refusal(retention.root, "RM22", why), file=sys.stderr)
                 sys.exit(1)
-        m, _, rs = verify_store(retention, a.assessment, seen, locked=lock)
+        if payload:
+            m, _, rs = verify_store(retention, a.assessment, seen, locked=lock)
+            todo = None
+        else:  # prepare: the stored files are opened only once the eligibility gate holds
+            m, _, rs, todo = verify_store_metadata(retention, a.assessment, seen, locked=lock)
         if rs:
             for r in rs:
                 print(r, file=sys.stderr)
@@ -4426,7 +4458,7 @@ def consumer(a, today, lock=False):
     except BaseException:  # a refusal (SystemExit) too: the lock is released before it propagates
         release(held)
         raise
-    return retention, m, seen, held
+    return retention, m, seen, held, todo
 
 
 def release(held):
@@ -4436,7 +4468,7 @@ def release(held):
 
 
 def cmd_eligibility(a, today=None):
-    retention, m, seen, held = consumer(a, today, lock=True)
+    retention, m, seen, held, _ = consumer(a, today, lock=True)
     try:
         return eligibility_write(retention, m, seen, a.assessment)
     finally:
@@ -4509,14 +4541,14 @@ def eligibility_write(retention, m, seen, t):
 
 
 def cmd_prepare(a, today=None):
-    retention, m, seen, held = consumer(a, today, lock=True)
+    retention, m, seen, held, todo = consumer(a, today, lock=True, payload=False)
     try:
-        return prepare_locked(retention, m, seen, a, today, held)
+        return prepare_locked(retention, m, seen, a, today, held, todo)
     finally:
         release(held)
 
 
-def prepare_locked(retention, m, seen, a, today, held=None):
+def prepare_locked(retention, m, seen, a, today, held=None, todo=None):
     """prepare, under the engagement's lock, after verify_store() read the manifest, in phases; a
     phase that refuses stops it. 1. The type's run ledger (story 3.1), read whole (RL01 to RL03),
     continuing the copy committed at HEAD (RL04), every run registered in the inventory (RL03) and
@@ -4524,8 +4556,16 @@ def prepare_locked(retention, m, seen, a, today, held=None):
     anything is frozen). 2. With --arm, the kit at --kit-commit (RL06). 3. The eligibility gate:
     frozen, the files against the freeze (frozen_check()); else the first prepare's check
     (eligibility_gate(), the other type's frozen records read now, under the lock), then the
-    freeze, published once. 4. With --arm, the run (prepare_run())."""
+    freeze, published once. The stored files are hashed (verify_payload(), todo from
+    verify_store_metadata()) only once the gate holds, before the freeze: no client payload is
+    read for a prepare the gate refuses. 4. With --arm, the run (prepare_run())."""
     t = a.assessment
+
+    def payload_refused():
+        out = verify_payload(retention.store, t, m, seen, todo) if todo is not None else []
+        for r in out:
+            print(r, file=sys.stderr)
+        return bool(out)
     root = retention.root
     target = os.path.join(root, *MANIFESTS[t].split("/"))
     ledger_at = os.path.join(root, *LEDGERS[t].split("/"))
@@ -4549,11 +4589,20 @@ def prepare_locked(retention, m, seen, a, today, held=None):
         if why:
             print(Refusal(a.kit, "RL06", why), file=sys.stderr)
             return 1
+        bound = next((e for e in (doc or {"runs": []})["runs"] if e["arm"] == a.arm), None)
+        if bound is not None and (bound["kit_commit"], bound["kit_tree"]) != (kit["commit"], kit["tree"]):
+            print(Refusal(ledger_at, "RL12", f"the {a.arm} arm runs the kit at {bound['kit_commit']} (tree "
+                                             f"{bound['kit_tree']}, its first run {bound['run']}), and --kit-commit "
+                                             f"gives {kit['commit']} (tree {kit['tree']}): an arm's runs share one "
+                                             "kit commit and tree"), file=sys.stderr)
+            return 1
     if m.get("frozen") is not None:
         out = frozen_check(retention, t, m, seen)
         if out:
             for r in out:
                 print(r, file=sys.stderr)
+            return 1
+        if payload_refused():
             return 1
         both = m["frozen"]["attribution"] is not None
         print(f"eligibility frozen on {m['frozen']['date']}: the sheet{' and the reference attribution record' if both else ''} "
@@ -4566,6 +4615,8 @@ def prepare_locked(retention, m, seen, a, today, held=None):
     if out:
         for r in out:
             print(r, file=sys.stderr)
+        return 1
+    if payload_refused():
         return 1
     new = dict(m)
     new["frozen"] = {
@@ -4601,7 +4652,7 @@ def prepare_locked(retention, m, seen, a, today, held=None):
 
 
 def cmd_group(a, today=None):
-    retention, m, seen, _ = consumer(a, today)
+    retention, m, seen, _, _ = consumer(a, today)
     out = frozen_check(retention, a.assessment, m, seen)
     if out:
         for r in out:
@@ -4633,6 +4684,10 @@ INVENTORY_ENTRIES = {  # part: the fields of each of its entries, each required
     "withdrawals": ("decision_ref", "withdrawn_ref", "date"),
     "purges": ("date", "attested_by", "decision_refs", "stores", "workspaces", "attested"),
 }
+# A part written only once it has an entry (an inventory without it reads as one with none):
+# what a failed preparation's rollback could not remove, kept until a person reconciles it at a
+# purge (purge-check --resolved; story 3.1).
+INVENTORY_OPTIONAL = {"cleanups": ("path", "assessment", "run", "residual", "recorded")}
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # What the tool cannot see, which the person attests at a purge (with any other item the leave
 # names, --attest, given again at the confirmation and recorded in it).
@@ -4679,6 +4734,8 @@ PURGE_RULES = {
     "RP08": "the confirmation cannot be written, or its write is not established on disk",
     "RP09": "a confirmation is recorded already and the items attested now are not exactly the items of the one "
             "retried",
+    "RP10": "a workspace has an unresolved cleanup: what a failed prepare could not remove is not reconciled "
+            "(--resolved PATH), so its deletion is not verified, whatever is at its path",
 }
 REAUTHORIZE_RULES = {
     "RA01": "the engagement repository's root cannot be found",
@@ -4739,8 +4796,9 @@ def inventory_refusals(doc, root=None):
         if k not in doc:
             out.append(("RI02", f"{k} is missing"))
     for k in doc:
-        if k not in INVENTORY_FIELDS:
-            out.append(("RI02", f"{k!r} is not a field of the inventory ({', '.join(INVENTORY_FIELDS)})"))
+        if k not in INVENTORY_FIELDS and k not in INVENTORY_OPTIONAL:
+            out.append(("RI02", f"{k!r} is not a field of the inventory ({', '.join(INVENTORY_FIELDS)}, and "
+                                f"{', '.join(INVENTORY_OPTIONAL)} once it has an entry)"))
     if "inventory" in doc and (type(doc["inventory"]) is not int or doc["inventory"] != INVENTORY_VERSION):
         out.append(("RI02", f"inventory is {INVENTORY_VERSION}, the version of its form; not {doc['inventory']!r}"))
     if out:
@@ -4764,8 +4822,10 @@ def inventory_refusals(doc, root=None):
         "stores": lambda v: isinstance(v, list) and all(path(x) for x in v),
         "workspaces": lambda v: isinstance(v, list) and all(path(x) for x in v),
         "attested": lambda v: isinstance(v, list) and len(v) > 0 and all(text(x) for x in v),
+        "residual": lambda v: isinstance(v, list) and len(v) > 0 and all(text(x) for x in v),
     }
-    for part, fields in INVENTORY_ENTRIES.items():
+    parts = dict(INVENTORY_ENTRIES, **{k: f for k, f in INVENTORY_OPTIONAL.items() if k in doc})
+    for part, fields in parts.items():
         entries = doc[part]
         if not isinstance(entries, list):
             out.append(("RI02", f"{part} is a list (empty when there is none), not {entries!r}"))
@@ -4848,6 +4908,12 @@ def inventory_refusals(doc, root=None):
         for x in p["workspaces"]:
             if x not in ws:
                 out.append(("RI03", f"purges entry {n} names the workspace {x}, which is not registered"))
+    reg = {w["path"]: (w["assessment"], w["run"]) for w in doc["workspaces"]}
+    twice([c["path"] for c in doc.get("cleanups", [])], "the cleanup of")
+    for n, c in enumerate(doc.get("cleanups", []), 1):
+        if reg.get(c["path"]) != (c["assessment"], c["run"]):
+            out.append(("RI03", f"cleanups entry {n} names {c['path']}, which is not the workspace registered for the "
+                                f"{c['assessment']} run {c['run']}"))
     return out
 
 
@@ -5172,8 +5238,8 @@ def inventory_continuity(root, inv):
     if inv is None:
         return ("HEAD holds the inventory and the working tree has none: a missing inventory is never taken for an "
                 "empty one; restore it from git")
-    for part in INVENTORY_ENTRIES:
-        if inv[part][:len(old[part])] != old[part]:
+    for part in list(INVENTORY_ENTRIES) + list(INVENTORY_OPTIONAL):
+        if inv.get(part, [])[:len(old.get(part, []))] != old.get(part, []):
             return (f"its {part} do not continue the copy committed at HEAD: an entry was removed or changed (an "
                     "older copy restored?); entries are only ever added: restore the latest from git")
     return None
@@ -5836,8 +5902,9 @@ def cmd_purge_check(a, today=None):
                                       "(git rev-parse --show-toplevel)"), file=sys.stderr)
         return 1
     day = today or today_utc()
+    resolved = [os.path.normpath(x) if isinstance(x, str) and x else x for x in (a.resolved or [])]
     if not a.confirm:
-        return purge_locked(root, attested, None, day)
+        return purge_locked(root, attested, None, day, resolved=resolved)
     seen = {}
     lock, why = engagement_lock(root, seen)
     if why:
@@ -5849,7 +5916,7 @@ def cmd_purge_check(a, today=None):
         if why:
             print(Refusal(locked, "RP07", why), file=sys.stderr)
             return 1
-        return purge_locked(root, attested, a.attested_by.strip(), day, seen)
+        return purge_locked(root, attested, a.attested_by.strip(), day, seen, resolved)
     finally:
         release(lock)
 
@@ -5936,7 +6003,12 @@ def store_left(store, device):
     return [os.path.join(store, n) for n in names], names, None
 
 
-def purge_locked(root, attested, by, day, seen=None):
+def cleanup_item(c):
+    """The item a confirmation records when a person reconciles a cleanup (purge-check --resolved)."""
+    return f"left by a failed prepare of {c['path']}, deleted by hand: {'; '.join(c['residual'])}"
+
+
+def purge_locked(root, attested, by, day, seen=None, resolved=()):
     """purge-check: list, then check what the tool can see, then (by, under the lock) record the
     confirmation. Listed: every store of the inventory and the one the record names, read as far
     as it can be (the record missing, damaged, expired or withdrawn); both types' store folders
@@ -5968,6 +6040,25 @@ def purge_locked(root, attested, by, day, seen=None):
         return 1
     doc = inv or empty_inventory()
     out = []
+    # What a failed prepare could not remove (the inventory's cleanups) is reconciled only by a
+    # person: --resolved PATH now, recorded with the confirmation, or a confirmation that recorded
+    # it. Until then the workspace is never taken for deleted, its path gone or not (RP10).
+    cleanups = doc.get("cleanups", [])
+    unknown = [x for x in resolved if x not in {c["path"] for c in cleanups}]
+    if unknown:
+        print(Refusal("purge-check", "RP06", f"--resolved {', '.join(map(str, unknown))}: the inventory records no "
+                                             "cleanup of that workspace"), file=sys.stderr)
+        return 1
+    done_items = {x for p in doc["purges"] for x in p["attested"]}
+    attested = list(attested)
+    unresolved = {}
+    for c in cleanups:
+        item = cleanup_item(c)
+        if c["path"] in resolved:
+            if item not in attested:
+                attested.append(item)
+        elif item not in done_items:
+            unresolved[c["path"]] = c
     rdoc, rwhy = load_record(root)
     if rdoc is not None:
         rwhy = field_refusals(rdoc, os.path.join(root, RECORD))
@@ -6033,6 +6124,13 @@ def purge_locked(root, attested, by, day, seen=None):
             out.append(Refusal(p, "RP04", f"the workspace and the record's store {rstore} overlap: what is deleted "
                                           "where is not established, never taken for deleted"))
             print(f"  workspace {w['assessment']} {w['run']}: {p} cannot be checked")
+            continue
+        c = unresolved.get(p)
+        if c is not None:
+            out.append(Refusal(p, "RP10", f"a failed prepare of the {w['assessment']} run {w['run']} could not remove: "
+                                          f"{'; '.join(c['residual'])} (recorded {as_day(c['recorded'])}); delete "
+                                          "what is left wherever it is now, then give --resolved " + p))
+            print(f"  workspace {w['assessment']} {w['run']}: {p} not verified deleted: unresolved cleanup")
             continue
         how, why = path_left(p, w["device"])
         if how == "gone":
@@ -6152,6 +6250,7 @@ PREPARE_RULES = {
     "RL09": "the state file's working copy cannot be made with only the permitted changes",
     "RL10": "the workspace cannot be made",
     "RL11": "the run cannot be appended to the ledger",
+    "RL12": "an arm's runs do not share one kit commit and tree",
 }
 
 
@@ -6237,6 +6336,13 @@ def ledger_refusals(doc, assessment):
             out.append(("RL03", f"the workspace {e['workspace']} is listed twice"))
         ids.add(e["run"])
         paths.add(e["workspace"])
+    kits = {}
+    for e in doc["runs"]:
+        first = kits.setdefault(e["arm"], e)
+        if (e["kit_commit"], e["kit_tree"]) != (first["kit_commit"], first["kit_tree"]):
+            out.append(("RL12", f"the run {e['run']} runs the kit at {e['kit_commit']}, and the {e['arm']} arm's first "
+                                f"run {first['run']} at {first['kit_commit']}: an arm's runs share one kit commit and "
+                                "tree"))
     return out
 
 
@@ -6628,6 +6734,14 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, entry):
                 raise PrepareError("RL10", f"{path} is not a git repository of its own with no remote")
             for fd in kit_folders:
                 os.fchmod(fd, 0o555)
+            # The workspace established on disk before the ledger can name it: every folder made
+            # (its entries), then the runner folder (the workspace's own entry).
+            try:
+                for fd in list(dict.fromkeys(inner.values())) + [rfd]:
+                    os.fsync(fd)
+            except OSError as x:
+                raise PrepareError("RL10", f"{path}: the workspace cannot be flushed to disk ({x.strerror or x}): the "
+                                           "run is not appended") from x
             publish_ledger(retention, m, seen, assessment, entry, ledger, check_workspace)
             return copies
         except BaseException as e:
@@ -6684,6 +6798,29 @@ def publish_ledger(retention, m, seen, assessment, entry, ledger=None, check_wor
         raise PrepareError("RL11", f"the run cannot be appended to {rel} ({publish_failure(e)})") from e
 
 
+def record_cleanup(retention, seen, assessment, run, path, residual, day):
+    """What a failed preparation's rollback could not remove, recorded in the deletion inventory
+    (its cleanups) under the engagement's lock, before prepare returns: purge-check then refuses
+    the confirmation (RP10) until a person reconciles it, and never takes the workspace for
+    deleted because its path is gone. None, or why it could not be recorded."""
+    root = retention.root
+    inv, ident, why = read_inventory(root, seen)
+    if why:
+        return f"{why[0][0]} {why[0][1]}"
+    broken = inventory_continuity(root, inv)
+    if broken:
+        return broken
+    doc = dict(inv or empty_inventory())
+    doc["cleanups"] = list(doc.get("cleanups", [])) + [
+        {"path": path, "assessment": assessment, "run": run, "residual": [str(x) for x in residual],
+         "recorded": day.isoformat()}]
+    try:
+        leftovers_note(write_inventory(root, doc, ident, seen))
+    except PublishError as e:
+        return publish_failure(e)
+    return None
+
+
 def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
     """prepare --arm, under the engagement's lock, once the ledger, the kit and the eligibility gate
     hold (m is the frozen manifest): the run id assigned, the workspace registered
@@ -6711,8 +6848,14 @@ def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
     except PublishError as e:
         cause = e.__cause__
         rule = cause.rule if isinstance(cause, PrepareError) else "RL10"
-        left = (f"; what could not be removed is left: {'; '.join(e.residual)}" if e.residual else
-                "; what it had made is removed")
+        left = "; what it had made is removed"
+        if e.residual:
+            why = record_cleanup(retention, seen, t, run, canonical, e.residual, day)
+            left = (f"; what could not be removed is left: {'; '.join(e.residual)}; "
+                    + (f"it is recorded in the inventory as an unresolved cleanup: purge-check refuses (RP10) until "
+                       f"a person deletes it and gives --resolved {canonical}" if why is None else
+                       f"it could not be recorded in the inventory ({why}): delete it by hand, and say so at the "
+                       "purge"))
         print(Refusal(canonical if rule in ("RL08", "RL09", "RL10") else where, rule,
                       f"{e}{left}. The workspace stays registered in the inventory ({INVENTORY}), so purge-check "
                       f"lists {canonical}; the run id {run} is never given again"), file=sys.stderr)
@@ -6790,6 +6933,9 @@ def main(argv=None, today=None):
     pc.add_argument("--attested-by", metavar="NAME", help="with --confirm: the person who attests the deletion")
     pc.add_argument("--attest", action="append", metavar="TEXT",
                     help="another item the leave names that the tool cannot see (repeatable)")
+    pc.add_argument("--resolved", action="append", metavar="PATH",
+                    help="a workspace whose unresolved cleanup (what a failed prepare could not remove) a person has "
+                         "deleted by hand: recorded with the confirmation (repeatable)")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.repo):
         print(f"replay.py: {a.repo} is not a folder", file=sys.stderr)
