@@ -4955,7 +4955,15 @@ def revoked(inv, ref):
     return None
 
 
-def publish_control(root, name, text, ident, mode, seen=None, folder="replay"):
+class LedgerCommit:
+    """Rollback is safe until a link or rename may have made this run visible."""
+
+    def __init__(self):
+        self.state = "unpublished"
+        self.temporary = None
+
+
+def publish_control(root, name, text, ident, mode, seen=None, folder="replay", ledger=None):
     """ROOT/FOLDER/NAME (replay/ by default; a run ledger's folder for story 3.1) replaced by text,
     under the engagement's lock. Three outcomes, kept apart:
     - not published: PublishError, raised before the file is in place; the temporary file is
@@ -5012,11 +5020,21 @@ def publish_control(root, name, text, ident, mode, seen=None, folder="replay"):
             finally:
                 os.close(tfd)
             same()
-            if ident is None:
-                os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-            else:
-                os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
-                tmp = None
+            if ledger is not None:
+                # An interrupt can arrive after the system call but before Python
+                # resumes. Only a definite syscall failure permits rollback.
+                ledger.temporary = os.path.join(root, *folder.split("/"), tmp)
+                ledger.state = "uncertain"
+            try:
+                if ident is None:
+                    os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                else:
+                    os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+                    tmp = None
+            except OSError:
+                if ledger is not None:
+                    ledger.state = "unpublished"
+                raise
         except OSError as e:
             if tmp is not None:
                 try:
@@ -5034,8 +5052,12 @@ def publish_control(root, name, text, ident, mode, seen=None, folder="replay"):
                 pass
             except OSError:
                 left.append(os.path.join(root, *folder.split("/"), tmp))
+        if ledger is not None and not left:
+            ledger.temporary = None
         try:
             os.fsync(fd)
+            if ledger is not None:
+                ledger.state = "committed"
         except OSError as e:
             raise Indeterminate(f"{folder}/{name} is published, but {folder}/ cannot be flushed to disk "
                                 f"({e.strerror or e}): whether it survives a crash is not established", left) from e
@@ -6469,7 +6491,7 @@ def workspace_layout(m, assessment):
     return work, writable
 
 
-def make_workspace(retention, m, seen, path, assessment, arm, run, kit, publish):
+def make_workspace(retention, m, seen, path, assessment, arm, run, kit, entry):
     """The workspace at path, registered already, made by handle (Publication): opened from the
     runner folder it was registered in (its device the one recorded), never through a link, each
     object recorded the moment it is made. In order: the snapshot's files at the engagement's own
@@ -6479,8 +6501,8 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, publish)
     instructions file from the 3.3a renderer (0444); the kit at the arm's commit (files 0444, or
     0555 when executable); a local git repository with no remote (.git written by hand: HEAD,
     config, objects/, refs/), checked with git; then the kit's folders made read-only (0555);
-    last, publish() (the ledger's entry). Any failure or interruption undoes what was made, and
-    only that (Publication.undo()): PublishError, its cause the PrepareError or the failure.
+    last, publish the ledger entry. Undo only while the ledger is known to be unpublished.
+    Keep the workspace if publication has succeeded or its outcome is uncertain.
     The registration stays in the inventory whatever happens: purge-check lists the path."""
     store, root = retention.store, retention.root
     parent, name = os.path.dirname(path), os.path.basename(path)
@@ -6490,6 +6512,22 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, publish)
     def still(when):
         return lock_holds(root, root, seen, when)
     p = Publication(seen, still)
+    ledger = LedgerCommit()
+    hashes = {}
+
+    def check_workspace(when):
+        p.check(when)
+        for item in p.made:
+            parent, name, is_dir, ident, _ = item
+            if is_dir:
+                continue
+            p.require_file(item)
+            expected = hashes.get((parent, name))
+            if expected is not None:
+                digest, why = stored_hash(parent, name, ident)
+                if why or digest != expected:
+                    raise PrepareError("RL10", f"{p.shown(parent, name)}: {why or 'changed after copying'}")
+
     try:
         try:
             inv, _, why = read_inventory(root, seen)
@@ -6529,6 +6567,7 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, publish)
             def place(rel, data, mode, want, rule):
                 dfd, leaf = into(posixpath.dirname(rel)), posixpath.basename(rel)
                 write_at(dfd, leaf, data, mode, p.file_made(dfd, leaf))
+                hashes[dfd, leaf] = want
                 got, why = stored_hash(dfd, leaf, p.made[-1][3])
                 if why or got != want:
                     raise PrepareError(rule, f"{os.path.join(path, *rel.split('/'))}: the copy written "
@@ -6561,14 +6600,15 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, publish)
                 had = set(inner)
                 dfd = into(posixpath.join(KIT_DIR, posixpath.dirname(rel)))
                 kit_folders += [inner[x] for x in inner if x not in had]
-                write_at(dfd, posixpath.basename(rel), data, 0o555 if mode == "100755" else 0o444,
-                         p.file_made(dfd, posixpath.basename(rel)))
+                leaf = posixpath.basename(rel)
+                write_at(dfd, leaf, data, 0o555 if mode == "100755" else 0o444, p.file_made(dfd, leaf))
+                hashes[dfd, leaf] = sha256(data)
             gfd = into(".git")
             for leaf, data in (("HEAD", b"ref: refs/heads/main\n"), ("config", GIT_CONFIG)):
                 write_at(gfd, leaf, data, 0o644, p.file_made(gfd, leaf))
             for rel in (".git/objects/info", ".git/objects/pack", ".git/refs/heads", ".git/refs/tags"):
                 into(rel)
-            p.check("before the workspace's repository is checked")
+            check_workspace("before the workspace's repository is checked")
             env = dict(os.environ, **GIT_ENV)
             try:
                 top_git = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True,
@@ -6581,16 +6621,20 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, publish)
                 raise PrepareError("RL10", f"{path} is not a git repository of its own with no remote")
             for fd in kit_folders:
                 os.fchmod(fd, 0o555)
-            p.check("before the run is appended to the ledger")
-            publish()
+            publish_ledger(retention, m, seen, assessment, entry, ledger, check_workspace)
             return copies
-        except BaseException as e:  # an interruption too: what was made is removed
-            p.undo(e)
+        except BaseException as e:
+            if ledger.state == "unpublished":
+                p.undo(e)
+            state = "durably published" if ledger.state == "committed" else "publication or durability is uncertain"
+            temporary = f"; check temporary path {ledger.temporary}" if ledger.temporary else ""
+            raise PrepareError("RL11", f"{run}: ledger {state} ({str(e) or type(e).__name__}); "
+                                       f"workspace retained at {path}{temporary}") from e
     finally:
         p.close()
 
 
-def publish_ledger(retention, m, seen, assessment, entry):
+def publish_ledger(retention, m, seen, assessment, entry, ledger=None, check_workspace=None):
     """The run appended to the type's ledger, under the engagement's lock, once its workspace is
     made: the ledger read again (read_ledger()), and on that very read, before anything is
     appended: its continuity with HEAD (RL04), the run id in neither the ledger nor (for another
@@ -6619,11 +6663,16 @@ def publish_ledger(retention, m, seen, assessment, entry):
     if wrong:
         raise PrepareError(wrong[0][0], f"the ledger would not hold with the run appended: {wrong[0][1]}")
     text = LEDGER_HEAD + yaml.safe_dump(new, sort_keys=False, allow_unicode=True, width=10000)
+    if check_workspace is not None:
+        check_workspace("before the run is appended to the ledger")
     try:
-        leftovers_note(publish_control(root, LEDGER_NAME, text, ident, 0o644, seen, posixpath.dirname(rel)))
+        leftovers_note(publish_control(root, LEDGER_NAME, text, ident, 0o644, seen, posixpath.dirname(rel), ledger))
     except Indeterminate as e:
-        raise PrepareError("RL11", f"the run is appended to {rel}, but not established on disk ({e}): the ledger may "
-                                   "hold it, and its workspace is removed; it is never collected") from e
+        if ledger is not None:
+            ledger.state = "uncertain"
+            if e.residual:
+                ledger.temporary = e.residual[0]
+        raise PrepareError("RL11", str(e)) from e
     except PublishError as e:
         raise PrepareError("RL11", f"the run cannot be appended to {rel} ({publish_failure(e)})") from e
 
@@ -6648,8 +6697,10 @@ def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
              "decision_ref": ref_text(retention.record["decision_ref"]), "prepared": day.isoformat(),
              "frozen": frozen_of(m), "outcome": None, "collection": "prepared"}
     try:
-        copies = make_workspace(retention, m, seen, canonical, t, arm, run, kit,
-                                lambda: publish_ledger(retention, m, seen, t, entry))
+        copies = make_workspace(retention, m, seen, canonical, t, arm, run, kit, entry)
+    except PrepareError as e:
+        print(Refusal(where, e.rule, str(e)), file=sys.stderr)
+        return 1
     except PublishError as e:
         cause = e.__cause__
         rule = cause.rule if isinstance(cause, PrepareError) else "RL10"

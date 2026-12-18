@@ -1057,18 +1057,21 @@ refusal; nothing is registered or made before phase 5:
    inventory (RL07), and the new ledger whole (RL03, RL05); then published as the inventory is,
    a temporary file renamed over it (RL11).
 
-The workspace's folders and files are checked to be the ones made, by path and identity, before
-the repository is checked and before the ledger is written; a folder of the workspace moved or
-replaced meanwhile refuses (RL10). A failure or interruption at phase 6 or 7 removes what this
-`prepare` made, and only that: an object is removed only when it is still the one made (device
-and inode), and one that could not be is named as left, never reported removed. The registration
-always stays: purge-check lists the path, finds it deleted or names what is left (RP03), and the
-run id is spent. A process killed outright removes nothing; the partial workspace stays
-registered and purge-check lists it. The entry is never appended for a workspace that was not
-made whole. One case is left open: when the ledger is renamed into place but its folder cannot be
-flushed, whether the entry survives is unknown; `prepare` refuses (RL11, saying so) and removes
-the workspace, so the ledger may hold a run whose workspace is gone (still registered, found
-deleted by purge-check).
+Before checking the local repository and again before publishing the ledger, `prepare`
+checks all workspace folders and files by path and identity. It also reads back and hashes
+the snapshot copies, instructions and kit files. A missing or replaced file, or a hash
+mismatch at these checks, stops publication (RL10).
+
+While the ledger entry is known to be unpublished, a failure or interruption rolls back
+only objects this invocation made that still match their recorded identities. The tool
+reports anything it could not remove. A process killed outright leaves the workspace as
+it was. In all cases the inventory retains the registration for `purge-check`.
+
+Once the ledger link or rename may have succeeded, `prepare` retains the workspace.
+An interruption around that operation or a failed directory flush leaves the outcome
+uncertain (RL11). If the directory flush succeeded and a later step failed, RL11 reports
+that the ledger was durably published. Check the ledger and any reported temporary path
+before retrying. The retained workspace remains subject to the same deletion policy.
 
 ```yaml
 # replay/runs.yml
@@ -1112,7 +1115,7 @@ commit: a harness that reads its own version from git there finds none.
 | RL08 | A snapshot file cannot be copied as the manifest lists it: the stored file cannot be read or is not the manifest's bytes, or the copy read back is not what was written |
 | RL09 | The state file's working copy cannot be made with only the permitted changes, or is not that text when read back |
 | RL10 | The workspace cannot be made: no registration for it, the runner folder not on the recorded device or reached through a link, something at its path already, a folder of it not the one made, the instructions cannot be rendered, or it is not a git repository of its own with no remote |
-| RL11 | The run cannot be appended to the ledger (the publication fails; what it wrote is removed or named), or it is published but not established on disk |
+| RL11 | The ledger write failed, its outcome is uncertain, or preparation was interrupted after publication. The message identifies whether the workspace was retained |
 
 Exit 0 when the run is prepared; 1 refused (one line per reason, `where: RULE message`, on
 standard error; the kit repository's path for RL06, the workspace's for RL08 to RL10, the

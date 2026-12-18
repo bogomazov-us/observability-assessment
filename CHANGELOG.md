@@ -249,8 +249,10 @@ GitHub are taken from the section of the tagged version.
   read-only in `kit/`, and a local git repository with no remote (RL10); then appends the run
   (type, arm, kit version, commit and tree, workspace, leave, day, freeze, `outcome` null,
   `collection` prepared) to the ledger, checked again on the read it appends to (RL07, RL11). A
-  failure or interruption removes what it made and only that; the registration stays, so
-  purge-check lists the path. `prepare` without `--arm` is unchanged. The snapshot's
+  final check verifies workspace file identities and the bytes of copied files. Rollback
+  removes only what the command made while the ledger entry is known to be unpublished.
+  Once it may have been published, the workspace stays registered and intact for inspection
+  and deletion. `prepare` without `--arm` is unchanged. The snapshot's
   publication-and-undo code is now one class, `Publication`, which `prepare` reuses. Preflight
   (story 3.2), running and stopping agents (1.2b) and collection (4.1) are not here. Tests:
   `tools/tests/test_replay_prepare.sh`.

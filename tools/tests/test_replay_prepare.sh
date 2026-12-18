@@ -8,7 +8,8 @@
 # (RL06), the eligibility gate of story 2.4 (frozen, or the first freeze), the run id, the
 # workspace registered (register_workspace(), story 1.2a) before anything is made, then made by
 # handle and verified (RL08 to RL10), then the run appended to the type's ledger (RL07, RL11). A
-# failure undoes what was made; the registration stays, so purge-check lists the path. A driver
+# failure before publication undoes what was made. A ledger that may hold the run keeps its
+# workspace. The registration stays, so purge-check lists the path. A driver
 # injects failures and interruptions (below). No network.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,6 +28,9 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 #                          Nth call of replay.FUNCTION (default the first), before it runs
 #   STOP_AT=FUNCTION[:N]   KeyboardInterrupt there instead: an interruption the command handles
 #   TAMPER_STORE=PATH      just before the first stored_file() read, a byte is appended to PATH
+#   DROP_QUESTIONS=1       remove a working copy once the instructions have been written
+#   SWAP_LATE=PATH         replace a kit file when ledger validation starts
+#   LEDGER_EVENT=EVENT     interrupt after rename or fail the ledger directory flush
 #   TAMPER_COPY=GLOB       after write_at() writes a file whose full path matches, a byte is
 #                          appended to it, so the copy read back differs from what was written
 #   GIT_REMOTE=1           the workspace's .git/config is written with a remote
@@ -83,6 +87,8 @@ def o_write_at(dir_fd, name, data, mode, made=None):
         os.rename(os.environ["RUNNER"], env("MOVE_RUNNER"))
         os.mkdir(os.environ["RUNNER"])
     got = real_write_at(dir_fd, name, data, mode, made)
+    if env("DROP_QUESTIONS") and name == "CLAUDE.md":
+        os.unlink("assessment/owner-questions.md", dir_fd=dir_fd)
     if env("TAMPER_COPY") and fnmatch.fnmatchcase(full, env("TAMPER_COPY")):
         os.chmod(full, 0o644)
         open(full, "ab").write(b" ")
@@ -120,6 +126,31 @@ if env("WRONG_DEVICE"):
                 w["device"] += 1
         return got
     replay.read_inventory = o_ri
+if env("SWAP_LATE"):
+    real_pl = replay.publish_ledger
+    def late(*a, **k):
+        path = env("SWAP_LATE")
+        os.chmod(os.path.dirname(path), 0o755)
+        os.rename(path, path + ".saved")
+        open(path, "w").write("replacement")
+        return real_pl(*a, **k)
+    replay.publish_ledger = late
+if env("LEDGER_EVENT"):
+    real_rename, real_fsync = os.rename, os.fsync
+    renamed = False
+    def rename(a, b, **kw):
+        global renamed
+        got = real_rename(a, b, **kw)
+        if b == "runs.yml":
+            renamed = True
+            if env("LEDGER_EVENT") == "interrupt":
+                raise KeyboardInterrupt
+        return got
+    def fsync(fd):
+        if renamed and env("LEDGER_EVENT") == "flush":
+            raise OSError("injected ledger directory flush failure")
+        return real_fsync(fd)
+    os.rename, os.fsync = rename, fsync
 if env("DENY_LEDGER"):
     real_publish = replay.publish_control
     def o_publish(root, name, *a, **k):
@@ -689,6 +720,29 @@ PY
 else
   echo "- skipped: P-057, the kit is not a git repository here"
 fi
+
+# ---- workspace rechecks and the ledger commit boundary ----
+before="$(runs "$L")"; n="$(next_id)"
+DROP_QUESTIONS=1 arm baseline
+has RL10 "owner-questions.md" && [ "$(runs "$L")" = "$before" ] && [ ! -e "$R/observability-baseline-$n" ] \
+  && ok P-063 "a working copy removed after read-back stops prepare" || ko P-063 "missing working copy: $out"
+n="$(next_id)"; late="$R/observability-baseline-$n/kit/docs/page.md"
+SWAP_LATE="$late" arm baseline
+has RL10 "page.md" && [ "$(runs "$L")" = "$before" ] && [ "$(cat "$late")" = replacement ] \
+  && ok P-064 "a kit file replaced during ledger validation survives rollback" || ko P-064 "late replacement: $out"
+made_case P-069 RL10 "changed after copying" "a kit file with altered bytes refuses" "TAMPER_COPY=*/kit/docs/page.md"
+made_case P-065 RL10 "what it had made is removed" "interrupted before ledger write" STOP_AT=publish_control:2
+for event in interrupt flush committed; do
+  n="$(next_id)"; before="$(runs "$L")"
+  case $event in
+    interrupt) id=P-066; expected="durability is uncertain"; LEDGER_EVENT=interrupt arm baseline ;;
+    flush) id=P-067; expected="cannot be flushed"; LEDGER_EVENT=flush arm baseline ;;
+    committed) id=P-068; expected="durably published"; STOP_AT=leftovers_note:2 arm baseline ;;
+  esac
+  has RL11 "$expected" && grep -qF "workspace retained" <<<"$out" && ! grep -qF "workspace is removed" <<<"$out" \
+    && [ "$(runs "$L")" = "$before baseline-$n" ] && [ -f "$R/observability-baseline-$n/assessment/owner-questions.md" ] \
+    && ok "$id" "workspace retained after ledger event $event" || ko "$id" "ledger event $event: $out"
+done
 
 # ---- the rule table and the schema ----
 python3 - "$kit/tools" "$kit/tools/replay.md" "$kit/schemas/replay-ledger.schema.yml" <<'PY' && ok P-058 "the rule table RL01 to RL11 is the tool's and tools/replay.md's; the schema's fields and values are the tool's" || ko P-058 "rules"
