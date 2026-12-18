@@ -21,8 +21,9 @@
         out), refuse a stage 4 output of the type at A (the late boundary), an unsafe path, a
         symbolic link or a submodule, and write once: the snapshot of A by artifact class to
         STORE/stage-4/snapshot (SRE: STORE/sre/stage-4/snapshot), the findings at B that are or
-        may become the type's to .../reference, and ROOT/replay/manifest.yml (SRE:
-        ROOT/replay/sre/manifest.yml), version 2: paths, classes, SHA-256, commits, reasons, each
+        may become the type's to .../reference, the stage 4 catalogue IDs at B to the adjacent
+        reference-evidence.yml, and ROOT/replay/manifest.yml (SRE:
+        ROOT/replay/sre/manifest.yml), version 3: paths, classes, SHA-256, commits, reasons, each
         finding's creation commit and provenance, the checks that held; no file content. In an
         engagement of one type --supplied F-001,F-002 (or none) names the findings a person wrote
         before stage 4, required when findings are at the input. In a combined one each finding's
@@ -126,6 +127,7 @@ except ImportError:  # no flock on this system: every command that publishes ref
     fcntl = None
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import recordcheck  # noqa: E402
 from stagegate import STAGES, Report, canon, confirmation_gaps, is_placeholder, is_text, parse_decisions  # noqa: E402
 from stagegate import read_state, register_lookup, stages_by_number  # noqa: E402
 
@@ -965,7 +967,9 @@ def walk(g, a, b, out):
 
 # ---- the snapshot (stories 2.2 and 2.5) ----
 
-MANIFEST_VERSION = 2
+MANIFEST_VERSION = 3
+REFERENCE_EVIDENCE = "reference-evidence.yml"
+EVIDENCE_ID = re.compile(r"E-[0-9]{2,4}")
 # Per assessment type (D13): the default state file, the manifest in the engagement repository and
 # the type's folder under replay/ and in the store. Observability keeps story 2.2's places; SRE
 # mirrors the kit's own layout, under sre/ (planning/replay/03-architecture.md, "Assessment types").
@@ -1129,12 +1133,13 @@ SNAPSHOT_RULES = {
     "RS30": "the store cannot be recorded in the deletion inventory, its entry is not established on disk, or the "
             "store is not on the device recorded",
     "RS31": "the repository or the store is not the folder registered when the copy starts or ends",
+    "RS32": "the reference evidence catalogue is missing, unreadable or malformed",
 }
 # The reasons a command that reads a manifest refuses it (tools/replay.md, "The manifest"): story
 # 2.3's verify and every later consumer call read_manifest().
 MANIFEST_RULES = {
     "RM01": "the manifest cannot be read",
-    "RM02": "the manifest is not version 2",
+    "RM02": "the manifest is not version 3",
     "RM03": "the manifest's assessment is not the command's",
     "RM04": "the manifest's assessment is not its folder's",
     "RM05": "the manifest's store folders are not its type's",
@@ -1160,6 +1165,7 @@ MANIFEST_RULES = {
     "RM21": "a file cannot be written",
     "RM22": "the engagement's replay lock cannot be taken, or the repository is not the folder locked",
     "RM23": "the frozen rows, the frozen reference attribution record and the frozen sheet disagree",
+    "RM24": "the reference evidence index does not match its schema or boundary",
 }
 
 
@@ -1230,7 +1236,8 @@ class Snapshot:
     held."""
 
     def __init__(self, files, reference, left_out, ref_left_out, populations, attribution, combined,
-                 assessment, checks):
+                 assessment, checks, evidence):
+        self.evidence = evidence
         self.files, self.reference, self.left_out = files, reference, left_out
         self.ref_left_out, self.populations, self.attribution = ref_left_out, populations, attribution
         self.combined, self.assessment, self.checks = combined, assessment, checks
@@ -1696,6 +1703,88 @@ def other_attribution(root, assessment, rule="RS24"):
     return frozen, []
 
 
+def catalogue_ids(data):
+    """Stage report appendix or the compact table. Only definitions inside the catalogue count."""
+    section = None
+    lines = []
+    fence = None
+    comment = False
+    for line in data.decode("utf-8").splitlines():
+        # Markdown allows up to three leading spaces. Indented examples are data,
+        # including any apparent headings, table rows and fence markers in them.
+        if comment:
+            comment = "-->" not in line
+            continue
+        if re.match(r"^ {4}|^ {0,3}\t", line):
+            continue
+        stripped = line.strip(" \t")
+        if fence:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+            continue
+        if stripped.startswith("<!--"):
+            comment = "-->" not in stripped
+            continue
+        marker = re.match(r'^~{3,}|^`{3,}', stripped)
+        if marker:
+            fence = marker[0]
+            continue
+        if re.fullmatch(r"## (?:Appendix [A-Z]\. )?Evidence catalog(?:ue)?", stripped, re.I):
+            if section is not None:
+                raise ValueError
+            section = True
+        elif re.match(r"^#{1,2} ", stripped):
+            if section:
+                section = False
+        elif section and stripped:
+            lines.append(stripped)
+    if section is None or not lines or fence or comment:
+        raise ValueError
+    ids = set()
+    head = recordcheck.cells(lines[0])
+    if head:
+        columns = [h.lower() for h in head]
+        sep = recordcheck.cells(lines[1]) if len(lines) > 1 else None
+        if (columns[0] != "id" or not recordcheck.is_sep(sep) or len(sep) != len(head)
+                or not any("window" in h or "checked" in h for h in columns)
+                or not any(h.startswith("result") for h in columns)
+                or not any(h.startswith("limit") for h in columns)):
+            raise ValueError
+        for line in lines[2:]:
+            row = recordcheck.cells(line.replace(r"\|", " "))
+            if not row or len(row) != len(head) or not all(row) or not EVIDENCE_ID.fullmatch(row[0]):
+                raise ValueError
+            ids.add(row[0])
+    else:
+        # Heading entries follow templates/stage-report.md and recordcheck.catalog_fields.
+        for entry in re.split(r"(?m)(?=^#{3,4} )", "\n".join(lines)):
+            if not entry:
+                continue
+            match = re.match(r"^#{3,4} (E-[0-9]{2,4})\b", entry)
+            if not match:
+                raise ValueError
+            fields = set()
+            for line in entry.splitlines()[1:]:
+                # A field must have a value on its own line. A reference to the
+                # field in prose, or the next label on another line, cannot supply it.
+                label, _, value = re.sub(r"^[-*+]\s+", "", line).partition(":")
+                if label.startswith("**"):
+                    label = label[2:]
+                    if label.endswith("**"):
+                        label = label[:-2]
+                    elif value.startswith("**"):
+                        value = value[2:]
+                    else:
+                        continue
+                if value.strip():
+                    fields.add(label.strip().lower())
+            if (not fields.intersection({"checked at", "window", "data window"})
+                    or "result" not in fields or not fields.intersection({"limit", "limits"})):
+                raise ValueError
+            ids.add(match[1])
+    return sorted(ids)
+
+
 def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(False, False), store=None):
     """Read both trees and classify every file (architecture, "Snapshot and reference" and
     "Assessment types"): (Snapshot or None, refusals). declared is the --supplied list, or None
@@ -2070,8 +2159,15 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
             f[2] = g.blob(f[2])
     except HistoryError as e:
         return None, [Refusal("snapshot", "RS11", f"a file cannot be read at its commit: {e}")]
+    notes = own(posixpath.join(lay["type_folder"], "stage-4-notes.md"))
+    try:
+        ids = catalogue_ids(g.blob(at_b[notes]))
+    except (HistoryError, KeyError, ValueError):
+        return None, [Refusal(f"{notes}@{g.name(b)}", "RS32", SNAPSHOT_RULES["RS32"])]
+    evidence = yaml.safe_dump({"version": 1, "assessment": assessment, "stage": REPLAYED,
+                               "source_commit": b, "evidence_ids": ids}, sort_keys=False).encode()
     return Snapshot(files, reference, left_out, ref_left_out, populations, attribution, (comb_in, comb_ref),
-                    assessment, sorted(checks)), []
+                    assessment, sorted(checks), evidence), []
 
 
 def real_folders(base, rel):
@@ -2269,7 +2365,7 @@ def sha256(data):
 
 
 def manifest(held, retention, snap, today):
-    """The manifest as a mapping (version 2): paths, classes, SHA-256 and source commits, both
+    """The manifest as a mapping (version 3): paths, classes, SHA-256 and source commits, both
     commits and reasons, the input's populations and attribution, each finding's original id,
     creation commit and provenance, the checks that held. Never a file's content."""
     def entry(f, commit):
@@ -2301,6 +2397,8 @@ def manifest(held, retention, snap, today):
         "checks": [{"rule": r, "held": w} for r, w in held.checks + snap.checks],
         "snapshot": {"folder": f"{folder}/{SNAPSHOT_DIR}",
                      "files": [entry(f, held.input) for f in snap.files]},
+        "reference_evidence": {"path": f"{folder}/{REFERENCE_EVIDENCE}", "sha256": sha256(snap.evidence),
+                               "source_commit": held.reference},
         "reference_findings": {"folder": f"{folder}/{REFERENCE_DIR}",
                                "files": [entry(f, held.reference) for f in snap.reference],
                                "left_out": [listed(x) for x in snap.ref_left_out]},
@@ -2316,7 +2414,7 @@ def read_manifest(root, assessment, path=None, seen=None):
     """The type's manifest for a consuming command (verify, eligibility, prepare, preflight,
     collect, group, report): (the manifest or None, refusals). path is the manifest from the
     root, the type's own by default. It refuses a manifest it cannot read (RM01), one that is not
-    version 2 (RM02: a version 1 manifest is never migrated; snapshot again), one whose assessment
+    version 3 (RM02: a legacy manifest is never migrated; snapshot again), one whose assessment
     is not the command's (RM03) or not the type whose folder it was read from (RM04), or whose
     store folders or input attribution record are not its type's (RM05), or that is not a whole
     record of its form (RM06, manifest_refusals(), checked once RM02 to RM05 hold), the frozen
@@ -2362,8 +2460,8 @@ def read_manifest(root, assessment, path=None, seen=None):
     out = []
     if not (type(m.get("manifest")) is int and m.get("manifest") == MANIFEST_VERSION):
         out.append(Refusal(where, "RM02", f"the manifest is version {m.get('manifest')!r}, not {MANIFEST_VERSION}: a "
-                                          "version 1 manifest is not migrated (it may have taken the other type's "
-                                          "findings as supplied); delete it and its store folder under the leave, "
+                                          "legacy manifest cannot prove reference evidence and is never migrated; "
+                                          "delete it and its store folder under the leave, "
                                           "then snapshot again"))
     if m.get("assessment") != assessment:
         out.append(Refusal(where, "RM03", f"the manifest's assessment is {m.get('assessment')!r}, not {assessment}, "
@@ -2403,10 +2501,10 @@ def read_manifest(root, assessment, path=None, seen=None):
 SHA256 = re.compile(r"[0-9a-f]{64}")
 CHECK_RULE = re.compile(r"R[BS][0-9]{2}")
 FINDING_CLASSES = ("supplied_finding", "context_finding", "unattributed_finding")
-# The manifest's form, version 2, as schemas/replay-manifest.schema.yml gives it: each record's
+# The manifest's form, version 3, as schemas/replay-manifest.schema.yml gives it: each record's
 # required fields, then the fields it may also have. Nothing else is a field.
 MANIFEST_FIELDS = ("manifest", "stage", "assessment", "written_on", "decision_ref", "state", "combined", "input",
-                   "reference", "checks", "snapshot", "reference_findings", "left_out")
+                   "reference", "reference_evidence", "checks", "snapshot", "reference_findings", "left_out")
 INPUT_FIELDS = ("commit", "reason", "supplied_by", "supplied", "context", "unresolved", "attribution")
 ENTRY_FORMS = {  # part: (required, optional, classes)
     "snapshot.files": (("path", "class", "sha256", "commit"), ("id", "creation_commit", "provenance", "attribution"),
@@ -2477,7 +2575,7 @@ def attribution_record_refusals(att, assessment, say):
 
 def manifest_refusals(m, assessment):
     """RM06: the manifest checked whole against its
-    form, version 2 (schemas/replay-manifest.schema.yml), and the invariants snapshot writes it
+    form, version 3 (schemas/replay-manifest.schema.yml), and the invariants snapshot writes it
     with. [(rule, message)]. A value of the wrong type is refused, never coerced: the text "true"
     is not a boolean, 2.0 not a version, a date YAML read unquoted not text.
     - Every record has exactly its fields; every path is a safe git path, every commit a full id,
@@ -2529,6 +2627,16 @@ def manifest_refusals(m, assessment):
     for msg in fields_refusals(ref, "reference", ("commit", "reason")):
         bad(msg)
     ref = ref if isinstance(ref, dict) else {}
+    index = m.get("reference_evidence")
+    for msg in fields_refusals(index, "reference_evidence", ("path", "sha256", "source_commit")):
+        bad(msg)
+    if isinstance(index, dict):
+        if index.get("path") != f"{store_folder(assessment)}/{REFERENCE_EVIDENCE}":
+            bad("reference_evidence.path is not the type's index")
+        if index.get("source_commit") != ref.get("commit"):
+            bad("reference_evidence.source_commit differs from reference.commit")
+        if not isinstance(index.get("sha256"), str) or not SHA256.fullmatch(index["sha256"]):
+            bad("reference_evidence.sha256 is not a SHA-256")
     commits = {}
     for label, doc in (("input", inp), ("reference", ref)):
         c = doc.get("commit")
@@ -3185,6 +3293,7 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             staged[3], staged[4] = p.idents[top], top
             write_at(top, INCOMPLETE, b"", 0o600, file_made(top, INCOMPLETE, pin=True))
             marker = p.marker = made[-1]
+            write_at(top, REFERENCE_EVIDENCE, snap.evidence, 0o444, file_made(top, REFERENCE_EVIDENCE))
             for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
                 inner = {"": folder(top, base, os.path.join(where[top], base))}
                 for path, _, data, _ in items:
@@ -3752,6 +3861,10 @@ def verify_store(retention, assessment, seen=None, locked=False):
             out.append(Refusal(full, "RM09", why))
         elif got != want:
             out.append(Refusal(full, "RM11", f"changed: its SHA-256 is {got}, the manifest's {want}"))
+    if not out:
+        _, refusal = reference_evidence_ids(store, assessment, m, seen)
+        if refusal:
+            out.append(refusal)
     return (None if out else m), counts, out
 
 
@@ -3880,6 +3993,8 @@ def stage_file(store, assessment, name, seen):
             st = os.fstat(ffd)
             if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != got[:2]:
                 return None, Refusal(path, "RM09", "is not the regular file the check found there")
+            if name == REFERENCE_EVIDENCE and st.st_nlink != 1:
+                return None, Refusal(path, "RM09", "the reference evidence index has another link")
             chunks = []
             while True:
                 chunk = os.read(ffd, 1 << 20)
@@ -3893,6 +4008,33 @@ def stage_file(store, assessment, name, seen):
             os.close(ffd)
     finally:
         os.close(fd)
+
+
+def reference_evidence_ids(store, assessment, m, seen):
+    """Grouping reads through this helper with the verified manifest and folder identities."""
+    index = m["reference_evidence"]
+    path = os.path.join(store, store_folder(assessment), REFERENCE_EVIDENCE)
+    data, refusal = stage_file(store, assessment, REFERENCE_EVIDENCE, seen)
+    if refusal:
+        return None, refusal
+    if data is None:
+        return None, Refusal(path, "RM10", "missing reference evidence index")
+    if sha256(data) != index["sha256"]:
+        return None, Refusal(path, "RM11", "changed reference evidence index")
+    try:
+        doc = yaml.load(data.decode("utf-8"), Loader=Loader)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+        doc = None
+    fields = {"version", "assessment", "stage", "source_commit", "evidence_ids"}
+    if (isinstance(doc, dict) and set(doc) == fields
+            and type(doc["version"]) is int and doc["version"] == 1
+            and type(doc["stage"]) is int and doc["stage"] == REPLAYED
+            and doc["assessment"] == assessment and doc["source_commit"] == m["reference"]["commit"]):
+        ids = doc["evidence_ids"]
+        if (isinstance(ids, list) and all(isinstance(i, str) and EVIDENCE_ID.fullmatch(i) for i in ids)
+                and ids == sorted(set(ids))):
+            return frozenset(ids), None
+    return None, Refusal(path, "RM24", MANIFEST_RULES["RM24"])
 
 
 def reference_record_refusals(data, m, where):

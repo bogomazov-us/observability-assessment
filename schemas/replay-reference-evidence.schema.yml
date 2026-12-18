@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+$schema: http://json-schema.org/draft-07/schema#
+title: Frozen reference evidence IDs
+type: object
+additionalProperties: false
+required: [version, assessment, stage, source_commit, evidence_ids]
+properties:
+  version: {const: 1}
+  assessment: {enum: [observability, sre]}
+  stage: {const: 4}
+  source_commit:
+    type: string
+    pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$'
+  evidence_ids:
+    description: Sorted lexicographically. Only definitions at the reference commit.
+    type: array
+    uniqueItems: true
+    items:
+      type: string
+      pattern: '^E-[0-9]{2,4}$'
