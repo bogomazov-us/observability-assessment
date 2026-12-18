@@ -334,11 +334,24 @@ the store is committed, unless the leave names git history and its purge, which 
 says. That exception is deferred: the first version supports an external store only, and the
 retention check refuses a store that overlaps the engagement repository either way.
 
-**Deletion.** `purge-check` lists everything under this record: the store, every workspace
-`runs.yml` registers, and what the tool cannot see itself (backups of the store, copies the model
+**Deletion.** `purge-check` lists everything under this record: the store, every registered
+workspace, and what the tool cannot see itself (backups of the store, copies the model
 provider retains under its own terms, as the leave names them). After the person deletes, it
 checks the store and the workspaces, records the person's attestation for the rest, and writes
-the date into `runs.yml`. The
+the date. Story 1.2a keeps all of it in one deletion inventory, `replay/inventory.yml`, apart
+from the record and from the run ledgers: the stores (recorded, durably, by `snapshot` before it
+copies anything), the workspaces (registered before anything is made at their path), the
+transitions, the withdrawals and the purges; a withdrawal or a purge recorded there refuses
+processing whatever a restored copy of the record says. Retained data stays bound to the leave
+it was retained under: a record repointed to another decision refuses, and only `reauthorize
+D-NN` passes the data to a later decision, inventory first, never from a withdrawn or purged
+leave (withdrawal means deletion); purge-check lists by store whatever the transitions, and a
+purge covers every decision they passed through. Every consumer binds the snapshot it reads to
+its own entry (its leave, date and the store's device), so a snapshot restored under a purged
+leave is never processed. The inventory is trusted as far as git shows
+it (the copy at HEAD), a missing one refuses once a manifest is there, and data from before the
+inventory is not reconciled: fresh engagements only
+([replay.md](../../tools/replay.md#what-the-inventory-guarantees)). The
 engagement repository's own copies of client data (its exports, findings) are under the
 engagement's retention, not this one; the replay adds no copy to git.
 

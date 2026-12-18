@@ -114,7 +114,7 @@ only() {
 }
 # fingerprint: the working tree and every file under .git, with their hashes; git is not run, so
 # nothing (an index refresh) is written by the test itself
-fingerprint() { (cd "$E" && find . -type f ! -path ./replay/manifest.yml -print0 | sort -z | xargs -0 shasum -a 256); }
+fingerprint() { (cd "$E" && find . -type f ! -path ./replay/manifest.yml ! -path ./replay/inventory.yml -print0 | sort -z | xargs -0 shasum -a 256); }
 
 # ---- the happy path: input to reference ----
 before="$(fingerprint)"
@@ -125,8 +125,8 @@ if [ $code -eq 0 ] && grep -q "^snapshot written: 13 files in $STORE/stage-4/sna
   ok "input to reference: the snapshot, the reference and the manifest are written"
 else ko "input to reference: exit $code: $out"; fi
 [ "$before" = "$after" ] && [ -f "$M" ] \
-  && [ "$(G status --porcelain --ignored --untracked-files=all)" = $'?? replay/manifest.yml\n?? replay/retention.yml' ] \
-  && ok "nothing is written in the engagement repository but replay/manifest.yml (.git and the working tree unchanged)" \
+  && [ "$(G status --porcelain --ignored --untracked-files=all)" = $'?? replay/inventory.yml\n?? replay/manifest.yml\n?? replay/retention.yml' ] \
+  && ok "nothing is written in the engagement repository but replay/manifest.yml and the store's entry in replay/inventory.yml (.git and the working tree unchanged)" \
   || ko "the repository changed beyond the manifest: $(diff <(echo "$before") <(echo "$after") | head -5); $(G status --porcelain --ignored --untracked-files=all)"
 [ -z "$(find "$STORE" "$E/replay" -name '*.partial*')" ] && ok "no partial file is left in the store or replay/" \
   || ko "partial files left: $(find "$STORE" "$E/replay" -name '*.partial*')"
@@ -281,7 +281,7 @@ else:
     Draft7Validator.check_schema(S_)
     errs = [e.message for e in Draft7Validator(S_).iter_errors(m)]
     check(not errs, f"the manifest validates against the schema {errs[:2]}")
-check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 30)}, "SNAPSHOT_RULES lists RS01 to RS29")
+check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 32)}, "SNAPSHOT_RULES lists RS01 to RS31")
 import re
 pat = re.compile(S_["definitions"]["path"]["pattern"])
 probe = ["a/b.md", "../a", "a/./b", "/a", "a//b", "a/", "a\\b", ".git/x", "x/.GIT", "x/.github/y", "a\x7fb", "a\x01b", ".hidden/x"]
@@ -514,7 +514,8 @@ fails RS12 "what it had written is removed" && nothing \
 
 # ---- where it writes: no link on the way, and failures injected ----
 mv "$E/replay" "$T/replay-outside"; ln -s "$T/replay-outside" "$E/replay"
-refuses "replay/ a symbolic link out of the repository" RS17 "$ER/replay is a symbolic link" input reference
+# The record is read under the control files' policy (story 1.2a): the retention check refuses first.
+refuses "replay/ a symbolic link out of the repository" RT01 "$ER/replay is a symbolic link" input reference
 [ ! -e "$T/replay-outside/manifest.yml" ] && ok "  and no manifest is written outside" || ko "  a manifest was published outside"
 rm "$E/replay"; mv "$T/replay-outside" "$E/replay"
 # inject MODE: the snapshot of input to reference with a failure injected from Python:
@@ -531,7 +532,7 @@ def fail(*a, **k):
 if mode in ("link", "stuck"):
     replay.os.link = fail
 if mode == "stuck":
-    replay.shutil.rmtree = lambda *a, **k: None
+    replay.remove_tree = lambda *a, **k: None
 if mode == "crash":
     replay.os.link = lambda *a, **k: os._exit(3)
 sys.exit(replay.main(sys.argv[3:], today=datetime.date(2027, 6, 15)))
@@ -545,8 +546,9 @@ fails RS12 "injected: the link fails" && grep -qF "what it had written is remove
   && [ -z "$(find "$STORE" "$E/replay" -name '*.partial*')" ] \
   && ok "the manifest's link fails: RS12, the store's folder and the temporary manifest are removed" || ko "  link: $(find "$STORE" "$E/replay" -mindepth 1)"
 clean; inject stuck
-fails RS12 "these could not be removed and are left: $STORE/stage-4;" && [ -d "$STORE/stage-4" ] && [ ! -e "$M" ] \
-  && ok "the removal fails too: RS12 names what is left, never claims nothing is" || ko "  stuck: $out"
+fails RS12 "these could not be removed and are left: $STORE/stage-4 (still there), $STORE/stage-4/.incomplete (kept: what else the folder holds is left, so the publication stays marked incomplete), $STORE/stage-4/snapshot (still there)," \
+  && [ -d "$STORE/stage-4" ] && [ ! -e "$M" ] \
+  && ok "the removal fails too: RS12 names what is left, a folder before what it holds, the marker kept; never claims nothing is" || ko "  stuck: $out"
 snapshot input reference
 [ $code -eq 1 ] && grep -qF "RS18 an earlier snapshot was left incomplete (its marker is still in place): delete $STORE/stage-4 " <<<"$out" \
   && ok "  and the next snapshot refuses it as incomplete (RS18)" || ko "  after stuck: $out"

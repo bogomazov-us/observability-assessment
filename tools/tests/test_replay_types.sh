@@ -675,6 +675,14 @@ only RS11
 C2="$T/combined-2" CS2="$T/store-combined-2"
 cp -R "$C" "$C2"; mkdir -p "$CS2/sre"; CS2="$(cd "$CS2" && pwd -P)"
 record "$C2" D-22 "$CS2" "assessments: [observability, sre]"; cp "$AI" "$CS2/sre/attribution-input.yml"
+# the copied manifest's data is bound to the new store and leave in the copy's inventory (story 1.2a)
+python3 - "$C2/replay/inventory.yml" "$CS2" <<'PY'
+import os, sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+doc["stores"] = [{"store": sys.argv[2], "device": os.stat(sys.argv[2]).st_dev, "decision_ref": "D-22",
+                  "recorded": "2027-07-01"}]
+open(sys.argv[1], "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
 lost="$(G "$C2" rev-parse "stage4-draft:$OST")"
 G "$C2" cat-file -e "$(G "$C2" rev-parse "sre-input:$OST")" && [ "$lost" != "$(G "$C2" rev-parse "sre-input:$OST")" ] && [ "$lost" != "$(G "$C2" rev-parse "sre-reference:$OST")" ]
 rm -f "$C2/.git/objects/${lost:0:2}/${lost:2}"
@@ -751,6 +759,16 @@ has RS17 "$CS/sre is a symbolic link" && ! grep -q "Traceback\|AssertionError" <
   && ok "combined: STORE/sre a symbolic link refuses (RS17) before the attribution record is opened" || ko "combined: RS17 link: $out"
 only RS17
 rm "$CS/sre"; mv "$T/sre-elsewhere" "$CS/sre"
+# Story 1.2a: replay/sre a symbolic link when the SRE snapshot publishes: RS17 (the publication's
+# own folders), the manifest never written through it. The record, read through replay/ alone,
+# holds, so the snapshot reaches the check.
+sre_clean "$CS" "$C"
+mkdir -p "$C/replay/sre"; mv "$C/replay/sre" "$T/replay-sre-elsewhere"; ln -s "$T/replay-sre-elsewhere" "$C/replay/sre"
+snapshot "$C" sre sre-input sre-reference
+has RS17 "$C/replay/sre is a symbolic link" && [ ! -e "$T/replay-sre-elsewhere/manifest.yml" ] && [ ! -e "$CS/sre/stage-4" ] \
+  && ok "combined: replay/sre a symbolic link refuses (RS17), the manifest never written through it" || ko "combined: RS17 replay/sre: $out"
+only RS17
+rm "$C/replay/sre"; mv "$T/replay-sre-elsewhere" "$C/replay/sre"
 
 
 # ---- round 2 regressions ----

@@ -188,6 +188,50 @@ GitHub are taken from the section of the tagged version.
   `tools/tests/test_replay_eligibility.sh`, on the observability, SRE and combined engagements; the
   descriptor-count case of `test_replay_verify.sh` now asserts each of its four fstat failure paths
   refuses with its own family (RM09, RM09, RM09, RM01).
+- **Replay withdrawal and deletion inventory** (backlog 33, story 1.2a; new
+  `schemas/replay-inventory.schema.yml`): `replay.py withdraw D-NN` checks the decision against
+  the register (RW02 to RW05) and the record's leave (RW06, RW07) under the engagement's lock
+  (RW08), then records the withdrawal in a new deletion inventory, `replay/inventory.yml`, and only
+  then sets `withdrawn_ref` in the record, rewriting that line alone; a retry keeps the first
+  entry and its date. The retention check reads the inventory: a withdrawal or a purge recorded
+  there refuses processing under that leave whatever the record says (RT16), so a restored copy
+  of the record never resumes it, and an inventory that cannot be read refuses (RT17). `snapshot`
+  records its store there before it copies anything (RS30). `register_workspace()`, for story
+  3.1's `prepare`, records a workspace under the lock before anything is made at its path (RI04
+  to RI10). `replay.py purge-check` works with the record expired, withdrawn, missing or damaged:
+  it lists both types' store folders in every store of the inventory and the record, every
+  registered workspace and the items a person attests (`--attest`), refuses while anything it can
+  see is left or cannot be checked (RP02 to RP04), and with `--confirm --attested-by NAME`
+  records one dated confirmation (RP05 to RP08), kept as it is on a retry and never changed (RP09);
+  each path is checked against the folder and device recorded, and one unavailable or changed is
+  never taken for deleted (RP04). `replay.py reauthorize D-NN` passes the retained data to a later
+  decision, inventory first, never from a withdrawn or purged leave (RA01 to RA13); processing
+  refuses data not bound to the record's leave through the recorded transitions (RT18), and an
+  inventory missing while a manifest is there, or not continuing the copy committed at HEAD
+  (RT17): fresh engagements only. Every write is durable before anything depends on it (a failed
+  flush of `replay/` refuses), and every control file is read under one descriptor-relative
+  policy. The inventory is read whole, never through a link (RI01 to RI03), its containment
+  and its transitions' relation to retained data checked on every read. A retry relies on an
+  entry it finds only once it is flushed to disk again; `withdraw`, `reauthorize` and
+  `purge-check --confirm` append nothing to an inventory that does not continue the copy at HEAD
+  (RI11); completing a pending transition checks the leave, the new decision and the data again;
+  every consumer of a snapshot binds the manifest it reads to its inventory entry, date and
+  device (RT18); a workspace there is named for deletion only at the location registered; the
+  publication stays in the repository folder the lock is held on; an attestation belongs to the
+  confirmation it was recorded with, and a retry gives exactly the items of the confirmation
+  retried (RP09). A store is one device per incarnation (its entries not purged); `reauthorize`
+  establishes the leave that authorizes reading the retained data first (the whole retention
+  check, RA13), refuses a publication of either type left incomplete, and verifies each complete
+  snapshot itself (RA09); the snapshot is published by handle in the store and `replay/` as
+  registered, and undone there when either is no longer at its path (RS31), removing only the
+  objects it recorded as made, each folder only with what it made in it. Publication checks the
+  temporary manifest and marker before removal. A partial rollback keeps or restores the marker
+  and reports any failure to restore it. Every writer checks
+  continuity on the inventory it appends to. Stopping running runs is story 1.2b. Tests:
+  `tools/tests/test_replay_withdrawal.sh`; `test_replay_snapshot.sh` and
+  `test_replay_boundary.sh` expect the inventory beside the manifest; the 2.3 and 2.4 suites
+  expect the record read under the control files' policy and the one `git cat-file` of the
+  continuity check.
 
 ## 0.23.0 — 2026-12-07
 
