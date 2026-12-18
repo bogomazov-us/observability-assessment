@@ -5238,8 +5238,18 @@ def publish_failure(e):
         what = f"{e}: it may be there, and is not taken as written"
     else:
         what = f"{e}; it is not written"
-    return what + (f"; a temporary file could not be removed and is left: {', '.join(e.residual)}: delete it"
-                   if e.residual else ("" if isinstance(e, Indeterminate) else "; nothing is left of it"))
+    return what + (residual_note(e) or ("" if isinstance(e, Indeterminate) else "; nothing is left of it"))
+
+
+# What a write that reported a failure, its entry found on a fresh read, does not establish: said
+# alike of a pending record, a settlement and a cleanup (preparation_note()).
+UNDURABLE = "whether it survives a crash is not established"
+
+
+def residual_note(e):
+    """The temporary files a failed publication (PublishError e) left, named whatever the
+    publication is taken to be (not written, published, or uncertain); empty when none is left."""
+    return f"; a temporary file could not be removed and is left: {', '.join(e.residual)}: delete it" if e.residual else ""
 
 
 def leftovers_note(left):
@@ -6924,8 +6934,10 @@ def preparation_note(retention, seen, part, entry):
     whole inventory checked before it is written (write_inventory()). (None, False) when it is
     recorded durably; else (why, uncertain): uncertain when it may be published (Indeterminate,
     or a failure after which the inventory cannot be read again), "published" when the write
-    failed yet the inventory read again holds the entry (whether that survives a crash is not
-    established), False only when the inventory read again shows it is not written."""
+    failed yet the inventory read again holds the entry (why then says, in the same words for
+    every part, that its survival across a crash is not established: UNDURABLE), False only when
+    the inventory read again shows it is not written. A temporary file the failed write left is
+    named in why whichever of these it is (residual_note())."""
     root = retention.root
     inv, ident, why = read_inventory(root, seen)
     if why:
@@ -6944,10 +6956,10 @@ def preparation_note(retention, seen, part, entry):
         # arrive after the rename took effect, as for the ledger.
         again, _, why = read_inventory(root, seen)
         if why:
-            return (f"{e}; whether it was published cannot be told: the inventory cannot be read again "
-                    f"({why[0][0]} {why[0][1]})"), True
+            return (f"{e}{residual_note(e)}; whether it was published cannot be told: the inventory cannot be read "
+                    f"again ({why[0][0]} {why[0][1]})"), True
         if entry in (again or {}).get(part, []):
-            return f"{e}; yet the inventory read again holds it", "published"
+            return f"{e}{residual_note(e)}; yet the inventory read again holds it: {UNDURABLE}", "published"
         return publish_failure(e), False
     return None, False
 
@@ -7016,7 +7028,7 @@ def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
             return ""
         if uncertain == "published":
             return (f" The settlement ({outcome}) is in {INVENTORY} as read again, though its write reported a "
-                    f"failure ({why}): whether it survives a crash is not established.")
+                    f"failure ({why}).")
         if uncertain:
             return (f" Whether the settlement ({outcome}) is recorded in {INVENTORY} is not established ({why}): if "
                     f"it is not, the preparation is pending and purge-check refuses (RP10) until a person gives "

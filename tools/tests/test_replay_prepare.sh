@@ -56,7 +56,11 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 #                          effect (renamed in place), then reports an I/O error
 #   UNREGISTER=FILE        just before make_workspace() runs (the pending record written), the
 #                          inventory is saved to FILE and its registration of the workspace
-#                          removed from it, by hand (not a whole inventory then)
+#                          removed from it, by hand (not a whole inventory then); the inventory
+#                          so edited is saved to FILE.edited
+#   NOTE_STUCK=PART[:unreadable]  the inventory write recording PART fails: its rename is refused
+#                          (nothing renamed) and its temporary file cannot be removed; with
+#                          :unreadable, the inventory read again after that cannot be read (RI01)
 #   MOVE_RUNNER=PATH       at the 5th write_at(), the runner folder is moved to PATH and an empty
 #                          folder made in its place
 cat >"$T/drive.py" <<'PY'
@@ -142,6 +146,7 @@ if env("UNREGISTER"):
         doc = yaml.safe_load(open(inv))
         doc["workspaces"] = [w for w in doc["workspaces"] if w["path"] != path]
         open(inv, "w").write(yaml.safe_dump(doc, sort_keys=False))
+        shutil.copyfile(inv, env("UNREGISTER") + ".edited")
         return real_mw(retention, m, seen, path, *a, **k)
     replay.make_workspace = o_mw
 real_register = replay.register_workspace
@@ -201,6 +206,26 @@ if env("NOTE_IO"):
             raise OSError(5, "injected: I/O error after the rename")
         return got
     os.rename = n_rename
+if env("NOTE_STUCK"):
+    import inspect
+    stuck_part, _, stuck_how = env("NOTE_STUCK").partition(":")
+    real_rename4, real_unlink4, real_ri4, stuck = os.rename, os.unlink, replay.read_inventory, [False]
+    def in_part():
+        return any(f.function == "preparation_note" and f.frame.f_locals.get("part") == stuck_part for f in inspect.stack())
+    def st_rename(a, b, **kw):
+        if b == "inventory.yml" and in_part():
+            stuck[0] = True
+            raise OSError(5, "injected: the inventory rename is refused, nothing renamed")
+        return real_rename4(a, b, **kw)
+    def st_unlink(name, **kw):
+        if stuck[0] and os.fsdecode(name).startswith(".inventory.yml."):
+            raise PermissionError(1, "injected: the temporary file cannot be removed")
+        return real_unlink4(name, **kw)
+    def st_ri(*a, **k):
+        if stuck[0] and stuck_how == "unreadable" and in_part():
+            return None, None, [("RI01", "injected: the inventory cannot be read again")]
+        return real_ri4(*a, **k)
+    os.rename, os.unlink, replay.read_inventory = st_rename, st_unlink, st_ri
 if env("SETTLE_EVENT") == "flush":
     import inspect, stat as _st
     real_rename2, real_fsync2, armed = os.rename, os.fsync, [False]
@@ -1084,28 +1109,69 @@ SETTLE_EVENT=flush arm baseline
 [ $code -eq 0 ] && grep -qF "Whether the settlement (prepared) is recorded in replay/inventory.yml is not established" <<<"$out" \
   && ! grep -qF "stays pending" <<<"$out" && [ "$(state "$W14")" = prepared ] \
   && ok P-102 "a settlement published whose flush fails: said to be uncertain, never said to be pending (it is in the inventory)" || ko P-102 "settle uncertain: $(state "$W14") $out"
+# A write that reports a failure yet is found on a fresh read: the same words for each part
+UNDURABLE="yet the inventory read again holds it: whether it survives a crash is not established"
 n="$(next_id)"; W15="$R/observability-baseline-$n"
 NOTE_IO=settled arm baseline
 rp_out="$out"; rp_code=$code
 rp purge-check --repo "$E"
 [ $rp_code -eq 0 ] && grep -qF "The settlement (prepared) is in replay/inventory.yml as read again, though its write reported a failure" <<<"$rp_out" \
+  && grep -qF "$UNDURABLE" <<<"$rp_out" \
   && ! grep -qF "could not be written" <<<"$rp_out" && ! grep -qF "stays pending" <<<"$rp_out" && [ "$(state "$W15")" = prepared ] \
   && ! grep -qF "$W15: RP10" <<<"$out" \
-  && ok P-103 "a settlement write that takes effect, then reports an I/O error: read again, said to be in the inventory, never \"not written\"; purge-check takes it as settled" \
+  && ok P-103 "a settlement write that takes effect, then reports an I/O error: read again, said to be in the inventory, its survival across a crash not established, never \"not written\"; purge-check takes it as settled" \
   || ko P-103 "settle written, error: $(state "$W15") $rp_out"
 n="$(next_id)"; W16="$R/observability-baseline-$n"; b="$(runs "$L")"
 NOTE_IO=pending arm baseline
-has RL10 "the inventory read again holds it pending" && ! grep -qF "it is not written" <<<"$out" && [ ! -e "$W16" ] && [ "$b" = "$(runs "$L")" ] \
-  && [ "$(state "$W16")" = pending ] && refuses "$W16" \
-  && ok P-104 "a pending record that takes effect, then reports an I/O error: nothing made, said to be pending as read again; purge-check refuses (RP10)" \
+has RL10 "the inventory read again holds it pending" && has RL10 "$UNDURABLE" && ! grep -qF "it is not written" <<<"$out" \
+  && [ ! -e "$W16" ] && [ "$b" = "$(runs "$L")" ] && [ "$(state "$W16")" = pending ] && refuses "$W16" \
+  && ok P-104 "a pending record that takes effect, then reports an I/O error: nothing made, said to be pending as read again, its survival across a crash not established; purge-check refuses (RP10)" \
   || ko P-104 "pending written, error: $(state "$W16") $out"
 n="$(next_id)"; W17="$R/observability-baseline-$n"; b="$(runs "$L")"
 UNREGISTER="$T/inv-before-make" arm baseline
+untouched=0; cmp -s "$T/inv-before-make.edited" "$E/replay/inventory.yml" || untouched=$?
 cp "$T/inv-before-make" "$E/replay/inventory.yml"   # the registration back: the inventory whole again
 has RL10 "the inventory holds no registration of $W17 for the observability run baseline-$n: nothing is made at a path purge-check cannot list" \
-  && [ ! -e "$W17" ] && [ "$b" = "$(runs "$L")" ] && [ "$(state "$W17")" = pending ] && refuses "$W17" \
-  && ok P-105 "the registration gone between the pending record and make_workspace()'s read: nothing made (RL10, make_workspace()'s own check), the preparation left pending, purge-check refusing (RP10)" \
-  || ko P-105 "unregistered before make: $(state "$W17") $out"
+  && [ $untouched -eq 0 ] && [ ! -e "$W17" ] && [ "$b" = "$(runs "$L")" ] && [ "$(state "$W17")" = pending ] && refuses "$W17" \
+  && ok P-105 "the registration gone between the pending record and make_workspace()'s read: nothing made (RL10, make_workspace()'s own check), the inventory left as the hand edit made it (nothing settled); once the registration is restored, the preparation is pending and purge-check refuses (RP10)" \
+  || ko P-105 "unregistered before make (inventory as edited: $untouched): $(state "$W17") $out"
+# pending PART W: W is in the inventory's PART (pending, cleanups); settled W: W is settled there
+inpart() { python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); sys.exit(0 if sys.argv[3] in [c["path"] for c in d.get(sys.argv[2], [])] else 1)' "$E/replay/inventory.yml" "$1" "$2"; }
+# stuck: the temporary files of the inventory left in replay/, by their full path
+stuck() { find "$(cd "$E" && pwd -P)/replay" -maxdepth 1 -name '.inventory.yml.*' | sort; }
+# unstuck: those files deleted, and nothing else
+unstuck() { find "$(cd "$E" && pwd -P)/replay" -maxdepth 1 -type f -name '.inventory.yml.*' -exec rm -f {} +; }
+n="$(next_id)"; W18="$R/observability-baseline-$n"; b="$(runs "$L")"
+RELOCATE="$T/relocated-3" NOTE_IO=cleanups arm baseline
+has RL10 "it is in the inventory as read again, though its write failed" && has RL10 "$UNDURABLE" \
+  && has RL10 "either way the preparation stays pending there, never settled" && [ ! -e "$W18" ] && [ "$b" = "$(runs "$L")" ] \
+  && inpart cleanups "$W18" && [ "$(state "$W18")" = pending ] && rp purge-check --repo "$E" \
+  && grep -qF "$W18: RP10 a failed prepare of the observability run baseline-$n could not remove" <<<"$out" \
+  && ! grep -qF "$W18 deleted" <<<"$out" \
+  && ok P-106 "a cleanup record that takes effect, then reports an I/O error: said to be in the inventory as read again, its survival across a crash not established (the words of P-103 and P-104); the preparation left pending, purge-check refusing (RP10)" \
+  || ko P-106 "cleanup written, error: $(state "$W18") $out"
+chmod -R u+w "$T/relocated-3"; rm -rf "$T/relocated-3"
+n="$(next_id)"; W19="$R/observability-baseline-$n"; b="$(runs "$L")"
+NOTE_STUCK=pending:unreadable arm baseline
+left="$(stuck)"
+[ "$(wc -l <<<"$left")" -eq 1 ] && [ -n "$left" ] && has RL10 "the preparation cannot be recorded as pending" \
+  && has RL10 "a temporary file could not be removed and is left: $left: delete it" \
+  && has RL10 "whether it was published cannot be told: the inventory cannot be read again (RI01" \
+  && has RL10 "whether it is recorded pending is not established" && [ ! -e "$W19" ] && [ "$b" = "$(runs "$L")" ] \
+  && ok P-107 "a pending record whose write fails, leaves its temporary file and cannot be read again: uncertain, and the file left named; nothing made" \
+  || ko P-107 "pending stuck, unreadable ($left): $out"
+unstuck
+n="$(next_id)"; W20="$R/observability-baseline-$n"; b="$(runs "$L")"
+RELOCATE="$T/relocated-4" NOTE_STUCK=cleanups:unreadable arm baseline
+left="$(stuck)"
+[ "$(wc -l <<<"$left")" -eq 1 ] && [ -n "$left" ] && has RL10 "whether it is recorded in the inventory is not established" \
+  && has RL10 "a temporary file could not be removed and is left: $left: delete it" \
+  && has RL10 "whether it was published cannot be told: the inventory cannot be read again (RI01" \
+  && [ ! -e "$W20" ] && [ "$b" = "$(runs "$L")" ] && ! inpart cleanups "$W20" && [ "$(state "$W20")" = pending ] \
+  && ok P-108 "a cleanup record whose write fails, leaves its temporary file and cannot be read again: uncertain, and the file left named; the preparation left pending" \
+  || ko P-108 "cleanup stuck, unreadable ($left): $(state "$W20") $out"
+unstuck; chmod -R u+w "$T/relocated-4"; rm -rf "$T/relocated-4"
+refuses "$W20" && ok P-108a "  purge-check then refuses it (RP10)" || ko P-108a "  purge-check: $out"
 chmod u+w "$ST/stage-4/snapshot/assessment/scan.md"; cp "$ST/stage-4/snapshot/assessment/scan.md" "$T/scan-saved"
 printf ' ' >>"$ST/stage-4/snapshot/assessment/scan.md"
 b="$(snap)"

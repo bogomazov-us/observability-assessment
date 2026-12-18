@@ -39,6 +39,9 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # replay with no fcntl module, NO_DIR_FD as on a system without O_NOFOLLOW, O_DIRECTORY or dir_fd
 # (replay.DIR_FD false once the retention check has run). LOCK_CHECK=FOLDER: when the command has ended, in its own process, whether
 # FOLDER's flock can be taken at once from another descriptor: `LOCK free` or `LOCK held`.
+# RETENTION_LOG=1: `RETENTION N delete_by DAY` for the Nth retention check's result
+# (require_retention()), and `USED N delete_by DAY` for the result the store check
+# (verify_store(), verify_store_metadata()) is given.
 cat >"$T/drive.py" <<'PY'
 import builtins, datetime, errno, fcntl, fnmatch, os, stat, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
@@ -193,6 +196,20 @@ if os.environ.get("NO_DIR_FD"):  # after the retention check, which reads the re
         replay.DIR_FD = False
         return got
     replay.check_retention = late_check
+if os.environ.get("RETENTION_LOG"):  # each retention check's result, numbered, and the one the store check is given
+    real_req, checks = replay.require_retention, [0]
+    def o_req(*a, **k):
+        got = real_req(*a, **k)
+        checks[0] += 1
+        got.check = checks[0]
+        print(f"RETENTION {checks[0]} delete_by {got.record['delete_by']}", file=sys.stderr)
+        return got
+    replay.require_retention = o_req
+    for name in ("verify_store", "verify_store_metadata"):
+        def used(retention, *a, _real=getattr(replay, name), **k):
+            print(f"USED {getattr(retention, 'check', '?')} delete_by {retention.record['delete_by']}", file=sys.stderr)
+            return _real(retention, *a, **k)
+        setattr(replay, name, used)
 def until(path, limit=60):  # a handshake: wait for path, bounded
     end = time.monotonic() + limit
     while not os.path.exists(path):
@@ -605,37 +622,45 @@ ofrozen
 # hold it from before the manifest is read until they publish. Races are made deterministic with the
 # driver's handshakes: A stops inside the lock, after its checks, before it publishes (PAUSE); B is
 # started then and found waiting for the lock (BUSY_FILE); only then is A let go.
-# race NAME: a fresh handshake folder $P
-race() { P="$T/race-$1"; rm -rf "$P"; mkdir -p "$P"; }
+# race NAME: a fresh handshake folder $P, its handshakes not yet failed (ready=1). setup ID WHY: a
+# handshake that did not happen, reported under its own id (ID-setup), never under the
+# assertion's: the assertions that depend on it are then not made (ready=0), so a setup failure
+# is never counted as the result of the rule they check.
+race() { P="$T/race-$1"; rm -rf "$P"; mkdir -p "$P"; ready=1; }
+setup() { ko "$1-setup" "$2"; ready=0; }
 opristine; cp "$T/o-sheet-filled" "$SH"
 race same
 PAUSE=replace_manifest PAUSE_DIR="$P" bgrun ra 2027-07-16 prepare --repo "$E" --assessment observability
-wait_for "$P/reached" || ko E-118 "observability: the first prepare never reached its publication"
+wait_for "$P/reached" || setup E-119 "observability: the first prepare never reached its publication"
 BUSY_FILE="$P/busy" bgrun rb 2027-07-16 prepare --repo "$E" --assessment observability
-busy=0; wait_for "$P/busy" 15 || busy=$?
-LOCK_WAIT=0.2 cmd prepare "$E" observability
-has RM22 "another replay command of this engagement holds its lock ($ER) and did not release it within 0.2 seconds" && unmanifested && unwritten \
-  && ok E-119 "observability: prepare while another holds the engagement's lock refuses after its bounded wait (RM22), before the manifest is read, writing nothing" \
-  || ko E-119 "observability: lock busy: $out"
-only RM22
+wait_for "$P/busy" 15 || setup E-120 "observability: the second prepare was never found waiting for the lock"
+if [ $ready -eq 1 ]; then
+  LOCK_WAIT=0.2 cmd prepare "$E" observability
+  has RM22 "another replay command of this engagement holds its lock ($ER) and did not release it within 0.2 seconds" && unmanifested && unwritten \
+    && ok E-119 "observability: prepare while another holds the engagement's lock refuses after its bounded wait (RM22), before the manifest is read, writing nothing" \
+    || ko E-119 "observability: lock busy: $out"
+  only RM22
+fi
 touch "$P/go"
 outcome ra; oa="$out" ca=$code; outcome rb; ob="$out" cb=$code
-[ $busy -eq 0 ] && [ $ca -eq 0 ] && [ $cb -eq 0 ] && grep -qF "eligibility frozen in replay/manifest.yml" <<<"$oa" \
-  && grep -qF "eligibility frozen on 2027-07-16: the sheet is the frozen one" <<<"$ob" && ! grep -q "^WRITE " <<<"$ob" \
-  && [ "$(printf '%s\n%s\n' "$oa" "$ob" | grep -c "^WRITE $ER/replay/manifest.yml$")" -eq 1 ] \
-  && python3 - "$M" "$SH" <<'PY' \
-  && ok E-120 "observability: two competing first prepares: the one that holds the lock freezes, the other waits for it, then runs under that freeze and writes nothing; one freeze" \
-  || ko E-120 "observability: competing first prepares (busy $busy): A $ca: $oa / B $cb: $ob"
+if [ $ready -eq 1 ]; then
+  [ $ca -eq 0 ] && [ $cb -eq 0 ] && grep -qF "eligibility frozen in replay/manifest.yml" <<<"$oa" \
+    && grep -qF "eligibility frozen on 2027-07-16: the sheet is the frozen one" <<<"$ob" && ! grep -q "^WRITE " <<<"$ob" \
+    && [ "$(printf '%s\n%s\n' "$oa" "$ob" | grep -c "^WRITE $ER/replay/manifest.yml$")" -eq 1 ] \
+    && python3 - "$M" "$SH" <<'PY' \
+    && ok E-120 "observability: two competing first prepares: the one that holds the lock freezes, the other waits for it, then runs under that freeze and writes nothing; one freeze" \
+    || ko E-120 "observability: competing first prepares: A $ca: $oa / B $cb: $ob"
 import hashlib, sys, yaml
 fz = yaml.safe_load(open(sys.argv[1]))["frozen"]
 assert fz["sheet"]["sha256"] == hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest(), fz
 PY
-[ "$(mode "$M")" = 0o644 ] && ok E-121 "  the frozen manifest keeps the snapshot's mode, 0644" || ko E-121 "  mode $(mode "$M")"
+  [ "$(mode "$M")" = 0o644 ] && ok E-121 "  the frozen manifest keeps the snapshot's mode, 0644" || ko E-121 "  mode $(mode "$M")"
+fi
 
 opristine; cp "$T/o-sheet-filled" "$SH"; cp "$M" "$T/m-unfrozen"
 race edit
 PAUSE=replace_manifest PAUSE_DIR="$P" bgrun ra 2027-07-16 prepare --repo "$E" --assessment observability
-wait_for "$P/reached" || ko E-122 "observability: the first prepare never reached its publication"
+wait_for "$P/reached" || setup E-123 "observability: the first prepare never reached its publication"
 python3 - "$SH" <<'PY'
 import sys, yaml
 p = sys.argv[1]; doc = yaml.safe_load(open(p))
@@ -643,18 +668,20 @@ r = next(r for r in doc["findings"] if r["id"] == "F-007"); r["eligibility"], r[
 open(p, "w").write(yaml.safe_dump(doc, sort_keys=False))
 PY
 BUSY_FILE="$P/busy" bgrun rb 2027-07-16 prepare --repo "$E" --assessment observability
-busy=0; wait_for "$P/busy" 15 || busy=$?
+wait_for "$P/busy" 15 || setup E-123 "observability: the second prepare was never found waiting for the lock"
 touch "$P/go"
 outcome ra; oa="$out" ca=$code; cp "$M" "$T/m-after-a"; outcome rb
-[ $busy -eq 0 ] && [ $ca -eq 0 ] && has RM18 "the eligibility sheet changed since the first prepare" && unwritten && cmp -s "$M" "$T/m-after-a" \
-  && python3 - "$M" "$T/o-sheet-filled" <<'PY' \
-  && ok E-123 "observability: a prepare with a different eligibility, waiting while the first freezes, refuses under that freeze (RM18); the freeze is the first one's, unchanged" \
-  || ko E-123 "observability: competing prepare, other eligibility (busy $busy): A $ca: $oa / B: $out"
+if [ $ready -eq 1 ]; then
+  [ $ca -eq 0 ] && has RM18 "the eligibility sheet changed since the first prepare" && unwritten && cmp -s "$M" "$T/m-after-a" \
+    && python3 - "$M" "$T/o-sheet-filled" <<'PY' \
+    && ok E-123 "observability: a prepare with a different eligibility, waiting while the first freezes, refuses under that freeze (RM18); the freeze is the first one's, unchanged" \
+    || ko E-123 "observability: competing prepare, other eligibility: A $ca: $oa / B: $out"
 import hashlib, sys, yaml
 fz = yaml.safe_load(open(sys.argv[1]))["frozen"]
 assert fz["sheet"]["sha256"] == hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest(), fz
 PY
-only RM18
+  only RM18
+fi
 
 opristine; cp "$T/o-sheet-filled" "$SH"
 DENY_FLOCK=1 cmd prepare "$E" observability
@@ -742,17 +769,39 @@ for c in prepare eligibility snapshot; do
   opristine; cp "$T/o-sheet-filled" "$SH"; before="$(fp "$ST"; shasum -a 256 "$M")"
   race "withdrawn-$c"
   hold "$ER" "$P"
-  wait_for "$P/held" || ko "E-155-$c" "$c: the lock was never held"
+  wait_for "$P/held" || setup "E-155-$c" "$c: the lock was never held"
   lockwait rb "$E" "$ER"
-  busy=0; wait_for "$P/busy" 15 || busy=$?
+  wait_for "$P/busy" 15 || setup "E-155-$c" "$c was never found waiting for the lock"
   withdraw "$E/replay/retention.yml"
   touch "$P/go"
   outcome rb
-  [ $busy -eq 0 ] && has RT10 "" && unmanifested && untouched && sheetless && unwritten && grep -qx "LOCK free" <<<"$out" \
+  [ $ready -eq 1 ] || continue
+  has RT10 "" && unmanifested && untouched && sheetless && unwritten && grep -qx "LOCK free" <<<"$out" \
     && [ "$before" = "$(fp "$ST"; shasum -a 256 "$M")" ] \
     && ok "E-155-$c" "observability: the leave withdrawn while $c waits for the lock: it refuses under the lock (RT10) before it reads a manifest or the store, and releases the lock" \
-    || ko "E-155-$c" "observability: $c, leave withdrawn during the wait (busy $busy): $out"
+    || ko "E-155-$c" "observability: $c, leave withdrawn during the wait: $out"
   only RT10
+done
+opristine
+# The leave changed while a command waits for the lock, and still holding (a later delete_by): the
+# command goes on with the retention check made under the lock, never the one made before it.
+for c in prepare eligibility; do
+  opristine; cp "$T/o-sheet-filled" "$SH"
+  [ $c = prepare ] || { w "$SH"; rm "$SH"; }   # eligibility writes the sheet, prepare freezes it
+  race "refreshed-$c"
+  hold "$ER" "$P"
+  wait_for "$P/held" || setup "E-172-$c" "$c: the lock was never held"
+  export RETENTION_LOG=1; lockwait rb "$E" "$ER"; unset RETENTION_LOG
+  wait_for "$P/busy" 15 || setup "E-172-$c" "$c was never found waiting for the lock"
+  python3 -c 'import sys; p = sys.argv[1]; t = open(p).read(); assert "delete_by: 2027-10-31" in t; open(p, "w").write(t.replace("delete_by: 2027-10-31", "delete_by: 2027-11-30"))' "$E/replay/retention.yml"
+  touch "$P/go"
+  outcome rb
+  [ $ready -eq 1 ] || continue
+  [ $code -eq 0 ] && grep -qx "RETENTION 1 delete_by 2027-10-31" <<<"$out" && grep -qx "RETENTION 2 delete_by 2027-11-30" <<<"$out" \
+    && grep -qx "USED 2 delete_by 2027-11-30" <<<"$out" && ! grep "^USED " <<<"$out" | grep -qvx "USED 2 delete_by 2027-11-30" \
+    && grep -qx "LOCK free" <<<"$out" \
+    && ok "E-172-$c" "observability: the leave changed while $c waits for the lock, still holding: it goes on with the retention check made under the lock (its later delete_by), never the one before" \
+    || ko "E-172-$c" "observability: $c, leave changed during the wait: $out"
 done
 opristine
 
@@ -765,16 +814,17 @@ for c in prepare snapshot; do
   [ $c = snapshot ] && rule=RS29 || rule=RM22
   race "relink-$c"
   hold "$ER" "$P"
-  wait_for "$P/held" || ko "E-158-$c" "$c: the lock was never held"
+  wait_for "$P/held" || setup "E-158-$c" "$c: the lock was never held"
   lockwait rb "$L" "$ER"
-  busy=0; wait_for "$P/busy" 15 || busy=$?
+  wait_for "$P/busy" 15 || setup "E-158-$c" "$c was never found waiting for the lock"
   rm "$L"; ln -s "$E2" "$L"
   touch "$P/go"
   outcome rb
-  [ $busy -eq 0 ] && has $rule "the engagement repository is now $E2R, and the engagement's lock is held on $ER (found after the lock was taken)" && unmanifested && untouched \
+  [ $ready -eq 1 ] || continue
+  has $rule "the engagement repository is now $E2R, and the engagement's lock is held on $ER (found after the lock was taken)" && unmanifested && untouched \
     && unwritten && grep -qx "LOCK free" <<<"$out" && [ "$before" = "$(fp "$ST"; fp "$E/replay"; fp "$E2/replay")" ] \
     && ok "E-158-$c" "observability: the repository path relinked to another repository while $c waits for the lock: it refuses ($rule), processing neither" \
-    || ko "E-158-$c" "observability: $c, relinked during the wait (busy $busy): $out"
+    || ko "E-158-$c" "observability: $c, relinked during the wait: $out"
   only $rule
 done
 E3="$T/eng-replaced"
@@ -784,17 +834,18 @@ for c in prepare snapshot; do
   [ $c = snapshot ] && rule=RS29 || rule=RM22
   race "replace-$c"
   hold "$E3R" "$P"
-  wait_for "$P/held" || ko "E-160-$c" "$c: the lock was never held"
+  wait_for "$P/held" || setup "E-160-$c" "$c: the lock was never held"
   lockwait rb "$E3" "$E3-old"
-  busy=0; wait_for "$P/busy" 15 || busy=$?
+  wait_for "$P/busy" 15 || setup "E-160-$c" "$c was never found waiting for the lock"
   mv "$E3" "$E3-old"; cp -Rp "$E3-old" "$E3"; after_copy="$(fp "$E3/replay")"
   touch "$P/go"
   outcome rb
-  [ $busy -eq 0 ] && has $rule "$E3R is not the folder the engagement's lock is held on (another folder is there now; found after the lock was taken)" \
+  [ $ready -eq 1 ] || continue
+  has $rule "$E3R is not the folder the engagement's lock is held on (another folder is there now; found after the lock was taken)" \
     && ! grep -q "^CONTROL open .*/replay/manifest\.yml$" <<<"$out" && untouched && grep -qx "LOCK free" <<<"$out" \
     && [ "$before" = "$(fp "$ST")" ] && [ "$after_copy" = "$(fp "$E3/replay")" ] \
     && ok "E-160-$c" "observability: another folder put at the repository's path while $c waits for the lock: it refuses ($rule), processing neither" \
-    || ko "E-160-$c" "observability: $c, replaced during the wait (busy $busy): $out"
+    || ko "E-160-$c" "observability: $c, replaced during the wait: $out"
   only $rule
 done
 # snapshot looks again after its boundary checks and once more just before it publishes: another
@@ -807,15 +858,17 @@ for x in "check_boundaries E-159 after the boundary checks" "manifest E-161 befo
   LOCK_CHECK="$E3-old" PAUSE=$fn PAUSE_DIR="$P" bgrun rb 2027-07-15 snapshot --repo "$E3" --assessment observability --input-commit input \
     --reference-commit reference --reason-input "the last commit before stage 4 began drafting" \
     --reason-reference "the confirmation that closed that run" --supplied F-001,F-002
-  wait_for "$P/reached" || ko "$id" "snapshot never reached $fn"
+  wait_for "$P/reached" || setup "$id" "snapshot never reached $fn"
   mv "$E3" "$E3-old"; cp -Rp "$E3-old" "$E3"
   touch "$P/go"
   outcome rb
-  has RS29 "$E3R is not the folder the engagement's lock is held on (another folder is there now; found $when)" \
-    && [ -z "$(ls -A "$ST")" ] && [ ! -e "$E3/replay/manifest.yml" ] && [ ! -e "$E3-old/replay/manifest.yml" ] && grep -qx "LOCK free" <<<"$out" \
-    && ok "$id" "observability: another folder put at the repository's path while snapshot runs is found $when: it refuses (RS29), writing nothing" \
-    || ko "$id" "observability: snapshot, replaced while it ran ($fn): $out"
-  only RS29
+  if [ $ready -eq 1 ]; then
+    has RS29 "$E3R is not the folder the engagement's lock is held on (another folder is there now; found $when)" \
+      && [ -z "$(ls -A "$ST")" ] && [ ! -e "$E3/replay/manifest.yml" ] && [ ! -e "$E3-old/replay/manifest.yml" ] && grep -qx "LOCK free" <<<"$out" \
+      && ok "$id" "observability: another folder put at the repository's path while snapshot runs is found $when: it refuses (RS29), writing nothing" \
+      || ko "$id" "observability: snapshot, replaced while it ran ($fn): $out"
+    only RS29
+  fi
   chmod -R u+w "$ST"; rm -rf "$ST"; mv "$T/store-aside" "$ST"
 done
 # The path given relinked while snapshot runs, after it locked: the boundary checks and the
@@ -827,13 +880,13 @@ race "relink-run"
 PAUSE=check_boundaries PAUSE_DIR="$P" bgrun rb 2027-07-15 snapshot --repo "$L" --assessment observability --input-commit input \
   --reference-commit reference --reason-input "the last commit before stage 4 began drafting" \
   --reason-reference "the confirmation that closed that run" --supplied F-001,F-002
-wait_for "$P/reached" || ko E-171 "snapshot never reached its boundary checks"
+wait_for "$P/reached" || setup E-171 "snapshot never reached its boundary checks"
 rm "$L"; ln -s "$E2" "$L"
 touch "$P/go"
 outcome rb
-[ $code -eq 0 ] && [ -e "$E3/replay/manifest.yml" ] && [ ! -e "$E2/replay/manifest.yml" ] && [ -n "$(ls -A "$ST")" ] \
+[ $ready -eq 1 ] && { [ $code -eq 0 ] && [ -e "$E3/replay/manifest.yml" ] && [ ! -e "$E2/replay/manifest.yml" ] && [ -n "$(ls -A "$ST")" ] \
   && ok E-171 "observability: the path given relinked while snapshot runs: it reads and publishes in the repository it validated and locked" \
-  || ko E-171 "observability: snapshot, relinked while it ran: $out"
+  || ko E-171 "observability: snapshot, relinked while it ran: $out"; }
 chmod -R u+w "$ST"; rm -rf "$ST"; mv "$T/store-aside" "$ST"
 rm -rf "$E2" "$E3" "$E3-old" "$L"
 # Two snapshots of one type: the one that holds the lock publishes; the other, waiting, then finds
@@ -845,17 +898,17 @@ for n in ra rb; do
   bgrun $n 2027-07-15 snapshot --repo "$E" --assessment observability --input-commit input --reference-commit reference \
     --reason-input "the last commit before stage 4 began drafting" --reason-reference "the confirmation that closed that run" \
     --supplied F-001,F-002
-  [ $n = rb ] || wait_for "$P/reached" || ko E-170 "the first snapshot never reached its publication"
+  [ $n = rb ] || wait_for "$P/reached" || setup E-170 "the first snapshot never reached its publication"
 done
 unset BUSY_FILE
-busy=0; wait_for "$P/busy" 15 || busy=$?
+wait_for "$P/busy" 15 || setup E-170 "the second snapshot was never found waiting for the lock"
 touch "$P/go"
 outcome ra; oa="$out" ca=$code; outcome rb
-[ $busy -eq 0 ] && [ $ca -eq 0 ] && grep -qF "manifest: $ER/replay/manifest.yml" <<<"$oa" && has RS09 "the store already holds" \
+[ $ready -eq 1 ] && { [ $ca -eq 0 ] && grep -qF "manifest: $ER/replay/manifest.yml" <<<"$oa" && has RS09 "the store already holds" \
   && has RS10 "replay/manifest.yml already exists" && unwritten && [ -e "$M" ] \
   && ok E-170 "observability: two competing snapshots: the one that holds the lock publishes, the other waits, then refuses on that snapshot (RS09), writing nothing" \
-  || ko E-170 "observability: competing snapshots (busy $busy): A $ca: $oa / B $code: $out"
-only RS09 RS10
+  || ko E-170 "observability: competing snapshots: A $ca: $oa / B $code: $out"
+only RS09 RS10; }
 chmod -R u+w "$ST"; rm -rf "$ST"; mv "$T/store-aside" "$ST"; rm -f "$M"; mv "$T/m-aside" "$M"
 
 # The manifest's mode: the freeze keeps it, never broadens it.
@@ -1379,16 +1432,16 @@ cmd prepare "$C" observability
 obs_combined reference F-019 "$BD" observability; cp "$T/c-sheet-filled" "$CSH"; cp "$T/c-record-filled" "$CAT"
 race cross
 PAUSE=replace_manifest PAUSE_DIR="$P" bgrun ra 2027-07-16 prepare --repo "$C" --assessment sre
-wait_for "$P/reached" || ko E-143 "combined: the SRE prepare never reached its publication"
+wait_for "$P/reached" || setup E-144 "combined: the SRE prepare never reached its publication"
 BUSY_FILE="$P/busy" bgrun rb 2027-07-16 prepare --repo "$C" --assessment observability
-busy=0; wait_for "$P/busy" 15 || busy=$?
+wait_for "$P/busy" 15 || setup E-144 "combined: the second command was never found waiting for the lock"
 touch "$P/go"
 outcome ra; oa="$out" ca=$code; outcome rb
-[ $busy -eq 0 ] && [ $ca -eq 0 ] && frozen_in "$CSM" \
+[ $ready -eq 1 ] && { [ $ca -eq 0 ] && frozen_in "$CSM" \
   && has RM17 "F-019 is attributed observability here and sre in the sre manifest's reference attribution record" && ! frozen_in "$CM" && unwritten \
   && ok E-144 "combined: two contradicting first prepares of the two types: one freezes, the other, waiting for the lock, refuses on that freeze (RM17); never both" \
-  || ko E-144 "combined: contradicting prepares (busy $busy): SRE $ca: $oa / observability: $out"
-only RM17
+  || ko E-144 "combined: contradicting prepares: SRE $ca: $oa / observability: $out"
+only RM17; }
 # A snapshot and a contradicting prepare of the other type, each order. F-001: new at the
 # observability reference (moved), its record giving it to SRE; the SRE input record gives it to
 # observability.
@@ -1397,31 +1450,31 @@ cross_snapshot() { chmod -R u+w "$CS/sre/stage-4"; rm -rf "$CS/sre/stage-4" "$CS
 obs_combined moved F-001 "$I1" sre; cross_snapshot
 race snap-waits
 PAUSE=replace_manifest PAUSE_DIR="$P" bgrun ra 2027-07-16 prepare --repo "$C" --assessment observability
-wait_for "$P/reached" || ko E-145 "combined: the observability prepare never reached its publication"
+wait_for "$P/reached" || setup E-146 "combined: the observability prepare never reached its publication"
 BUSY_FILE="$P/busy" bgrun rb 2027-07-15 snapshot --repo "$C" --assessment sre --input-commit sre-input --reference-commit sre-reference \
   --reason-input "the last commit before stage 4 began drafting" --reason-reference "the confirmation that closed that run"
-busy=0; wait_for "$P/busy" 15 || busy=$?
+wait_for "$P/busy" 15 || setup E-146 "combined: the second command was never found waiting for the lock"
 touch "$P/go"
 outcome ra; oa="$out" ca=$code; outcome rb
-[ $busy -eq 0 ] && [ $ca -eq 0 ] && frozen_in "$CM" \
+[ $ready -eq 1 ] && { [ $ca -eq 0 ] && frozen_in "$CM" \
   && has RS24 "F-001 is attributed observability here and sre in the observability manifest's reference attribution record" && [ ! -e "$CSM" ] \
   && ok E-146 "combined: an SRE snapshot waiting while the observability prepare freezes F-001 to SRE refuses on that freeze (RS24) and publishes nothing" \
-  || ko E-146 "combined: prepare then snapshot (busy $busy): prepare $ca: $oa / snapshot: $out"
-only RS24
+  || ko E-146 "combined: prepare then snapshot: prepare $ca: $oa / snapshot: $out"
+only RS24; }
 obs_combined moved F-001 "$I1" sre; cross_snapshot
 race prepare-waits
 PAUSE=write_snapshot PAUSE_DIR="$P" bgrun ra 2027-07-15 snapshot --repo "$C" --assessment sre --input-commit sre-input --reference-commit sre-reference \
   --reason-input "the last commit before stage 4 began drafting" --reason-reference "the confirmation that closed that run"
-wait_for "$P/reached" || ko E-147 "combined: the SRE snapshot never reached its publication"
+wait_for "$P/reached" || setup E-148 "combined: the SRE snapshot never reached its publication"
 BUSY_FILE="$P/busy" bgrun rb 2027-07-16 prepare --repo "$C" --assessment observability
-busy=0; wait_for "$P/busy" 15 || busy=$?
+wait_for "$P/busy" 15 || setup E-148 "combined: the second command was never found waiting for the lock"
 touch "$P/go"
 outcome ra; oa="$out" ca=$code; outcome rb
-[ $busy -eq 0 ] && [ $ca -eq 0 ] && [ -e "$CSM" ] \
+[ $ready -eq 1 ] && { [ $ca -eq 0 ] && [ -e "$CSM" ] \
   && has RM17 "F-001 is attributed sre here and observability in the sre manifest's input attribution record" && ! frozen_in "$CM" && unwritten \
   && ok E-148 "combined: an observability prepare waiting while the SRE snapshot publishes its input record refuses on it (RM17) and freezes nothing" \
-  || ko E-148 "combined: snapshot then prepare (busy $busy): snapshot $ca: $oa / prepare: $out"
-only RM17
+  || ko E-148 "combined: snapshot then prepare: snapshot $ca: $oa / prepare: $out"
+only RM17; }
 cpristine; cp "$T/c-cm" "$CM"
 
 # ---- the source repository absent ----
