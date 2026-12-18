@@ -54,6 +54,9 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 #                          fails (EIO): published, durability uncertain
 #   NOTE_IO=PART           the inventory write recording PART (pending, settled, cleanups) takes
 #                          effect (renamed in place), then reports an I/O error
+#   UNREGISTER=FILE        just before make_workspace() runs (the pending record written), the
+#                          inventory is saved to FILE and its registration of the workspace
+#                          removed from it, by hand (not a whole inventory then)
 #   MOVE_RUNNER=PATH       at the 5th write_at(), the runner folder is moved to PATH and an empty
 #                          folder made in its place
 cat >"$T/drive.py" <<'PY'
@@ -130,6 +133,17 @@ if env("DENY_NOTE"):
                 raise replay.PublishError("injected: the inventory cannot be written", [])
         return real_wi(*a, **k)
     replay.write_inventory = o_wi
+if env("UNREGISTER"):
+    import shutil, yaml
+    real_mw = replay.make_workspace
+    def o_mw(retention, m, seen, path, *a, **k):
+        inv = os.path.join(retention.root, "replay", "inventory.yml")
+        shutil.copyfile(inv, env("UNREGISTER"))
+        doc = yaml.safe_load(open(inv))
+        doc["workspaces"] = [w for w in doc["workspaces"] if w["path"] != path]
+        open(inv, "w").write(yaml.safe_dump(doc, sort_keys=False))
+        return real_mw(retention, m, seen, path, *a, **k)
+    replay.make_workspace = o_mw
 real_register = replay.register_workspace
 def o_register(retention, assessment, run, path, held, seen, *a, **k):
     if env("NO_REGISTER"):
@@ -1085,6 +1099,13 @@ has RL10 "the inventory read again holds it pending" && ! grep -qF "it is not wr
   && [ "$(state "$W16")" = pending ] && refuses "$W16" \
   && ok P-104 "a pending record that takes effect, then reports an I/O error: nothing made, said to be pending as read again; purge-check refuses (RP10)" \
   || ko P-104 "pending written, error: $(state "$W16") $out"
+n="$(next_id)"; W17="$R/observability-baseline-$n"; b="$(runs "$L")"
+UNREGISTER="$T/inv-before-make" arm baseline
+cp "$T/inv-before-make" "$E/replay/inventory.yml"   # the registration back: the inventory whole again
+has RL10 "the inventory holds no registration of $W17 for the observability run baseline-$n: nothing is made at a path purge-check cannot list" \
+  && [ ! -e "$W17" ] && [ "$b" = "$(runs "$L")" ] && [ "$(state "$W17")" = pending ] && refuses "$W17" \
+  && ok P-105 "the registration gone between the pending record and make_workspace()'s read: nothing made (RL10, make_workspace()'s own check), the preparation left pending, purge-check refusing (RP10)" \
+  || ko P-105 "unregistered before make: $(state "$W17") $out"
 chmod u+w "$ST/stage-4/snapshot/assessment/scan.md"; cp "$ST/stage-4/snapshot/assessment/scan.md" "$T/scan-saved"
 printf ' ' >>"$ST/stage-4/snapshot/assessment/scan.md"
 b="$(snap)"
