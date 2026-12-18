@@ -165,8 +165,8 @@ def stored(top):
 S, Rf = os.path.join(store, "stage-4", "snapshot"), os.path.join(store, "stage-4", "reference")
 check(stored(S) == sorted(paths), "the store's snapshot holds exactly the manifest's snapshot files")
 check(stored(Rf) == sorted(f["path"] for f in ref), "the store's reference holds exactly the manifest's reference files")
-check(sorted(os.listdir(store)) == ["stage-4"] and sorted(os.listdir(os.path.join(store, "stage-4"))) == ["reference", "snapshot"],
-      "the store holds stage-4/snapshot and stage-4/reference, nothing else")
+check(sorted(os.listdir(store)) == ["stage-4"] and sorted(os.listdir(os.path.join(store, "stage-4"))) == ["reference", "reference-evidence.yml", "snapshot"],
+      "the store holds stage-4/snapshot and stage-4/reference and the ID index")
 
 # the hashes match the store, and git
 def sha(p):
@@ -235,7 +235,7 @@ walk(m)
 keys = {k for k, _ in leaves}
 check(keys <= {"manifest", "stage", "assessment", "written_on", "decision_ref", "state", "commit", "reason", "rule", "held",
                "supplied", "supplied_by", "context", "unresolved", "attribution", "input", "reference", "folder", "path",
-               "class", "id", "creation_commit", "provenance", "sha256"}, f"the manifest's values are all metadata: {sorted(keys)}")
+               "class", "id", "creation_commit", "provenance", "sha256", "source_commit"}, f"the manifest's values are all metadata: {sorted(keys)}")
 lines = set()
 for top in (S, Rf):
     for p in stored(top):
@@ -258,7 +258,7 @@ check([c["rule"] for c in m["checks"]] == ["RB05", "RB07", "RB08", "RB09", "RB10
                                            "RS01", "RS02", "RS03", "RS04", "RS05", "RS06", "RS13", "RS14", "RS16",
                                            "RS19", "RS21", "RS22", "RS27"],
       f"the checks that held are recorded: {[c['rule'] for c in m['checks']]}")
-check(m["manifest"] == 2 and m["assessment"] == "observability" and m["decision_ref"] == "D-14" and m["written_on"] == "2027-06-15" and m["state"] == "assessment/engagement-state.yml",
+check(m["manifest"] == 3 and m["assessment"] == "observability" and m["decision_ref"] == "D-14" and m["written_on"] == "2027-06-15" and m["state"] == "assessment/engagement-state.yml",
       "the leave's decision, the day (the one a Python caller gives) and the state file are recorded")
 
 # the schema
@@ -281,7 +281,7 @@ else:
     Draft7Validator.check_schema(S_)
     errs = [e.message for e in Draft7Validator(S_).iter_errors(m)]
     check(not errs, f"the manifest validates against the schema {errs[:2]}")
-check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 32)}, "SNAPSHOT_RULES lists RS01 to RS31")
+check(set(replay.SNAPSHOT_RULES) == {f"RS{n:02d}" for n in range(1, 33)}, "SNAPSHOT_RULES lists RS01 to RS32")
 import re
 pat = re.compile(S_["definitions"]["path"]["pattern"])
 probe = ["a/b.md", "../a", "a/./b", "/a", "a//b", "a/", "a\\b", ".git/x", "x/.GIT", "x/.github/y", "a\x7fb", "a\x01b", ".hidden/x"]
@@ -311,6 +311,21 @@ only RS10 RS18
 clean; mkdir -p "$STORE/stage-4"; : >"$M"
 snapshot input reference
 [ $code -eq 1 ] && only RS09 RS10
+clean
+
+# D14: change only the pinned tree. The worktree still holds the populated catalogue.
+notes=assessment/stage-4-notes.md
+refuses "missing catalogue" RS32 "$notes" input "$(ct "$(without reference "$notes")" missing input)"
+for payload in 'not a catalogue' '## Evidence catalog\n### E-401\nWindow:\nResult:\nLimits:\n' \
+  '## Evidence catalog\n| Id | Window | Result | Limits |\n|---|---|---|---|\n| E-401 | today |  | none |' \
+  '## Evidence catalog\n| Id | Result |\n|---|---|\n| broken | secret |' '\377'; do
+  blob="$(printf '%b\n' "$payload" | G hash-object -w --stdin)"
+  refuses "invalid catalogue" RS32 "$notes" input "$(ct "$(indexed reference "100644,$blob,$notes")" invalid input)"
+done
+blob="$(printf '## Evidence catalog\n| Id | Window | Result | Limits |\n|---|---|---|---|\n\n## Review\nE-401\n' | G hash-object -w --stdin)"
+snapshot input "$(ct "$(indexed reference "100644,$blob,$notes")" empty input)"
+[ $code -eq 0 ] && grep -qxF 'evidence_ids: []' "$STORE/stage-4/reference-evidence.yml" \
+  && ok "empty pinned catalogue overrides populated checkout" || ko "empty catalogue: $out"
 clean
 
 # ---- retention and boundaries first ----

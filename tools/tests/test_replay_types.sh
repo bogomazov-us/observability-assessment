@@ -140,10 +140,10 @@ for n in (1, 2, 3):
 check(classes == want and sorted(classes) == tree(a),
       "sre: every file at the input is in its class: the SRE outputs of stages 1 to 3, the shared registers and "
       "findings, the SRE state, its process records")
-check(m["manifest"] == 2 and m["assessment"] == "sre" and m["state"] == W + "engagement-state.yml"
+check(m["manifest"] == 3 and m["assessment"] == "sre" and m["state"] == W + "engagement-state.yml"
       and m["snapshot"]["folder"] == "sre/stage-4/snapshot" and m["reference_findings"]["folder"] == "sre/stage-4/reference"
       and m["combined"] == {"input": False, "reference": False},
-      "sre: the manifest is version 2, names the type, the SRE state file and the type's store folders")
+      "sre: the manifest is version 3, names the type, the SRE state file and the type's store folders")
 truth = yaml.safe_load(open(os.path.join(kit, "tools/tests/fixtures/replay/sre/reference.yml")))["findings"]
 check(sorted(f["path"] for f in ref) == tree(b, "assessment/findings/")
       and {f["id"]: f["supplied"] for f in ref} == {k: v["supplied"] for k, v in truth.items()}
@@ -509,7 +509,7 @@ has RT15 "the leave does not cover observability: assessments lists sre" && [ ! 
 only RT15
 mv "$T/obs-manifest" "$C/replay/manifest.yml"; mv "$T/obs-stage-4" "$CS/stage-4"
 
-# ---- a consuming command reads one type's manifest, version 2 (RM01 to RM04) ----
+# ---- a consuming command reads one type's manifest, version 3 (RM01 to RM04) ----
 python3 - "$kit" "$C" "$S" <<'PY' || fail=1
 import os, sys
 import yaml
@@ -538,7 +538,7 @@ doc["manifest"] = 1
 open(p, "w").write(yaml.safe_dump(doc))
 m, out = replay.read_manifest(C, "observability")
 check(m is None and rules(out) == ["RM02"] and "snapshot again" in str(out[0]), f"a version 1 manifest refuses (RM02) {[str(r) for r in out]}")
-doc["manifest"], doc["assessment"] = 2, "sre"
+doc["manifest"], doc["assessment"] = 3, "sre"
 open(p, "w").write(yaml.safe_dump(doc))
 m, out = replay.read_manifest(C, "sre", "replay/manifest.yml")
 check(m is None and rules(out) == ["RM04", "RM05", "RM05"],
@@ -572,8 +572,8 @@ check(m is None and rules(out) == ["RM01"] and "symbolic link" in str(out[0]), f
 os.unlink(os.path.join(C, "replay", "linked.yml"))
 m, out = replay.read_manifest(S, "observability")
 check(m is None and rules(out) == ["RM01"], f"an absent manifest refuses (RM01) {[str(r) for r in out]}")
-check(set(replay.MANIFEST_RULES) == {f"RM{n:02d}" for n in range(1, 24)},
-      "MANIFEST_RULES lists RM01 to RM23 (RM06 to RM12 are story 2.3's, RM13 to RM23 story 2.4's)")
+check(set(replay.MANIFEST_RULES) == {f"RM{n:02d}" for n in range(1, 25)},
+      "MANIFEST_RULES lists RM01 to RM24 (RM06 to RM12 are story 2.3's, RM13 to RM23 story 2.4's)")
 sys.exit(bad)
 PY
 
