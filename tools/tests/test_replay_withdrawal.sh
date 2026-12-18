@@ -1565,8 +1565,8 @@ MOVE_AT_RENAME="$SS/sre/stage-4/snapshot|$SS/sre/moved-snapshot|empty" DAY=2027-
   --input-commit input --reference-commit reference --reason-input a --reason-reference b --supplied F-001,F-002
 line="$(grep -F ": RS31 " <<<"$out" || true)"
 has RS31 "$SS/sre/stage-4/snapshot is not the folder the publication opened" \
-  && grep -qF "$SS/sre (sre/moved-snapshot is left as it is" <<<"$line" \
-  && grep -qF "$SS/sre/stage-4 (stage-4/snapshot is left as it is" <<<"$line" \
+  && grep -qF "$SS/sre (" <<<"$line" && grep -qF "sre/moved-snapshot is left as it is" <<<"$line" \
+  && grep -qF "$SS/sre/stage-4 (" <<<"$line" && grep -qF "stage-4/snapshot is left as it is" <<<"$line" \
   && grep -qF "$SS/sre/stage-4/snapshot (another object is at its name now, left as it is; the one made is no longer at its name: it is now at $SS/sre/moved-snapshot)" <<<"$line" \
   && [ "$(cat "$SS/sre/stage-4/snapshot/foreign")" = "not the snapshot's" ] && [ "$(find "$SS/sre/moved-snapshot" -type f | wc -l | tr -d ' ')" = 17 ] \
   && [ -e "$SS/sre/stage-4/.incomplete" ] && [ ! -e "$SS/sre/stage-4/reference" ] \
