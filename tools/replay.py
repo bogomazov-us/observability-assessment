@@ -6820,7 +6820,9 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, entry):
             sys.modules.setdefault("replay", sys.modules[__name__])  # one module, run as a script too
             import replay_instructions  # the 3.3a renderer, which imports this module as replay
             try:
-                text = replay_instructions.render(assessment, m["state"])
+                template = next((data for rel, _, data in kit["files"]
+                                 if rel == "templates/replay-instructions.md"), None)
+                text = replay_instructions.render(assessment, m["state"], template_bytes=template)
             except (KeyError, ValueError, OSError) as x:
                 raise PrepareError("RL10", f"the instructions cannot be rendered ({x})") from x
             place(INSTRUCTIONS, text.encode("utf-8"), 0o444, sha256(text.encode("utf-8")), "RL10")

@@ -6,7 +6,7 @@ type and workspace-relative state path. Write the returned text as UTF-8 at
 the workspace root. The caller owns retention and all workspace I/O.
 The CLI writes the same bytes to stdout, for example
 python3 tools/replay_instructions.py --assessment sre --state work/sre/engagement-state.yml
-Only the kit template is read. No engagement, Git repository or network is needed.
+prepare passes template_bytes from the arm commit when available. Only the kit template is read. No engagement, Git repository or network is needed.
 """
 import argparse
 from pathlib import Path
@@ -31,7 +31,7 @@ def code(text):
     return fence + text + fence
 
 
-def render(assessment, state_path=None):
+def render(assessment, state_path=None, *, template_bytes=None):
     """Return the complete instructions, or raise ValueError for invalid input."""
     if assessment not in replay.TYPES:
         raise ValueError("unknown assessment type")
@@ -44,7 +44,14 @@ def render(assessment, state_path=None):
         raise ValueError("only an SRE state belongs in an sre folder")
     work = posixpath.dirname(folder) if sre else folder
     gate_path = "./" + state if state.startswith("-") else state
-    template = Template(TEMPLATE.read_text(encoding="utf-8"))
+    # An older baseline may predate the adapter. Never execute code from the arm.
+    template = Template((TEMPLATE.read_bytes() if template_bytes is None else template_bytes).decode("utf-8"))
+    if template_bytes is not None:
+        fields = {match["named"] or match["braced"] for match in template.pattern.finditer(template.template)}
+        required = {"assessment", "state", "work", "findings", "questions", "notes", "progress",
+                    "prompt", "gate", "references", "systems"}
+        if required - fields:
+            raise ValueError("incomplete replay template: missing " + ", ".join(sorted(required - fields)))
     return template.substitute(
         assessment=assessment, state=code(state), work=code(work or "."),
         findings=code(posixpath.join(work, "findings/")),

@@ -80,6 +80,14 @@ for kind, sub, flags in (("observability", "", ""), ("sre", "sre/", "--assessmen
             assert "sre/findings/" not in doc and "sre/owner-questions.md" not in doc
     print(f"✓ {kind}: all adapter controls and paths at default, custom and root layouts")
 
+assert render("sre", template_bytes=None) == render("sre")
+for broken in (b"", b"$state", b"\xff"):
+    try:
+        render("sre", template_bytes=broken)
+    except ValueError:
+        continue
+    raise AssertionError("invalid committed template accepted")
+
 special = render("observability", "a`|b/state.yml")
 assert "a`|b/owner-questions.md" in special
 assert "``a`|b/state.yml``" in special
