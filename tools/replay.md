@@ -982,7 +982,9 @@ command returns, refusing or not, and by the system when its process ends, howev
 - `verify` and `group` publish nothing and take no lock: a manifest is replaced by a rename, so
   they read either the old one or the new one, whole. Unlocked, they check a file's identity more
   than once; a legitimate replacement (a `prepare` freezing) that lands between two of those checks
-  makes them refuse with RM09 (it "changed while it was checked"). That refusal is safe, nothing
+  makes them refuse with RM09 (it "changed while it was checked") or, when the manifest file is
+  replaced between its check and its read, with RM01 (it "changed while it was read"): which one
+  depends on the check that finds the change. Either refusal is safe, nothing
   is taken from a half-read state, and running the command again reads the new manifest whole.
 
 | ID | Refuses when |
@@ -1092,7 +1094,10 @@ appended, RL11 when publication is uncertain). A settlement that is not written 
 preparation pending, and the message says so; one whose publication or durability is uncertain
 is reported as uncertain, never as pending. "Not written" is said only when the inventory read
 again shows the entry absent: a write that reports a failure is read again, as the ledger's is,
-and one whose entry is there is reported as in the inventory, its durability not established. Until then purge-check
+and one whose entry is there is reported as in the inventory, with the same words for a pending
+record, a settlement and a cleanup: whether it survives a crash is not established. One that
+cannot be read again is reported as uncertain. A temporary file such a failed write could not
+remove is named in each of these cases. Until then purge-check
 refuses the confirmation (RP10) and never takes that workspace for deleted, its path gone or
 not ([purge-check](#purge-check)): a crash, an interruption the command cannot handle, or a
 record that cannot be written all leave the preparation pending, so nothing between the first

@@ -270,6 +270,14 @@ GitHub are taken from the section of the tagged version.
   publication-and-undo code is now one class, `Publication`, which `prepare` reuses. Preflight
   (story 3.2), running and stopping agents (1.2b) and collection (4.1) are not here. Tests:
   `tools/tests/test_replay_prepare.sh`.
+- **Replay prepare and eligibility: review follow-ups** (backlog 33, stories 2.4 and 3.1): a
+  failed inventory write during `prepare` names the temporary file it left, whether the write is
+  then taken as not written, in the inventory or uncertain; a pending record, a settlement and a
+  cleanup found in the inventory after their write failed are reported in the same words (whether
+  it survives a crash is not established). `tools/replay.md` names RM01 as well as RM09 for a
+  manifest replaced while an unlocked command reads it. Tests: a handshake that fails is reported
+  under its own id (`-setup`), never as the result of the rule it sets up; a leave changed while a
+  command waits for the lock, and still holding, is the one the command goes on with.
 
 ## 0.23.0 — 2026-12-07
 
