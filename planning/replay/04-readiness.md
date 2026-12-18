@@ -11,12 +11,12 @@ fixes, with three P3 items, since closed.
 |---|---|---|
 | FR1 retention record | Retention and storage; Assessment types, "The leave names its types" | 1.1, 1.1 follow-up |
 | FR2 store outside git history | Retention and storage, "What goes where" | 1.1, 5.2 |
-| FR3 expiry, withdrawal, stop, deletion | Retention and storage, "Deletion" | 1.2 |
+| FR3 expiry, withdrawal, stop, deletion | Retention and storage, "Deletion" | 1.2a, 1.2b |
 | FR4 boundaries and artifact classes | Snapshot and reference; Assessment types | 2.1, 2.2, 2.5 |
-| FR5 reference kept apart | Snapshot and reference; preflight "Reference unreachable" | 2.2, 2.6, 3.2 |
+| FR5 reference kept apart | Snapshot and reference; preflight "Reference unreachable" | 2.2, 2.6, 3.2a, 3.2c |
 | FR6 verify from the store | Snapshot and reference | 2.3, 2.6 |
 | FR7 eligibility complete and frozen | Snapshot and reference; Assessment types, "Attribution records" | 2.4, 2.5 |
-| FR8 unchanged prompts, adapter, fresh context | The runner and the workspace | 3.1, 3.3 |
+| FR8 unchanged prompts, adapter, fresh context | The runner and the workspace | 3.1, 3.2a, 3.2b, 3.2c, 3.3a, 3.3b |
 | FR9 run identity, outcome and collection status | The runner and the workspace; Assessment types | 3.1, 3.4a, 3.4b.2 |
 | FR10 blocked runs are results | Workflow adapter; Adjudication and the report | 3.3, 4.4a, 4.4b |
 | FR11 would ask, would check | The runner and the workspace (D6) | 3.4b.1, 3.4b.2 |
@@ -31,9 +31,9 @@ fixes, with three P3 items, since closed.
 | NFR2 deterministic comparison | Grouping; Tests | 4.2, 5.4, 5.5 |
 | NFR3 nothing enters the kit | Packaging and the kit | 5.2, 5.4, 5.5 |
 | NFR4 review time | (pilot hypothesis) | 6.1 |
-| D12 enforced boundary | Preflight | 3.2 |
+| D12 enforced boundary | Preflight | 3.2a, 3.2b, 3.2c |
 | D13 both assessment types | Assessment types; the type rows of the runner, Grouping, the report and Measures | 1.1 follow-up, 5.5, 2.5, 2.3, 2.4, 3.1 to 3.4, 4.1, 4.2, 4.4a, 4.4b, 5.1, 5.6 |
-| D14 frozen reference evidence (confirmed 2026-12-17) | Frozen reference evidence, manifest v3, preflight and grouping | 2.6, 3.2, 4.2a, 4.2b |
+| D14 frozen reference evidence (confirmed 2026-12-17) | Frozen reference evidence, manifest v3, preflight and grouping | 2.6, 3.2a, 3.2c, 4.2a, 4.2b |
 
 Every requirement has a section and a story; no section is without a requirement.
 

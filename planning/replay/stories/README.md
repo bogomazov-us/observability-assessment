@@ -37,7 +37,7 @@ or malformed leave the inventory remains usable. Any remaining listed file preve
 Retrying withdrawal or confirmation preserves the original decision and audit trail.
 
 **1.2b Runner lifecycle, stop and watchdog (M).** The launcher owns the transition from
-`prepared` to `running`. Require a successful preflight (3.2) before launching an agent.
+`prepared` to `running`. Require a successful preflight (3.2c) before launching an agent.
 Use a stub for lifecycle tests until then. Serialize launch and withdrawal, recheck leave at
 launch and each progress round, and call `stop` immediately on withdrawal. End running processes
 of both types, record outcome `stopped`, list workspaces for deletion and skip collection.
@@ -176,15 +176,34 @@ manifest when created; a run of one type cannot be prepared from the other type'
 Extend the 2.4 eligibility gate. Interrupt preparation before and after registration and before
 ledger publication. Every workspace with client data remains discoverable by purge-check.
 
-**3.2 Preflight (L).** The checks of the architecture's table, with an adapter per agent tool for
-its server configuration; the state file differs from the snapshot only in permitted changes;
-network attestation recorded. Reference unreachable covers both types' reference folders and D14 indexes in the store,
-whichever type runs; nothing of the other type's store folder and no other run can be read
-from the runner.
-*Done when:* each check fails on a planted violation (a credential variable, a configured
-server, a git remote, a readable reference, a writable input, an earlier run's output) and the
-run stays `prepared`; on the combined fixture, a readable snapshot, run or report of the other
-type fails the check.
+**3.2a Runner environment isolation (M).** In `tools/replay_environment.py`, check the
+runner's environment, agent configuration and access to data outside the workspace.
+Use a server configuration adapter per supported agent tool. Require the person's
+network attestation for the approved model endpoint without making network requests.
+*Done when:* offline tests reject a credential variable or file, a configured client server,
+a Git remote, another mounted repository, agent memory or session data, and missing
+attestation. For either assessment, reject access to either reference folder or D14
+`reference-evidence.yml` index, any earlier run, or any part of the other type's store.
+Test combined snapshots, runs and reports separately. Use synthetic paths and data.
+
+**3.2b Prepared workspace integrity (M).** In `tools/replay_workspace.py`, compare the
+workspace with trusted expectations derived from the manifest and the arm commit.
+Keep store access outside the runner. Check the kit and read-only inputs without
+altering their contents. Verify working copies, supplied and context findings, and
+rendered instructions. Allow only the replay block and stage 4 draft change in state.
+*Done when:* offline tests for observability, SRE and combined fixtures reject writable
+inputs or kit files, unexpected changes, missing or extra files, unsafe links, stale
+outputs, a wrong assessment and any additional state change.
+
+**3.2c Integrate preflight with launch (S).** The coordinator connects both checks to
+`preflight()` in `tools/replay_lifecycle.py` under the engagement lock. Both checks
+return a tuple of safe refusal reasons, empty on success. Neither module can start a
+worker or write the ledger. Record the result and network attestation for the run.
+*Done when:* test each planted violation above through launch, including both D14
+indexes. Refusals, missing results and errors leave the run `prepared` with no launch
+marker or worker. Only allow launch after both checks pass for the same runner and
+workspace and retention is rechecked. Exercise success with a stub and verify that
+withdrawal, stop and watchdog tests still pass. Collection waits for this integration.
 
 **3.3a Instructions template and adapter renderer (S).** Create `templates/replay-instructions.md`
 and a standalone renderer. Document its interface for 3.3b. Keep stage prompts, references and rules unchanged.
@@ -401,12 +420,14 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1 Finding reader | 2.3, 5.5 | Merged · [#164](https://github.com/bogomazov-us/observability-assessment/pull/164) |
 | [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 Packaging | 2.3 | Merged · [#165](https://github.com/bogomazov-us/observability-assessment/pull/165) |
 | [#172](https://github.com/bogomazov-us/observability-assessment/issues/172) · 2.6 Reference evidence index | 1.2a, 2.4 | Merged · [#178](https://github.com/bogomazov-us/observability-assessment/pull/178) |
-| [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 Prepare | 2.4, 1.2a | Review · [#179](https://github.com/bogomazov-us/observability-assessment/pull/179) |
+| [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 Prepare | 2.4, 1.2a | Merged · [#179](https://github.com/bogomazov-us/observability-assessment/pull/179) |
 | [#169](https://github.com/bogomazov-us/observability-assessment/issues/169) · 3.3a Instructions and renderer | 2.3 | Merged · [#171](https://github.com/bogomazov-us/observability-assessment/pull/171) |
-| [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b Prepare integration | 3.1, 3.3a | Waiting |
-| [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b Lifecycle | 1.2a, 3.1 | Waiting |
-| [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2 Preflight | 3.1, 1.2b | Waiting |
-| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | 3.2, 3.3b | Waiting |
+| [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b Prepare integration | 3.1, 3.3a | Merged · [#191](https://github.com/bogomazov-us/observability-assessment/pull/191) |
+| [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b Lifecycle | 1.2a, 3.1 | Merged · [#192](https://github.com/bogomazov-us/observability-assessment/pull/192) |
+| [#194](https://github.com/bogomazov-us/observability-assessment/issues/194) · 3.2a Runner environment isolation | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b | Core · independent |
+| [#195](https://github.com/bogomazov-us/observability-assessment/issues/195) · 3.2b Prepared workspace integrity | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b | Core · independent |
+| [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c Integrate preflight with launch | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b, [#194](https://github.com/bogomazov-us/observability-assessment/issues/194) · 3.2a, [#195](https://github.com/bogomazov-us/observability-assessment/issues/195) · 3.2b | Waiting · coordinator (arno49) |
+| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c, [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b | Waiting |
 | [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 Comparison engine | 5.4, 5.5 | Merged · [#183](https://github.com/bogomazov-us/observability-assessment/pull/183) |
 | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2 Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 | Waiting |
 | [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2 | Waiting |
@@ -414,11 +435,11 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 2.6, 4.1, 3.5, 4.2a | Waiting |
 | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a Adjudication engine | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1, [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a | Merged · [#184](https://github.com/bogomazov-us/observability-assessment/pull/184) |
 | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b Sheet integration | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b, [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Waiting |
-| [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a Report engine | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Analytics · independent |
+| [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a Report engine | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Merged · [#189](https://github.com/bogomazov-us/observability-assessment/pull/189) |
 | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b Report integration | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b, [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a | Waiting |
 | [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b | Waiting |
 | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6 Full offline cycle | 5.1, 3.5 | Waiting |
-| [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a Method and SOW | [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 | Documentation · independent |
+| [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a Method and SOW | [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 | Merged · [#188](https://github.com/bogomazov-us/observability-assessment/pull/188) |
 | [#159](https://github.com/bogomazov-us/observability-assessment/issues/159) · 5.3b Final documentation verification | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2, [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a | Waiting |
 | [#160](https://github.com/bogomazov-us/observability-assessment/issues/160) · 0.24.0 | All stories in epics 1–5 merged, CI green | Explicit tag approval required |
 | [#161](https://github.com/bogomazov-us/observability-assessment/issues/161) · 6.1 Pilot | 0.24.0, recorded leave and isolated runner | Engagement repository only |
