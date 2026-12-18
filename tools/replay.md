@@ -1632,7 +1632,9 @@ Story 3.1 (`prepare --arm`, the run ledgers) takes these:
   the workspace is git's own copy of client data.
 - **The instructions** use `templates/replay-instructions.md` from the selected kit commit.
   A baseline or candidate predating that file uses the preparing tool's template instead.
-  A present but malformed template fails preparation (RL10). Run the prompt from the
+  If the file exists, its workspace commands and workflow adapter must match the preparing
+  tool's template, including all seven controls. A missing or changed control or a malformed
+  template fails preparation (RL10). Run the prompt from the
   workspace's read-only kit. For SRE, read both binding references from that same copy.
 - **Undo on failure, not on a crash.** An interruption the command handles removes what it made;
   a process killed outright leaves a registered partial workspace, its preparation pending, which

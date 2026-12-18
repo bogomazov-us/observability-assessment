@@ -1149,6 +1149,44 @@ has RM03 "the manifest's assessment is 'observability', not sre" && [ "$b" = "$(
   && ok P-086 "an SRE run is not prepared from an observability manifest (RM03): nothing registered or made" || ko P-086 "sre from obs: $out"
 cp "$T/s-own" "$S/replay/sre/manifest.yml"
 
+# A commit with all variables but a missing control must fail before a run is appended.
+adapter=templates/replay-instructions.md
+sed '/^| Agent mode |/d' "$kit/$adapter" > "$K/$adapter"
+git -C "$K" commit -qam "drop the approvals row"
+broken="$(git -C "$K" rev-parse HEAD)"
+git -C "$K" rm -q "$adapter"
+git -C "$K" commit -qm "historical kit with no adapter"
+legacy="$(git -C "$K" rev-parse HEAD)"
+for kind in observability sre; do
+  repo="$T/arm-$kind"
+  mkdir "$repo-store" "$repo-runner"
+  store="$(cd "$repo-store" && pwd -P)"
+  runner="$(cd "$repo-runner" && pwd -P)"
+  ref=D-14; sub=""
+  if [ "$kind" = sre ]; then ref=D-11; sub=sre/; fi
+  "$fx/build.sh" --engagement "$kind" "$repo"
+  mkdir -p "$repo/replay"
+  record "$repo" "$ref" "$store" "assessments: [$kind]"
+  snapshot "$repo" "$kind" input reference --supplied F-001,F-002
+  [ "$code" = 0 ] || { ko P-ARM "snapshot: $out"; exit 1; }
+  rp eligibility --repo "$repo" --assessment "$kind"
+  [ "$code" = 0 ] || { ko P-ARM "eligibility: $out"; exit 1; }
+  fill "$store/${sub}stage-4/eligibility.yml" "$fx/${sub}reference.yml"
+  prep "$repo" "$kind" --arm baseline --kit-commit "$broken" --kit "$K" --runner "$runner"
+  if has RL10 "workflow adapter" && [ ! -e "$repo/replay/${sub}runs.yml" ] && [ ! -e "$runner/$kind-baseline-1" ]; then
+    ok P-ARM-BAD "$kind rejects a committed template missing Agent mode"
+  else
+    ko P-ARM-BAD "$kind: $out"
+  fi
+  prep "$repo" "$kind" --arm candidate --kit-commit "$legacy" --kit "$K" --runner "$runner"
+  python3 "$kit/tools/replay_instructions.py" --assessment "$kind" > "$T/expected"
+  if [ "$code" = 0 ] && cmp "$T/expected" "$runner/$kind-candidate-1/CLAUDE.md"; then
+    ok P-ARM-OLD "$kind uses the current adapter when the arm has no template"
+  else
+    ko P-ARM-OLD "$kind: $out"
+  fi
+done
+
 # ---- the rule table and the schema ----
 python3 - "$kit/tools" "$kit/tools/replay.md" "$kit/schemas/replay-ledger.schema.yml" <<'PY' && ok P-058 "the rule table RL01 to RL12 is the tool's and tools/replay.md's; the schema's fields and values are the tool's" || ko P-058 "rules"
 import re, sys, yaml

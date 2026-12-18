@@ -47,6 +47,15 @@ def render(assessment, state_path=None, *, template_bytes=None):
     # An older baseline may predate the adapter. Never execute code from the arm.
     template = Template((TEMPLATE.read_bytes() if template_bytes is None else template_bytes).decode("utf-8"))
     if template_bytes is not None:
+        # The arm supplies its wording outside the controls. Both arms must run
+        # under the same gate, paths and review rules as the preparing tool.
+        start, end = "## Workspace commands and paths", "## Would check"
+        canonical = TEMPLATE.read_text(encoding="utf-8")
+        section = canonical[canonical.index(start):canonical.index(end)]
+        text = template.template.replace("\r\n", "\n")
+        if (text.count(start) != 1 or text.count(end) != 1 or text.count("## Workflow adapter") != 1
+                or text[text.index(start):text.index(end)] != section):
+            raise ValueError("incompatible workflow adapter in arm template")
         fields = {match["named"] or match["braced"] for match in template.pattern.finditer(template.template)}
         required = {"assessment", "state", "work", "findings", "questions", "notes", "progress",
                     "prompt", "gate", "references", "systems"}
