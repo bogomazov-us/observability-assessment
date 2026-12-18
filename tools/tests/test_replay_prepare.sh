@@ -335,7 +335,8 @@ ledger_case() {
   cp "$T/ledger-3" "$L"; python3 "$T/edit.py" "$L" "$4"
   local b; b="$(snap)"
   arm baseline
-  has "$rule" "$text" && [ "$b" = "$(snap)" ] && ok "$id" "a ledger with $5 refuses prepare ($rule) before anything is registered" || ko "$id" "$5: $out"
+  has "$rule" "$text" && [ "$b" = "$(snap)" ] && [ "$(grep -oE ': R[A-Z][0-9]{2} ' <<<"$out" | tr -d ': ' | sort -u)" = "$rule" ] \
+    && ok "$id" "a ledger with $5 refuses prepare ($rule) and stops there: nothing registered, no later phase reached" || ko "$id" "$5: $out"
   only "$rule"
 }
 ledger_case P-011 RL02 "runs entry 2: collection is malformed: 'done'" 'r[1]["collection"] = "done"' "a status outside its set"
@@ -392,6 +393,11 @@ python3 "$T/edit.py" "$L" 'del r[1]'; b="$(snap)"
 arm baseline
 has RL04 "the run baseline-2 committed at HEAD is not the run at its place now" && [ "$b" = "$(snap)" ] \
   && ok P-025 "a run removed from the ledger since HEAD refuses (RL04), nothing registered" || ko P-025 "continuity: $out"
+only RL04
+cp "$T/ledger-4" "$L"; python3 "$T/edit.py" "$L" 'del r[2:]'; b="$(snap)"
+arm baseline
+has RL04 "the run candidate-1 committed at HEAD is not the run at its place now" && [ "$b" = "$(snap)" ] \
+  && ok P-062 "a ledger cut short since HEAD (its last committed run gone) refuses (RL04), nothing registered" || ko P-062 "cut short: $out"
 only RL04
 cp "$T/ledger-4" "$L"; python3 "$T/edit.py" "$L" 'r[0]["kit_version"] = "9.9.9"'
 arm baseline
