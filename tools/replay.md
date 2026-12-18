@@ -472,7 +472,11 @@ invocation made itself:
 1. The stage-4 folder is built under a fresh temporary name in the store (`.stage-4.*.partial`),
    with a marker `stage-4/.incomplete` written first, and renamed into place.
 2. The manifest is written to a fresh temporary file in `replay/` (`.manifest.*.partial`) and
-   hard-linked to `replay/manifest.yml`, which never replaces a file. Then the marker is removed.
+   hard-linked to `replay/manifest.yml`, which never replaces a file. The tool checks the temporary file before linking and again before removing
+   its temporary name. It checks the linked manifest and the marker before removing the marker.
+   These checks compare device and inode against open files. A mismatch stops publication
+   (RS12). The check and removal are separate system calls, so other writers must respect
+   the lock.
 
 Every step works by handle (story 1.2a): the store and `replay/` are opened as they were
 registered (the store as the inventory's entry was checked, the repository and `replay/` as the
@@ -495,8 +499,11 @@ unverified one, one whose name holds another object or none, one that cannot be 
 everything a folder left holds. It then removes the rest, what a folder holds before the folder,
 each only while its name still holds the object made, and a folder only with what this
 invocation made and removes in it: a folder holding anything else, or anything left, is left
-too, and never removed over it. The stage-4 folder keeps its marker while anything in it is
-left, so the next snapshot refuses it as incomplete (RS18). The outcome is one of three, and RS12
+too, and never removed over it. If anything remains in stage-4, the tool keeps the marker.
+If rollback leaves the original folder after the marker was removed, the tool restores it
+through the open folder handle without replacing any entry. The next snapshot refuses a
+marked folder as incomplete (RS18). If the marker cannot be confirmed or restored, the tool
+reports this alongside the original error. Inspect the remaining files before retrying. The outcome is one of three, and RS12
 (RS31 too when a folder moved) says which, a folder named before what it holds:
 
 - **Rolled back.** Every object made was removed at its name: it says that what it had written is

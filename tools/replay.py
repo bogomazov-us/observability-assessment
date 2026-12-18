@@ -2989,14 +2989,37 @@ def write_snapshot(store, root, snap, text, seen, still=None):
         made.append(entry)
         return entry
 
-    def file_made(parent, name):
+    def file_made(parent, name, pin=False):
         """write_at()'s hook: the file is recorded as made, then its identity read from its
         descriptor."""
         def hook(fd):
             entry = created(parent, name, False)
             st = os.fstat(fd)
             entry[3] = (st.st_dev, st.st_ino)
+            if pin:  # keep the inode allocated through the last identity check
+                fds.append(os.dup(fd))
         return hook
+
+    def require_file(entry):
+        parent, name, _, ident, _ = entry
+        got, why = entry_in(parent, name)
+        if why or got is None or got[:2] != ident:
+            raise OSError(f"{shown(parent, name)}: {why or 'no longer the file made here'}")
+
+    def restore_marker():
+        # Use the original descriptor even if the stage folder moved. Never
+        # overwrite another entry, including a replacement marker.
+        fd = staged[4]
+        try:
+            got, why = entry_in(fd, INCOMPLETE)
+            if why:
+                raise OSError(why)
+            if got is not None:
+                return None
+            write_at(fd, INCOMPLETE, b"", 0o600)
+            return f"{shown(fd, INCOMPLETE)} (restored after incomplete rollback)"
+        except Exception as x:
+            return f"{where.get(fd, '?')}/{INCOMPLETE} (could not confirm or restore the incomplete marker: {x})"
 
     def folder(parent, name, path):
         """name in the folder parent, made when absent (recorded at once, its identity once it is
@@ -3104,7 +3127,9 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                 continue
             try:
                 errors = list(remove_tree(parent, name, ident, owned) or []) if is_dir else []
-                if not is_dir:
+                if made[i] is marker and set(os.listdir(parent)) - {INCOMPLETE}:
+                    errors.append("kept incomplete marker because the folder still has entries")
+                elif not is_dir:
                     got, why_not = entry_in(parent, name)
                     if why_not or got is None or got[:2] != ident:
                         errors.append(why_not or f"{name} is no longer the file made: it is left as it is")
@@ -3120,7 +3145,12 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                 residual[i] = f"{os.path.join(where.get(parent, '?'), name)} (its removal failed: {x})"
             if i in residual:
                 owned.discard(ident)  # a folder holding it is never removed over it
-        raise PublishError(str(e), [residual[i] for i in sorted(residual) if residual[i]], why) from e
+        left = [residual[i] for i in sorted(residual) if residual[i]]
+        if staged is not None and staged[4] is not None and any(made[i] is staged for i in residual):
+            message = restore_marker()
+            if message:
+                left.append(message)
+        raise PublishError(str(e), left, why) from e
 
     try:
         try:
@@ -3137,7 +3167,7 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             staged = created(tfd, tmp, True)
             top = opened(os.open(tmp, FOLDER_FLAGS, dir_fd=tfd), os.path.join(in_store, tmp))
             staged[3], staged[4] = idents[top], top
-            write_at(top, INCOMPLETE, b"", 0o600, file_made(top, INCOMPLETE))
+            write_at(top, INCOMPLETE, b"", 0o600, file_made(top, INCOMPLETE, pin=True))
             marker = made[-1]
             for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
                 inner = {"": folder(top, base, os.path.join(where[top], base))}
@@ -3165,7 +3195,7 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             def manifest_file(name):
                 fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=mfd)
                 with os.fdopen(fd, "wb") as f:
-                    file_made(mfd, name)(f.fileno())
+                    file_made(mfd, name, pin=True)(f.fileno())
                     f.write(text.encode("utf-8"))
                     f.flush()
                     os.fchmod(f.fileno(), 0o644)
@@ -3173,11 +3203,16 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             part = fresh_name(mfd, ".manifest.", manifest_file)
             partial = made[-1]
             name = posixpath.basename(MANIFESTS[t])
+            require_file(partial)
             os.link(part, name, src_dir_fd=mfd, dst_dir_fd=mfd, follow_symlinks=False)
             made.append([mfd, name, False, partial[3], None])  # the same file, linked to its name
+            linked = made[-1]
+            require_file(partial)
             os.unlink(part, dir_fd=mfd)
             made[:] = [m for m in made if m is not partial]
             check("before the marker is removed")
+            require_file(linked)
+            require_file(marker)
             os.unlink(INCOMPLETE, dir_fd=top)
             made[:] = [m for m in made if m is not marker]  # removed on purpose: never looked for by the undo
             check("after the snapshot was published")

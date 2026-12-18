@@ -224,7 +224,9 @@ GitHub are taken from the section of the tagged version.
   check, RA13), refuses a publication of either type left incomplete, and verifies each complete
   snapshot itself (RA09); the snapshot is published by handle in the store and `replay/` as
   registered, and undone there when either is no longer at its path (RS31), removing only the
-  objects it recorded as made, each folder only with what it made in it; every writer checks
+  objects it recorded as made, each folder only with what it made in it. Publication checks the
+  temporary manifest and marker before removal. A partial rollback keeps or restores the marker
+  and reports any failure to restore it. Every writer checks
   continuity on the inventory it appends to. Stopping running runs is story 1.2b. Tests:
   `tools/tests/test_replay_withdrawal.sh`; `test_replay_snapshot.sh` and
   `test_replay_boundary.sh` expect the inventory beside the manifest; the 2.3 and 2.4 suites

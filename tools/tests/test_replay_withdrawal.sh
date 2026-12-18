@@ -80,7 +80,11 @@ def o_link(a, b, *, src_dir_fd=None, dst_dir_fd=None, follow_symlinks=True):
         raise PermissionError(errno.EACCES, "Permission denied (injected)", full(b, dst_dir_fd))
     if hit("DENY_LINK", full(b, dst_dir_fd)):
         raise PermissionError(errno.EACCES, "Permission denied", full(b, dst_dir_fd))
-    return real_link(a, b, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd, follow_symlinks=follow_symlinks)
+    result = real_link(a, b, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd, follow_symlinks=follow_symlinks)
+    if os.fsdecode(b) == "manifest.yml" and os.environ.get("REPLACE_PART"):
+        real_rename(full(a, src_dir_fd), os.environ["REPLACE_PART"])
+        open(full(a, src_dir_fd), "w").write("foreign")
+    return result
 def o_rename(a, b, *, src_dir_fd=None, dst_dir_fd=None):
     f = full(b, dst_dir_fd)
     if hit("CRASH_RENAME", f):
@@ -90,6 +94,8 @@ def o_rename(a, b, *, src_dir_fd=None, dst_dir_fd=None):
     got = real_rename(a, b, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
     if os.fsdecode(b) == "stage-4":
         swap_store("rename")
+        if os.environ.get("EXTRA_STAGE"):
+            open(os.path.join(f, "extra"), "w").write("foreign")
         spec = os.environ.get("MOVE_AT_RENAME")
         if spec:
             src, dest, mode = spec.split("|")
@@ -98,6 +104,8 @@ def o_rename(a, b, *, src_dir_fd=None, dst_dir_fd=None):
                 if mode == "copy":
                     import shutil
                     shutil.copytree(dest, src, symlinks=True)
+                elif mode == "file":
+                    open(src, "w").write("foreign")
                 elif mode == "empty":
                     real_mkdir(src)
                     open(os.path.join(src, "foreign"), "w").write("not the snapshot's\n")
@@ -109,6 +117,11 @@ def o_unlink(p, *, dir_fd=None):
     got = real_unlink(p, dir_fd=dir_fd)
     if os.fsdecode(p) == ".incomplete":
         swap_store("marker")
+        if os.environ.get("LATE_MOVE"):
+            path = full("snapshot", dir_fd)
+            real_rename(path, os.environ["LATE_MOVE"])
+            real_mkdir(path)
+            open(os.path.join(path, "other"), "w").write("foreign")
     return got
 def o_fsync(fd):
     import stat
@@ -132,6 +145,8 @@ def o_open(p, flags, *a, dir_fd=None, **k):
         os.rename(swap, swap + ".was")
         shutil.copyfile(swap + ".was", swap)
     if not isinstance(p, int) and os.fsdecode(p) == ".incomplete" and flags & os.O_CREAT:
+        if os.environ.get("DENY_RESTORE") and os.path.exists(os.environ["DENY_RESTORE"]):
+            raise PermissionError(errno.EACCES, "Permission denied restoring marker")
         swap_store("write")
     if not isinstance(p, int) and full(p, dir_fd) in NEW and hit("DENY_OPEN_NEW", full(p, dir_fd)):
         NEW.discard(full(p, dir_fd))
@@ -1487,6 +1502,36 @@ has RS12 "the snapshot cannot be written ([Errno 13] Permission denied" && grep 
   && ! grep -qF ": RS31 " <<<"$out" && [ -z "$(ls -A "$STORE")" ] && [ ! -e "$E/replay/manifest.yml" ] && [ -z "$(find "$E/replay" -name '*.partial*')" ] \
   && ok E-302 "the manifest's link fails, the rollback removes all it made: RS12 alone, no RS31 for the folders it removed itself" || ko E-302 "plain failure: $out"
 only RS12
+# Publication must leave replacements alone, even on its success path.
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+MOVE_AT_RENAME="$STORE/stage-4/.incomplete|$TP/original-marker|file" snap
+has RS12 ".incomplete: no longer the file made here" && [ -f "$TP/original-marker" ] \
+  && [ "$(cat "$STORE/stage-4/.incomplete")" = foreign ] && [ ! -e "$E/replay/manifest.yml" ] \
+  && ok E-303 "a replacement marker survives publication and undo" || ko E-303 "replacement marker: $out"
+only RS12
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+REPLACE_PART="$TP/original-part" snap
+has RS12 ".partial: no longer the file made here" && [ -s "$TP/original-part" ] \
+  && [ "$(cat "$E"/replay/.manifest.*.partial)" = foreign ] && [ ! -e "$E/replay/manifest.yml" ] \
+  && ok E-304 "a temporary manifest replaced after linking survives" || ko E-304 "replacement part: $out"
+only RS12
+rm -f "$E"/replay/.manifest.*.partial
+# Fail after removing the marker, leaving both the manifest and a partial stage.
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+LATE_MOVE="$TP/saved-snapshot" DENY_UNLINK="*/replay/manifest.yml" snap
+has RS31 "restored after incomplete rollback" && [ -f "$STORE/stage-4/.incomplete" ] \
+  && [ "$(cat "$STORE/stage-4/snapshot/other")" = foreign ] && [ -f "$E/replay/manifest.yml" ] \
+  && ok E-305 "late rollback restores the marker without touching a replaced folder" || ko E-305 "late rollback: $out"
+snap
+has RS18 "incomplete" && ok E-306 "retry refuses a partial publication with both halves" || ko E-306 "retry: $out"
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+LATE_MOVE="$TP/saved-again" DENY_RESTORE="$TP/saved-again" DENY_UNLINK="*/replay/manifest.yml" snap
+has RS31 "could not confirm or restore the incomplete marker" && has RS31 "Permission denied restoring marker" \
+  && ok E-307 "marker restoration failure is reported alongside the original error" || ko E-307 "marker restoration: $out"
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+EXTRA_STAGE=1 DENY_LINK="*/replay/manifest.yml" snap
+has RS12 "kept incomplete marker" && [ -f "$STORE/stage-4/.incomplete" ] && [ "$(cat "$STORE/stage-4/extra")" = foreign ] \
+  && ok E-308 "untracked contents keep the original marker in place" || ko E-308 "untracked stage entry: $out"
 # an SRE publication: its type folders are made, and a folder made below stage-4 is replaced during it
 SE="$T/sre-eng"
 run "$here/fixtures/replay/build.sh" --engagement sre "$SE"
