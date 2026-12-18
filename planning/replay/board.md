@@ -22,6 +22,25 @@ An open PR itself blocks new claims. For an abandoned session, first verify the 
 has stopped, then have the coordinator dispatch release with the recorded UUID.
 Do not rerun old claim or release jobs. Start a new dispatch.
 
+## External review
+
+When an external reviewer requests changes, run this from a checkout with GitHub
+label permissions. Supply the PR number and the **full SHA the reviewer read**.
+
+```sh
+bash scripts/replay-review.sh 166 "$reviewed_sha"
+```
+
+The helper refuses a stale SHA and adds a PR label named
+`replay:changes-requested:<first 20 SHA characters>`. Only the label for the
+current head counts. Adding or removing a label triggers reconciliation.
+A new head ignores the old label automatically, even if the old review arrived
+during a push. Remove the matching label from the PR to retract a request on
+the same revision. Old labels can be removed without changing the new verdict.
+
+Use GitHub reviews for approvals. Moving the card manually only lasts until
+the next sync. The label affects the board only and does not block a merge.
+
 ## Rules
 
 The workflow reconciles issues on the Replay 0.24.0 project in this repository whose
@@ -30,13 +49,12 @@ their GitHub dependencies before claiming them. There is no issue number allowli
 The reader rejects incomplete pages (currently over 50 project items).
 The workflow reads current GitHub data, including internal PRs
 targeting main. PR 142 predates issue 143 and counts as its closing link. Other PRs
-need a GitHub closing link. Use GitHub reviews for approvals. External review messages
-do not change GitHub state.
+need a GitHub closing link.
 
 | Condition | Status |
 | --- | --- |
 | Issue closed or linked PR merged | Done, clear Session ID |
-| Changes requested, or non-draft checks failed | Changes Requested |
+| GitHub or current external review requests changes, or non-draft checks failed | Changes Requested |
 | Draft PR | In Progress |
 | Ready PR awaiting approval | Review |
 | Approved, checks pending or passed, awaiting merge | CI |
@@ -54,7 +72,7 @@ Configure REPLAY_PROJECT_TOKEN in repository Actions secrets for project write a
 repository read access to issues, PRs and checks. Merge the workflow to main.
 Run the Replay board workflow with sync for the initial reconciliation.
 The ci workflow triggers reconciliation on PR open, reopen and push, and again when
-checks finish. Replay events covers PR edits, draft transitions, closure and reviews.
+checks finish. Replay events covers PR edits, draft transitions, closure, labels and reviews.
 It runs without permissions, checkout or secrets. Its completion triggers Replay board
 on main, which queries GitHub directly and consumes no PR artifacts. Issue closure
 and reopening also trigger updates. A half-hourly schedule repairs missed events
