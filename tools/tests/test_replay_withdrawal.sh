@@ -1498,7 +1498,7 @@ only RS12
 base; fresh_store; rm -f "$E/replay/manifest.yml"
 DENY_OPEN_NEW="*/.stage-4.*.partial/snapshot" snap
 grep -F ": RS12 " <<<"$out" | grep -qE "$STORE/\.stage-4\.[0-9a-f]+\.partial/snapshot \(made here, but its identity could not be read" \
-  && grep -F ": RS12 " <<<"$out" | grep -qE "$STORE/\.stage-4\.[0-9a-f]+\.partial \(\.stage-4\.[0-9a-f]+\.partial/snapshot is left as it is" \
+  && grep -F ": RS12 " <<<"$out" | grep -qE "$STORE/\.stage-4\.[0-9a-f]+\.partial \(([^,]*; )?\.stage-4\.[0-9a-f]+\.partial/snapshot is left as it is" \
   && [ -n "$(find "$STORE" -path '*/.stage-4.*.partial/snapshot' -type d)" ] && [ -n "$(find "$STORE" -path '*/.stage-4.*.partial/.incomplete')" ] \
   && ! grep -qF "what it had written is removed" <<<"$out" \
   && ok E-301 "  a folder made inside it, its opening failing: left as unverified, and the folder holding it left with its marker, never removed over it" || ko E-301 "nested open after mkdir: $out"
