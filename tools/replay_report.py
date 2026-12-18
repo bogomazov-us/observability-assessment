@@ -72,10 +72,10 @@ def _score(assessment, name, frozen, run):
         raise ValueError("completed run requires review")
     reference = set(frozen.verdicts)
     replay = {fid for group in run.groups for fid in group.replay}
-    excluded = frozen.context | frozen.unresolved
     supplied = frozen.supplied
     present = replay | run.context_present
-    if (replay & excluded or not run.context_present <= frozen.context
+    # Only input context reserves IDs. A reference-only unresolved ID can recur in a run.
+    if (replay & frozen.context or not run.context_present <= frozen.context
             or not run.changes.keys() <= (supplied | frozen.context) & present
             or not run.models.keys() <= replay):
         raise ValueError("inconsistent run metadata")

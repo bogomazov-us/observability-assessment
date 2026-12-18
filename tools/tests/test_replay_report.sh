@@ -90,7 +90,17 @@ assert historical["difference_of_medians"] is None
 arm = historical["arms"]["candidate"]
 assert arm["runs"]["r"]["agreement"] is arm["median"] is arm["range"] is None
 
-for invalid, data in [(empty, sre), (replace(frozen, context=frozenset("xpqu")), run),
+# A reference-only unresolved ID was free when the run started.
+collision = Frozen({}, {}, frozenset(), unresolved=frozenset({"F-01"}))
+discovery = completed("r", collision, (group("new", "", "F-01"),), {"F-01": "supported"})
+both = single(collision, discovery)
+assert both["new"] == {"F-01": "supported"} and both["new_count"] == 1
+assert both["provenance_unresolved"] == ["F-01"] and both["provenance_unresolved_count"] == 1
+assert both["agreement"] is None
+
+# An unresolved ID already present at input remains context.
+for invalid, data in [(replace(collision, context=collision.unresolved), discovery),
+                      (empty, sre), (replace(frozen, context=frozenset("xpqu")), run),
                       (replace(frozen, unresolved=frozenset("e")), run),
                       (replace(frozen, supplied=frozenset("km")), run)]:
     try:
