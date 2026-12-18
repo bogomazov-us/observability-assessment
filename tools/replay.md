@@ -544,7 +544,7 @@ with their store folders. Withdrawal stops their use and purge confirmation requ
 
 Before use, `verify` checks the index offline from the type's own folder. Missing files (RM10),
 links or unsafe reads (RM09), changed bytes (RM11) and invalid content (RM24) refuse processing.
-The manifest binds the path, SHA-256 and full reference commit (RM06).
+The manifest binds the path, `sha256` hash and full reference commit (RM06).
 
 ### The manifest
 
