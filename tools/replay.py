@@ -4699,9 +4699,8 @@ REAUTHORIZE_RULES = {
 
 
 class Indeterminate(PublishError):
-    """The file was published (renamed or linked into place), but its folder could not be flushed
-    to disk: whether it survives a crash is not established. Callers treat it as a failure to
-    write, never as a durable registration, and say that it may be there."""
+    """The file may be in place, but publication or durability could not be confirmed.
+    Callers cannot rely on either its absence or a durable registration."""
 
 
 def ref_text(v):
@@ -5025,17 +5024,25 @@ def publish_control(root, name, text, ident, mode, seen=None, folder="replay", l
                 # resumes. Only a definite syscall failure permits rollback.
                 ledger.temporary = os.path.join(root, *folder.split("/"), tmp)
                 ledger.state = "uncertain"
-            try:
-                if ident is None:
-                    os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-                else:
-                    os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
-                    tmp = None
-            except OSError:
-                if ledger is not None:
-                    ledger.state = "unpublished"
+            if ident is None:
+                os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+            else:
+                os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+                tmp = None
+        except (OSError, KeyboardInterrupt) as e:
+            if ledger is None and isinstance(e, KeyboardInterrupt):
                 raise
-        except OSError as e:
+            message = getattr(e, "strerror", None) or str(e) or type(e).__name__
+            if ledger is not None and ledger.state == "uncertain":
+                # Even an I/O error can arrive after a successful rename. Only
+                # roll back if the previous ledger (or its absence) is confirmed.
+                try:
+                    same()
+                except OSError as check:
+                    if tmp is None or entry_in(fd, tmp) == (None, None):
+                        ledger.temporary = None
+                    raise Indeterminate(f"{message}: {check}", []) from e
+                ledger.state = "unpublished"
             if tmp is not None:
                 try:
                     os.unlink(tmp, dir_fd=fd)
@@ -5043,7 +5050,7 @@ def publish_control(root, name, text, ident, mode, seen=None, folder="replay", l
                     pass
                 except OSError:
                     left.append(os.path.join(root, *folder.split("/"), tmp))
-            raise PublishError(e.strerror or str(e), left) from e
+            raise PublishError(message, left) from e
         # Published. The temporary name a link left is removed; a failure there is reported apart.
         if tmp is not None:
             try:

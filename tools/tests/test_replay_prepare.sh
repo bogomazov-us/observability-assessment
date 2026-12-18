@@ -136,7 +136,7 @@ if env("SWAP_LATE"):
         return real_pl(*a, **k)
     replay.publish_ledger = late
 if env("LEDGER_EVENT"):
-    real_rename, real_fsync = os.rename, os.fsync
+    real_rename, real_fsync, real_unlink = os.rename, os.fsync, os.unlink
     renamed = False
     def rename(a, b, **kw):
         global renamed
@@ -145,12 +145,20 @@ if env("LEDGER_EVENT"):
             renamed = True
             if env("LEDGER_EVENT") == "interrupt":
                 raise KeyboardInterrupt
+            if env("LEDGER_EVENT") == "io":
+                raise OSError(5, "I/O error after rename")
         return got
     def fsync(fd):
+        if env("LEDGER_EVENT").startswith("partial") and "/.runs.yml." in fdpath(fd):
+            raise KeyboardInterrupt
         if renamed and env("LEDGER_EVENT") == "flush":
             raise OSError("injected ledger directory flush failure")
         return real_fsync(fd)
-    os.rename, os.fsync = rename, fsync
+    def unlink(name, **kw):
+        if env("LEDGER_EVENT") == "partial-stuck" and name.startswith(".runs.yml."):
+            raise PermissionError("temporary file is stuck")
+        return real_unlink(name, **kw)
+    os.rename, os.fsync, os.unlink = rename, fsync, unlink
 if env("DENY_LEDGER"):
     real_publish = replay.publish_control
     def o_publish(root, name, *a, **k):
@@ -732,9 +740,18 @@ has RL10 "page.md" && [ "$(runs "$L")" = "$before" ] && [ "$(cat "$late")" = rep
   && ok P-064 "a kit file replaced during ledger validation survives rollback" || ko P-064 "late replacement: $out"
 made_case P-069 RL10 "changed after copying" "a kit file with altered bytes refuses" "TAMPER_COPY=*/kit/docs/page.md"
 made_case P-065 RL10 "what it had made is removed" "interrupted before ledger write" STOP_AT=publish_control:2
-for event in interrupt flush committed; do
+made_case P-070 RL11 "KeyboardInterrupt" "temporary ledger flush interrupted" LEDGER_EVENT=partial
+[ -z "$(find "$E/replay" -name '.runs.yml.*.partial')" ] || ko P-070 "unreported temporary ledger"
+n="$(next_id)"; before="$(runs "$L")"
+LEDGER_EVENT=partial-stuck arm baseline
+partial="$(find "$E/replay" -name '.runs.yml.*.partial')"
+[ -n "$partial" ] && has RL11 "$partial" && [ "$(runs "$L")" = "$before" ] && [ ! -e "$R/observability-baseline-$n" ] \
+  && ok P-071 "interrupted write names a temporary ledger it cannot remove" || ko P-071 "ledger residual: $out"
+if [ -n "$partial" ]; then rm -f "$partial"; fi
+for event in interrupt flush committed io; do
   n="$(next_id)"; before="$(runs "$L")"
   case $event in
+    io) id=P-072; expected="durability is uncertain"; LEDGER_EVENT=io arm baseline ;;
     interrupt) id=P-066; expected="durability is uncertain"; LEDGER_EVENT=interrupt arm baseline ;;
     flush) id=P-067; expected="cannot be flushed"; LEDGER_EVENT=flush arm baseline ;;
     committed) id=P-068; expected="durably published"; STOP_AT=leftovers_note:2 arm baseline ;;
