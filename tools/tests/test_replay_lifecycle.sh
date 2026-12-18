@@ -143,6 +143,13 @@ for manual in (False, True):
 print("restoring prepared neither loses a stop nor permits reuse")
 
 setup()
+# The leader must not hide a worker closing its progress pipe and continuing.
+life.preflight = lambda *_: [sys.executable, "-c", "import os,time; os.close(1); time.sleep(1.4)"]
+w = launch(obs)
+assert w.wait(timeout=6) == 0
+stopped(obs)
+print("loss of worker progress pipe stops the run")
+
 # Every round needs an explicit permit, and normal outcomes survive stop.
 for code, expected in ((0, "completed"), (2, "blocked"), (1, "failed")):
     setup()

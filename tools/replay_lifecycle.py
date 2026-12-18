@@ -293,6 +293,9 @@ def _lead():
     os.fchdir(workspace)
     os.close(workspace)
     worker = subprocess.Popen(sys.argv[4:], close_fds=True)
+    # Only the worker owns the round pipes now. The leader must not hide EOF.
+    os.close(sys.stdin.fileno())
+    os.close(sys.stdout.fileno())
     os.write(report, b"+")
     status = worker.wait()
     os.write(report, {0: b"C", 2: b"B"}.get(status, b"F"))
