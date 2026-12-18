@@ -17,12 +17,12 @@ fixes, with three P3 items, since closed.
 | FR6 verify from the store | Snapshot and reference | 2.3, 2.6 |
 | FR7 eligibility complete and frozen | Snapshot and reference; Assessment types, "Attribution records" | 2.4, 2.5 |
 | FR8 unchanged prompts, adapter, fresh context | The runner and the workspace | 3.1, 3.3 |
-| FR9 run identity, outcome and collection status | The runner and the workspace; Assessment types | 3.1, 3.4 |
+| FR9 run identity, outcome and collection status | The runner and the workspace; Assessment types | 3.1, 3.4a, 3.4b.2 |
 | FR10 blocked runs are results | Workflow adapter; Adjudication and the report | 3.3, 4.4 |
-| FR11 would ask, would check | The runner and the workspace (last paragraph) | 3.4 |
+| FR11 would ask, would check | The runner and the workspace (D6) | 3.4b.1, 3.4b.2 |
 | FR12 groups | Frozen reference evidence and grouping | 2.6, 4.1, 4.2a, 4.2b |
 | FR13 flags | Grouping | 4.2 |
-| FR14 per-finding adjudication | Adjudication and the report | 4.3 |
+| FR14 per-finding adjudication | Adjudication and the report | 4.3a, 4.3b |
 | FR15 report | Adjudication and the report | 4.4 |
 | FR16 measures | Measures | 5.1 |
 | FR17 packaging | Packaging and the kit | 5.2 |
