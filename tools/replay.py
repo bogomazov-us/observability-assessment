@@ -2882,13 +2882,10 @@ def where_now(fd):
     return path if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) else None
 
 
-def remove_tree(dir_fd, name, ident=None, owned=None):
-    """Remove the folder name in dir_fd and what it holds, each entry by handle and never through
-    a link (a link is removed, never followed); when ident is given, only if the folder opened is
-    that one (device, inode). owned, when given, is the identities (device, inode) the caller made
-    and decided to remove: any other entry below, at any depth, is left as it is, and so is every
-    folder holding it. Never raises: [why each part could not be removed or listed], so the
-    caller goes on with the rest of its cleanup and reports what is left."""
+def remove_tree(dir_fd, name, ident):
+    """Remove only an empty folder with the recorded identity. Its recorded children
+    have already been processed. Even a hard link to a file we made can be a new
+    entry that belongs to someone else. Report any entries left, never unlink them."""
     errors = []
     try:
         fd = os.open(name, FOLDER_FLAGS, dir_fd=dir_fd)
@@ -2899,23 +2896,13 @@ def remove_tree(dir_fd, name, ident=None, owned=None):
             st = os.fstat(fd)
         except OSError as e:
             return [f"{name} cannot be checked ({e.strerror or e})"]
-        if ident is not None and (st.st_dev, st.st_ino) != ident:
+        if (st.st_dev, st.st_ino) != ident:
             return [f"{name} is another folder than the one made: it is left as it is"]
         try:
             entries = list(os.scandir(fd))
         except OSError as e:
             return [f"{name} cannot be listed ({e.strerror or e})"]
-        for e in entries:
-            try:
-                st = e.stat(follow_symlinks=False)
-                if owned is not None and (st.st_dev, st.st_ino) not in owned:
-                    errors.append(f"{name}/{e.name} is left as it is (not among the objects made here and removed)")
-                elif stat.S_ISDIR(st.st_mode):
-                    errors += [f"{name}/{x}" for x in remove_tree(fd, e.name, (st.st_dev, st.st_ino), owned)]
-                else:
-                    os.unlink(e.name, dir_fd=fd)
-            except OSError as x:
-                errors.append(f"{name}/{e.name} cannot be removed ({x.strerror or x})")
+        errors.extend(f"{name}/{e.name} is left as it is (still present after cleanup)" for e in entries)
     finally:
         os.close(fd)
     if not errors:
@@ -3079,8 +3066,7 @@ def write_snapshot(store, root, snap, text, seen, still=None):
         another object or none (moved or deleted by someone else: never taken for removed, its
         location given when it can be told), or when it cannot be checked; what a folder left
         holds is left with it. The rest is removed, what a folder holds before the folder, each
-        only if its name still holds the object made (device, inode), and a folder only with
-        what this invocation made and removes in it (remove_tree() with those identities): a
+        only if its name still holds the object made (device, inode), and a folder only if empty: a
         folder holding anything else, or anything left, is left too. What is not removed is
         named, with why, a folder before what it holds."""
         try:
@@ -3111,7 +3097,6 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                 residual[i] = f"{os.path.join(where.get(parent, '?'), name)} (it cannot be checked: {x})"
             if i in residual and own is not None:
                 inside.add(own)
-        owned = {m[3] for i, m in enumerate(made) if i not in residual}
         under = set()  # the stage-4 folder and the folders made in it
         for m in made:
             if m is staged or m[0] in under:
@@ -3123,10 +3108,9 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             if made[i] is marker and any(j in residual and made[j][0] in under for j in range(len(made)) if j != i):
                 residual[i] = (f"{shown(parent, name)} (kept: what else the folder holds is left, so the publication "
                                "stays marked incomplete)")
-                owned.discard(ident)
                 continue
             try:
-                errors = list(remove_tree(parent, name, ident, owned) or []) if is_dir else []
+                errors = list(remove_tree(parent, name, ident) or []) if is_dir else []
                 if made[i] is marker and set(os.listdir(parent)) - {INCOMPLETE}:
                     errors.append("kept incomplete marker because the folder still has entries")
                 elif not is_dir:
@@ -3143,8 +3127,6 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                     residual[i] = f"{shown(parent, name)} ({'; '.join(errors or [why_not or 'still there'])})"
             except Exception as x:  # a cleanup failure never hides the original one, nor stops the rest
                 residual[i] = f"{os.path.join(where.get(parent, '?'), name)} (its removal failed: {x})"
-            if i in residual:
-                owned.discard(ident)  # a folder holding it is never removed over it
         left = [residual[i] for i in sorted(residual) if residual[i]]
         if staged is not None and staged[4] is not None and any(made[i] is staged for i in residual):
             message = restore_marker()

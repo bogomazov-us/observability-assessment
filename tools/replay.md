@@ -497,9 +497,8 @@ and its identity (device, inode) once it is opened; an object whose opening fail
 as unverified. The undo first decides, a folder before what it holds, which objects to leave: an
 unverified one, one whose name holds another object or none, one that cannot be checked, and
 everything a folder left holds. It then removes the rest, what a folder holds before the folder,
-each only while its name still holds the object made, and a folder only with what this
-invocation made and removes in it: a folder holding anything else, or anything left, is left
-too, and never removed over it. If anything remains in stage-4, the tool keeps the marker.
+each only while its name still holds the object made. It removes only empty folders.
+An unrecorded name stays in place even if it is a hard link to a file made by the tool. If anything remains in stage-4, the tool keeps the marker.
 If rollback leaves the original folder after the marker was removed, the tool restores it
 through the open folder handle without replacing any entry. The next snapshot refuses a
 marked folder as incomplete (RS18). If the marker cannot be confirmed or restored, the tool

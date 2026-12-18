@@ -84,6 +84,14 @@ def o_link(a, b, *, src_dir_fd=None, dst_dir_fd=None, follow_symlinks=True):
     if os.fsdecode(b) == "manifest.yml" and os.environ.get("REPLACE_PART"):
         real_rename(full(a, src_dir_fd), os.environ["REPLACE_PART"])
         open(full(a, src_dir_fd), "w").write("foreign")
+    if os.fsdecode(b) == "manifest.yml" and os.environ.get("ALIAS_MARKER"):
+        marker = os.environ["ALIAS_MARKER"]
+        real_rename(marker, marker + ".saved")
+        real_link(full(b, dst_dir_fd), marker)
+    if os.fsdecode(b) == "manifest.yml" and os.environ.get("ALIAS_PART"):
+        part = full(a, src_dir_fd)
+        real_rename(part, part + ".saved")
+        real_link(os.environ["ALIAS_PART"], part)
     return result
 def o_rename(a, b, *, src_dir_fd=None, dst_dir_fd=None):
     f = full(b, dst_dir_fd)
@@ -1532,6 +1540,11 @@ base; fresh_store; rm -f "$E/replay/manifest.yml"
 EXTRA_STAGE=1 DENY_LINK="*/replay/manifest.yml" snap
 has RS12 "kept incomplete marker" && [ -f "$STORE/stage-4/.incomplete" ] && [ "$(cat "$STORE/stage-4/extra")" = foreign ] \
   && ok E-308 "untracked contents keep the original marker in place" || ko E-308 "untracked stage entry: $out"
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+ALIAS_MARKER="$STORE/stage-4/.incomplete" snap
+has RS12 ".incomplete: no longer the file made here" && [ -s "$STORE/stage-4/.incomplete" ] \
+  && [ ! -e "$E/replay/manifest.yml" ] && ok E-309 "a replacement marker linked to the manifest survives undo" \
+  || ko E-309 "replacement hard link: $out"
 # an SRE publication: its type folders are made, and a folder made below stage-4 is replaced during it
 SE="$T/sre-eng"
 run "$here/fixtures/replay/build.sh" --engagement sre "$SE"
@@ -1561,6 +1574,16 @@ has RS31 "$SS/sre/stage-4/snapshot is not the folder the publication opened" \
   && ok E-299 "SRE: a folder made below stage-4 replaced during the publication: RS31; the other left as it is, the one made named where it is with all it holds, every folder holding either left, the rest removed, nothing claimed removed" \
   || ko E-299 "sre descendant replaced: $out; $(find "$SS" "$SE/replay" | sed "s|$TP||")"
 only RS31
+alias_store="$TP/alias-store"
+mkdir "$alias_store"
+sed "s|^store: .*|store: $alias_store|" "$SE/replay/retention.yml" >"$TP/alias-retention"
+cp "$TP/alias-retention" "$SE/replay/retention.yml"
+rm -f "$SE/replay/inventory.yml"
+ALIAS_PART="$alias_store/sre/stage-4/.incomplete" DAY=2027-07-15 rp snapshot --repo "$SE" --assessment sre \
+  --input-commit input --reference-commit reference --reason-input a --reason-reference b --supplied F-001,F-002
+has RS12 ".partial: no longer the file made here" && [ -n "$(find "$SE/replay/sre" -type f -name '.manifest.*.partial')" ] \
+  && [ ! -e "$SE/replay/sre/manifest.yml" ] && ok E-310 "a temporary SRE manifest linked to the marker survives undo" \
+  || ko E-310 "replacement SRE hard link: $out"
 for at in write marker; do
   base; fresh_store; rm -f "$E/replay/manifest.yml"
   SWAP_STORE="$STORE" SWAP_STORE_AT=$at snap
