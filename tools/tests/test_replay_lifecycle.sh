@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+T="$(mktemp -d)"
+trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
+tools/tests/fixtures/replay/build.sh "$T/repo"
+git -C "$T/repo" show withdrawal:decisions.md > "$T/repo/decisions.md"
+PYTHONPATH=tools python3 -B - "$T" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import yaml
+import replay as r
+import replay_lifecycle as life
+
+base = Path(sys.argv[1]).resolve()
+root = str(base / "repo")
+folder = base / "repo/replay"
+(folder / "sre").mkdir(parents=True, exist_ok=True)
+record = folder / "retention.yml"
+store = base / "store"
+store.mkdir()
+leave = dict(decision_ref="D-14", store=str(store), environment="isolated",
+             model_provider="approved", responsible="lead", data_categories=["findings"],
+             delete_by="2099-12-01", withdrawn_ref=None, assessments=list(r.TYPES))
+day = r.today_utc().isoformat()
+manifest = {"frozen": {"date": day, "sheet": {"sha256": "a"*64}, "attribution": None}}
+# Only the store and the preflight adapter are doubles. Use real locks, ledgers,
+# register, inventory, withdrawal, command processes and a separate supervisor.
+r.verify_store = lambda *args, **kw: (manifest, None, [])
+r.frozen_check = lambda *args: []
+name = "candidate-1"
+
+
+def setup():
+    record.write_text(yaml.safe_dump(leave))
+    inv = dict(r.empty_inventory(), pending=[], settled=[])
+    for kind in r.TYPES:
+        path = base / kind
+        path.mkdir(exist_ok=True)
+        location = dict(path=str(path), assessment=kind, run=name)
+        inv["workspaces"].append(dict(location, decision_ref="D-14", registered=day, device=path.stat().st_dev))
+        inv["pending"].append(dict(location, recorded=day))
+        inv["settled"].append(dict(location, recorded=day, outcome="prepared"))
+        entry = dict(assessment=kind, arm="candidate", run=name, kit_version="1.0.0",
+                     kit_commit="a"*40, kit_tree="b"*40, workspace=str(path), decision_ref="D-14",
+                     prepared=day, frozen=r.frozen_of(manifest), collection="prepared", outcome=None)
+        (Path(root) / r.LEDGERS[kind]).write_text(yaml.safe_dump(dict(ledger=1, assessment=kind, runs=[entry])))
+    (folder / "inventory.yml").write_text(yaml.safe_dump(inv))
+    assert not r.inventory_refusals(inv, root), r.inventory_refusals(inv, root)
+
+
+def cli(*args):
+    return subprocess.run([sys.executable, "-B", "tools/replay.py", *args, "--repo", root],
+                          capture_output=True, text=True, timeout=15)
+
+
+def status(kind):
+    entry = life._entry(life._ledger(root, kind)[0], name)
+    return entry["collection"], entry["outcome"]
+
+
+def launch(kind):
+    return life.launch(SimpleNamespace(repo=root, assessment=kind, run=name, decisions=None))
+
+
+def stub(held, entry):
+    return [sys.executable, "-c",
+            "import os,time,pathlib; pathlib.Path('worker.pid').write_text(str(os.getpid())); time.sleep(20)"]
+
+
+def stopped(kind):
+    assert status(kind) == ("discarded", "stopped"), status(kind)
+    inv = r.read_inventory(root)[0]
+    assert any(w["path"] == str(base / kind) for w in inv["workspaces"])
+
+
+setup()
+obs = "observability"
+try:
+    launch(obs)
+except life.LifecycleError as exc:
+    assert "preflight" in str(exc), exc
+else:
+    raise AssertionError("missing preflight accepted")
+assert status(obs) == ("prepared", None)
+# Every round needs an explicit permit, and normal outcomes survive stop.
+for code, expected in ((0, "completed"), (2, "blocked"), (1, "failed")):
+    setup()
+    def rounds(held, entry):
+        return [sys.executable, "-c", "import os; " + "os.write(1,b'?'); assert os.read(0,1)==b'+'; " * 2
+                + f"raise SystemExit({code})"]
+    life.preflight = rounds
+    w = launch(obs)
+    assert w.wait(timeout=10) == 0
+    assert status(obs) == ("running", expected), status(obs)
+    assert cli("stop").returncode == 0 and status(obs)[1] == expected
+
+setup()
+life.preflight = lambda held, entry: [str(base / "missing-runner")]
+try:
+    launch(obs)
+except life.LifecycleError:
+    stopped(obs)
+else:
+    raise AssertionError("missing worker accepted")
+
+setup()
+life.preflight = stub
+watchers = [launch(kind) for kind in r.TYPES]
+for kind in r.TYPES:
+    assert status(kind) == ("running", None)
+    life.progress(root, kind, name)
+pids = []
+for kind in r.TYPES:
+    marker = base / kind / "worker.pid"
+    for _ in range(100):
+        if marker.exists() and marker.read_text():
+            break
+        time.sleep(0.02)
+    pid = int(marker.read_text())
+    os.kill(pid, 0)
+    pids.append(pid)
+withdraw = cli("withdraw", "D-15")
+assert withdraw.returncode == 0, withdraw
+for pid in pids:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        continue
+    raise AssertionError("worker still live after withdrawal")
+for w in watchers:
+    assert w.wait(timeout=8) == 0
+for kind in r.TYPES:
+    stopped(kind)
+assert cli("withdraw", "D-15").returncode == 0
+assert cli("stop").returncode == 0
+print("withdraw stops both types, retains registration and is repeatable")
+
+for content in (None, "[broken", yaml.safe_dump(dict(leave, delete_by="2000-01-01"))):
+    setup()
+    w = launch(obs)
+    if content is None:
+        record.unlink()
+    else:
+        record.write_text(content)
+    assert cli("stop").returncode == cli("stop").returncode == 0
+    assert w.wait(timeout=8) == 0
+    stopped(obs)
+
+setup()
+w = launch(obs)
+record.write_text(yaml.safe_dump(dict(leave, delete_by="2000-01-01")))
+assert w.wait(timeout=8) == 0
+stopped(obs)
+
+setup()
+# Bring just the launch deadline forward. No stop, progress call or subsequent CLI.
+with patch.object(life, "_deadline", return_value=time.time() + 1.5):
+    w = launch(obs)
+assert w.wait(timeout=7) == 0
+stopped(obs)
+assert life._deadline({"delete_by": "1970-01-01"}) == 86400
+print("UTC expiry works without a controller command")
+
+setup()
+# A controller that exits abruptly cannot take the detached watchdog with it.
+pid = os.fork()
+if pid == 0:
+    try:
+        launch(obs)
+    except BaseException:
+        os._exit(1)
+    os._exit(0)
+assert os.waitpid(pid, 0)[1] == 0
+assert status(obs) == ("running", None)
+assert cli("stop").returncode == 0
+stopped(obs)
+print("a restarted controller stops the previous run")
+
+setup()
+w = launch(obs)
+# The first controller dies immediately after writing the inventory.
+crash = subprocess.run([sys.executable, "-B", "-c",
+    "import os,replay,replay_lifecycle; replay_lifecycle.stop_locked=lambda *a: os._exit(33); "
+    "replay.main(['withdraw','D-15','--repo',replay.sys.argv[1]])", root])
+assert crash.returncode == 33
+assert cli("withdraw", "D-15").returncode == 0
+assert w.wait(timeout=8) == 0
+stopped(obs)
+print("retry after durable withdrawal and before stop")
+
+setup()
+def racing(held, entry):
+    global other
+    other = subprocess.Popen([sys.executable, "-B", "tools/replay.py", "withdraw", "D-15", "--repo", root])
+    time.sleep(0.2)
+    assert other.poll() is None
+    return stub(held, entry)
+
+life.preflight = racing
+w = launch(obs)
+assert other.wait(timeout=10) == 0 and w.wait(timeout=8) == 0
+stopped(obs)
+try:
+    launch("sre")
+except SystemExit as exc:
+    assert exc.code == 1
+else:
+    raise AssertionError("launched after withdrawal")
+assert status("sre") == ("prepared", None)
+print("launch and withdrawal serialize in either order")
+PY
+
+# Run the launcher on a real prepared workspace, without replacing store validation.
+if git rev-parse --verify -q HEAD >/dev/null; then
+  tools/tests/fixtures/replay/build.sh "$T/real"
+  mkdir -p "$T/real/replay" "$T/real-store" "$T/runner"
+  PYTHONPATH=tools python3 -B - "$T" <<'PY'
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import subprocess
+
+import yaml
+import replay as r
+import replay_lifecycle as life
+
+base = Path(sys.argv[1]).resolve()
+root = str(base / "real")
+store = base / "real-store"
+record = yaml.safe_load((base / "repo/replay/retention.yml").read_text())
+record.update(store=str(store), withdrawn_ref=None, assessments=["observability"])
+(base / "real/replay/retention.yml").write_text(yaml.safe_dump(record))
+assert r.main(["snapshot", "--repo", root, "--input-commit", "input", "--reference-commit", "reference",
+               "--reason-input", "before stage 4", "--reason-reference", "first confirmation",
+               "--supplied", "F-001,F-002"]) == 0
+assert r.main(["eligibility", "--repo", root]) == 0
+sheet = store / "stage-4/eligibility.yml"
+doc = yaml.safe_load(sheet.read_text())
+truth = yaml.safe_load(Path("tools/tests/fixtures/replay/reference.yml").read_text())["findings"]
+for row in doc["findings"]:
+    row["eligibility"] = truth[row["id"]]["eligibility"]
+    row["reason"] = None if row["eligibility"] == "eligible" else "stage 4 read"
+sheet.write_text(yaml.safe_dump(doc, sort_keys=False))
+assert r.main(["prepare", "--repo", root, "--arm", "candidate", "--kit-commit", "HEAD",
+               "--runner", str(base / "runner")]) == 0
+args = ["--repo", root]
+refusal = subprocess.run([sys.executable, "tools/replay.py", "launch", "candidate-1", *args],
+                         capture_output=True, text=True)
+assert refusal.returncode == 1 and "preflight unavailable" in refusal.stderr, refusal
+life.preflight = lambda *_: [sys.executable, "-c", "import time; time.sleep(15)"]
+watch = life.launch(SimpleNamespace(repo=root, assessment="observability", run="candidate-1", decisions=None))
+assert r.main(["stop", *args]) == 0 and watch.wait(timeout=8) == 0
+run = r.read_ledger(root, "observability")[0]["runs"][0]
+assert (run["outcome"], run["collection"]) == ("stopped", "discarded")
+assert Path(run["workspace"]).is_dir()
+print("real prepare, preflight refusal, stub launch and stop passed")
+PY
+fi

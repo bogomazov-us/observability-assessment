@@ -15,8 +15,8 @@ withdrawal so that no copy of the record authorizes processing again, the deleti
 (`replay/inventory.yml`), `reauthorize`, which records that the retained data passes to a later
 decision, `register_workspace()`, which `prepare --arm` calls before it copies client
 data into a workspace, and `purge-check`, which lists what to delete, checks what it can see and
-records the confirmation ([Withdrawal and deletion](#withdrawal-and-deletion)). Stopping running
-runs (`stop`, the watchdog) is story 1.2b.
+records the confirmation ([Withdrawal and deletion](#withdrawal-and-deletion)). [Runner lifecycle](#runner-lifecycle) covers
+launch, the watchdog and stopping runs of both types.
 
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
@@ -28,6 +28,8 @@ tools/replay.py eligibility [--assessment observability|sre] [--repo DIR] [--dec
 tools/replay.py prepare [--assessment observability|sre] [--repo DIR] [--decisions FILE]
                         [--arm baseline|candidate --kit-commit C --runner DIR [--kit DIR]]
 tools/replay.py group [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+tools/replay.py launch ARM-N [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+tools/replay.py stop [--repo DIR]
 tools/replay.py withdraw D-NN [--repo DIR] [--decisions FILE]
 tools/replay.py reauthorize D-NN [--repo DIR] [--decisions FILE]
 tools/replay.py purge-check [--repo DIR] [--attest TEXT]... [--resolved PATH]... [--confirm --attested-by NAME]
@@ -116,7 +118,7 @@ takes `--assessment` and passes the type it was given, before the boundaries are
 It does not leave out the other rules: a missing or damaged record still refuses. Stopping and
 deleting must not depend on the record being sound, so `purge-check` (story 1.2a) does not call
 this check: it works from the deletion inventory with the record missing or malformed too, and
-so will `stop` (story 1.2b).
+`stop` uses the two ledgers independently of the record.
 
 **The deletion inventory** is read by the processing check too (story 1.2a): a withdrawal or a
 purge it records for the record's `decision_ref`, or for a leave the store's data passed through
@@ -1136,7 +1138,7 @@ Schema: [replay-ledger.schema.yml](../schemas/replay-ledger.schema.yml). The two
 everything else is the run's identity and is checked against HEAD (RL04). A run's entry and its
 inventory registration match one to one: the same type, run id, path, leave and day (RL03).
 
-**What this version does not do.** It does not check the runner's environment before a run (no
+**What prepare does not do.** It does not check the runner's environment before a run (no
 credentials, the agent mode, the network: story 3.2), start an agent, stop one (story 1.2b) or
 collect a run's outputs (story 4.1). The instructions are the running tool's rendering, not the
 arm's kit's; integrating them with each arm is story 3.3b. The workspace repository has no
@@ -1161,6 +1163,36 @@ Exit 0 when the run is prepared; 1 refused (one line per reason, `where: RULE me
 standard error; the kit repository's path for RL06, the workspace's for RL08 to RL10, the
 ledger's for the others);
 2 on a usage error.
+
+## Runner lifecycle
+
+Run `tools/replay.py stop --repo DIR` to stop active runs in both assessment types.
+This works after expiry, after withdrawal and with missing or malformed retention data.
+Repeat it after an interruption. It marks active runs `stopped` and `discarded`, lists
+their workspaces for deletion and waits for the runners to release them. Use
+`purge-check` to account for the copies. Stop never collects or removes a workspace.
+If it reports an error, check the runner and retry. No process ID from the ledger
+or the workspace is used to signal a process.
+
+`launch` checks the leave, frozen inputs, prepared run and workspace registration
+under the engagement lock. **Real launches stay disabled until preflight (3.2).**
+There is no CLI override. The lifecycle tests supply a local stub for preflight
+and a worker that uses no client data. The preflight adapter must return the
+approved runner command only on success. A refusal leaves the run prepared.
+
+The launcher writes `running` before starting the worker. The detached watchdog
+inherits the engagement lock through startup and holds a lock on the workspace
+until the worker exits. It survives a controller restart. The runner adapter
+requests each progress round with a single `?` byte on stdout and waits for
+`+` on stdin before proceeding. Reserve these pipes for control. Keep the worker
+and its subprocesses in its process group. Exit 0 means completed, 2 blocked,
+other codes failed. These outcomes await collection (3.4a).
+
+The watchdog rechecks permission before each round and while idle. The UTC
+deadline is the midnight following the inclusive `delete_by`, capped at the
+deadline at launch. On loss of permission, expiry or a stop request, the
+watchdog ends the worker group before final bookkeeping. A manual stop wins
+over a concurrent completion. The inventory keeps every workspace registration.
 
 ## Withdrawal and deletion
 
@@ -1328,8 +1360,9 @@ reads as the same record with `withdrawn_ref` set; otherwise the record is left 
 output says why, on a retry too. A crash or a failure between the two leaves the inventory's
 entry, so processing already refuses; running `withdraw D-NN` again completes the record, once
 the entry is flushed to disk again (RW09 otherwise, the record left as it is). A retry with the
-same decision keeps the first entry and its date and writes nothing when both already say so; another decision refuses (RW07). Calling `stop` for running runs comes with story
-1.2b.
+same decision keeps the first entry and its date and writes nothing when both already say so; another decision refuses (RW07). After the inventory records the withdrawal,
+`withdraw` calls `stop` under the same lock before updating the retention record.
+A retry calls it again, including after a crash between the inventory write and stop.
 
 ### reauthorize
 
@@ -1612,8 +1645,8 @@ Story 1.2a (`withdraw`, `reauthorize`, the deletion inventory, `register_workspa
   decision, and a repeated `--confirm` with nothing new, write nothing, whatever date or name they
   run with; a confirmation is never changed (RP09), and an item attested with one confirmation is
   never taken as attested for another.
-- **Not here.** `stop`, the runner's lifecycle and the watchdog are story 1.2b; making the
-  workspace is story 3.1.
+- **Stopping.** Story 1.2b handles both ledgers under the engagement lock. Story 3.1
+  owns workspace registration and creation.
 
 Story 3.1 (`prepare --arm`, the run ledgers) takes these:
 
