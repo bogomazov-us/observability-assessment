@@ -152,6 +152,9 @@ risks are written down and the client decides: extend, or hand over with those r
 Delete this clause unless the client agrees in writing before a snapshot is kept.
 The client permits [authorised operators] to retain and use the following material
 solely to [compare specified harness versions on the same stage 4 evidence].
+As an exception to the repository rule above, only the replay copies authorised
+here may be kept outside the repository, in the agreed store and processing
+environment and subject to the retention and deletion terms below.
 Record this permission in the decision register and the
 [replay retention record](../method/agent-replay.md).
 

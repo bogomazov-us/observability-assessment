@@ -90,10 +90,15 @@ review figures and the harness acceptance target.
 
 ## When permission ends
 
-On withdrawal, record the later decision and update `withdrawn_ref` immediately.
 On withdrawal or expiry, stop all active runs for both types, collect no further
 output and start no more processing. The responsible person must arrange the stop
 even where there is no automatic stop.
+
+On withdrawal, record the decision in the register and immediately follow the
+[withdrawal procedure](../tools/replay.md#withdrawal-and-deletion). Run
+`tools/replay.py withdraw D-NN` with the withdrawal decision's ID. The command
+records the withdrawal in `replay/inventory.yml` before updating `withdrawn_ref`
+in `replay/retention.yml`. Do not edit that field by hand.
 
 Use the deletion inventory to account for the store, every workspace, logs, caches,
 backups and provider copies. Delete under the agreed terms, check the locations
