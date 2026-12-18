@@ -30,7 +30,9 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 #   TAMPER_STORE=PATH      just before the first stored_file() read, a byte is appended to PATH
 #   DROP_QUESTIONS=1       remove a working copy once the instructions have been written
 #   SWAP_LATE=PATH         replace a kit file when ledger validation starts
-#   LEDGER_EVENT=EVENT     interrupt after rename or fail the ledger directory flush
+#   LEDGER_EVENT=EVENT     interrupt or fail after the ledger's rename (or, on a first run, its
+#                          link), fail the ledger directory flush, or (refuse) fail the rename
+#                          itself, nothing renamed
 #   TAMPER_COPY=GLOB       after write_at() writes a file whose full path matches, a byte is
 #                          appended to it, so the copy read back differs from what was written
 #   GIT_REMOTE=1           the workspace's .git/config is written with a remote
@@ -44,6 +46,8 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 #   READ_LOG=FILE          every file os.open() opens (not a folder) is logged to FILE, by its path
 #   FAKE_FCHMOD=1          fchmod() of a file does nothing (a mode the umask narrowed stays)
 #   DENY_DIRSYNC=1         flushing a folder under the runner fails (EIO)
+#   DENY_NOTE=PART         the inventory write that records the preparation's PART (pending,
+#                          settled, cleanups) fails (PublishError, nothing written)
 #   MOVE_RUNNER=PATH       at the 5th write_at(), the runner folder is moved to PATH and an empty
 #                          folder made in its place
 cat >"$T/drive.py" <<'PY'
@@ -109,6 +113,17 @@ if env("FAIL_RENDER"):
         raise ValueError("injected: the template cannot be rendered")
     replay_instructions.render = no_render
     sys.modules.setdefault("replay", replay)
+if env("DENY_NOTE"):
+    import inspect
+    real_wi = replay.write_inventory
+    def o_wi(*a, **k):
+        for f in inspect.stack():
+            part = {"record_cleanup": "cleanups"}.get(f.function, f.frame.f_locals.get("part")
+                                                     if f.function == "preparation_note" else None)
+            if part == env("DENY_NOTE"):
+                raise replay.PublishError("injected: the inventory cannot be written", [])
+        return real_wi(*a, **k)
+    replay.write_inventory = o_wi
 real_register = replay.register_workspace
 def o_register(retention, assessment, run, path, held, seen, *a, **k):
     if env("NO_REGISTER"):
@@ -149,6 +164,8 @@ if env("LEDGER_EVENT"):
     renamed = False
     def rename(a, b, **kw):
         global renamed
+        if b == "runs.yml" and env("LEDGER_EVENT") == "refuse":
+            raise OSError(5, "injected: the rename is refused, nothing renamed")
         got = real_rename(a, b, **kw)
         if b == "runs.yml":
             renamed = True
@@ -157,6 +174,18 @@ if env("LEDGER_EVENT"):
             if env("LEDGER_EVENT") == "io":
                 raise OSError(5, "I/O error after rename")
         return got
+    real_link = os.link
+    def link(a, b, **kw):  # the first run: the ledger published by a hard link
+        global renamed
+        got = real_link(a, b, **kw)
+        if b == "runs.yml":
+            renamed = True
+            if env("LEDGER_EVENT") == "interrupt":
+                raise KeyboardInterrupt
+            if env("LEDGER_EVENT") == "io":
+                raise OSError(5, "I/O error after link")
+        return got
+    os.link = link
     def fsync(fd):
         if env("LEDGER_EVENT").startswith("partial") and "/.runs.yml." in fdpath(fd):
             raise KeyboardInterrupt
@@ -304,7 +333,7 @@ rp eligibility --repo "$E"; [ $code -eq 0 ] || { ko P-000 "eligibility: $out"; e
 cp "$M" "$T/m-unfrozen"
 
 before="$(snap)"
-rm -f "$T/reads"; READ_LOG="$T/reads" arm baseline
+: >"$T/reads"; READ_LOG="$T/reads" arm baseline
 has RM15 "eligibility is not filled" && [ "$before" = "$(snap)" ] && [ ! -e "$L" ] \
   && ok P-001 "prepare --arm before the sheet is filled refuses in the eligibility gate (RM15): nothing registered, made or appended" || ko P-001 "gate: $out"
 only RM15
@@ -314,8 +343,8 @@ payload() { grep -E "^$1/(sre/)?(stage-4/(snapshot|reference)/|stage-4/reference
 grep -qx "$ST/stage-4/eligibility.yml" "$T/reads" && [ -z "$(payload "$ST" "$T/reads")" ] \
   && ok P-073 "the eligibility gate refuses before any client payload is read: the sheet is opened, and no file of the snapshot, the reference or the reference evidence index (verify_store_metadata() first, verify_payload() after the gate)" \
   || ko P-073 "payload read before the gate: $(payload "$ST" "$T/reads" | head -3)"
-rm -f "$T/reads"; DAY=2027-11-01 READ_LOG="$T/reads" arm baseline
-has RT09 "after delete_by" && ! grep -q "^$ST/" "$T/reads" \
+: >"$T/reads"; DAY=2027-11-01 READ_LOG="$T/reads" arm baseline
+has RT09 "after delete_by" && [ -s "$T/reads" ] && ! grep -q "^$ST/" "$T/reads" \
   && ok P-074 "a retention refusal (RT09) opens no file of the store" || ko P-074 "retention: $(grep "^$ST/" "$T/reads" | head -3): $out"
 fill "$ST/stage-4/eligibility.yml" "$fx/reference.yml"
 
@@ -501,7 +530,7 @@ cp "$T/ledger-4" "$L"
 # ---- the kit (RL06), before the gate and the registration ----
 b="$(snap)"
 KC=0123456789abcdef0123456789abcdef01234567 arm baseline
-has RL06 "has no commit" && [ "$b" = "$(snap)" ] && ok P-028 "a kit commit the kit repository does not have refuses (RL06)" || ko P-028 "unknown: $out"
+has RL06 "has no commit" && [ "$b" = "$(snap)" ] && ! grep -q Traceback <<<"$out" && ! grep -qF "eligibility" <<<"$out" && ok P-028 "a kit commit the kit repository does not have refuses (RL06)" || ko P-028 "unknown: $out"
 only RL06
 KC="$K2" arm baseline
 has RL06 "holds a symbolic link, docs/link.md" && [ "$b" = "$(snap)" ] && ok P-029 "a kit commit with a symbolic link refuses (RL06): never followed or written" || ko P-029 "link: $out"
@@ -592,7 +621,7 @@ made_case P-047 RL10 "is not the folder the publication opened" "the runner fold
 rmdir "$R"; mv "$T/runner-moved" "$R"
 n="$(next_id)"; b="$(runs "$L")"
 NO_REGISTER=1 arm baseline
-has RL10 "the inventory holds no registration of $R/observability-baseline-$n" && [ ! -e "$R/observability-baseline-$n" ] && [ "$b" = "$(runs "$L")" ] \
+has RL10 "the preparation cannot be recorded as pending" && grep -qF "not the workspace registered" <<<"$out" && [ ! -e "$R/observability-baseline-$n" ] && [ "$b" = "$(runs "$L")" ] \
   && ok P-048 "a workspace the inventory does not register is never made (RL10): nothing at a path purge-check cannot list" || ko P-048 "unregistered: $out"
 only RL10
 n="$(next_id)"
@@ -741,7 +770,7 @@ for row in rec["rows"]:
 open(sys.argv[3], "w").write(yaml.safe_dump(rec, sort_keys=False))
 PY
 obs_before="$(cat "$C/replay/manifest.yml"; ls "$C/replay")"
-prep "$C" sre --arm candidate --kit-commit "$K1" --runner "$R" --kit "$K"
+: >"$T/creads"; READ_LOG="$T/creads" prep "$C" sre --arm candidate --kit-commit "$K1" --runner "$R" --kit "$K"
 CW="$R/sre-candidate-1"
 [ $code -eq 0 ] && [ "$obs_before" = "$(cat "$C/replay/manifest.yml"; ls "$C/replay")" ] && python3 - "$C" "$CW" <<'PY' \
   && ok P-055 "combined: the SRE run's workspace holds the observability findings as context in the writable assessment/findings/, each the manifest's bytes; its ledger is replay/sre/runs.yml, the observability type's manifest untouched and no observability ledger" || ko P-055 "combined: $out"
@@ -764,6 +793,21 @@ prep "$C" observability --arm baseline --kit-commit "$K1" --runner "$R" --kit "$
 has RM03 "the manifest's assessment is 'sre', not observability" && grep -qF ": RM04 " <<<"$out" && [ "$b" = "$(cat "$C/replay/inventory.yml"; ls "$R")" ] \
   && ok P-056 "combined: an observability run is not prepared from the SRE manifest (RM03, RM04): nothing registered or made" || ko P-056 "combined: other manifest: $out"
 cp "$T/c-obs" "$C/replay/manifest.yml"
+
+# combined: the payload is read once the gate holds, and not when the frozen sheet refuses
+for f in "$CS/sre/attribution-input.yml" "$CS/sre/stage-4/reference-evidence.yml"; do
+  grep -qx "$f" "$T/creads" || ko P-095 "combined: $f not read by a prepare that holds (the read log): $(head -3 "$T/creads")"
+done
+[ -n "$(payload "$CS" "$T/creads" | grep '/snapshot/')" ] || ko P-095 "combined: no snapshot file in the read log"
+chmod u+w "$CS/sre/stage-4/eligibility.yml"; cp "$CS/sre/stage-4/eligibility.yml" "$T/c-sheet"
+printf '# changed after the freeze\n' >>"$CS/sre/stage-4/eligibility.yml"
+b="$(cat "$C/replay/inventory.yml" "$C/replay/sre/runs.yml"; ls "$R")"
+: >"$T/creads"; READ_LOG="$T/creads" prep "$C" sre --arm candidate --kit-commit "$K1" --runner "$R" --kit "$K"
+[ $code -eq 1 ] && grep -qx "$CS/sre/stage-4/eligibility.yml" "$T/creads" && [ -z "$(payload "$CS" "$T/creads")" ] \
+  && [ "$b" = "$(cat "$C/replay/inventory.yml" "$C/replay/sre/runs.yml"; ls "$R")" ] \
+  && ok P-095 "combined: a prepare that holds reads the input attribution record, the D14 index and the snapshot; once the frozen sheet changes, it refuses with the sheet read and none of them opened" \
+  || ko P-095 "combined frozen gate: $(payload "$CS" "$T/creads" | head -3): $out"
+cp "$T/c-sheet" "$CS/sre/stage-4/eligibility.yml"
 
 # ---- the default kit: this kit, at a commit of its own repository ----
 if git -C "$kit" rev-parse --verify -q HEAD >/dev/null; then
@@ -790,7 +834,8 @@ SWAP_LATE="$late" arm baseline
 has RL10 "page.md" && [ "$(runs "$L")" = "$before" ] && [ "$(cat "$late")" = replacement ] \
   && ok P-064 "a kit file replaced during ledger validation survives rollback" || ko P-064 "late replacement: $out"
 made_case P-069 RL10 "changed after copying" "a kit file with altered bytes refuses" "TAMPER_COPY=*/kit/docs/page.md"
-made_case P-065 RL10 "what it had made is removed" "interrupted before ledger write" STOP_AT=publish_control:2
+made_case P-065 RL10 "what it had made is removed" "interrupted before ledger write" STOP_AT=publish_control:3
+made_case P-098 RL11 "injected: the rename is refused" "a ledger rename that fails with the old ledger confirmed in place rolls back" LEDGER_EVENT=refuse
 made_case P-070 RL11 "KeyboardInterrupt" "temporary ledger flush interrupted" LEDGER_EVENT=partial
 [ -z "$(find "$E/replay" -name '.runs.yml.*.partial')" ] || ko P-070 "unreported temporary ledger"
 n="$(next_id)"; before="$(runs "$L")"
@@ -805,11 +850,32 @@ for event in interrupt flush committed io; do
     io) id=P-072; expected="durability is uncertain"; LEDGER_EVENT=io arm baseline ;;
     interrupt) id=P-066; expected="durability is uncertain"; LEDGER_EVENT=interrupt arm baseline ;;
     flush) id=P-067; expected="cannot be flushed"; LEDGER_EVENT=flush arm baseline ;;
-    committed) id=P-068; expected="durably published"; STOP_AT=leftovers_note:2 arm baseline ;;
+    committed) id=P-068; expected="durably published"; STOP_AT=leftovers_note:3 arm baseline ;;
   esac
   has RL11 "$expected" && grep -qF "workspace retained" <<<"$out" && ! grep -qF "workspace is removed" <<<"$out" \
     && [ "$(runs "$L")" = "$before baseline-$n" ] && [ -f "$R/observability-baseline-$n/assessment/owner-questions.md" ] \
     && ok "$id" "workspace retained after ledger event $event" || ko "$id" "ledger event $event: $out"
+done
+
+# the first run: the ledger published by a hard link, the same commit boundary
+for event in io flush; do
+  F="$T/first-$event"
+  run "$fx/build.sh" "$F"; [ $code -eq 0 ] || { ko P-096 "the fixture does not build: $out"; break; }
+  mkdir -p "$F/replay" "$T/store-$event" "$T/runner-$event"; FS="$(cd "$T/store-$event" && pwd -P)"; FR="$(cd "$T/runner-$event" && pwd -P)"
+  record "$F" D-14 "$FS"
+  snapshot "$F" observability input reference --supplied F-001,F-002
+  rp eligibility --repo "$F"; fill "$FS/stage-4/eligibility.yml" "$fx/reference.yml"
+  case $event in
+    io) id=P-096; expected="durability is uncertain"; settled=retained; what="its preparation settled as retained"
+        LEDGER_EVENT=io prep "$F" observability --arm baseline --kit-commit "$K1" --runner "$FR" --kit "$K" ;;
+    flush) id=P-097; expected="cannot be flushed"; settled=""; what="the folder still failing, its settlement cannot be written either: the preparation stays pending"
+        LEDGER_EVENT=flush prep "$F" observability --arm baseline --kit-commit "$K1" --runner "$FR" --kit "$K" ;;
+  esac
+  has RL11 "$expected" && grep -qF "workspace retained" <<<"$out" && [ "$(runs "$F/replay/runs.yml")" = "baseline-1" ] \
+    && { [ -n "$settled" ] || grep -qF "it stays pending" <<<"$out"; } \
+    && [ -f "$FR/observability-baseline-1/assessment/owner-questions.md" ] \
+    && python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); sys.exit(0 if [c["outcome"] for c in d.get("settled", [])] == sys.argv[2:] and len(d["pending"]) == 1 else 1)' "$F/replay/inventory.yml" $settled \
+    && ok "$id" "first run, ledger linked then $event fails: the workspace retained; $what" || ko "$id" "first run $event: $out"
 done
 
 # ---- an arm on one kit (RL12), modes whatever the umask, the workspace flushed first ----
@@ -821,11 +887,14 @@ only RL12
 # modes N: the run just prepared has the documented modes
 modes() {
   local w="$R/observability-baseline-$1"
-  [ "$(stat -f %Lp "$w/assessment/findings/F-001.md" 2>/dev/null || stat -c %a "$w/assessment/findings/F-001.md")" = 644 ] \
-    && [ "$(stat -f %Lp "$w/assessment/scan.md" 2>/dev/null || stat -c %a "$w/assessment/scan.md")" = 444 ] \
-    && [ "$(stat -f %Lp "$w/CLAUDE.md" 2>/dev/null || stat -c %a "$w/CLAUDE.md")" = 444 ] \
-    && [ "$(stat -f %Lp "$w/kit/tools/agent/prompt.sh" 2>/dev/null || stat -c %a "$w/kit/tools/agent/prompt.sh")" = 555 ] \
-    && [ "$(stat -f %Lp "$w/kit/README.md" 2>/dev/null || stat -c %a "$w/kit/README.md")" = 444 ]
+  python3 - "$w" <<'PY'
+import os, stat, sys
+w = sys.argv[1]
+want = {"assessment/findings/F-001.md": 0o644, "assessment/scan.md": 0o444, "CLAUDE.md": 0o444,
+        "kit/tools/agent/prompt.sh": 0o555, "kit/README.md": 0o444}
+got = {k: stat.S_IMODE(os.stat(os.path.join(w, k)).st_mode) for k in want}
+sys.exit(0 if got == want else print({k: oct(v) for k, v in got.items()}) or 1)
+PY
 }
 mask="$(umask)"
 for um in 077 000; do
@@ -854,14 +923,14 @@ PY
 schema_ok "$E/replay/inventory.yml" replay-inventory.schema.yml && ok P-082 "  the inventory with its cleanups validates against schemas/replay-inventory.schema.yml" || ko P-082 "  schema"
 rp purge-check --repo "$E"
 grep -qF "$W9: RP10 a failed prepare of the observability run baseline-$n could not remove" <<<"$out" \
-  && grep -qF "$W9 not verified deleted: unresolved cleanup" <<<"$out" && ! grep -qF "$W9 deleted" <<<"$out" \
+  && grep -qF "$W9 not verified deleted: unresolved preparation" <<<"$out" && ! grep -qF "$W9 deleted" <<<"$out" \
   && ok P-083 "purge-check lists the unresolved cleanup (RP10) and never takes the workspace for deleted, though its path is gone" || ko P-083 "purge-check: $out"
 rp purge-check --repo "$E" --resolved "$R/observability-baseline-1"
-[ $code -eq 1 ] && grep -qF "RP06 --resolved $R/observability-baseline-1: the inventory records no cleanup" <<<"$out" \
+[ $code -eq 1 ] && grep -qF "RP06 --resolved $R/observability-baseline-1: the inventory records no preparation pending or cleanup" <<<"$out" \
   && ok P-084 "--resolved for a workspace with no cleanup recorded refuses (RP06)" || ko P-084 "resolved unknown: $out"
 chmod -R u+w "$T/relocated"; rm -rf "$T/relocated"
 rp purge-check --repo "$E" --resolved "$W9"
-! grep -qF "$W9: RP10 " <<<"$out" && grep -qF "$W9 deleted" <<<"$out" && grep -qF "left by a failed prepare of $W9, deleted by hand" <<<"$out" \
+! grep -qF "$W9: RP10 " <<<"$out" && grep -qF "$W9 deleted" <<<"$out" && grep -qF "reconciled by hand, $W9: a failed prepare" <<<"$out" \
   && ok P-085 "once a person deletes what was left and gives --resolved, the cleanup is an attested item and the workspace is checked as any other" || ko P-085 "resolved: $out"
 python3 - "$kit/tools" "$E/replay/inventory.yml" <<'PY' && ok P-089 "the inventory's cleanups name registered workspaces only, with their type and run, each once (RI03)" || ko P-089 "cleanups relations"
 import sys, yaml
@@ -888,6 +957,46 @@ rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
 has RI11 "its cleanups do not continue the copy committed at HEAD" \
   && ok P-090 "a cleanup removed from the inventory since HEAD is caught by its continuity (RI11): never dropped quietly" || ko P-090 "cleanup removed: $out"
 cp "$T/inv-cleanups" "$E/replay/inventory.yml"
+
+# ---- the preparation pending before anything is made, settled after (RI pending, settled; RP10) ----
+python3 - "$E/replay/inventory.yml" <<'PY' && ok P-094 "each preparation is recorded pending before anything is made, and settled once the run is prepared, the workspace retained or what was made removed" || ko P-094 "settled: $(cat "$E/replay/inventory.yml")"
+import sys, yaml
+inv = yaml.safe_load(open(sys.argv[1]))
+pending = [c["path"] for c in inv["pending"]]
+assert len(pending) == len(set(pending)) and set(pending) <= {w["path"] for w in inv["workspaces"]}
+settled = {c["path"]: c["outcome"] for c in inv["settled"]}
+assert set(settled) <= set(pending) and {"prepared", "retained", "rolled_back"} <= set(settled.values()), settled
+assert not set(settled) & {c["path"] for c in inv["cleanups"]}
+PY
+n="$(next_id)"; b="$(runs "$L")"
+DENY_NOTE=pending arm baseline
+has RL10 "the preparation cannot be recorded as pending" && [ ! -e "$R/observability-baseline-$n" ] \
+  && grep -qw "baseline-$n" <<<"$(regs "$E")" && [ "$b" = "$(runs "$L")" ] \
+  && ok P-092 "a preparation that cannot be recorded pending is not made (RL10): nothing at its path, the run id spent" || ko P-092 "no pending: $out"
+only RL10
+n="$(next_id)"; W10="$R/observability-baseline-$n"; b="$(runs "$L")"
+RELOCATE="$T/relocated-2" DENY_NOTE=cleanups arm baseline
+python3 - "$E/replay/inventory.yml" "$W10" <<'PY' && has RL10 "it could not be recorded in the inventory" && [ -d "$T/relocated-2" ] && [ ! -e "$W10" ] && [ "$b" = "$(runs "$L")" ] \
+  && ok P-091 "a cleanup that cannot be recorded leaves the preparation pending, never settled" || ko P-091 "cleanup unrecorded: $out"
+import sys, yaml
+inv = yaml.safe_load(open(sys.argv[1]))
+assert sys.argv[2] in [c["path"] for c in inv["pending"]]
+assert sys.argv[2] not in [c["path"] for c in inv.get("settled", [])] + [c["path"] for c in inv.get("cleanups", [])]
+PY
+rp purge-check --repo "$E"
+grep -qF "$W10: RP10 the preparation of the observability run baseline-$n, pending since 2027-07-16, never settled" <<<"$out" \
+  && grep -qF "$W10 not verified deleted: unresolved preparation" <<<"$out" && ! grep -qF "$W10 deleted" <<<"$out" \
+  && ok P-091a "  purge-check then refuses it (RP10), its path gone or not" || ko P-091a "  purge-check: $out"
+chmod -R u+w "$T/relocated-2"; rm -rf "$T/relocated-2"
+n="$(next_id)"; W11="$R/observability-baseline-$n"; b="$(runs "$L")"
+CRASH_AT=write_at:5 arm baseline
+crashed=$code
+[ -d "$W11" ] && { chmod -R u+w "$W11"; rm -rf "$W11"; }
+rp purge-check --repo "$E"
+[ "$crashed" -eq 3 ] && [ "$b" = "$(runs "$L")" ] \
+  && grep -qF "$W11: RP10 the preparation of the observability run baseline-$n, pending since 2027-07-16, never settled" <<<"$out" \
+  && ! grep -qF "$W11 deleted" <<<"$out" \
+  && ok P-093 "a crash once copying has started leaves the preparation pending: purge-check refuses (RP10), never takes the gone path for deleted" || ko P-093 "crash: $crashed $out"
 chmod u+w "$ST/stage-4/snapshot/assessment/scan.md"; cp "$ST/stage-4/snapshot/assessment/scan.md" "$T/scan-saved"
 printf ' ' >>"$ST/stage-4/snapshot/assessment/scan.md"
 b="$(snap)"

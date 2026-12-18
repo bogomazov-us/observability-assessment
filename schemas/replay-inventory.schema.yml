@@ -86,7 +86,8 @@ properties:
   purges:
     description: >-
       Each confirmed purge: the day, who attests, the leaves it ends, the stores and workspaces
-      checked deleted, the items attested that the tool cannot see.
+      checked deleted, the items attested that the tool cannot see, and (only when it has one)
+      the workspaces whose pending preparation or cleanup it reconciled (purge-check --resolved).
     type: array
     items:
       type: object
@@ -108,11 +109,46 @@ properties:
           type: array
           minItems: 1
           items: {$ref: '#/definitions/text'}
+        resolved:
+          type: array
+          minItems: 1
+          items: {$ref: '#/definitions/path'}
+  pending:
+    description: >-
+      Written only once it has an entry (story 3.1). A preparation recorded before prepare makes
+      anything at the registered path; until settled, or reconciled by a purge confirmation's
+      resolved, purge-check refuses the confirmation (RP10).
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [path, assessment, run, recorded]
+      properties:
+        path: {$ref: '#/definitions/path'}
+        assessment: {enum: [observability, sre]}
+        run: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'}
+        recorded: {$ref: '#/definitions/day'}
+  settled:
+    description: >-
+      Written only once it has an entry (story 3.1). A pending preparation settled: prepared (the
+      run is in the ledger), retained (the workspace is kept whole), or rolled_back (all it made
+      was verified removed).
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [path, assessment, run, outcome, recorded]
+      properties:
+        path: {$ref: '#/definitions/path'}
+        assessment: {enum: [observability, sre]}
+        run: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'}
+        outcome: {enum: [prepared, retained, rolled_back]}
+        recorded: {$ref: '#/definitions/day'}
   cleanups:
     description: >-
       Written only once it has an entry (story 3.1). What a failed prepare's rollback could not
       remove, for a registered workspace: purge-check refuses the confirmation (RP10) until a
-      person deletes it and gives --resolved PATH, recorded with that confirmation.
+      person deletes it and gives --resolved PATH, recorded in that confirmation's resolved.
     type: array
     items:
       type: object

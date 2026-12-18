@@ -252,11 +252,16 @@ GitHub are taken from the section of the tagged version.
   final check verifies workspace file identities and the bytes of copied files. Rollback
   removes only what the command made while the ledger entry is known to be unpublished.
   Once it may have been published, the workspace stays registered and intact for inspection
-  and deletion. What rollback cannot remove is recorded in a new, optional `cleanups` part of the
-  deletion inventory; `purge-check` refuses it (RP10), never taking that workspace for deleted,
-  until a person deletes it and gives `--resolved PATH`, recorded with the confirmation. The
+  and deletion. Each preparation is recorded as pending in the deletion inventory (a new, optional
+  `pending` part) before anything is made, and settled (`settled`: prepared, retained or
+  rolled_back) only once the ledger is committed, the workspace retained, or what was made
+  verified removed; what rollback cannot remove is recorded in an optional `cleanups` part. A
+  preparation pending and never settled, or a cleanup, makes `purge-check` refuse (RP10), never
+  taking that workspace for deleted, until a person reconciles it and gives `--resolved PATH`;
+  the confirmation records the path in its `resolved`, the attested text only describing it. The
   workspace's folders and the runner folder are flushed to disk before the ledger is written. No
-  stored file is opened before the eligibility gate holds: `verify_store()` is split into
+  snapshot or reference payload is opened before the eligibility gate holds (the eligibility sheet
+  is read): `verify_store()` is split into
   `verify_store_metadata()` and `verify_payload()`, which `prepare` runs after the gate. An arm
   runs one kit commit and tree (RL12). `write_at()` sets each file's mode on its descriptor and
   reads it back, whatever the umask. `prepare` without `--arm` is unchanged. The snapshot's

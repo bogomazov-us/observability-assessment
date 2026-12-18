@@ -1079,14 +1079,23 @@ checks all workspace folders and files by path and identity. It also reads back 
 the snapshot copies, instructions and kit files. A missing or replaced file, or a hash
 mismatch at these checks, stops publication (RL10).
 
+Once the workspace is registered, and before anything is made at its path, `prepare` records
+the preparation as **pending** in the inventory (its `pending`), durably; if that cannot be
+written, nothing is made (RL10). A pending preparation is **settled** (the inventory's
+`settled`) only once the run is in the ledger (`prepared`), the workspace is retained whole
+(`retained`), or everything made was verified removed (`rolled_back`). Until then purge-check
+refuses the confirmation (RP10) and never takes that workspace for deleted, its path gone or
+not ([purge-check](#purge-check)): a crash, an interruption the command cannot handle, or a
+record that cannot be written all leave the preparation pending, so nothing between the first
+copy and the settlement can pass as an ordinary deleted workspace.
+
 While the ledger entry is known to be unpublished, a failure or interruption rolls back
 only objects this invocation made that still match their recorded identities. What it could
 not remove (an object moved, replaced or held) is recorded, before `prepare` returns, in the
-inventory's `cleanups` with the registered path ([purge-check](#purge-check)): purge-check
-then refuses the confirmation (RP10) and never takes that workspace for deleted, its path
-gone or not, until a person deletes what is left and gives `--resolved PATH`. If that record
-cannot be written, the refusal says so. A process killed outright leaves the workspace as it
-was. In all cases the inventory retains the registration for `purge-check`.
+inventory's `cleanups` with the registered path, and the preparation is not settled: purge-check
+refuses (RP10) until a person deletes what is left and gives `--resolved PATH`. If that record
+cannot be written, the refusal says so and the preparation stays pending, which purge-check
+refuses the same way. In all cases the inventory retains the registration for `purge-check`.
 
 Once the ledger link or rename may have succeeded, `prepare` retains the workspace.
 An interruption around that operation or a failed directory flush leaves the outcome
@@ -1174,6 +1183,15 @@ purges:            # each confirmed purge
   - {date: '2027-08-01', attested_by: the engagement lead, decision_refs: [D-14, D-16],
      stores: [/srv/replay-store/engagement-x], workspaces: [/runner/engagement-x/observability-baseline-1],
      attested: [backups of the store, wherever they are kept, ...]}
+     # resolved: [PATH, ...]: only when the confirmation reconciled a preparation (--resolved)
+pending:           # written once it has an entry: each preparation, before anything is made (story 3.1)
+  - {path: /runner/engagement-x/observability-baseline-1, assessment: observability, run: baseline-1,
+     recorded: '2027-07-01'}
+  - {path: /runner/engagement-x/observability-baseline-2, assessment: observability, run: baseline-2,
+     recorded: '2027-07-02'}
+settled:           # each pending preparation settled: prepared, retained or rolled_back
+  - {path: /runner/engagement-x/observability-baseline-1, assessment: observability, run: baseline-1,
+     outcome: prepared, recorded: '2027-07-01'}
 cleanups:          # written once it has an entry: what a failed prepare could not remove (story 3.1)
   - {path: /runner/engagement-x/observability-baseline-2, assessment: observability, run: baseline-2,
      residual: ['/runner/engagement-x/observability-baseline-2 (the one made is no longer at its name: ...)'],
@@ -1189,9 +1207,13 @@ inside the repository (checked each time the inventory is read, not only when an
 written), a store's transitions one-to-one (one from a leave, one to a leave, never to itself)
 and without a cycle, each carrying retained data (followed back, its chain starts at an entry of
 the same store) and naming as `record_ref` the leave it leads from, a leave withdrawn once and never by itself, a leave or a workspace purged at
-most once, a purge only of registered workspaces and never of nothing, a cleanup only of a
-registered workspace, its type and run the registration's, once per path. A decision ref is text,
-never null, in a list too (RI02). An inventory with no `cleanups` reads as one with none.
+most once, a purge only of registered workspaces and never of nothing, a pending preparation, a
+settlement and a cleanup only of a registered workspace, its type and run the registration's, each
+once per path, a settlement only of a pending preparation and never of one with a cleanup, and a
+path in a confirmation's `resolved` only of a pending preparation or a cleanup, once across all
+confirmations. A decision ref is text, never null, in a list too (RI02). An inventory with no
+`pending`, `settled` or `cleanups` reads as one with none, and a confirmation with no `resolved`
+as one that reconciled nothing.
 
 Every reader reads it whole, under the one policy for the control files (the record and the
 inventory alike): opened from the repository's root down, folder by folder, each folder and the
@@ -1372,14 +1394,17 @@ pinned to what was recorded:
   without a link, on the device recorded; one that is there is named as the registered workspace
   to delete (RP03) under the same condition only, and otherwise its location is not verified
   (RP04): what is at a changed location is never named as the registered one;
-- a workspace with an **unresolved cleanup** (the inventory's `cleanups`: what a failed
-  `prepare` could not remove, story 3.1) is never verified deleted, whatever is at its path: an
-  object moved away is not at its path, and a path gone says nothing of it. It refuses (RP10),
-  naming what was left, until a person has deleted that wherever it is and gives
-  `--resolved PATH` (the registered path; repeatable). The item
-  `left by a failed prepare of PATH, deleted by hand: …` is then attested with the others and
-  recorded with the confirmation; once a confirmation holds it, the cleanup is reconciled for
-  good. `--resolved` for a workspace with no cleanup refuses (RP06).
+- a workspace with an **unresolved preparation** (story 3.1: its preparation pending and never
+  settled, or a cleanup, what a failed `prepare` could not remove) is never verified deleted,
+  whatever is at its path: an object moved away is not at its path, and a path gone says nothing
+  of it. It refuses (RP10), naming the preparation or what was left, until a person has
+  reconciled it (deleted what is left, wherever it is) and gives `--resolved PATH` (the
+  registered path; repeatable). The confirmation records the path in its `resolved`, the key
+  of the reconciliation, and a description, `reconciled by hand, PATH: …`, among its attested
+  items; the description is never matched. Once a confirmation's `resolved` holds the path,
+  purge-check needs no `--resolved` for it again; a retry of that confirmation gives the same
+  `--resolved` (RP09), and a later confirmation never reconciles it again (RP06).
+  `--resolved` for a workspace with no pending preparation or cleanup refuses (RP06).
 
 What it says of each type's store folder comes from the store's one listing (nothing more is
 looked at; a store that is a link or not a folder is not listed, and nothing is said of its
@@ -1448,11 +1473,11 @@ The inventory itself stays: it is the record that the data was deleted.
 | RP03 | A registered workspace is still there |
 | RP04 | A store or a workspace is unavailable, changed or cannot be checked (a workspace there whose folder is reached through a link now or is on another device: its location not verified); a store overlaps the repository, the inventory records a store's data not purged on two devices, a workspace overlaps the record's store, or the record names a store that is not an absolute path: never taken for deleted |
 | RP05 | `--confirm` when no store and no workspace is known |
-| RP06 | `--confirm` without `--attested-by`, `--attested-by` without `--confirm`, an empty `--attest`, or `--resolved` for a workspace with no cleanup recorded |
+| RP06 | `--confirm` without `--attested-by`, `--attested-by` without `--confirm`, an empty `--attest`, `--resolved` for a workspace with no pending preparation or cleanup recorded, or for one an earlier confirmation reconciled |
 | RP07 | `--confirm` cannot take the engagement's replay lock, or the repository is not the folder locked |
 | RP08 | The confirmation cannot be written, or its flush fails (a temporary file that could not be removed is named); on a retry, the confirmation found cannot be flushed to disk again; or the repository was replaced after the lock was checked |
 | RP09 | The purge is confirmed already and the items attested now are not exactly the items of the confirmation retried (the latest that covers what is listed now): one more, or one fewer |
-| RP10 | A registered workspace has an unresolved cleanup, recorded by a failed `prepare` and not reconciled by `--resolved PATH` or a confirmation that holds it: its deletion is not verified, whether or not its path is gone |
+| RP10 | A registered workspace has an unresolved preparation (pending and never settled, or a cleanup recorded by a failed `prepare`) that no `--resolved PATH` or confirmation's `resolved` reconciles: its deletion is not verified, whether or not its path is gone |
 
 ## Rules this version decided
 
@@ -1594,11 +1619,19 @@ Story 3.1 (`prepare --arm`, the run ledgers) takes these:
 - **The instructions** are rendered by the tool that prepares, the 3.3a renderer; story 3.3b
   integrates them with each arm's kit.
 - **Undo on failure, not on a crash.** An interruption the command handles removes what it made;
-  a process killed outright leaves a registered partial workspace for purge-check.
+  a process killed outright leaves a registered partial workspace, its preparation pending, which
+  purge-check refuses (RP10) until a person reconciles it.
 - **What undo cannot remove is recorded** (from the review of story 3.1): an optional `cleanups`
   part of the inventory, so existing inventories stay valid; purge-check refuses it (RP10) until a
-  person reconciles it with `--resolved PATH`, recorded as an attested item with the
-  confirmation. RP10 is the next free id.
+  person reconciles it with `--resolved PATH`. RP10 is the next free id.
+- **A preparation is pending until settled** (from the second review of story 3.1): recorded in
+  the inventory before anything is made, settled only on a ledger commit, a retained workspace or
+  a verified rollback, so a crash or a cleanup that cannot be recorded still leaves purge-check a
+  reason to refuse. Optional parts again (`pending`, `settled`), so existing inventories stay valid.
+- **A reconciliation is a path in the confirmation** (from the second review): `resolved` in the
+  purge entry is the key, checked against the pending preparation or cleanup; the attested text
+  only describes it, never matched across confirmations, so one attestation belongs to one
+  deletion event as in story 1.2a.
 - **No client payload before the gate** (from the review): `verify_store()` is split, its
   metadata part before the eligibility gate and its hashing after, for `prepare` only;
   `eligibility`, `verify`, `group` and `reauthorize` still run it whole.
