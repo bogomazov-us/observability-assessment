@@ -50,6 +50,8 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # MOVE_AT_RENAME="SRC|DEST|MODE": right after the stage-4 folder is renamed into place, SRC is
 # moved to DEST; MODE copy puts a copy back at SRC, empty an empty folder, move nothing.
 # DENY_SCANDIR=GLOB: listing a folder opened at a path matching GLOB fails (EIO).
+# DENY_OPEN_NEW=GLOB: the first opening of a folder this process made (os.mkdir) at a path matching
+# GLOB fails (EMFILE), the folder made.
 # READ_LOG=FILE: each call of a function that reads retained data appends its name to FILE.
 cat >"$T/drive.py" <<'PY'
 import datetime, errno, fcntl, fnmatch, os, sys
@@ -113,8 +115,10 @@ def o_fsync(fd):
     if stat.S_ISDIR(os.fstat(fd).st_mode) and hit("DENY_FSYNC", fdpath(fd)):
         raise OSError(errno.EIO, "Input/output error")
     return real_fsync(fd)
+NEW = set()
 def o_mkdir(p, mode=0o777, *, dir_fd=None):
     f, top = full(p, dir_fd), os.environ.get("ORDER_STORE")
+    NEW.add(f)
     if top and f.startswith(top + "/") and not os.path.exists(os.environ["ORDER_FILE"]):
         inv = os.path.join(os.environ["ORDER_REPO"], "replay", "inventory.yml")
         listed = os.path.exists(inv) and f"store: {top}\n" in open(inv).read()
@@ -129,6 +133,9 @@ def o_open(p, flags, *a, dir_fd=None, **k):
         shutil.copyfile(swap + ".was", swap)
     if not isinstance(p, int) and os.fsdecode(p) == ".incomplete" and flags & os.O_CREAT:
         swap_store("write")
+    if not isinstance(p, int) and full(p, dir_fd) in NEW and hit("DENY_OPEN_NEW", full(p, dir_fd)):
+        NEW.discard(full(p, dir_fd))
+        raise OSError(errno.EMFILE, "Too many open files (injected)")
     return real_open(p, flags, *a, dir_fd=dir_fd, **k)
 real_lstat = os.lstat
 def o_lstat(p, *a, **k):
@@ -1438,7 +1445,8 @@ MOVE_AT_RENAME="$STORE/stage-4|$TP/moved-stage-4|move" snap
 has RS31 "$STORE/stage-4 is not the folder the publication opened" \
   && grep -F ": RS31 " <<<"$out" | grep -qF "$STORE/stage-4 (the one made is no longer at its name: it is now at $TP/moved-stage-4)" \
   && [ -d "$TP/moved-stage-4/snapshot" ] && [ ! -e "$E/replay/manifest.yml" ] && ! grep -qF "what it had written is removed" <<<"$out" \
-  && ok E-296 "the stage-4 folder made, moved away during the publication: RS31; never taken for removed, named where it is now, nothing deleted there" || ko E-296 "stage-4 moved: $out"
+  && ! grep -qF "whether and where it remains cannot be told" <<<"$out" \
+  && ok E-296 "the stage-4 folder made, moved away during the publication: RS31; never taken for removed, named where it is now with what it holds, nothing deleted there" || ko E-296 "stage-4 moved: $out"
 only RS31
 chmod -R u+w "$TP/moved-stage-4"; rm -rf "$TP/moved-stage-4"
 base; fresh_store; rm -f "$E/replay/manifest.yml"; rm -rf "$TP/moved-stage-4"
@@ -1457,6 +1465,57 @@ has RS12 "the snapshot cannot be written ([Errno 13] Permission denied" \
   && ok E-298 "the undo cannot list the stage-4 folder it made: the original failure kept, the rest cleaned up, the folder named as left (RS12)" || ko E-298 "scandir in cleanup: $out"
 only RS12
 chmod -R u+w "$STORE"; rm -rf "${STORE:?}/stage-4"
+# an object made is recorded at once: a folder made whose opening then fails is never taken for removed
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+DENY_OPEN_NEW="*/.stage-4.*.partial" snap
+has RS12 "Too many open files (injected)" && grep -F ": RS12 " <<<"$out" | grep -qE "these could not be removed and are left: $STORE/\.stage-4\.[0-9a-f]+\.partial \(made here, but its identity could not be read" \
+  && [ -n "$(find "$STORE" -maxdepth 1 -name '.stage-4.*.partial')" ] && ! grep -qF "what it had written is removed" <<<"$out" \
+  && ok E-300 "the temporary stage-4 folder made, its opening failing: recorded as made, left as unverified and named, never counted removed (RS12)" || ko E-300 "open after mkdir: $out"
+only RS12
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+DENY_OPEN_NEW="*/.stage-4.*.partial/snapshot" snap
+grep -F ": RS12 " <<<"$out" | grep -qE "$STORE/\.stage-4\.[0-9a-f]+\.partial/snapshot \(made here, but its identity could not be read" \
+  && grep -F ": RS12 " <<<"$out" | grep -qE "$STORE/\.stage-4\.[0-9a-f]+\.partial \(\.stage-4\.[0-9a-f]+\.partial/snapshot is left as it is" \
+  && [ -n "$(find "$STORE" -path '*/.stage-4.*.partial/snapshot' -type d)" ] && [ -n "$(find "$STORE" -path '*/.stage-4.*.partial/.incomplete')" ] \
+  && ! grep -qF "what it had written is removed" <<<"$out" \
+  && ok E-301 "  a folder made inside it, its opening failing: left as unverified, and the folder holding it left with its marker, never removed over it" || ko E-301 "nested open after mkdir: $out"
+only RS12
+# a rollback that succeeds is never taken for a folder moved
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+DENY_LINK="*/replay/manifest.yml" snap
+has RS12 "the snapshot cannot be written ([Errno 13] Permission denied" && grep -F ": RS12 " <<<"$out" | grep -qF "what it had written is removed" \
+  && ! grep -qF ": RS31 " <<<"$out" && [ -z "$(ls -A "$STORE")" ] && [ ! -e "$E/replay/manifest.yml" ] && [ -z "$(find "$E/replay" -name '*.partial*')" ] \
+  && ok E-302 "the manifest's link fails, the rollback removes all it made: RS12 alone, no RS31 for the folders it removed itself" || ko E-302 "plain failure: $out"
+only RS12
+# an SRE publication: its type folders are made, and a folder made below stage-4 is replaced during it
+SE="$T/sre-eng"
+run "$here/fixtures/replay/build.sh" --engagement sre "$SE"
+[ $code -eq 0 ] || { ko E-000 "the SRE fixture does not build: $out"; exit 1; }
+SE="$(cd "$SE" && pwd -P)"; mkdir -p "$SE/replay" "$T/store-sre"; SS="$(cd "$T/store-sre" && pwd -P)"
+cat >"$SE/replay/retention.yml" <<EOF
+decision_ref: D-11
+store: $SS
+environment: an isolated runner with no client credentials
+model_provider: the provider approved in D-02
+responsible: the engagement lead
+data_categories: [incident, paging, deploy and backup exports, findings, transcripts]
+delete_by: 2027-10-31
+withdrawn_ref: null
+assessments: [sre]
+EOF
+MOVE_AT_RENAME="$SS/sre/stage-4/snapshot|$SS/sre/moved-snapshot|empty" DAY=2027-07-15 rp snapshot --repo "$SE" --assessment sre \
+  --input-commit input --reference-commit reference --reason-input a --reason-reference b --supplied F-001,F-002
+line="$(grep -F ": RS31 " <<<"$out" || true)"
+has RS31 "$SS/sre/stage-4/snapshot is not the folder the publication opened" \
+  && grep -qF "$SS/sre (sre/moved-snapshot is left as it is" <<<"$line" \
+  && grep -qF "$SS/sre/stage-4 (stage-4/snapshot is left as it is" <<<"$line" \
+  && grep -qF "$SS/sre/stage-4/snapshot (another object is at its name now, left as it is; the one made is no longer at its name: it is now at $SS/sre/moved-snapshot)" <<<"$line" \
+  && [ "$(cat "$SS/sre/stage-4/snapshot/foreign")" = "not the snapshot's" ] && [ "$(find "$SS/sre/moved-snapshot" -type f | wc -l | tr -d ' ')" = 17 ] \
+  && [ -e "$SS/sre/stage-4/.incomplete" ] && [ ! -e "$SS/sre/stage-4/reference" ] \
+  && [ ! -e "$SE/replay/sre" ] && ! grep -qF "what it had written is removed" <<<"$out" \
+  && ok E-299 "SRE: a folder made below stage-4 replaced during the publication: RS31; the other left as it is, the one made named where it is with all it holds, every folder holding either left, the rest removed, nothing claimed removed" \
+  || ko E-299 "sre descendant replaced: $out; $(find "$SS" "$SE/replay" | sed "s|$TP||")"
+only RS31
 for at in write marker; do
   base; fresh_store; rm -f "$E/replay/manifest.yml"
   SWAP_STORE="$STORE" SWAP_STORE_AT=$at snap

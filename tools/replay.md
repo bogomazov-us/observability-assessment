@@ -479,25 +479,35 @@ registered (the store as the inventory's entry was checked, the repository and `
 lock found them), never through a link, and every folder, file, rename, link and removal is made
 relative to them. The snapshot lands in the registered folders and nowhere else, wherever they are
 moved meanwhile. Before the rename into place, before the marker is removed, after it, and after a
-failure, the repository must still be the folder locked, the store, at its path, the folder
+failure (checked before anything is undone, so a folder the undo removes is never taken for one
+moved), the repository must still be the folder locked, the store, at its path, the folder
 registered, and every folder the publication writes in (`replay/`, the type's folders in the store
 and under `replay/`, the stage-4 folder and the folders under it) still the folder opened at the
 path it is expected at; otherwise the publication is undone, by the same handles, and refuses
 (RS31).
 
-If a step fails, or a folder has moved, the tool undoes what this invocation made, latest first,
-and only that: it records the identity (device, inode) of each object it makes, and removes one
-only while its name still holds that object. The outcome is one of three, and RS12 (RS31 too when
-a folder moved) says which:
+If a step fails, or a folder has moved, the tool undoes what this invocation made, and only that.
+It records every object it makes, each folder and file at any depth (the type's folders, the
+temporary stage-4 folder and everything in it, the temporary manifest), the moment it is made,
+and its identity (device, inode) once it is opened; an object whose opening fails stays recorded
+as unverified. The undo first decides, a folder before what it holds, which objects to leave: an
+unverified one, one whose name holds another object or none, one that cannot be checked, and
+everything a folder left holds. It then removes the rest, what a folder holds before the folder,
+each only while its name still holds the object made, and a folder only with what this
+invocation made and removes in it: a folder holding anything else, or anything left, is left
+too, and never removed over it. The stage-4 folder keeps its marker while anything in it is
+left, so the next snapshot refuses it as incomplete (RS18). The outcome is one of three, and RS12
+(RS31 too when a folder moved) says which, a folder named before what it holds:
 
 - **Rolled back.** Every object made was removed at its name: it says that what it had written is
   removed.
 - **Rolled back in part.** An object made could not be removed (a removal or a listing failed): it
   is named, where it is now, with why, for the person to delete under the leave. The cleanup goes
   on with the rest, and the original failure is the one reported.
-- **Not established.** The name holds another object now (it is left as it is), or the object made
-  is no longer at its name (moved or deleted by someone else): it is never taken for removed; it is
-  named, with where the object is now when that can be told.
+- **Not established.** The name holds another object now (it is left as it is), the object made
+  is no longer at its name (moved or deleted by someone else), or its identity was never read
+  (unverified): it is never taken for removed; it is named, with where the object is now when that
+  can be told, and the folders holding it are left.
 
 An interruption between the steps (a crash, a killed process) leaves the marker in place, or one
 half without the other, or a temporary file. The next `snapshot` refuses such an incomplete

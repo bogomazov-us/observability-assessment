@@ -2882,11 +2882,13 @@ def where_now(fd):
     return path if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) else None
 
 
-def remove_tree(dir_fd, name, ident=None):
+def remove_tree(dir_fd, name, ident=None, owned=None):
     """Remove the folder name in dir_fd and what it holds, each entry by handle and never through
     a link (a link is removed, never followed); when ident is given, only if the folder opened is
-    that one (device, inode). Never raises: [why each part could not be removed or listed], so
-    the caller goes on with the rest of its cleanup and reports what is left."""
+    that one (device, inode). owned, when given, is the identities (device, inode) the caller made
+    and decided to remove: any other entry below, at any depth, is left as it is, and so is every
+    folder holding it. Never raises: [why each part could not be removed or listed], so the
+    caller goes on with the rest of its cleanup and reports what is left."""
     errors = []
     try:
         fd = os.open(name, FOLDER_FLAGS, dir_fd=dir_fd)
@@ -2905,8 +2907,11 @@ def remove_tree(dir_fd, name, ident=None):
             return [f"{name} cannot be listed ({e.strerror or e})"]
         for e in entries:
             try:
-                if e.is_dir(follow_symlinks=False):
-                    errors += [f"{name}/{x}" for x in remove_tree(fd, e.name)]
+                st = e.stat(follow_symlinks=False)
+                if owned is not None and (st.st_dev, st.st_ino) not in owned:
+                    errors.append(f"{name}/{e.name} is left as it is (not among the objects made here and removed)")
+                elif stat.S_ISDIR(st.st_mode):
+                    errors += [f"{name}/{x}" for x in remove_tree(fd, e.name, (st.st_dev, st.st_ino), owned)]
                 else:
                     os.unlink(e.name, dir_fd=fd)
             except OSError as x:
@@ -2948,8 +2953,10 @@ def write_snapshot(store, root, snap, text, seen, still=None):
     So the snapshot lands in the registered folders and nowhere else, wherever they are moved
     meanwhile. still() is asked before the rename into place, before the marker is removed and
     after: a reason (the folders are no longer at their paths) undoes the publication (Moved).
-    A failure removes what this invocation made, and only that, by the same handles, and raises
-    PublishError with whatever could not be removed, named where it is now. An interruption
+    Every object it makes, folder or file at any depth, is recorded the moment it is made, its
+    identity once read. A failure removes what this invocation made, and only that, by the same
+    handles (undo()), and raises PublishError with whatever could not be removed, named where it
+    is now. An interruption
     between the steps leaves the marker, or one half, which the next snapshot refuses (RS18)."""
     t = snap.assessment
     if not WRITE_FD:
@@ -2962,7 +2969,11 @@ def write_snapshot(store, root, snap, text, seen, still=None):
     in_repo = os.path.join(replay_dir, sub) if sub else replay_dir
     target = os.path.join(root, *MANIFESTS[t].split("/"))
     fds, where, idents = [], {}, {}  # the folders opened (closed at the end), the path each is expected at, its identity
-    made = []  # [parent descriptor, name, is a folder, (device, inode), its own descriptor or None], latest last
+    # every object made, folder or file, at any depth, in the order made (a folder before what it
+    # holds): [parent descriptor, name, is a folder, (device, inode) or None while unverified,
+    # its own descriptor or None]
+    made = []
+    staged = marker = None  # the entries of the stage-4 folder and of its INCOMPLETE marker
 
     def opened(fd, path):
         fds.append(fd)
@@ -2971,26 +2982,39 @@ def write_snapshot(store, root, snap, text, seen, still=None):
         idents[fd] = (st.st_dev, st.st_ino)
         return fd
 
-    def note(parent, name, is_dir, fd):
-        st = os.fstat(fd)
-        made.append([parent, name, is_dir, (st.st_dev, st.st_ino), fd if is_dir else None])
+    def created(parent, name, is_dir):
+        """Record an object the moment it is made, before anything else is done with it: until
+        its identity is read it is unverified, which the undo leaves and never counts removed."""
+        entry = [parent, name, is_dir, None, None]
+        made.append(entry)
+        return entry
 
-    note_made = note
+    def file_made(parent, name):
+        """write_at()'s hook: the file is recorded as made, then its identity read from its
+        descriptor."""
+        def hook(fd):
+            entry = created(parent, name, False)
+            st = os.fstat(fd)
+            entry[3] = (st.st_dev, st.st_ino)
+        return hook
 
-    def folder(parent, name, path, note=True):
-        """name in the folder parent, made when absent (noted unless it is inside a folder noted
-        already, which is removed whole), opened by handle."""
+    def folder(parent, name, path):
+        """name in the folder parent, made when absent (recorded at once, its identity once it is
+        opened), opened by handle."""
         got, why = entry_in(parent, name)
         if why:
             raise OSError(f"{path}: {why}")
+        entry = None
         if got is None:
             os.mkdir(name, 0o700, dir_fd=parent)
+            entry = created(parent, name, True)
         fd, why = sub_folder(parent, name, path, seen)
         if why or fd is None:
             raise OSError(why or f"{path} does not exist")
-        if got is None and note:
-            note_made(parent, name, True, fd)
-        return opened(fd, path)
+        opened(fd, path)
+        if entry is not None:
+            entry[3], entry[4] = idents[fd], fd
+        return fd
 
     def shown(parent, name):
         registered = os.path.join(where[parent], name)
@@ -3025,43 +3049,78 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             raise Moved(why)
 
     def undo(e):
-        """Remove what this invocation made, latest first, each only if its name still holds the
-        object made (device, inode); never raises. What is not removed is named, with why: a
-        failure to remove or list it, another object now at its name (left as it is), or the
-        object made no longer at its name (moved or deleted by someone else: never taken for
-        removed, its location given when it can be told)."""
-        residual = []
-        for parent, name, is_dir, ident, own in reversed(made):
+        """Remove what this invocation made, and only that; never raises. Whether a folder was
+        moved is checked first, before anything is removed, so a folder the undo removes is never
+        taken for one moved. Then each object made is decided, a folder before what it holds: it
+        is left when it is unverified (made, its identity never read), when its name holds
+        another object or none (moved or deleted by someone else: never taken for removed, its
+        location given when it can be told), or when it cannot be checked; what a folder left
+        holds is left with it. The rest is removed, what a folder holds before the folder, each
+        only if its name still holds the object made (device, inode), and a folder only with
+        what this invocation made and removes in it (remove_tree() with those identities): a
+        folder holding anything else, or anything left, is left too. What is not removed is
+        named, with why, a folder before what it holds."""
+        try:
+            why = str(e) if isinstance(e, Moved) else moved("after the failure")
+        except Exception as x:
+            why = f"whether the folders are still where they were opened cannot be checked after the failure ({x})"
+        residual = {}  # the index of an object left in made: why
+        inside = set()  # the descriptors of the folders left: what they hold is left with them
+        for i, (parent, name, is_dir, ident, own) in enumerate(made):
             try:
-                got, why = entry_in(parent, name)
-                if why:
-                    residual.append(f"{shown(parent, name)} ({why})")
-                    continue
-                if got is None or got[:2] != ident:
+                got, why_not = (None, None) if parent in inside or ident is None else entry_in(parent, name)
+                if parent in inside:
+                    residual[i] = None  # left with the folder holding it, named there
+                elif ident is None:
+                    residual[i] = (f"{shown(parent, name)} (made here, but its identity could not be read: whether "
+                                   "the object at its name is the one made cannot be told; left as it is, unverified)")
+                elif why_not:
+                    residual[i] = f"{shown(parent, name)} ({why_not})"
+                elif got is None or got[:2] != ident:
                     now = where_now(own) if own is not None else None
-                    residual.append(
+                    residual[i] = (
                         f"{shown(parent, name)} ("
                         + ("another object is at its name now, left as it is; " if got is not None else "")
                         + ("the one made is no longer at its name: "
                            + (f"it is now at {now}" if now else "whether and where it remains cannot be told")
                            + ")"))
-                    continue
-                errors = remove_tree(parent, name, ident) if is_dir else []
+            except Exception as x:
+                residual[i] = f"{os.path.join(where.get(parent, '?'), name)} (it cannot be checked: {x})"
+            if i in residual and own is not None:
+                inside.add(own)
+        owned = {m[3] for i, m in enumerate(made) if i not in residual}
+        under = set()  # the stage-4 folder and the folders made in it
+        for m in made:
+            if m is staged or m[0] in under:
+                under.add(m[4])
+        for i in reversed(range(len(made))):
+            if i in residual:
+                continue
+            parent, name, is_dir, ident, own = made[i]
+            if made[i] is marker and any(j in residual and made[j][0] in under for j in range(len(made)) if j != i):
+                residual[i] = (f"{shown(parent, name)} (kept: what else the folder holds is left, so the publication "
+                               "stays marked incomplete)")
+                owned.discard(ident)
+                continue
+            try:
+                errors = list(remove_tree(parent, name, ident, owned) or []) if is_dir else []
                 if not is_dir:
-                    try:
-                        os.unlink(name, dir_fd=parent)
-                    except OSError as x:
-                        errors.append(f"{name} cannot be removed ({x.strerror or x})")
-                got, why = entry_in(parent, name)
-                if why or got is not None or errors:
-                    residual.append(f"{shown(parent, name)} ({'; '.join(errors or [why or 'still there'])})")
+                    got, why_not = entry_in(parent, name)
+                    if why_not or got is None or got[:2] != ident:
+                        errors.append(why_not or f"{name} is no longer the file made: it is left as it is")
+                    else:
+                        try:
+                            os.unlink(name, dir_fd=parent)
+                        except OSError as x:
+                            errors.append(f"{name} cannot be removed ({x.strerror or x})")
+                got, why_not = entry_in(parent, name)
+                if why_not or got is not None or errors:
+                    residual[i] = f"{shown(parent, name)} ({'; '.join(errors or [why_not or 'still there'])})"
             except Exception as x:  # a cleanup failure never hides the original one, nor stops the rest
-                residual.append(f"{os.path.join(where.get(parent, '?'), name)} (its removal failed: {x})")
-        try:
-            why = str(e) if isinstance(e, Moved) else moved("after the failure")
-        except Exception as x:
-            why = f"whether the folders are still where they were opened cannot be checked after the failure ({x})"
-        raise PublishError(str(e), residual, why) from e
+                residual[i] = f"{os.path.join(where.get(parent, '?'), name)} (its removal failed: {x})"
+            if i in residual:
+                owned.discard(ident)  # a folder holding it is never removed over it
+        raise PublishError(str(e), [residual[i] for i in sorted(residual) if residual[i]], why) from e
 
     try:
         try:
@@ -3075,26 +3134,28 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             opened(rfd, replay_dir)
             tfd = folder(sfd, sub, in_store) if sub else sfd
             tmp = fresh_name(tfd, f".{STORE_STAGE}.", lambda n: os.mkdir(n, 0o700, dir_fd=tfd))
+            staged = created(tfd, tmp, True)
             top = opened(os.open(tmp, FOLDER_FLAGS, dir_fd=tfd), os.path.join(in_store, tmp))
-            note(tfd, tmp, True, top)
-            write_at(top, INCOMPLETE, b"", 0o600)
+            staged[3], staged[4] = idents[top], top
+            write_at(top, INCOMPLETE, b"", 0o600, file_made(top, INCOMPLETE))
+            marker = made[-1]
             for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
-                inner = {"": folder(top, base, os.path.join(where[top], base), note=False)}
+                inner = {"": folder(top, base, os.path.join(where[top], base))}
                 for path, _, data, _ in items:
                     parts = path.split("/")
                     at = ""
                     for part in parts[:-1]:
                         nxt = posixpath.join(at, part)
                         if nxt not in inner:
-                            inner[nxt] = folder(inner[at], part, os.path.join(where[inner[at]], part), note=False)
+                            inner[nxt] = folder(inner[at], part, os.path.join(where[inner[at]], part))
                         at = nxt
-                    write_at(inner[at], parts[-1], data, 0o444)  # never written again
+                    write_at(inner[at], parts[-1], data, 0o444, file_made(inner[at], parts[-1]))  # never written again
             check("before the snapshot is renamed into place")
             got, why = entry_in(tfd, STORE_STAGE)
             if why or got is not None:
                 raise FileExistsError(f"{final} appeared while the snapshot was written")
             os.rename(tmp, STORE_STAGE, src_dir_fd=tfd, dst_dir_fd=tfd)
-            made[[m[1] for m in made].index(tmp)][1] = STORE_STAGE
+            staged[1] = STORE_STAGE
             old = os.path.join(in_store, tmp)
             for fd, path in list(where.items()):  # the folders under it are expected under its new name now
                 if path == old or path.startswith(old + os.sep):
@@ -3103,20 +3164,22 @@ def write_snapshot(store, root, snap, text, seen, still=None):
 
             def manifest_file(name):
                 fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=mfd)
-                note(mfd, name, False, fd)
                 with os.fdopen(fd, "wb") as f:
+                    file_made(mfd, name)(f.fileno())
                     f.write(text.encode("utf-8"))
                     f.flush()
                     os.fchmod(f.fileno(), 0o644)
                     os.fsync(f.fileno())
             part = fresh_name(mfd, ".manifest.", manifest_file)
+            partial = made[-1]
             name = posixpath.basename(MANIFESTS[t])
             os.link(part, name, src_dir_fd=mfd, dst_dir_fd=mfd, follow_symlinks=False)
-            made.append([mfd, name, False, made[-1][3], None])  # the same file, linked to its name
+            made.append([mfd, name, False, partial[3], None])  # the same file, linked to its name
             os.unlink(part, dir_fd=mfd)
-            made[:] = [m for m in made if not (m[0] == mfd and m[1] == part)]
+            made[:] = [m for m in made if m is not partial]
             check("before the marker is removed")
             os.unlink(INCOMPLETE, dir_fd=top)
+            made[:] = [m for m in made if m is not marker]  # removed on purpose: never looked for by the undo
             check("after the snapshot was published")
         except BaseException as e:  # an interruption too: what was made is removed
             undo(e)
@@ -3126,11 +3189,14 @@ def write_snapshot(store, root, snap, text, seen, still=None):
     return final, target
 
 
-def write_at(dir_fd, name, data, mode):
+def write_at(dir_fd, name, data, mode, made=None):
     """A new file name in the folder dir_fd, never an existing one and never through a link,
-    flushed to disk."""
+    flushed to disk. made(descriptor), when given, is called as soon as the file exists, before
+    anything is written (write_snapshot() records it there)."""
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
     with os.fdopen(fd, "wb") as f:
+        if made is not None:
+            made(f.fileno())
         f.write(data)
         f.flush()
         os.fsync(f.fileno())

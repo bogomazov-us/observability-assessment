@@ -546,8 +546,9 @@ fails RS12 "injected: the link fails" && grep -qF "what it had written is remove
   && [ -z "$(find "$STORE" "$E/replay" -name '*.partial*')" ] \
   && ok "the manifest's link fails: RS12, the store's folder and the temporary manifest are removed" || ko "  link: $(find "$STORE" "$E/replay" -mindepth 1)"
 clean; inject stuck
-fails RS12 "these could not be removed and are left: $STORE/stage-4 (still there);" && [ -d "$STORE/stage-4" ] && [ ! -e "$M" ] \
-  && ok "the removal fails too: RS12 names what is left, never claims nothing is" || ko "  stuck: $out"
+fails RS12 "these could not be removed and are left: $STORE/stage-4 (still there), $STORE/stage-4/.incomplete (kept: what else the folder holds is left, so the publication stays marked incomplete), $STORE/stage-4/snapshot (still there)," \
+  && [ -d "$STORE/stage-4" ] && [ ! -e "$M" ] \
+  && ok "the removal fails too: RS12 names what is left, a folder before what it holds, the marker kept; never claims nothing is" || ko "  stuck: $out"
 snapshot input reference
 [ $code -eq 1 ] && grep -qF "RS18 an earlier snapshot was left incomplete (its marker is still in place): delete $STORE/stage-4 " <<<"$out" \
   && ok "  and the next snapshot refuses it as incomplete (RS18)" || ko "  after stuck: $out"
