@@ -5747,6 +5747,10 @@ def withdraw_locked(root, ref, decisions, day, seen=None):
             print(Refusal(inv_at, "RW09", f"the withdrawal cannot be recorded ({publish_failure(e)}); the record is "
                                           "left as it is: run withdraw again"), file=sys.stderr)
             return 1
+    # The durable revocation precedes stop even on retries after a crash.
+    sys.modules.setdefault("replay", sys.modules[__name__])
+    import replay_lifecycle
+    stop_status = replay_lifecycle.stop_locked(root, seen)
     if new_text is not None:
         try:
             leftovers_note(publish_control(root, os.path.basename(RECORD), new_text, ident, mode, seen))
@@ -5772,7 +5776,7 @@ def withdraw_locked(root, ref, decisions, day, seen=None):
             print(f"  record: {RECORD} says so already")
     print("  processing refuses from now on (RT10, RT16); stopping and deleting stay possible: "
           "purge-check lists what to delete")
-    return 0
+    return stop_status
 
 
 def cmd_reauthorize(a, today=None):
@@ -7124,6 +7128,13 @@ def main(argv=None, today=None):
             c.add_argument("--runner", metavar="DIR", help="with --arm: the runner's folder, where the workspace "
                                                            "TYPE-RUN is made (required; absolute)")
             c.add_argument("--kit", metavar="DIR", help=f"with --arm: the kit's git repository (default: this kit, {KIT})")
+    stop = sub.add_parser("stop", help="stop both types and list their discarded workspaces for deletion")
+    stop.add_argument("--repo", default=".", metavar="DIR")
+    launch = sub.add_parser("launch", help="start a prepared run only after successful preflight")
+    launch.add_argument("run", metavar="ARM-N")
+    launch.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE)
+    launch.add_argument("--repo", default=".", metavar="DIR")
+    launch.add_argument("--decisions", metavar="FILE")
     wd = sub.add_parser("withdraw", help="record the leave's withdrawal: in the deletion inventory, then in the record")
     wd.add_argument("decision", metavar="D-NN", help="the register decision that withdraws the leave")
     wd.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
@@ -7160,6 +7171,18 @@ def main(argv=None, today=None):
         a.kit = KIT
     if a.cmd in ("eligibility", "prepare", "group"):
         return {"eligibility": cmd_eligibility, "prepare": cmd_prepare, "group": cmd_group}[a.cmd](a, today)
+    if a.cmd in ("stop", "launch"):
+        sys.modules.setdefault("replay", sys.modules[__name__])
+        import replay_lifecycle
+        try:
+            if a.cmd == "stop":
+                return replay_lifecycle.stop(a.repo)
+            replay_lifecycle.launch(a)
+            print(f"started {a.assessment} {a.run}")
+            return 0
+        except (replay_lifecycle.LifecycleError, OSError, PublishError) as exc:
+            print(f"{a.cmd}: {exc}", file=sys.stderr)
+            return 1
     if a.cmd == "withdraw":
         return cmd_withdraw(a, today)
     if a.cmd == "reauthorize":
