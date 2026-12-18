@@ -1698,11 +1698,22 @@ def catalogue_ids(data):
     section = None
     lines = []
     fence = None
+    comment = False
     for line in data.decode("utf-8").splitlines():
-        stripped = line.strip()
+        # Markdown allows up to three leading spaces. Indented examples are data,
+        # including any apparent headings, table rows and fence markers in them.
+        if comment:
+            comment = "-->" not in line
+            continue
+        if re.match(r"^ {4}|^ {0,3}\t", line):
+            continue
+        stripped = line.strip(" \t")
         if fence:
             if stripped.startswith(fence) and not stripped.strip(fence[0]):
                 fence = None
+            continue
+        if stripped.startswith("<!--"):
+            comment = "-->" not in stripped
             continue
         marker = re.match(r'^~{3,}|^`{3,}', stripped)
         if marker:
@@ -1717,7 +1728,7 @@ def catalogue_ids(data):
                 section = False
         elif section and stripped:
             lines.append(stripped)
-    if section is None or not lines or fence:
+    if section is None or not lines or fence or comment:
         raise ValueError
     ids = set()
     head = recordcheck.cells(lines[0])
@@ -1740,9 +1751,25 @@ def catalogue_ids(data):
             if not entry:
                 continue
             match = re.match(r"^#{3,4} (E-[0-9]{2,4})\b", entry)
-            body = entry.partition("\n")[2]
-            if not match or not all(re.search(pattern, body, re.I) for pattern in
-                                    (r"checked at|window", r"\bresult\b", r"\blimits?\b")):
+            if not match:
+                raise ValueError
+            fields = set()
+            for line in entry.splitlines()[1:]:
+                # A field must have a value on its own line. A reference to the
+                # field in prose, or the next label on another line, cannot supply it.
+                label, _, value = re.sub(r"^[-*+]\s+", "", line).partition(":")
+                if label.startswith("**"):
+                    label = label[2:]
+                    if label.endswith("**"):
+                        label = label[:-2]
+                    elif value.startswith("**"):
+                        value = value[2:]
+                    else:
+                        continue
+                if value.strip():
+                    fields.add(label.strip().lower())
+            if (not fields.intersection({"checked at", "window", "data window"})
+                    or "result" not in fields or not fields.intersection({"limit", "limits"})):
                 raise ValueError
             ids.add(match[1])
     return sorted(ids)

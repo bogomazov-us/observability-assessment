@@ -529,8 +529,10 @@ To write another, the person deletes both, under the leave.
 Under the engagement lock, `snapshot` reads the type's `stage-4-notes.md` from the reference
 commit, under `sre/` for SRE. Use a level-two Evidence catalog heading (or Appendix A.
 Evidence catalog as in the stage report template). Give each definition a level-three or
-level-four E-ID heading with window or checked time, result and limits, or use the catalogue
-table with Id first and these columns filled. A header and separator without rows declare
+level-four E-ID heading. Fill in `Window:` (or `Data window:` or `Checked at:`), `Result:`
+and `Limits:`, with the value on the same line as each label. Bullet lists are supported.
+Alternatively, use the catalogue table with Id first and these columns filled.
+Fenced and indented code blocks are examples and supply no definitions. A header and separator without rows declare
 an empty catalogue. Citations in prose, results, examples or findings add no IDs.
 
 The same publication writes [reference-evidence.yml](../schemas/replay-reference-evidence.schema.yml)

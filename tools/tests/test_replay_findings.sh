@@ -105,7 +105,30 @@ table = b"""## Evidence catalogue
 """
 row = b"| E-402 | today | private E-111 | one day |\n"
 assert replay.catalogue_ids(table + row * 2 + row.replace(b"402", b"401")) == ["E-401", "E-402"]
-for invalid in (table + b"| E-4xx | today | result | limits |", table + b"| E-401 |", b"## Evidence catalog"):
+heading = b"## Evidence catalog\n### E-401\nWindow: today\nResult: ok\nLimits: none\n\n"
+example = b"### E-999\nWindow: test\nResult: test\nLimits: test\n"
+for indent in (b"    ", b"\t", b"  \t"):
+    assert replay.catalogue_ids(heading + b"".join(indent + line for line in example.splitlines(True))) == ["E-401"]
+    assert replay.catalogue_ids(table + row + b"\n" + indent + row.replace(b"402", b"999")) == ["E-402"]
+assert replay.catalogue_ids(heading + b"<!--\n" + example + b"-->\n") == ["E-401"]
+assert replay.catalogue_ids(b"""## Appendix A. Evidence catalog
+### E-401
+- Checked at: today
+- Data window: yesterday
+- Result: ok
+- Limits: one day
+
+    sample query
+### E-402
+- **Window:** today
+- **Result:** ok
+- **Limits:** one day
+""") == ["E-401", "E-402"]
+for invalid in (heading.replace(b"today", b" "), heading.replace(b"ok", b""), heading.replace(b"none", b""),
+                heading.replace(b"Result: ok", b"See result elsewhere"), table + row.replace(b"today", b" "),
+                heading.replace(b"Result: ok", b"    Result: example"),
+                heading.replace(b"Result: ok", b"- **Result:**"),
+                table + b"| E-4xx | today | result | limits |", table + b"| E-401 |", b"## Evidence catalog"):
     try:
         replay.catalogue_ids(invalid)
     except ValueError:

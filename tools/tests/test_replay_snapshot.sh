@@ -316,7 +316,9 @@ clean
 # D14: change only the pinned tree. The worktree still holds the populated catalogue.
 notes=assessment/stage-4-notes.md
 refuses "missing catalogue" RS32 "$notes" input "$(ct "$(without reference "$notes")" missing input)"
-for payload in 'not a catalogue' '## Evidence catalog\n| Id | Result |\n|---|---|\n| broken | secret |' '\377'; do
+for payload in 'not a catalogue' '## Evidence catalog\n### E-401\nWindow:\nResult:\nLimits:\n' \
+  '## Evidence catalog\n| Id | Window | Result | Limits |\n|---|---|---|---|\n| E-401 | today |  | none |' \
+  '## Evidence catalog\n| Id | Result |\n|---|---|\n| broken | secret |' '\377'; do
   blob="$(printf '%b\n' "$payload" | G hash-object -w --stdin)"
   refuses "invalid catalogue" RS32 "$notes" input "$(ct "$(indexed reference "100644,$blob,$notes")" invalid input)"
 done
