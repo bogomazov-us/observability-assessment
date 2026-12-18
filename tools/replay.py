@@ -1156,9 +1156,10 @@ MANIFEST_RULES = {
 class PublishError(Exception):
     """Writing failed: message, and the paths this invocation made that could not be removed."""
 
-    def __init__(self, message, residual):
+    def __init__(self, message, residual, moved=None):
         super().__init__(message)
         self.residual = residual
+        self.moved = moved  # why a folder written in is not where it was opened, when that is so
 
 
 def supplied_arg(text):
@@ -2849,7 +2850,9 @@ def boundary_refusals(m, assessment, combined, good, rows):
 
 
 # Publishing by handle: a snapshot is written only relative to folders opened and checked
-# (open_folder()), so every file lands in the folders registered, wherever they are moved meanwhile.
+# (open_folder()), so every file lands in the folders registered, wherever they are moved meanwhile;
+# every folder it writes in is checked to be still at its path at each checkpoint, and its undo
+# removes only the objects it made, by their identity (write_snapshot()).
 WRITE_FD = DIR_FD and all(f in os.supports_dir_fd for f in (os.mkdir, os.rename, os.link, os.unlink, os.rmdir))
 
 
@@ -2879,28 +2882,43 @@ def where_now(fd):
     return path if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) else None
 
 
-def remove_tree(dir_fd, name):
+def remove_tree(dir_fd, name, ident=None):
     """Remove the folder name in dir_fd and what it holds, each entry by handle and never through
-    a link (a link is removed, never followed). Errors are left to the caller's check."""
+    a link (a link is removed, never followed); when ident is given, only if the folder opened is
+    that one (device, inode). Never raises: [why each part could not be removed or listed], so
+    the caller goes on with the rest of its cleanup and reports what is left."""
+    errors = []
     try:
         fd = os.open(name, FOLDER_FLAGS, dir_fd=dir_fd)
-    except OSError:
-        return
+    except OSError as e:
+        return [f"{name} cannot be opened to be removed ({e.strerror or e})"]
     try:
-        for e in list(os.scandir(fd)):
+        try:
+            st = os.fstat(fd)
+        except OSError as e:
+            return [f"{name} cannot be checked ({e.strerror or e})"]
+        if ident is not None and (st.st_dev, st.st_ino) != ident:
+            return [f"{name} is another folder than the one made: it is left as it is"]
+        try:
+            entries = list(os.scandir(fd))
+        except OSError as e:
+            return [f"{name} cannot be listed ({e.strerror or e})"]
+        for e in entries:
             try:
                 if e.is_dir(follow_symlinks=False):
-                    remove_tree(fd, e.name)
+                    errors += [f"{name}/{x}" for x in remove_tree(fd, e.name)]
                 else:
                     os.unlink(e.name, dir_fd=fd)
-            except OSError:
-                pass
+            except OSError as x:
+                errors.append(f"{name}/{e.name} cannot be removed ({x.strerror or x})")
     finally:
         os.close(fd)
-    try:
-        os.rmdir(name, dir_fd=dir_fd)
-    except OSError:
-        pass
+    if not errors:
+        try:
+            os.rmdir(name, dir_fd=dir_fd)
+        except OSError as e:
+            errors.append(f"{name} cannot be removed ({e.strerror or e})")
+    return errors
 
 
 def fresh_name(dir_fd, prefix, make):
@@ -2943,13 +2961,21 @@ def write_snapshot(store, root, snap, text, seen, still=None):
     replay_dir = os.path.join(root, "replay")
     in_repo = os.path.join(replay_dir, sub) if sub else replay_dir
     target = os.path.join(root, *MANIFESTS[t].split("/"))
-    fds, where = [], {}  # the folders opened (closed at the end) and the path each was registered at
-    made = []  # [parent descriptor, name, is a folder], latest last
+    fds, where, idents = [], {}, {}  # the folders opened (closed at the end), the path each is expected at, its identity
+    made = []  # [parent descriptor, name, is a folder, (device, inode), its own descriptor or None], latest last
 
     def opened(fd, path):
         fds.append(fd)
         where[fd] = path
+        st = os.fstat(fd)
+        idents[fd] = (st.st_dev, st.st_ino)
         return fd
+
+    def note(parent, name, is_dir, fd):
+        st = os.fstat(fd)
+        made.append([parent, name, is_dir, (st.st_dev, st.st_ino), fd if is_dir else None])
+
+    note_made = note
 
     def folder(parent, name, path, note=True):
         """name in the folder parent, made when absent (noted unless it is inside a folder noted
@@ -2959,11 +2985,11 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             raise OSError(f"{path}: {why}")
         if got is None:
             os.mkdir(name, 0o700, dir_fd=parent)
-            if note:
-                made.append([parent, name, True])
         fd, why = sub_folder(parent, name, path, seen)
         if why or fd is None:
             raise OSError(why or f"{path} does not exist")
+        if got is None and note:
+            note_made(parent, name, True, fd)
         return opened(fd, path)
 
     def shown(parent, name):
@@ -2974,27 +3000,68 @@ def write_snapshot(store, root, snap, text, seen, still=None):
         return (f"{registered} (its folder is no longer there: it is now at {now})" if now else
                 f"{registered} (its folder is no longer there, and where it is now cannot be told)")
 
-    def check(when):
+    def moved(when):
+        """Why a folder of the publication is not where it is expected: the repository or the
+        store at its path (still()), or any folder opened here (replay/, the type's folders,
+        the stage-4 folder and the folders under it) no longer the one opened. None when all
+        hold."""
         why = still(when) if still is not None else None
+        if why:
+            return why
+        for fd, path in where.items():
+            try:
+                st = os.stat(path, follow_symlinks=False)
+                same = (st.st_dev, st.st_ino) == idents[fd] and os.path.realpath(path) == path
+            except OSError:
+                same = False
+            if not same:
+                return (f"{path} is not the folder the publication opened (another one is there now, or none; "
+                        f"found {when})")
+        return None
+
+    def check(when):
+        why = moved(when)
         if why:
             raise Moved(why)
 
     def undo(e):
+        """Remove what this invocation made, latest first, each only if its name still holds the
+        object made (device, inode); never raises. What is not removed is named, with why: a
+        failure to remove or list it, another object now at its name (left as it is), or the
+        object made no longer at its name (moved or deleted by someone else: never taken for
+        removed, its location given when it can be told)."""
         residual = []
-        for parent, name, is_dir in reversed(made):
-            if is_dir:
-                remove_tree(parent, name)
-            else:
-                try:
-                    os.unlink(name, dir_fd=parent)
-                except FileNotFoundError:
-                    pass
-                except OSError:
-                    pass
-            got, why = entry_in(parent, name)
-            if why or got is not None:
-                residual.append(shown(parent, name))
-        raise PublishError(str(e), residual) from e
+        for parent, name, is_dir, ident, own in reversed(made):
+            try:
+                got, why = entry_in(parent, name)
+                if why:
+                    residual.append(f"{shown(parent, name)} ({why})")
+                    continue
+                if got is None or got[:2] != ident:
+                    now = where_now(own) if own is not None else None
+                    residual.append(
+                        f"{shown(parent, name)} ("
+                        + ("another object is at its name now, left as it is; " if got is not None else "")
+                        + ("the one made is no longer at its name: "
+                           + (f"it is now at {now}" if now else "whether and where it remains cannot be told")
+                           + ")"))
+                    continue
+                errors = remove_tree(parent, name, ident) if is_dir else []
+                if not is_dir:
+                    try:
+                        os.unlink(name, dir_fd=parent)
+                    except OSError as x:
+                        errors.append(f"{name} cannot be removed ({x.strerror or x})")
+                got, why = entry_in(parent, name)
+                if why or got is not None or errors:
+                    residual.append(f"{shown(parent, name)} ({'; '.join(errors or [why or 'still there'])})")
+            except Exception as x:  # a cleanup failure never hides the original one, nor stops the rest
+                residual.append(f"{os.path.join(where.get(parent, '?'), name)} (its removal failed: {x})")
+        try:
+            why = str(e) if isinstance(e, Moved) else moved("after the failure")
+        except Exception as x:
+            why = f"whether the folders are still where they were opened cannot be checked after the failure ({x})"
+        raise PublishError(str(e), residual, why) from e
 
     try:
         try:
@@ -3008,8 +3075,8 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             opened(rfd, replay_dir)
             tfd = folder(sfd, sub, in_store) if sub else sfd
             tmp = fresh_name(tfd, f".{STORE_STAGE}.", lambda n: os.mkdir(n, 0o700, dir_fd=tfd))
-            made.append([tfd, tmp, True])
             top = opened(os.open(tmp, FOLDER_FLAGS, dir_fd=tfd), os.path.join(in_store, tmp))
+            note(tfd, tmp, True, top)
             write_at(top, INCOMPLETE, b"", 0o600)
             for base, items in ((SNAPSHOT_DIR, snap.files), (REFERENCE_DIR, snap.reference)):
                 inner = {"": folder(top, base, os.path.join(where[top], base), note=False)}
@@ -3028,11 +3095,15 @@ def write_snapshot(store, root, snap, text, seen, still=None):
                 raise FileExistsError(f"{final} appeared while the snapshot was written")
             os.rename(tmp, STORE_STAGE, src_dir_fd=tfd, dst_dir_fd=tfd)
             made[[m[1] for m in made].index(tmp)][1] = STORE_STAGE
+            old = os.path.join(in_store, tmp)
+            for fd, path in list(where.items()):  # the folders under it are expected under its new name now
+                if path == old or path.startswith(old + os.sep):
+                    where[fd] = final + path[len(old):]
             mfd = folder(rfd, sub, in_repo) if sub else rfd
 
             def manifest_file(name):
                 fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=mfd)
-                made.append([mfd, name, False])
+                note(mfd, name, False, fd)
                 with os.fdopen(fd, "wb") as f:
                     f.write(text.encode("utf-8"))
                     f.flush()
@@ -3041,9 +3112,9 @@ def write_snapshot(store, root, snap, text, seen, still=None):
             part = fresh_name(mfd, ".manifest.", manifest_file)
             name = posixpath.basename(MANIFESTS[t])
             os.link(part, name, src_dir_fd=mfd, dst_dir_fd=mfd, follow_symlinks=False)
-            made.append([mfd, name, False])
+            made.append([mfd, name, False, made[-1][3], None])  # the same file, linked to its name
             os.unlink(part, dir_fd=mfd)
-            made.remove([mfd, part, False])
+            made[:] = [m for m in made if not (m[0] == mfd and m[1] == part)]
             check("before the marker is removed")
             os.unlink(INCOMPLETE, dir_fd=top)
             check("after the snapshot was published")
@@ -3185,8 +3256,9 @@ def snapshot_locked(a, today, retention, seen):
                                           "is written"), file=sys.stderr)
         return 1
     # The copy goes where the store was registered: the repository the lock is held on and the
-    # store note_store() checked (their identities in seen), looked at again just before and just
-    # after the copy (RS31); write_snapshot() itself works by path in between.
+    # store note_store() checked (their identities in seen), looked at just before the copy (RS31);
+    # write_snapshot() then works by handle in those folders, checks every folder it writes in at
+    # each checkpoint, and undoes the publication there when one has moved.
     why = copy_target_refusal(retention, held.root, seen, "before the copy")
     if why:
         print(Refusal("snapshot", "RS31", f"{why}: nothing is copied"), file=sys.stderr)
@@ -3201,7 +3273,7 @@ def snapshot_locked(a, today, retention, seen):
         else:
             left = "what it had written is removed"
         moved = isinstance(e.__cause__, Moved)
-        why = str(e) if moved else copy_target_refusal(retention, held.root, seen, "after the failure")
+        why = e.moved
         if why:  # the folders written in (by handle) are not at their paths: said, never hidden
             print(Refusal("snapshot", "RS31", f"{why}: the snapshot was written only in the folders registered, "
                                               f"by handle, and undone there: {left}"), file=sys.stderr)

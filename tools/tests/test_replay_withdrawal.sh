@@ -47,6 +47,9 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 # the store PATH is moved to PATH.old and an empty folder made in its place: as the marker is
 # created (write), right after the stage-4 folder is renamed into place (rename), at the
 # manifest's link, which then fails (link), or right after the marker is removed (marker).
+# MOVE_AT_RENAME="SRC|DEST|MODE": right after the stage-4 folder is renamed into place, SRC is
+# moved to DEST; MODE copy puts a copy back at SRC, empty an empty folder, move nothing.
+# DENY_SCANDIR=GLOB: listing a folder opened at a path matching GLOB fails (EIO).
 # READ_LOG=FILE: each call of a function that reads retained data appends its name to FILE.
 cat >"$T/drive.py" <<'PY'
 import datetime, errno, fcntl, fnmatch, os, sys
@@ -85,6 +88,17 @@ def o_rename(a, b, *, src_dir_fd=None, dst_dir_fd=None):
     got = real_rename(a, b, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
     if os.fsdecode(b) == "stage-4":
         swap_store("rename")
+        spec = os.environ.get("MOVE_AT_RENAME")
+        if spec:
+            src, dest, mode = spec.split("|")
+            if not os.path.lexists(dest):
+                real_rename(src, dest)
+                if mode == "copy":
+                    import shutil
+                    shutil.copytree(dest, src, symlinks=True)
+                elif mode == "empty":
+                    real_mkdir(src)
+                    open(os.path.join(src, "foreign"), "w").write("not the snapshot's\n")
     return got
 real_unlink, real_fsync = os.unlink, os.fsync
 def o_unlink(p, *, dir_fd=None):
@@ -123,6 +137,12 @@ def o_lstat(p, *a, **k):
     return real_lstat(p, *a, **k)
 os.link, os.rename, os.unlink, os.fsync, os.mkdir, os.open = o_link, o_rename, o_unlink, o_fsync, o_mkdir, o_open
 os.lstat = o_lstat
+real_scandir = os.scandir
+def o_scandir(p=".", *a, **k):
+    if isinstance(p, int) and hit("DENY_SCANDIR", fdpath(p)):
+        raise OSError(errno.EIO, "Input/output error (injected)")
+    return real_scandir(p, *a, **k)
+os.scandir = o_scandir
 if os.environ.get("DENY_GIT"):
     import subprocess
     real_run = subprocess.run
@@ -293,6 +313,7 @@ mkdir -p "$E/replay"
 R="$E/replay/retention.yml"
 INV="$E/replay/inventory.yml"
 STORE="$T/store"; mkdir -p "$STORE"; STORE="$(cd "$STORE" && pwd -P)"
+TP="$(cd "$T" && pwd -P)"   # T, canonical (as the tool names paths)
 WS="$T/runner"; mkdir -p "$WS"; WS="$(cd "$WS" && pwd -P)"
 dev() { python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_dev)' "$1"; }
 DEV="$(dev "$STORE")"; WDEV="$(dev "$WS")"
@@ -1382,9 +1403,9 @@ only RA09 RM07  # RM07 is named inside RA09
 # the copy goes where the store was registered
 base; fresh_store; rm -f "$E/replay/manifest.yml"
 AFTER_NOTE=store snap
-has RS31 "the store $STORE is not the folder registered in the inventory" && [ -z "$(ls -A "$STORE")" ] && [ -z "$(ls -A "$STORE.old")" ] \
+has RS31 "the store $STORE is not the folder registered in the inventory (another folder is there now; found before the copy): nothing is copied" && [ -z "$(ls -A "$STORE")" ] && [ -z "$(ls -A "$STORE.old")" ] \
   && [ ! -e "$E/replay/manifest.yml" ] && inv_has "len(doc['stores']) == 1" \
-  && ok E-270 "the store replaced between its registration and the copy: RS31, nothing copied into either" || ko E-270 "store swap: $out"
+  && ok E-270 "the store replaced between its registration and the copy: RS31 before the copy, no publication attempted, nothing copied into either" || ko E-270 "store swap: $out"
 only RS31
 if [ -e "$STORE.old" ]; then rm -rf "$STORE"; mv "$STORE.old" "$STORE"; fi
 base; fresh_store; rm -f "$E/replay/manifest.yml"
@@ -1403,6 +1424,39 @@ has RS31 "found after the failure): the snapshot was written only in the folders
   && ok E-283 "the store moved, then the publication fails (PublishError): RS31 and RS12, undone in the registered folder, nothing left in either" || ko E-283 "store moved, failed: $out; $(find "$STORE" "$STORE.old")"
 only RS12 RS31
 if [ -e "$STORE.old" ]; then rm -rf "$STORE"; mv "$STORE.old" "$STORE"; fi
+# every folder the publication writes in is checked, not only the roots
+base; fresh_store; rm -f "$E/replay/manifest.yml"; sbefore="$(fp "$STORE")"
+MOVE_AT_RENAME="$E/replay|$E/replay.old|copy" snap
+has RS31 "$E/replay is not the folder the publication opened" && [ ! -e "$E/replay/manifest.yml" ] && [ ! -e "$E/replay.old/manifest.yml" ] \
+  && [ ! -e "$STORE/stage-4" ] && [ -z "$(find "$E/replay" "$E/replay.old" "$STORE" -name '*.partial*')" ] \
+  && grep -qF "what it had written is removed" <<<"$out" \
+  && ok E-295 "replay/ moved while the snapshot is published (the repository and the store unchanged): RS31, undone in the folders opened, nothing left" || ko E-295 "replay moved: $out"
+only RS31
+if [ -e "$E/replay.old" ]; then rm -rf "$E/replay"; mv "$E/replay.old" "$E/replay"; fi
+base; fresh_store; rm -f "$E/replay/manifest.yml"; rm -rf "$TP/moved-stage-4"
+MOVE_AT_RENAME="$STORE/stage-4|$TP/moved-stage-4|move" snap
+has RS31 "$STORE/stage-4 is not the folder the publication opened" \
+  && grep -F ": RS31 " <<<"$out" | grep -qF "$STORE/stage-4 (the one made is no longer at its name: it is now at $TP/moved-stage-4)" \
+  && [ -d "$TP/moved-stage-4/snapshot" ] && [ ! -e "$E/replay/manifest.yml" ] && ! grep -qF "what it had written is removed" <<<"$out" \
+  && ok E-296 "the stage-4 folder made, moved away during the publication: RS31; never taken for removed, named where it is now, nothing deleted there" || ko E-296 "stage-4 moved: $out"
+only RS31
+chmod -R u+w "$TP/moved-stage-4"; rm -rf "$TP/moved-stage-4"
+base; fresh_store; rm -f "$E/replay/manifest.yml"; rm -rf "$TP/moved-stage-4"
+MOVE_AT_RENAME="$STORE/stage-4|$TP/moved-stage-4|empty" snap
+grep -F ": RS31 " <<<"$out" | grep -qF "$STORE/stage-4 (another object is at its name now, left as it is; the one made is no longer at its name: it is now at $TP/moved-stage-4)" \
+  && [ "$(cat "$STORE/stage-4/foreign")" = "not the snapshot's" ] && [ -d "$TP/moved-stage-4/snapshot" ] \
+  && ok E-297 "the stage-4 folder made, replaced by another during the publication: the other left as it is, the one made named where it is" || ko E-297 "stage-4 replaced: $out"
+only RS31
+chmod -R u+w "$TP/moved-stage-4"; rm -rf "$TP/moved-stage-4" "${STORE:?}/stage-4"
+# a cleanup failure (a folder made that cannot be listed) never hides the original failure, nor stops the rest
+base; fresh_store; rm -f "$E/replay/manifest.yml"
+DENY_LINK="*/replay/manifest.yml" DENY_SCANDIR="*/stage-4" snap
+has RS12 "the snapshot cannot be written ([Errno 13] Permission denied" \
+  && grep -F ": RS12 " <<<"$out" | grep -qF "these could not be removed and are left: $STORE/stage-4 (stage-4 cannot be listed (Input/output error (injected)))" \
+  && [ -d "$STORE/stage-4" ] && [ -z "$(find "$E/replay" -name '*.partial*')" ] && [ ! -e "$E/replay/manifest.yml" ] \
+  && ok E-298 "the undo cannot list the stage-4 folder it made: the original failure kept, the rest cleaned up, the folder named as left (RS12)" || ko E-298 "scandir in cleanup: $out"
+only RS12
+chmod -R u+w "$STORE"; rm -rf "${STORE:?}/stage-4"
 for at in write marker; do
   base; fresh_store; rm -f "$E/replay/manifest.yml"
   SWAP_STORE="$STORE" SWAP_STORE_AT=$at snap

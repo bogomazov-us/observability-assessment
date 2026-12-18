@@ -478,14 +478,26 @@ Every step works by handle (story 1.2a): the store and `replay/` are opened as t
 registered (the store as the inventory's entry was checked, the repository and `replay/` as the
 lock found them), never through a link, and every folder, file, rename, link and removal is made
 relative to them. The snapshot lands in the registered folders and nowhere else, wherever they are
-moved meanwhile. Before the rename into place, before the marker is removed and after it, the
-repository must still be the folder locked and the store, at its path, the folder registered;
-otherwise the publication is undone in those folders, by the same handles, and refuses (RS31).
+moved meanwhile. Before the rename into place, before the marker is removed, after it, and after a
+failure, the repository must still be the folder locked, the store, at its path, the folder
+registered, and every folder the publication writes in (`replay/`, the type's folders in the store
+and under `replay/`, the stage-4 folder and the folders under it) still the folder opened at the
+path it is expected at; otherwise the publication is undone, by the same handles, and refuses
+(RS31).
 
-If a step fails, the tool removes what this invocation made, and only that, by the same handles,
-and refuses with RS12 (with RS31 too when the folders are no longer at their paths). When something
-it made cannot be removed, RS12 names each one left behind where it is now, for the person to
-delete under the leave. When nothing is left, it says that what it had written is removed.
+If a step fails, or a folder has moved, the tool undoes what this invocation made, latest first,
+and only that: it records the identity (device, inode) of each object it makes, and removes one
+only while its name still holds that object. The outcome is one of three, and RS12 (RS31 too when
+a folder moved) says which:
+
+- **Rolled back.** Every object made was removed at its name: it says that what it had written is
+  removed.
+- **Rolled back in part.** An object made could not be removed (a removal or a listing failed): it
+  is named, where it is now, with why, for the person to delete under the leave. The cleanup goes
+  on with the rest, and the original failure is the one reported.
+- **Not established.** The name holds another object now (it is left as it is), or the object made
+  is no longer at its name (moved or deleted by someone else): it is never taken for removed; it is
+  named, with where the object is now when that can be told.
 
 An interruption between the steps (a crash, a killed process) leaves the marker in place, or one
 half without the other, or a temporary file. The next `snapshot` refuses such an incomplete
@@ -581,7 +593,7 @@ workspace.
 | RS28 | `--decisions` names one of the other type's files, or a folder holding one |
 | RS29 | The engagement's replay lock cannot be taken: another command holds it past the wait, or this system cannot lock (no `flock`, or no way to open a folder without following a link); or, once it is held, the repository is no longer the folder locked (story 2.4; "One publication at a time") |
 | RS30 | The store cannot be recorded in the deletion inventory before the snapshot is written: the inventory cannot be read or is not whole, the store cannot be checked, or the entry cannot be written or flushed to disk; an entry found already is not on the store's device now or cannot be flushed to disk again; the store's data not purged is recorded on another device; the inventory it appends to does not continue the copy committed at HEAD (RI11); the store is not the folder checked (story 1.2a) |
-| RS31 | The repository is not the folder the lock is held on, or the store at its path is not the folder registered in the inventory (another folder, a link): before the copy (nothing is copied), or at a check during the publication, which works by handle in the registered folders and is undone there (what could not be removed is named where it is now) (story 1.2a) |
+| RS31 | The repository is not the folder the lock is held on, the store at its path is not the folder registered in the inventory (another folder, a link), or a folder the publication writes in (`replay/`, a type's folder, the stage-4 folder or one under it) is no longer the one opened at its path: before the copy (nothing is copied), or at a check during the publication or after its failure, which works by handle and is undone there by identity (rolled back, in part, or not established, each object left named where it is now) (story 1.2a) |
 
 Every reason found is reported. RS21 to RS28 are story 2.5's (RS27 and RS28 came from its review): the plan first proposed RS13 to
 RS17 for the first five, ids story 2.2 had already given, so they took the next free numbers. The
@@ -1051,8 +1063,9 @@ device against that leave's entry.
   in either copy (RS30, RI10, RW09, RA12, RP08). The snapshot's copy itself works by handle, from
   the store `note_store()` registered (device and inode, never through a link) and `replay/` as
   the lock found them ("Publication in two steps"): it writes nothing anywhere else, and a store
-  or repository no longer at its path, before the copy or at any check during it, refuses with
-  nothing left (RS31).
+  or repository, or any folder the publication writes in, no longer at its path, before the copy or
+  at any check during it, refuses (RS31), and the undo says whether it rolled back, in part, or
+  could not establish it ("Publication in two steps").
   Every writer checks continuity with HEAD on the very inventory it appends to (RI11; RS30 for the
   snapshot), not only on the one its retention check read.
 - **Path-based checks have limits.** `purge-check` sees only what the paths and devices recorded
