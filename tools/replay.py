@@ -4966,6 +4966,9 @@ def inventory_refusals(doc, root=None):
             if x in pending and x not in settled and x not in p.get("resolved", []):
                 out.append(("RI03", f"purges entry {n} confirms {x} deleted, whose preparation is not settled, "
                                     "without reconciling it"))
+            if x in settled and as_day(p["date"]) < settled[x]:
+                out.append(("RI03", f"purges entry {n} confirms {x} deleted on {as_day(p['date'])}, before its "
+                                    f"preparation was settled ({settled[x]})"))
         for x in p.get("resolved", []):
             if x not in pending:
                 out.append(("RI03", f"purges entry {n} reconciles {x}, which has no preparation pending"))
@@ -6919,8 +6922,10 @@ def preparation_note(retention, seen, part, entry):
     """An entry appended to the deletion inventory's part (pending, settled, cleanups) under the
     engagement's lock, on the inventory as read now, which must continue its copy at HEAD; the
     whole inventory checked before it is written (write_inventory()). (None, False) when it is
-    recorded durably; else (why, uncertain): uncertain when it may be published (Indeterminate),
-    False when it is established that it is not written."""
+    recorded durably; else (why, uncertain): uncertain when it may be published (Indeterminate,
+    or a failure after which the inventory cannot be read again), "published" when the write
+    failed yet the inventory read again holds the entry (whether that survives a crash is not
+    established), False only when the inventory read again shows it is not written."""
     root = retention.root
     inv, ident, why = read_inventory(root, seen)
     if why:
@@ -6933,7 +6938,17 @@ def preparation_note(retention, seen, part, entry):
     try:
         leftovers_note(write_inventory(root, doc, ident, seen))
     except PublishError as e:
-        return publish_failure(e), isinstance(e, Indeterminate)
+        if isinstance(e, Indeterminate):
+            return publish_failure(e), True
+        # A failure is "not written" only when the inventory read again shows it: an error can
+        # arrive after the rename took effect, as for the ledger.
+        again, _, why = read_inventory(root, seen)
+        if why:
+            return (f"{e}; whether it was published cannot be told: the inventory cannot be read again "
+                    f"({why[0][0]} {why[0][1]})"), True
+        if entry in (again or {}).get(part, []):
+            return f"{e}; yet the inventory read again holds it", "published"
+        return publish_failure(e), False
     return None, False
 
 
@@ -6976,12 +6991,13 @@ def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
     why, uncertain = preparation_note(retention, seen, "pending", {"path": canonical, "assessment": t, "run": run,
                                                                     "recorded": day.isoformat()})
     if why:
+        known = {"published": "; the inventory read again holds it pending, so purge-check refuses (RP10) until a "
+                              f"person gives --resolved {canonical}",
+                 True: "; whether it is recorded pending is not established: if it is, purge-check refuses (RP10) "
+                       f"until a person gives --resolved {canonical}"}.get(uncertain, "")
         print(Refusal(canonical, "RL10", f"the preparation cannot be recorded as pending in {INVENTORY} ({why}): "
                                          f"nothing is made at {canonical}; it stays registered, and the run id {run} "
-                                         "is never given again" + (
-                                             "; whether it is recorded pending is not established: if it is, "
-                                             f"purge-check refuses (RP10) until a person gives --resolved {canonical}"
-                                             if uncertain else "")), file=sys.stderr)
+                                         f"is never given again{known}"), file=sys.stderr)
         return 1
     entry = {"run": run, "assessment": t, "arm": arm, "kit_version": kit["version"], "kit_commit": kit["commit"],
              "kit_tree": kit["tree"], "workspace": canonical,
@@ -6998,6 +7014,9 @@ def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
         why, uncertain = settle_preparation(retention, seen, t, run, canonical, outcome, day)
         if why is None:
             return ""
+        if uncertain == "published":
+            return (f" The settlement ({outcome}) is in {INVENTORY} as read again, though its write reported a "
+                    f"failure ({why}): whether it survives a crash is not established.")
         if uncertain:
             return (f" Whether the settlement ({outcome}) is recorded in {INVENTORY} is not established ({why}): if "
                     f"it is not, the preparation is pending and purge-check refuses (RP10) until a person gives "
@@ -7019,7 +7038,7 @@ def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
             left = (f"; what could not be removed is left: {'; '.join(e.residual)}; "
                     + (f"it is recorded in the inventory as an unresolved cleanup: purge-check refuses (RP10) until "
                        f"a person deletes it and gives --resolved {canonical}" if why is None else
-                       f"{'whether it is recorded in the inventory is not established' if uncertain else 'it could not be recorded in the inventory'} "
+                       f"{ {'published': 'it is in the inventory as read again, though its write failed', True: 'whether it is recorded in the inventory is not established'}.get(uncertain, 'it could not be recorded in the inventory')} "
                        f"({why}); either way the preparation stays pending there, never settled, so purge-check "
                        f"refuses (RP10) until a person deletes it and gives --resolved {canonical}"))
         print(Refusal(canonical if rule in ("RL08", "RL09", "RL10") else where, rule,

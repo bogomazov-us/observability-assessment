@@ -52,6 +52,8 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 #                          (and, with MOVE_WS_REPLACE=1, an empty folder made at SRC)
 #   SETTLE_EVENT=flush     the settlement's inventory is renamed in place, then flushing replay/
 #                          fails (EIO): published, durability uncertain
+#   NOTE_IO=PART           the inventory write recording PART (pending, settled, cleanups) takes
+#                          effect (renamed in place), then reports an I/O error
 #   MOVE_RUNNER=PATH       at the 5th write_at(), the runner folder is moved to PATH and an empty
 #                          folder made in its place
 cat >"$T/drive.py" <<'PY'
@@ -175,6 +177,16 @@ if env("MOVE_WS"):
             return got
         return f
     os.rename, os.link = mover(os.rename), mover(os.link)
+if env("NOTE_IO"):
+    import inspect
+    real_rename3 = os.rename
+    def n_rename(a, b, **kw):
+        got = real_rename3(a, b, **kw)
+        if b == "inventory.yml" and any(f.function == "preparation_note" and f.frame.f_locals.get("part") == env("NOTE_IO")
+                                        for f in inspect.stack()):
+            raise OSError(5, "injected: I/O error after the rename")
+        return got
+    os.rename = n_rename
 if env("SETTLE_EVENT") == "flush":
     import inspect, stat as _st
     real_rename2, real_fsync2, armed = os.rename, os.fsync, [False]
@@ -1058,6 +1070,21 @@ SETTLE_EVENT=flush arm baseline
 [ $code -eq 0 ] && grep -qF "Whether the settlement (prepared) is recorded in replay/inventory.yml is not established" <<<"$out" \
   && ! grep -qF "stays pending" <<<"$out" && [ "$(state "$W14")" = prepared ] \
   && ok P-102 "a settlement published whose flush fails: said to be uncertain, never said to be pending (it is in the inventory)" || ko P-102 "settle uncertain: $(state "$W14") $out"
+n="$(next_id)"; W15="$R/observability-baseline-$n"
+NOTE_IO=settled arm baseline
+rp_out="$out"; rp_code=$code
+rp purge-check --repo "$E"
+[ $rp_code -eq 0 ] && grep -qF "The settlement (prepared) is in replay/inventory.yml as read again, though its write reported a failure" <<<"$rp_out" \
+  && ! grep -qF "could not be written" <<<"$rp_out" && ! grep -qF "stays pending" <<<"$rp_out" && [ "$(state "$W15")" = prepared ] \
+  && ! grep -qF "$W15: RP10" <<<"$out" \
+  && ok P-103 "a settlement write that takes effect, then reports an I/O error: read again, said to be in the inventory, never \"not written\"; purge-check takes it as settled" \
+  || ko P-103 "settle written, error: $(state "$W15") $rp_out"
+n="$(next_id)"; W16="$R/observability-baseline-$n"; b="$(runs "$L")"
+NOTE_IO=pending arm baseline
+has RL10 "the inventory read again holds it pending" && ! grep -qF "it is not written" <<<"$out" && [ ! -e "$W16" ] && [ "$b" = "$(runs "$L")" ] \
+  && [ "$(state "$W16")" = pending ] && refuses "$W16" \
+  && ok P-104 "a pending record that takes effect, then reports an I/O error: nothing made, said to be pending as read again; purge-check refuses (RP10)" \
+  || ko P-104 "pending written, error: $(state "$W16") $out"
 chmod u+w "$ST/stage-4/snapshot/assessment/scan.md"; cp "$ST/stage-4/snapshot/assessment/scan.md" "$T/scan-saved"
 printf ' ' >>"$ST/stage-4/snapshot/assessment/scan.md"
 b="$(snap)"

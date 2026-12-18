@@ -1090,7 +1090,9 @@ made, by identity. If it has moved, or that cannot be told, nothing is undone (t
 name the run) and the preparation stays pending, which the refusal says (RL10 after the run is
 appended, RL11 when publication is uncertain). A settlement that is not written leaves the
 preparation pending, and the message says so; one whose publication or durability is uncertain
-is reported as uncertain, never as pending. Until then purge-check
+is reported as uncertain, never as pending. "Not written" is said only when the inventory read
+again shows the entry absent: a write that reports a failure is read again, as the ledger's is,
+and one whose entry is there is reported as in the inventory, its durability not established. Until then purge-check
 refuses the confirmation (RP10) and never takes that workspace for deleted, its path gone or
 not ([purge-check](#purge-check)): a crash, an interruption the command cannot handle, or a
 record that cannot be written all leave the preparation pending, so nothing between the first
@@ -1222,7 +1224,8 @@ reconciled (never both); a cleanup only of a pending preparation; a path in a co
 `resolved` only of a pending preparation, of a workspace that confirmation confirms deleted, once
 across all confirmations; a confirmation that confirms deleted a workspace whose preparation is
 not settled reconciles it; each step dated on or after the one before it (registration, pending,
-cleanup, settlement or the reconciling confirmation). A decision ref is text, never null, in a list too (RI02). An inventory with no
+cleanup, settlement or the reconciling confirmation, and a confirmation of a settled workspace on
+or after its settlement). A decision ref is text, never null, in a list too (RI02). An inventory with no
 `pending`, `settled` or `cleanups` reads as one with none, and a confirmation with no `resolved`
 as one that reconciled nothing.
 

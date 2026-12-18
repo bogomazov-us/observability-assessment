@@ -838,6 +838,11 @@ has RI03 "confirms $WS/obs-8 deleted, whose preparation is not settled, without 
   && ! grep -qF "confirmed already" <<<"$out" \
   && ok E-317 "the description attested without the path in resolved reconciles nothing: such a confirmation is not a whole inventory (RI03); the text is never the key" || ko E-317 "text: $out"
 cp "$T/inv-reconciled" "$INV"
+item="$(python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); print(next(x for x in d["purges"][0]["attested"] if x.startswith("reconciled by hand, " + sys.argv[2])))' "$INV" "$WS/obs-8")"
+before="$(state)"
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead" --resolved "$WS/obs-9" --attest "$item"
+has RP09 "resolved $WS/obs-9' is not attested in it" && [ "$before" = "$(state)" ] \
+  && ok E-321 "a retry whose attested text is the confirmation's, word for word, with other --resolved paths: RP09, the paths compared as such" || ko E-321 "resolved set: $out"
 python3 - "$kit/tools" "$INV" "$WS" <<'PY' && ok E-318 "the inventory's resolved name only pending or cleaned-up workspaces, each once across confirmations; a settlement has a pending preparation and no cleanup (RI03)" || ko E-318 "relations"
 import copy, sys, yaml
 sys.path.insert(0, sys.argv[1])
@@ -893,6 +898,13 @@ d = copy.deepcopy(doc); d["cleanups"][0]["recorded"] = "2027-06-30"
 only(d, f"{w9} is recorded on 2027-06-30, before its preparation was pending (2027-07-01)")
 d = copy.deepcopy(doc); d["cleanups"][0]["recorded"] = "2027-07-02"
 only(d, f"reconciles {w9} on 2027-07-01, before what it reconciles was recorded (2027-07-02)")
+# an ordinary confirmation of a settled workspace: on or after the settlement (same day, later day), never before
+d = copy.deepcopy(doc); d["purges"][0]["resolved"].remove(w8); settle(d, w8, "baseline-8", "2027-07-01")
+assert replay.inventory_refusals(d) == [], replay.inventory_refusals(d)
+d["purges"][0]["date"] = "2027-07-05"
+assert replay.inventory_refusals(d) == [], replay.inventory_refusals(d)
+d["settled"][0]["recorded"] = "2027-07-06"
+only(d, f"confirms {w8} deleted on 2027-07-05, before its preparation was settled (2027-07-06)")
 PY
 python3 - "$INV" "$WS" "$WDEV" <<'PY'
 import sys, yaml
