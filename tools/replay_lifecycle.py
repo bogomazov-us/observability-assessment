@@ -3,7 +3,7 @@
 
 The launcher and withdrawal serialize on the engagement lock. The detached runner
 inherits that lock through startup and holds a separate lock on the workspace
-until its child has exited. Stop publishes discarded under the engagement lock.
+until its worker group has been stopped. Stop publishes discarded under the engagement lock.
 The watchdog reads that signal without taking the lock, releases the workspace
 before final bookkeeping, and cannot overwrite a concurrent stop.
 """
@@ -49,6 +49,46 @@ def _workspace(path):
     return fd
 
 
+def _started(fd, *, reserve=False):
+    """One durable launch per prepared workspace, even if runs.yml is restored."""
+    git = os.open(".git", r.FOLDER_FLAGS, dir_fd=fd)
+    try:
+        if reserve:
+            try:
+                marker = os.open("replay-started", os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                                 0o400, dir_fd=git)
+            except FileExistsError:
+                raise LifecycleError("workspace already started") from None
+            try:
+                os.fsync(marker)
+                os.fsync(git)
+            finally:
+                os.close(marker)
+        else:
+            try:
+                os.stat("replay-started", dir_fd=git, follow_symlinks=False)
+            except FileNotFoundError:
+                return False
+        return True
+    finally:
+        os.close(git)
+
+
+def _restored(entry):
+    if entry["collection"] != "prepared" or entry["outcome"] is not None:
+        return False
+    path = entry["workspace"]
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    fd = _workspace(path)
+    try:
+        return _started(fd)
+    finally:
+        os.close(fd)
+
+
 def _wait_idle(path):
     try:
         os.lstat(path)
@@ -80,7 +120,15 @@ def stop_locked(root, seen):
                 continue
             changed = False
             for entry in doc["runs"]:
-                if entry["collection"] == "running" and entry["outcome"] is None:
+                try:
+                    restored = _restored(entry)
+                except (LifecycleError, OSError) as exc:
+                    # One damaged prepared workspace must not suppress a stop
+                    # for another run in this ledger.
+                    print(f"stop: {assessment} {entry['run']}: {exc}", file=sys.stderr)
+                    failed = True
+                    continue
+                if restored or (entry["collection"] == "running" and entry["outcome"] is None):
                     entry.update(collection="discarded", outcome="stopped")
                     changed = True
                 if entry["outcome"] == "stopped":
@@ -168,6 +216,8 @@ def launch(a):
         registered = next(w for w in inv["workspaces"] if w["path"] == path)
         if os.fstat(fd).st_dev != registered["device"]:
             raise LifecycleError("workspace device changed")
+        if _started(fd):
+            raise LifecycleError("workspace already started")
         argv = preflight(retention, dict(entry))
         if not isinstance(argv, list) or not argv or not all(isinstance(x, str) and x for x in argv):
             raise LifecycleError("preflight did not approve a runner")
@@ -178,6 +228,9 @@ def launch(a):
             raise LifecycleError("workspace changed during preflight")
         if _ledger(root, kind, seen) != (doc, ident):
             raise LifecycleError("ledger changed during preflight")
+        # Reserve under both locks before publishing. A crash here consumes the
+        # workspace. Stop can reconcile it without ever launching the same run twice.
+        _started(fd, reserve=True)
         entry["collection"] = "running"
         _publish(root, doc, ident, seen)
         decisions = os.path.abspath(a.decisions) if a.decisions else None
@@ -216,7 +269,9 @@ def _finish(root, kind, name, outcome, decisions):
     try:
         doc, ident = _ledger(root, kind, seen)
         entry = _entry(doc, name)
-        if entry["collection"] != "running" or entry["outcome"] is not None:
+        if _restored(entry):
+            outcome = "stopped"
+        elif entry["collection"] != "running" or entry["outcome"] is not None:
             return
         try:
             progress(root, kind, name, decisions)
@@ -230,9 +285,34 @@ def _finish(root, kind, name, outcome, decisions):
         r.release(lock)
 
 
-def _monitor(child, root, kind, name, decisions, deadline):
+def _lead():
+    """Keep the group leader alive after the worker exits, until watchdog cleanup."""
+    report = int(sys.argv[2])
+    # The worker inherits the round pipes. Only the leader owns the status pipe.
+    workspace = int(sys.argv[3])
+    os.fchdir(workspace)
+    os.close(workspace)
+    worker = subprocess.Popen(sys.argv[4:], close_fds=True)
+    os.write(report, b"+")
+    status = worker.wait()
+    os.write(report, {0: b"C", 2: b"B"}.get(status, b"F"))
+    while True:
+        signal.pause()
+
+
+def _start_group(argv, report, fd):
+    # No code from the workspace is imported by the leader. Start a new
+    # session and retain the leader as an unreaped direct child throughout.
+    bootstrap = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                 "import replay_lifecycle as life; life._lead()")
+    return subprocess.Popen([sys.executable, "-B", "-c", bootstrap, r.KIT + "/tools", str(report), str(fd), *argv],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+                            stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(report, fd))
+
+
+def _monitor(child, report, root, kind, name, decisions, deadline):
     # Keep the UTC timer independent of potentially slow Git and register I/O.
-    # Only this thread reaps the child, so no PID stored in a file can be signalled.
+    # A worker exit is reported over a private pipe, separate from progress requests.
     stop = threading.Event()
     limit = [deadline]
 
@@ -261,12 +341,11 @@ def _monitor(child, root, kind, name, decisions, deadline):
     threading.Thread(target=rounds, daemon=True).start()
     try:
         while not stop.is_set() and time.time() < limit[0]:
-            try:
-                status = child.wait(timeout=min(0.05, max(0, limit[0] - time.time())))
-            except subprocess.TimeoutExpired:
+            if not select.select([report], [], [], min(0.05, max(0, limit[0] - time.time())))[0]:
                 continue
+            status = os.read(report, 1)
             if not stop.is_set() and time.time() < limit[0]:
-                return {0: "completed", 2: "blocked"}.get(status, "failed")
+                return {b"C": "completed", b"B": "blocked", b"F": "failed"}.get(status, "stopped")
             break
         return "stopped"
     finally:
@@ -274,31 +353,46 @@ def _monitor(child, root, kind, name, decisions, deadline):
 
 
 def _watch(root, kind, name, decisions, argv, lock, fd, deadline):
-    child = None
+    child = report = None
     outcome = "stopped"
     try:
         deadline = min(deadline, progress(root, kind, name, decisions))
         if time.time() >= deadline:
             return
-        os.fchdir(fd)
-        child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
+        report, write_end = os.pipe()
+        try:
+            child = _start_group(argv, write_end, fd)
+        finally:
+            os.close(write_end)
+        timeout = min(10, max(0, deadline - time.time()))
+        if not select.select([report], [], [], timeout)[0] or os.read(report, 1) != b"+":
+            return
         print("started", flush=True)
         os.close(lock)
         lock = None
-        outcome = _monitor(child, root, kind, name, decisions, deadline)
+        outcome = _monitor(child, report, root, kind, name, decisions, deadline)
     except (OSError, LifecycleError):
         pass
     finally:
-        if child is not None and child.returncode is None:
+        if report is not None:
+            os.close(report)
+        if child is not None:
+            # Do not poll or wait before killpg. Keeping the direct child
+            # unreaped prevents reuse of its group ID, even after a crash.
             try:
                 os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            except PermissionError:
+                # Darwin returns EPERM for a group containing only a zombie
+                # (for example if exec failed). Never ignore a live leader.
+                if child.poll() is None:
+                    raise
             child.wait()
         os.close(fd)
         if lock is not None:
+            # Before acknowledgement the launcher still holds the lock and
+            # handles startup failure. Never finish a later run on its behalf.
             os.close(lock)
-            # Wake a launcher waiting for the handshake before taking its lock.
-            os.close(sys.stdout.fileno())
-        _finish(root, kind, name, outcome, decisions)
+        else:
+            _finish(root, kind, name, outcome, decisions)

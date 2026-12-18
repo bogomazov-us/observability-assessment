@@ -1180,9 +1180,19 @@ There is no CLI override. The lifecycle tests supply a local stub for preflight
 and a worker that uses no client data. The preflight adapter must return the
 approved runner command only on success. A refusal leaves the run prepared.
 
-The launcher writes `running` before starting the worker. The detached watchdog
-inherits the engagement lock through startup and holds a lock on the workspace
-until the worker exits. It survives a controller restart. The runner adapter
+After preflight, the launcher reserves the workspace by creating an empty
+`.git/replay-started` marker exclusively, then writes `running` before starting
+the worker. Keep the marker until workspace deletion. A stale `prepared` ledger
+cannot restart a reserved workspace. After an interruption or ledger rollback,
+`stop` reconciles that entry as stopped and discarded. Prepare a fresh run.
+
+The detached watchdog inherits the engagement lock through startup and holds
+a lock on the workspace through process group cleanup. It survives a controller
+restart. A separate group leader reports the worker's exit status and stays alive
+until the watchdog ends the whole group, including any remaining descendants,
+even on successful exit. Only then does the watchdog release the workspace.
+
+The runner adapter
 requests each progress round with a single `?` byte on stdout and waits for
 `+` on stdin before proceeding. Reserve these pipes for control. Keep the worker
 and its subprocesses in its process group. Exit 0 means completed, 2 blocked,

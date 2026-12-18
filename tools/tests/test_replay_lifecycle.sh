@@ -7,6 +7,7 @@ trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
 tools/tests/fixtures/replay/build.sh "$T/repo"
 git -C "$T/repo" show withdrawal:decisions.md > "$T/repo/decisions.md"
 PYTHONPATH=tools python3 -B - "$T" <<'PY'
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -44,6 +45,9 @@ def setup():
     for kind in r.TYPES:
         path = base / kind
         path.mkdir(exist_ok=True)
+        (path / "worker.pid").unlink(missing_ok=True)
+        (path / ".git").mkdir(exist_ok=True)
+        (path / ".git/replay-started").unlink(missing_ok=True)
         location = dict(path=str(path), assessment=kind, run=name)
         inv["workspaces"].append(dict(location, decision_ref="D-14", registered=day, device=path.stat().st_dev))
         inv["pending"].append(dict(location, recorded=day))
@@ -90,6 +94,55 @@ except life.LifecycleError as exc:
 else:
     raise AssertionError("missing preflight accepted")
 assert status(obs) == ("prepared", None)
+# A child can outlive the worker while retaining the same process group.
+# A held lock detects live descendants even on systems that retain zombie PIDs.
+descendant = """
+import fcntl, os, time
+with open('descendant.lock', 'w') as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    os.write(1, b'!')
+    time.sleep(8)
+"""
+for code, expected in ((0, "completed"), (2, "blocked"), (1, "failed")):
+    setup()
+    def tree(held, entry):
+        return [sys.executable, "-c",
+                "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', sys.argv[1]], "
+                "stdout=subprocess.PIPE); assert p.stdout.read(1) == b'!'; sys.exit(int(sys.argv[2]))",
+                descendant, str(code)]
+    life.preflight = tree
+    w = launch(obs)
+    assert w.wait(timeout=6) == 0
+    assert status(obs) == ("running", expected), status(obs)
+    with (base / obs / "descendant.lock").open() as proof:
+        fcntl.flock(proof, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert cli("withdraw", "D-15").returncode == cli("stop").returncode == 0
+print("no live descendants after worker exit, including blocked and failed runs")
+
+life.preflight = stub
+for manual in (False, True):
+    setup()
+    ledger = folder / "runs.yml"
+    prepared = ledger.read_bytes()
+    w = launch(obs)
+    ledger.write_bytes(prepared)
+    if manual:
+        result = cli("stop")
+        assert result.returncode == 0 and str(base / obs) in result.stdout, result
+    assert w.wait(timeout=8) == 0
+    stopped(obs)
+    ledger.write_bytes(prepared)
+    try:
+        launch(obs)
+    except life.LifecycleError as exc:
+        assert "already started" in str(exc)
+    else:
+        raise AssertionError("restored ledger allowed a second launch")
+    assert cli("stop").returncode == 0
+    stopped(obs)
+print("restoring prepared neither loses a stop nor permits reuse")
+
+setup()
 # Every round needs an explicit permit, and normal outcomes survive stop.
 for code, expected in ((0, "completed"), (2, "blocked"), (1, "failed")):
     setup()
@@ -157,6 +210,20 @@ for content in (None, "[broken", yaml.safe_dump(dict(leave, delete_by="2000-01-0
 setup()
 w = launch(obs)
 record.write_text(yaml.safe_dump(dict(leave, delete_by="2000-01-01")))
+assert w.wait(timeout=8) == 0
+stopped(obs)
+
+setup()
+# A damaged sibling must not interrupt stopping a running entry in the same ledger.
+w = launch(obs)
+ledger = folder / "runs.yml"
+doc = yaml.safe_load(ledger.read_text())
+bad = base / "missing-git"
+bad.mkdir()
+doc["runs"].insert(0, dict(doc["runs"][0], workspace=str(bad), run="candidate-2", collection="prepared"))
+ledger.write_text(yaml.safe_dump(doc))
+result = cli("stop")
+assert result.returncode == 1 and "candidate-2" in result.stderr, result
 assert w.wait(timeout=8) == 0
 stopped(obs)
 
