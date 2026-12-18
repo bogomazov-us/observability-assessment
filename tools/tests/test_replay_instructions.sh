@@ -80,6 +80,25 @@ for kind, sub, flags in (("observability", "", ""), ("sre", "sre/", "--assessmen
             assert "sre/findings/" not in doc and "sre/owner-questions.md" not in doc
     print(f"✓ {kind}: all adapter controls and paths at default, custom and root layouts")
 
+source = Path("templates/replay-instructions.md").read_bytes()
+rows = source.split(b"## Workflow adapter\n", 1)[1].strip().split(b"\n\n", 1)[0].splitlines()[2:]
+assert len(rows) == 7
+for kind in ("observability", "sre"):
+    for row in rows:
+        for replacement in (b"", row.replace(b" | ", b" | Changed ", 1)):
+            try:
+                render(kind, template_bytes=source.replace(row, replacement))
+            except ValueError as exc:
+                assert "workflow adapter" in str(exc)
+            else:
+                raise AssertionError((kind, row))
+for broken in (b"", b"$state", b"\xff"):
+    try:
+        render("sre", template_bytes=broken)
+    except ValueError:
+        continue
+    raise AssertionError("invalid committed template accepted")
+
 special = render("observability", "a`|b/state.yml")
 assert "a`|b/owner-questions.md" in special
 assert "``a`|b/state.yml``" in special

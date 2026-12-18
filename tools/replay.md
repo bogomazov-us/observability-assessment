@@ -1143,8 +1143,8 @@ inventory registration match one to one: the same type, run id, path, leave and 
 
 **What this version does not do.** It does not check the runner's environment before a run (no
 credentials, the agent mode, the network: story 3.2), start an agent, stop one (story 1.2b) or
-collect a run's outputs (story 4.1). The instructions are the running tool's rendering, not the
-arm's kit's; integrating them with each arm is story 3.3b. The workspace repository has no
+collect a run's outputs (story 4.1). The instructions use the arm's committed
+template when available. The running tool renders it without executing the arm's code. The workspace repository has no
 commit: a harness that reads its own version from git there finds none.
 
 | ID | Refuses when |
@@ -1635,8 +1635,12 @@ Story 3.1 (`prepare --arm`, the run ledgers) takes these:
   `replay:` block the plan names, made in the text so that every other byte stays.
 - **The workspace's repository** is made by hand, with no commit and no remote, so that nothing in
   the workspace is git's own copy of client data.
-- **The instructions** are rendered by the tool that prepares, the 3.3a renderer; story 3.3b
-  integrates them with each arm's kit.
+- **The instructions** use `templates/replay-instructions.md` from the selected kit commit.
+  A baseline or candidate predating that file uses the preparing tool's template instead.
+  If the file exists, its workspace commands and workflow adapter must match the preparing
+  tool's template, including all seven controls. A missing or changed control or a malformed
+  template fails preparation (RL10). Run the prompt from the
+  workspace's read-only kit. For SRE, read both binding references from that same copy.
 - **Undo on failure, not on a crash.** An interruption the command handles removes what it made;
   a process killed outright leaves a registered partial workspace, its preparation pending, which
   purge-check refuses (RP10) until a person reconciles it.

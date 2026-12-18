@@ -382,7 +382,15 @@ PY
 K="$T/kit"; mkdir -p "$K/tools/agent" "$K/docs"
 git -C "$K" init -q -b main
 printf '# A kit\n\n| Author | Version | Licence |\n|---|---|---|\n| someone | 9.1.0 | none |\n' >"$K/README.md"
-printf '#!/bin/sh\necho prompt\n' >"$K/tools/agent/prompt.sh"; chmod +x "$K/tools/agent/prompt.sh"
+mkdir -p "$K/sre/agent/reference" "$K/tools/agent/reference" "$K/templates"
+cp "$kit/tools/agent/prompt.sh" "$kit"/tools/agent/stage-4-*.md "$K/tools/agent/"
+cp -R "$kit/tools/agent/rules" "$K/tools/agent/"
+cp "$kit"/sre/agent/stage-4-*.md "$K/sre/agent/"
+for ref in sre/agent/reference/stage-4-reference.md tools/agent/reference/evidence-sources.md; do
+  cp "$kit/$ref" "$K/$ref"
+done
+cp "$kit/templates/replay-instructions.md" "$K/templates/"
+echo 'Arm fixture' >> "$K/templates/replay-instructions.md"
 printf 'a page\n' >"$K/docs/page.md"
 git -C "$K" add -A; git -C "$K" commit -qm "kit"; K1="$(git -C "$K" rev-parse HEAD)"
 ln -s ../README.md "$K/docs/link.md"; git -C "$K" add -A; git -C "$K" commit -qm "link"; K2="$(git -C "$K" rev-parse HEAD)"
@@ -390,6 +398,21 @@ git -C "$K" rm -q docs/link.md; printf '# A kit with no version\n' >"$K/README.m
 K3="$(git -C "$K" rev-parse HEAD)"
 printf '# A kit\n\n| Author | Version | Licence |\n|---|---|---|\n| someone | 9.2.0 | none |\n' >"$K/README.md"
 git -C "$K" commit -qam "another version"; K4="$(git -C "$K" rev-parse HEAD)"
+echo 'Uncommitted change' >> "$K/templates/replay-instructions.md"
+check_arm() {
+  local w="$1" type="$2" ref
+  local args=(4) prefix=""
+  if [ "$type" = sre ]; then
+    args=(--assessment sre 4); prefix=sre-
+    for ref in sre/agent/reference/stage-4-reference.md tools/agent/reference/evidence-sources.md; do
+      git -C "$K" show "$K1:$ref" | cmp - "$w/kit/$ref"
+    done
+  fi
+  (cd "$w" && KIT_HARNESS=0.0.0+golden kit/tools/agent/prompt.sh "${args[@]}") > "$T/inside"
+  KIT_HARNESS=0.0.0+golden "$kit/tools/agent/prompt.sh" "${args[@]}" > "$T/outside"
+  cmp "$T/inside" "$T/outside"
+  cmp "$T/inside" "$kit/tools/tests/fixtures/prompts/${prefix}stage-4.md"
+}
 mkdir "$T/runner"; R="$(cd "$T/runner" && pwd -P)"
 export RUNNER="$R"
 # arm ARM [ARGS...]: prepare --arm ARM with the kit at K1 and the runner R, for observability on E
@@ -469,7 +492,7 @@ for top, dirs, files in os.walk(w):
     everything |= {os.path.relpath(os.path.join(top, f), w) for f in files}
 assert everything == listed | {"CLAUDE.md"}, everything ^ (listed | {"CLAUDE.md"})
 assert not any("F-003" in x for x in everything)
-assert open(f"{w}/CLAUDE.md").read() == replay_instructions.render("observability", "assessment/engagement-state.yml")
+assert open(f"{w}/CLAUDE.md").read() == replay_instructions.render("observability", "assessment/engagement-state.yml") + "Arm fixture\n"
 assert mode(f"{w}/CLAUDE.md") == 0o444
 tree = subprocess.run(["git", "-C", kitrepo, "ls-tree", "-r", "--full-tree", k1], capture_output=True, text=True, check=True).stdout
 want = {line.split("\t")[1]: line.split()[0] for line in tree.splitlines()}
@@ -803,7 +826,7 @@ for e in m["snapshot"]["files"]:
     assert mode(f"{w}/{e['path']}") == want, e["path"]
 assert os.path.isfile(f"{w}/assessment/findings/F-001.md") and os.path.isfile(f"{w}/assessment/owner-questions.md")
 assert not os.path.exists(f"{w}/assessment/sre/findings")
-assert open(f"{w}/CLAUDE.md").read() == replay_instructions.render("sre", "assessment/sre/engagement-state.yml")
+assert open(f"{w}/CLAUDE.md").read() == replay_instructions.render("sre", "assessment/sre/engagement-state.yml") + "Arm fixture\n"
 doc = yaml.safe_load(open(f"{repo}/replay/sre/runs.yml"))
 assert doc["assessment"] == "sre" and [(r["run"], r["assessment"]) for r in doc["runs"]] == [("baseline-1", "sre")]
 PY
@@ -890,6 +913,10 @@ has RM18 "changed since the first prepare" && grep -qx "$CS/sre/stage-4/eligibil
   || ko P-095 "combined frozen gate: $(payload "$CS" "$T/creads" | head -3): $out"
 only RM18
 cp "$T/c-sheet" "$CS/sre/stage-4/eligibility.yml"
+
+check_arm "$W" observability
+check_arm "$SW" sre
+ok P-ARM "prepared instructions, both golden prompts and both SRE binding references match the arm commit"
 
 # ---- the default kit: this kit, at a commit of its own repository ----
 if git -C "$kit" rev-parse --verify -q HEAD >/dev/null; then
@@ -1187,6 +1214,44 @@ prep "$S" sre --arm baseline --kit-commit "$K1" --runner "$R" --kit "$K"
 has RM03 "the manifest's assessment is 'observability', not sre" && [ "$b" = "$(cat "$S/replay/inventory.yml"; ls "$R")" ] \
   && ok P-086 "an SRE run is not prepared from an observability manifest (RM03): nothing registered or made" || ko P-086 "sre from obs: $out"
 cp "$T/s-own" "$S/replay/sre/manifest.yml"
+
+# A commit with all variables but a missing control must fail before a run is appended.
+adapter=templates/replay-instructions.md
+sed '/^| Agent mode |/d' "$kit/$adapter" > "$K/$adapter"
+git -C "$K" commit -qam "drop the approvals row"
+broken="$(git -C "$K" rev-parse HEAD)"
+git -C "$K" rm -q "$adapter"
+git -C "$K" commit -qm "historical kit with no adapter"
+legacy="$(git -C "$K" rev-parse HEAD)"
+for kind in observability sre; do
+  repo="$T/arm-$kind"
+  mkdir "$repo-store" "$repo-runner"
+  store="$(cd "$repo-store" && pwd -P)"
+  runner="$(cd "$repo-runner" && pwd -P)"
+  ref=D-14; sub=""
+  if [ "$kind" = sre ]; then ref=D-11; sub=sre/; fi
+  "$fx/build.sh" --engagement "$kind" "$repo"
+  mkdir -p "$repo/replay"
+  record "$repo" "$ref" "$store" "assessments: [$kind]"
+  snapshot "$repo" "$kind" input reference --supplied F-001,F-002
+  [ "$code" = 0 ] || { ko P-ARM "snapshot: $out"; exit 1; }
+  rp eligibility --repo "$repo" --assessment "$kind"
+  [ "$code" = 0 ] || { ko P-ARM "eligibility: $out"; exit 1; }
+  fill "$store/${sub}stage-4/eligibility.yml" "$fx/${sub}reference.yml"
+  prep "$repo" "$kind" --arm baseline --kit-commit "$broken" --kit "$K" --runner "$runner"
+  if has RL10 "workflow adapter" && [ ! -e "$repo/replay/${sub}runs.yml" ] && [ ! -e "$runner/$kind-baseline-1" ]; then
+    ok P-ARM-BAD "$kind rejects a committed template missing Agent mode"
+  else
+    ko P-ARM-BAD "$kind: $out"
+  fi
+  prep "$repo" "$kind" --arm candidate --kit-commit "$legacy" --kit "$K" --runner "$runner"
+  python3 "$kit/tools/replay_instructions.py" --assessment "$kind" > "$T/expected"
+  if [ "$code" = 0 ] && cmp "$T/expected" "$runner/$kind-candidate-1/CLAUDE.md"; then
+    ok P-ARM-OLD "$kind uses the current adapter when the arm has no template"
+  else
+    ko P-ARM-OLD "$kind: $out"
+  fi
+done
 
 # ---- the rule table and the schema ----
 python3 - "$kit/tools" "$kit/tools/replay.md" "$kit/schemas/replay-ledger.schema.yml" <<'PY' && ok P-058 "the rule table RL01 to RL12 is the tool's and tools/replay.md's; the schema's fields and values are the tool's" || ko P-058 "rules"
