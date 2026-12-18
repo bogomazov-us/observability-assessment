@@ -1129,7 +1129,7 @@ has RL10 "the inventory read again holds it pending" && has RL10 "$UNDURABLE" &&
   || ko P-104 "pending written, error: $(state "$W16") $out"
 n="$(next_id)"; W17="$R/observability-baseline-$n"; b="$(runs "$L")"
 UNREGISTER="$T/inv-before-make" arm baseline
-cmp -s "$T/inv-before-make.edited" "$E/replay/inventory.yml"; untouched=$?
+untouched=0; cmp -s "$T/inv-before-make.edited" "$E/replay/inventory.yml" || untouched=$?
 cp "$T/inv-before-make" "$E/replay/inventory.yml"   # the registration back: the inventory whole again
 has RL10 "the inventory holds no registration of $W17 for the observability run baseline-$n: nothing is made at a path purge-check cannot list" \
   && [ $untouched -eq 0 ] && [ ! -e "$W17" ] && [ "$b" = "$(runs "$L")" ] && [ "$(state "$W17")" = pending ] && refuses "$W17" \
@@ -1139,6 +1139,8 @@ has RL10 "the inventory holds no registration of $W17 for the observability run 
 inpart() { python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); sys.exit(0 if sys.argv[3] in [c["path"] for c in d.get(sys.argv[2], [])] else 1)' "$E/replay/inventory.yml" "$1" "$2"; }
 # stuck: the temporary files of the inventory left in replay/, by their full path
 stuck() { find "$(cd "$E" && pwd -P)/replay" -maxdepth 1 -name '.inventory.yml.*' | sort; }
+# unstuck: those files deleted, and nothing else
+unstuck() { find "$(cd "$E" && pwd -P)/replay" -maxdepth 1 -type f -name '.inventory.yml.*' -exec rm -f {} +; }
 n="$(next_id)"; W18="$R/observability-baseline-$n"; b="$(runs "$L")"
 RELOCATE="$T/relocated-3" NOTE_IO=cleanups arm baseline
 has RL10 "it is in the inventory as read again, though its write failed" && has RL10 "$UNDURABLE" \
@@ -1158,7 +1160,7 @@ left="$(stuck)"
   && has RL10 "whether it is recorded pending is not established" && [ ! -e "$W19" ] && [ "$b" = "$(runs "$L")" ] \
   && ok P-107 "a pending record whose write fails, leaves its temporary file and cannot be read again: uncertain, and the file left named; nothing made" \
   || ko P-107 "pending stuck, unreadable ($left): $out"
-rm -f $left
+unstuck
 n="$(next_id)"; W20="$R/observability-baseline-$n"; b="$(runs "$L")"
 RELOCATE="$T/relocated-4" NOTE_STUCK=cleanups:unreadable arm baseline
 left="$(stuck)"
@@ -1168,7 +1170,7 @@ left="$(stuck)"
   && [ ! -e "$W20" ] && [ "$b" = "$(runs "$L")" ] && ! inpart cleanups "$W20" && [ "$(state "$W20")" = pending ] \
   && ok P-108 "a cleanup record whose write fails, leaves its temporary file and cannot be read again: uncertain, and the file left named; the preparation left pending" \
   || ko P-108 "cleanup stuck, unreadable ($left): $(state "$W20") $out"
-rm -f $left; chmod -R u+w "$T/relocated-4"; rm -rf "$T/relocated-4"
+unstuck; chmod -R u+w "$T/relocated-4"; rm -rf "$T/relocated-4"
 refuses "$W20" && ok P-108a "  purge-check then refuses it (RP10)" || ko P-108a "  purge-check: $out"
 chmod u+w "$ST/stage-4/snapshot/assessment/scan.md"; cp "$ST/stage-4/snapshot/assessment/scan.md" "$T/scan-saved"
 printf ' ' >>"$ST/stage-4/snapshot/assessment/scan.md"
