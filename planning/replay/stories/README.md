@@ -271,18 +271,26 @@ counts, and document the API for 4.3b. Keep supplied status by original ID.
 *Done when:* `tools/tests/test_replay_adjudication.sh` covers all shapes, including a
 merge of two confirmed and one refuted finding with three distinct cells. Reject invalid
 or duplicate decisions. Preserve unreviewed cells. Check deterministic results and
-isolation across sides, types and runs. Leave scoring to 4.4.
+isolation across sides, types and runs. Leave scoring to 4.4a.
 
 **4.3b Integrate the adjudication sheet (S).** Use 4.3a with the verified groups from
-4.2b. Render the sheet and read back decisions and sample membership for 4.4.
+4.2b. Render the sheet and read back decisions and sample membership for 4.4b.
 *Done when:* cells of each kind, unreviewed entries and sampled IDs and counts round-trip
 for both types and the combined fixture. Keep types, arms and runs separate. Refuse
 invalid or duplicate decisions and verify the three-cell merge through the sheet.
 
-**4.4 Report (M).** Counts, agreement with "not measured" (supplied findings outside the
+**4.4a Report engine (M).** Compute FR15 from 4.3a reviews and explicit metadata in
+`tools/replay_report.py`. Document the in-memory inputs and outputs for 4.4b.
+*Done when:* synthetic tests cover the reference and replay counts, agreement with
+"not measured" (supplied findings outside the
 denominator and listed apart), sample share and lower bound, per arm
 over completed runs, blocked and failed runs beside, median and range, the historical label
-without a baseline arm.
+without a baseline arm. Test stopped runs, differences of medians, new findings, repeated
+refuted claims, would ask and would check. Test the supplied, context, unresolved and
+per-type cases below before connecting the engine to files.
+
+**4.4b Report integration (M).** Read validated decisions and samples from 4.3b, run ledgers
+and comparison outputs. Use 4.4a to render and publish per-type reports for 5.1.
 *Done when:* each case has a fixture and an expected report; supplied findings kept, changed
 and dropped are each tested, including a changed supplied finding left alone in its group, which
 is not counted as new; stopped runs are counted beside blocked and failed ones; the report never
@@ -304,11 +312,18 @@ release, export and init scripts ignore `replay/`.
 *Done when:* the engagement's original deliverables still package with a replay present; the
 canary written at snapshot time is found only in the store.
 
-**5.3 Method page and SOW clause (S).** `method/agent-replay.md`; a pointer from
+**5.3a Method page and SOW clause (S).** `method/agent-replay.md`; a pointer from
 `method/agent-data-handling.md`; an optional clause in `templates/sow.md` naming every field of
 the retention record.
 *Done when:* guardrails and the PDF build pass; the page states what a replay does not measure,
-and that each assessment type is replayed and reported apart.
+and that each assessment type is replayed and reported apart. Check every retention field
+against the schema and distinguish planned features from available behavior.
+
+**5.3b Final documentation verification (S).** Check 5.3a against the completed workflow
+from 5.6 and the packaging rules from 5.2.
+*Done when:* correct any discrepancies in the method page, data handling link and optional
+SOW clause. Verify retention fields and separate reporting on the combined fixture.
+Guardrails and the PDF build pass.
 
 **5.4 Fixture engagement (M).** A test script that builds a fictional engagement repository with
 stages 1 to 4 confirmed, a re-opened stage, a retention decision, supplied findings and
@@ -392,17 +407,19 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b Lifecycle | 1.2a, 3.1 | Waiting |
 | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2 Preflight | 3.1, 1.2b | Waiting |
 | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | 3.2, 3.3b | Waiting |
-| [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 Comparison engine | 5.4, 5.5 | Core · independent |
+| [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 Comparison engine | 5.4, 5.5 | Merged · [#183](https://github.com/bogomazov-us/observability-assessment/pull/183) |
 | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2 Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 | Waiting |
 | [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2 | Waiting |
 | [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a Grouping algorithm | 4.1 | Merged · [#173](https://github.com/bogomazov-us/observability-assessment/pull/173) |
 | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 2.6, 4.1, 3.5, 4.2a | Waiting |
-| [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a Adjudication engine | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1, [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a | Analytics · independent |
+| [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a Adjudication engine | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1, [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a | Merged · [#184](https://github.com/bogomazov-us/observability-assessment/pull/184) |
 | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b Sheet integration | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b, [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Waiting |
-| [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 Report | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b | Waiting |
-| [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 | Waiting |
+| [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a Report engine | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Analytics · independent |
+| [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b Report integration | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b, [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a | Waiting |
+| [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b | Waiting |
 | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6 Full offline cycle | 5.1, 3.5 | Waiting |
-| [#159](https://github.com/bogomazov-us/observability-assessment/issues/159) · 5.3 Method and SOW | 5.6, 5.2 | Draft in parallel after 1.2a |
+| [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a Method and SOW | [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 | Documentation · independent |
+| [#159](https://github.com/bogomazov-us/observability-assessment/issues/159) · 5.3b Final documentation verification | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2, [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a | Waiting |
 | [#160](https://github.com/bogomazov-us/observability-assessment/issues/160) · 0.24.0 | All stories in epics 1–5 merged, CI green | Explicit tag approval required |
 | [#161](https://github.com/bogomazov-us/observability-assessment/issues/161) · 6.1 Pilot | 0.24.0, recorded leave and isolated runner | Engagement repository only |
 
