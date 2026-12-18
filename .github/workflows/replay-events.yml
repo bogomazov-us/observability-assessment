@@ -3,7 +3,7 @@ on:
   # ci already covers opened, reopened and synchronize.
   pull_request:
     branches: [main]
-    types: [edited, ready_for_review, converted_to_draft, closed]
+    types: [edited, ready_for_review, converted_to_draft, labeled, unlabeled, closed]
   pull_request_review:
     types: [submitted, dismissed, edited]
 

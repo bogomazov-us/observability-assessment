@@ -7,7 +7,8 @@ import subprocess
 
 REPO = "bogomazov-us/observability-assessment"
 PR = """
-number state isDraft baseRefName isCrossRepository repository { nameWithOwner }
+number state isDraft headRefOid baseRefName isCrossRepository repository { nameWithOwner }
+labels(first:100) { nodes { name } pageInfo { hasNextPage } }
 reviewDecision latestOpinionatedReviews(first:50) { nodes { state } pageInfo { hasNextPage } }
 commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
 """
@@ -55,6 +56,10 @@ def phase(pr):
     decision = pr["reviewDecision"]
     checks = pr["commits"]["nodes"][-1]["commit"]["statusCheckRollup"]
     if decision == "CHANGES_REQUESTED" or "CHANGES_REQUESTED" in reviews:
+        return "Changes Requested"
+    # External reviewers can request changes only for the revision they read.
+    marker = "replay:changes-requested:" + pr["headRefOid"][:20]
+    if any(label["name"] == marker for label in nodes(pr["labels"])):
         return "Changes Requested"
     if pr["isDraft"]:
         return "In Progress"

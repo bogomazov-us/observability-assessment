@@ -42,7 +42,7 @@ issue = dict(number=147, state="OPEN", links=connection(), blockedBy=connection(
     dict(blocker, number=143), blocker))
 rollup = {"state": "PENDING"}
 pr = dict(repository=repo, baseRefName="main", isCrossRepository=False, state="MERGED",
-          isDraft=True, reviewDecision=None, latestOpinionatedReviews=connection(),
+          labels=connection(), headRefOid="a" * 40, isDraft=True, reviewDecision=None, latestOpinionatedReviews=connection(),
           commits={"nodes": [{"commit": {"statusCheckRollup": rollup}}]})
 check("Backlog")
 refuse("", "claim", a)
@@ -63,10 +63,23 @@ check("In Progress")
 refuse("", "claim", b)
 pr["isDraft"] = False
 check("Review", a)
+marker = {"name": "replay:changes-requested:" + "a" * 20}
+pr["labels"] = connection(marker)
+check("Changes Requested", a)
+rollup["state"] = "SUCCESS"
+check("Changes Requested", a)
+pr["labels"] = connection()
+check("Review", a)
+pr["labels"] = connection(marker, {"name": "unrelated"})
+pr["headRefOid"] = "b" * 40
+check("Review", a)
 pr["latestOpinionatedReviews"] = connection({"state": "CHANGES_REQUESTED"})
 check("Changes Requested", a)
 pr["latestOpinionatedReviews"] = connection({"state": "APPROVED"})
 check("CI", a)
+pr["labels"] = connection({"name": "replay:changes-requested:" + "b" * 20})
+check("Changes Requested", a)
+pr["labels"] = connection()
 rollup["state"] = "FAILURE"
 check("Changes Requested", a)
 rollup["state"] = "SUCCESS"
@@ -102,7 +115,7 @@ assert set(trigger["workflows"]) == {ci["name"], events["name"]}
 assert set(trigger["types"]) == {"requested", "completed"}
 assert "pull_request" in ci["on"]
 assert set(events["on"]["pull_request"]["types"]) == {
-    "edited", "ready_for_review", "converted_to_draft", "closed"}
+    "edited", "ready_for_review", "converted_to_draft", "labeled", "unlabeled", "closed"}
 assert set(events["on"]["pull_request_review"]["types"]) == {"submitted", "dismissed", "edited"}
 assert events["permissions"] == {}
 assert "secrets." not in str(events) and "uses" not in events["jobs"]["notify"]["steps"][0]
@@ -111,3 +124,27 @@ assert steps[0]["with"]["ref"] == "refs/heads/main"
 assert steps[0]["with"]["persist-credentials"] == "false"
 print("✓ Replay PR events and trusted workflow separation")
 PY
+
+# Exercise the helper without a network or a real PR.
+(
+  export reviewed=0123456789abcdef0123456789abcdef01234567
+  export label="replay:changes-requested:0123456789abcdef0123"
+  function gh() {
+    case "$1 $2" in
+      "pr view") echo "$reviewed" ;;
+      "api --paginate") echo "${existing:-unrelated}" ;;
+      "label create") test "$3" = "$label" && echo created ;;
+      "pr edit") test "$3" = 166 && test "$7" = "$label" && echo applied ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f gh
+  helper=scripts/replay-review.sh
+  if bash "$helper" 166 "${reviewed:0:7}" 2>/dev/null; then exit 1; fi
+  if bash "$helper" 166 "a${reviewed:1}" 2>/dev/null; then exit 1; fi
+  result=$(bash "$helper" 166 "$reviewed")
+  test "$result" = $'created\napplied'
+  result=$(existing="$label" bash "$helper" 166 "$reviewed")
+  test "$result" = applied
+  echo "✓ External review labels match the reviewed revision"
+)
