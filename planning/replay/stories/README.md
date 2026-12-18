@@ -201,29 +201,32 @@ binds without appending (`sre/agent/reference/stage-4-reference.md`,
 arm's commit; the template states every row of the adapter table, for each type.
 
 **3.4a Collect outputs (M).** Collect only known output paths for the type, including the
-context copies and state needed for 3.4b before workspace deletion. Preserve the
+context copies and state needed for 3.4b.2 before workspace deletion. Preserve the
 execution outcome in its ledger, including blocked. Publish outputs before marking collected
 and deleting the workspace. Keep registration until deletion succeeds.
 *Done when:* refuse symlinks, traversal and unknown files. A blocked run collects as blocked.
 Interrupt publication and retry without duplicates or loss. Expiry during collection stops
 processing, leaves no partial result marked collected and keeps remaining paths discoverable.
 
-**3.4b Compare collected outputs (M).** Compare proposed questions and checks
-against the input (questions by `Q-` id, checks by kind, source, query or path, and
-purpose; a missing catalog field gives "comparability unknown"); a re-asked open question is an
-event citing its `Q-` id. For SRE the known paths are the SRE ones and the checks are compared with
-the SRE frozen catalogs only; context findings are checked unchanged against the manifest by
-original id, and a changed or dropped one is recorded, never reclassified. Use the ledger for the outcome, even when notes disagree.
-*Done when:* An old question is not counted as new, and asking it again adds an event,
-not a second question record; a check gets each of the three classes from an exact match, an
-incomplete compatible entry, and entries that differ on a known field; precedence holds when an
-exact match sits beside an incomplete entry (not new), when the only incomplete entry has a known
-field that differs (new), and when the catalog cannot be read (comparability unknown). For SRE:
-an exact match, an incomplete compatible entry and an unreadable catalog in `sre/stage-3-gap.md`
-give not new, comparability unknown and comparability unknown; a check only the other type's
-catalog holds is new; in the combined fixture a new question takes the next id after both types'
-questions, a re-asked question the other type opened is one event citing its `Q-` id and is not
-new, also when the run lists it in its own state file, and a context finding edited to name the SRE model stays context.
+**3.4b.1 Comparison engine (M).** Implement D6 in `tools/replay_comparison.py` using
+in-memory inputs. Compare questions by shared Q-ID and checks by kind, source, query
+or path, and purpose. Document the API for 3.4b.2 in the module.
+*Done when:* `tools/tests/test_replay_comparison.sh` covers both types and the combined
+fixture. Re-asking an open question records one event with its original ID and the run's
+wording, even if the other type opened it or the run also lists it in its state. New IDs
+follow the highest shared ID. Compare only with the selected type's frozen catalogs.
+An exact match wins over a compatible incomplete entry. The latter alone gives
+"comparability unknown", as does an unreadable catalog. A valid empty catalog or a known
+difference in every entry gives "new". Never infer missing fields.
+
+**3.4b.2 Integrate comparison with collected outputs (M).** Use 3.4b.1 on the outputs
+of 3.4a and the frozen inputs. Read the shared questions file and the type's own paths.
+Use the ledger for the outcome even when notes disagree.
+*Done when:* the 3.4b.1 cases pass through collection for all three fixtures. Test exact,
+incomplete and unreadable SRE inputs in `sre/stage-3-gap.md`. A check found only in the
+other type's catalog is new. Confirm cross-type re-asks and new IDs against the shared
+questions file. Compare context findings with the manifest by original ID. Record changed
+or dropped context, including an edit naming the SRE model, without reclassification.
 
 **3.5 Offline runner smoke test (S).** Exercise snapshot → verify → eligibility → prepare →
 preflight → stub run → collect with the real command interfaces.
@@ -257,14 +260,24 @@ defines that the input also defines, is `unresolved:` and joins nothing.
 
 **4.2b Integrate grouping with collected runs (S).** Use the verified 2.6 index for reference-local IDs. Extend the 2.4 frozen gate in `group`.
 Use the ledger and collected outputs from 3.5 with the 4.2a module. Publish deterministic
-groups separately by type, run and arm for 4.3.
+groups separately by type, run and arm for 4.3b.
 *Done when:* missing or changed frozen inputs refuse. All three fixtures reproduce 4.2a's
 shapes, flags, provenance decisions and accounting under input reordering.
 
-**4.3 Adjudication sheet (S).** One cell per reference finding within its group, the refuted
-variant, and one cell per new replay finding; sample recording.
-*Done when:* a merge of two confirmed and one refuted finding produces three cells of the right
-kinds.
+**4.3a Adjudication engine (S).** Use 4.2a groups and reference metadata in memory.
+In `tools/replay_adjudication.py`, build one human decision cell per reference finding
+and per genuinely new replay finding. Validate decisions by kind, track sample IDs and
+counts, and document the API for 4.3b. Keep supplied status by original ID.
+*Done when:* `tools/tests/test_replay_adjudication.sh` covers all shapes, including a
+merge of two confirmed and one refuted finding with three distinct cells. Reject invalid
+or duplicate decisions. Preserve unreviewed cells. Check deterministic results and
+isolation across sides, types and runs. Leave scoring to 4.4.
+
+**4.3b Integrate the adjudication sheet (S).** Use 4.3a with the verified groups from
+4.2b. Render the sheet and read back decisions and sample membership for 4.4.
+*Done when:* cells of each kind, unreviewed entries and sampled IDs and counts round-trip
+for both types and the combined fixture. Keep types, arms and runs separate. Refuse
+invalid or duplicate decisions and verify the three-cell merge through the sheet.
 
 **4.4 Report (M).** Counts, agreement with "not measured" (supplied findings outside the
 denominator and listed apart), sample share and lower bound, per arm
@@ -369,22 +382,24 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | Story | Depends on | Status at handoff / owner / PR |
 |---|---|---|
 | [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 Eligibility | 2.3 | Merged · [#142](https://github.com/bogomazov-us/observability-assessment/pull/142) |
-| [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a Withdrawal and inventory | [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 engagement lock | Review · Core · [#166](https://github.com/bogomazov-us/observability-assessment/pull/166) |
+| [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a Withdrawal and inventory | [#143](https://github.com/bogomazov-us/observability-assessment/issues/143) · 2.4 engagement lock | Merged · [#166](https://github.com/bogomazov-us/observability-assessment/pull/166) |
 | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1 Finding reader | 2.3, 5.5 | Merged · [#164](https://github.com/bogomazov-us/observability-assessment/pull/164) |
 | [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 Packaging | 2.3 | Merged · [#165](https://github.com/bogomazov-us/observability-assessment/pull/165) |
-| [#172](https://github.com/bogomazov-us/observability-assessment/issues/172) · 2.6 Reference evidence index | 1.2a, 2.4 | Core · after [#166](https://github.com/bogomazov-us/observability-assessment/pull/166) merges |
-| [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 Prepare | 2.4, 1.2a | Waiting |
-| [#169](https://github.com/bogomazov-us/observability-assessment/issues/169) · 3.3a Instructions and renderer | 2.3 | Integration · independent |
+| [#172](https://github.com/bogomazov-us/observability-assessment/issues/172) · 2.6 Reference evidence index | 1.2a, 2.4 | Merged · [#178](https://github.com/bogomazov-us/observability-assessment/pull/178) |
+| [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1 Prepare | 2.4, 1.2a | Review · [#179](https://github.com/bogomazov-us/observability-assessment/pull/179) |
+| [#169](https://github.com/bogomazov-us/observability-assessment/issues/169) · 3.3a Instructions and renderer | 2.3 | Merged · [#171](https://github.com/bogomazov-us/observability-assessment/pull/171) |
 | [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b Prepare integration | 3.1, 3.3a | Waiting |
 | [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b Lifecycle | 1.2a, 3.1 | Waiting |
 | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2 Preflight | 3.1, 1.2b | Waiting |
 | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | 3.2, 3.3b | Waiting |
-| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b Comparison | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a | Waiting |
-| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b | Waiting |
-| [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a Grouping algorithm | 4.1 | Analytics · independent |
+| [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 Comparison engine | 5.4, 5.5 | Core · independent |
+| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2 Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 | Waiting |
+| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2 | Waiting |
+| [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a Grouping algorithm | 4.1 | Merged · [#173](https://github.com/bogomazov-us/observability-assessment/pull/173) |
 | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 2.6, 4.1, 3.5, 4.2a | Waiting |
-| [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 Adjudication | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b | Waiting |
-| [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 Report | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3 | Waiting |
+| [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a Adjudication engine | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1, [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a | Analytics · independent |
+| [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b Sheet integration | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b, [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Waiting |
+| [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 Report | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b | Waiting |
 | [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4 | Waiting |
 | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6 Full offline cycle | 5.1, 3.5 | Waiting |
 | [#159](https://github.com/bogomazov-us/observability-assessment/issues/159) · 5.3 Method and SOW | 5.6, 5.2 | Draft in parallel after 1.2a |
