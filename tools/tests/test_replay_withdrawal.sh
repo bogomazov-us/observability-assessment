@@ -745,7 +745,12 @@ has RP02 "$STORE/stage-4 is still there" && has RP03 "the observability workspac
 only RP02 RP03
 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
 has RP02 "is still there" && [ "$before" = "$(state)" ] && ok E-111 "--confirm while a listed file is left: refused, nothing written" || ko E-111 "confirm left: $out"
-rmdir "$WS/obs-1"; touch "$STORE/stray"; chmod -R u+w "$STORE/stage-4"; rm -rf "${STORE:?}/stage-4"; before="$(state)"
+rmdir "$WS/obs-1"
+chmod -R u+w "$STORE/stage-4"; rm -rf "${STORE:?}/stage-4/snapshot" "${STORE:?}/stage-4/reference"
+rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
+[ -f "$STORE/stage-4/reference-evidence.yml" ] && has RP02 "$STORE/stage-4 is still there" \
+  && ok E-111a "an index left alone prevents purge confirmation" || ko E-111a "index: $out"
+touch "$STORE/stray"; chmod -R u+w "$STORE/stage-4"; rm -rf "${STORE:?}/stage-4"; before="$(state)"
 rp purge-check --repo "$E" --confirm --attested-by "the engagement lead"
 has RP02 "$STORE/stray is still there" && [ "$before" = "$(state)" ] && ok E-112 "one stray file in the store: refused" || ko E-112 "stray: $out"
 only RP02

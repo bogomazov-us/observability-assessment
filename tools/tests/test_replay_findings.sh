@@ -9,8 +9,8 @@ trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 python3 - "$T" <<'PY'
 import datetime
+import hashlib
 import random
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -64,8 +64,53 @@ def exercise(kind, decision):
         # scope.combined and has the standalone observability ground truth.
         check_side(repo, store, "observability")
         check_side(repo, store, "combined")
+        # A collision across passes changes neither the observability index nor its verification.
+        obs = load(repo / replay.MANIFESTS["observability"])
+        sre = load(repo / replay.MANIFESTS["sre"])
+        index = sre["reference_evidence"]
+        path = store / index["path"]
+        doc = load(path)
+        doc["evidence_ids"].insert(0, "E-401")
+        path.chmod(0o600)
+        save(path, doc)
+        index["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        left, error = replay.reference_evidence_ids(str(store), "observability", obs, {})
+        assert not error
+        right, error = replay.reference_evidence_ids(str(store), "sre", sre, {})
+        assert not error and left & right == {"E-401"} and len(left) == 4 and len(right) == 5
+        path.unlink()
+        assert replay.reference_evidence_ids(str(store), "sre", sre, {})[1].rule == "RM10"
+        assert replay.reference_evidence_ids(str(store), "observability", obs, {}) == (left, None)
     else:
         check_side(repo, store, kind)
+
+
+# Headings, citations, code examples and table rows in other sections.
+assert replay.catalogue_ids(b"""## Review
+| E-111 | cited |
+## Appendix A. Evidence catalog
+### E-401 - check E-888
+Checked at: today
+Result: private E-777
+Limits: one day
+~~~
+### E-666
+~~~
+## Review
+### E-555
+""") == ["E-401"]
+table = b"""## Evidence catalogue
+| Id | Checked at | Result | Limits |
+|---|---|---|---|
+"""
+row = b"| E-402 | today | private E-111 | one day |\n"
+assert replay.catalogue_ids(table + row * 2 + row.replace(b"402", b"401")) == ["E-401", "E-402"]
+for invalid in (table + b"| E-4xx | today | result | limits |", table + b"| E-401 |", b"## Evidence catalog"):
+    try:
+        replay.catalogue_ids(invalid)
+    except ValueError:
+        continue
+    raise AssertionError("accepted malformed catalogue")
 
 
 def check_side(repo, store, kind):
@@ -128,13 +173,20 @@ def check_side(repo, store, kind):
         assert reference["F-018"].model is None
         assert "F-020" not in reference
         assert reader.run({"F-001": "**Model:** sre"}) == {}
-    # 4.2a supplies definition sets explicitly. In the fixtures the reference
-    # notes are available at the tag, outside the findings-only reference store.
-    inputs = shapes.shared(stage / "snapshot/assessment")
     notes = "assessment/" + ("sre/" if sre else "") + "stage-4-notes.md"
-    ref_notes = subprocess.check_output(["git", "-C", repo, "show", prefix + "reference:" + notes], text=True)
-    reference_ids = set(re.findall(r"^\| (E-\d+) \|", ref_notes, re.M))
+    inputs = shapes.shared(stage / "snapshot/assessment")
+    reference_ids, refusal = replay.reference_evidence_ids(str(store), t, manifest, {})
+    start = 405 if combined else 401
+    assert not refusal and reference_ids == {f"E-{n}" for n in range(start, start + 4)}
+    index = manifest["reference_evidence"]
+    assert load(store / index["path"]) == dict(version=1, assessment=t, stage=4,
+                                               source_commit=manifest["reference"]["commit"],
+                                               evidence_ids=sorted(reference_ids))
     assert reference_ids and inputs
+    for key, value in (("path", "../reference-evidence.yml"), ("source_commit", manifest["input"]["commit"]),
+                       ("sha256", "bad")):
+        altered = dict(manifest, reference_evidence=dict(index, **{key: value}))
+        assert any(rule == "RM06" for rule, msg in replay.manifest_refusals(altered, t))
     randomizer = random.Random(42)
 
     def shuffled(mapping):

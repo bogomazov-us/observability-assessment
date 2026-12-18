@@ -603,6 +603,47 @@ has RM09 "this system cannot open a folder without following a symbolic link" \
   && ok "  and the store is not read either (RM09)" || ko "no dir_fd, store: $out"
 only RM09
 
+# D14: the index is checked from the store even when the manifest hash matches.
+index="$S4/reference-evidence.yml"
+for mode in missing symlink hardlink replaced assessment source_commit stage version duplicate order malformed extra; do
+  pristine; w "$index"; rule=RM24
+  case "$mode" in
+    missing) rm "$index"; rule=RM10 ;;
+    symlink) rm "$index"; ln -s "$T/pristine-store/stage-4/reference-evidence.yml" "$index"; rule=RM09 ;;
+    hardlink) ln "$index" "$T/index-link"; rule=RM09 ;;
+    replaced) echo changed >"$index"; rule=RM11 ;;
+    *) python3 - "$M" "$index" "$mode" <<'PY'
+import hashlib, pathlib, sys, yaml
+m, i = map(pathlib.Path, sys.argv[1:3])
+manifest = yaml.safe_load(m.read_bytes())
+doc = yaml.safe_load(i.read_bytes())
+mode = sys.argv[3]
+if mode in ("duplicate", "order", "malformed"):
+    doc["evidence_ids"] = {"duplicate": ["E-401"] * 2, "order": ["E-402", "E-401"], "malformed": ["F-001"]}[mode]
+else:
+    doc[mode] = dict(assessment="sre", source_commit="a"*40, stage=4.0, version=True, extra="secret")[mode]
+i.write_text(yaml.safe_dump(doc))
+manifest["reference_evidence"]["sha256"] = hashlib.sha256(i.read_bytes()).hexdigest()
+m.write_text(yaml.safe_dump(manifest))
+PY
+    ;;
+  esac
+  verify "$E" observability
+  has "$rule" "reference evidence" || grep -F "$index: $rule " <<<"$out" || ko "index $mode: $out"
+  only "$rule"
+done
+pristine
+python3 - "$M" <<'PY'
+import sys, yaml
+p = sys.argv[1]; m = yaml.safe_load(open(p)); m["manifest"] = 2
+del m["reference_evidence"]
+open(p, "w").write(yaml.safe_dump(m))
+PY
+verify "$E" observability
+has RM02 "the manifest is version 2, not 3" && grep -qF "snapshot again" <<<"$out" && unlisted \
+  && ok "v2 refuses before the store is read" || ko "version 2: $out"
+pristine
+
 # ---- the manifest (RM01 to RM06), through read_manifest() ----
 python3 - "$M" <<'PY'
 import sys, yaml
@@ -610,7 +651,7 @@ p = sys.argv[1]; m = yaml.safe_load(open(p)); m["manifest"] = 1
 open(p, "w").write(yaml.safe_dump(m, sort_keys=False))
 PY
 verify "$E" observability
-has RM02 "the manifest is version 1, not 2" && grep -qF "snapshot again" <<<"$out" && unlisted \
+has RM02 "the manifest is version 1, not 3" && grep -qF "snapshot again" <<<"$out" && unlisted \
   && ok "a version 1 manifest refuses in verify (RM02), before the store is read" || ko "version 1: $out"
 only RM02
 pristine
@@ -728,10 +769,10 @@ CASES = [
      "the\\ manifest:\\ 'content'\\ is\\ not\\ one\\ of\\ its\\ fields"),
     ("a required field missing (written_on)", ["RM06"], True, 'del m["written_on"]',
      'the\\ manifest\\ has\\ no\\ written_on'),
-    ("the version 2.0, not the integer 2", ["RM02"], False, 'm["manifest"] = 2.0',
-     'the\\ manifest\\ is\\ version\\ 2\\.0,\\ not\\ 2'),
+    ("the version 3.0, not the integer 3", ["RM02"], False, 'm["manifest"] = 3.0',
+     'the\\ manifest\\ is\\ version\\ 3\\.0,\\ not\\ 3'),
     ("the version as text", ["RM02"], True, 'm["manifest"] = "2"',
-     "the\\ manifest\\ is\\ version\\ '2',\\ not\\ 2"),
+     "the\\ manifest\\ is\\ version\\ '2',\\ not\\ 3"),
     ("stage as text", ["RM06"], True, 'm["stage"] = "4"',
      "stage\\ is\\ '4',\\ not\\ 4"),
     ("stage 4.0", ["RM06"], False, 'm["stage"] = 4.0',

@@ -443,6 +443,7 @@ the manifest.
 STORE/stage-4/snapshot/    the snapshot classes, at the engagement's own paths (assessment/,
                            the registers at the root), each file read-only
 STORE/stage-4/reference/   the reference candidates, at their own paths; never inside snapshot/
+STORE/stage-4/reference-evidence.yml  defined stage 4 evidence IDs at the reference
 ROOT/replay/manifest.yml   the manifest
 ROOT/replay/inventory.yml  the store and the leave, recorded before anything is copied (story
                            1.2a); nothing else is written in the engagement repository
@@ -457,7 +458,7 @@ refuses (RS30) and copies nothing. A publication that fails after it leaves the 
 lists a store that may be empty.
 
 For SRE the same under the type's folder: `STORE/sre/stage-4/snapshot/`,
-`STORE/sre/stage-4/reference/` and `ROOT/replay/sre/manifest.yml`. Each type's snapshot is
+`STORE/sre/stage-4/reference/`, `STORE/sre/stage-4/reference-evidence.yml` and `ROOT/replay/sre/manifest.yml`. Each type's snapshot is
 written once, apart from the other's: the second type's snapshot never touches the first's
 folder or manifest.
 
@@ -523,13 +524,33 @@ complete snapshot of the type refuses a second one: the type's `stage-4/` in the
 its manifest (RS10) each refuse on their own. What was written once is what verify, eligibility and every run read.
 To write another, the person deletes both, under the leave.
 
+### Reference evidence
+
+Under the engagement lock, `snapshot` reads the type's `stage-4-notes.md` from the reference
+commit, under `sre/` for SRE. Use a level-two Evidence catalog heading (or Appendix A.
+Evidence catalog as in the stage report template). Give each definition a level-three or
+level-four E-ID heading with window or checked time, result and limits, or use the catalogue
+table with Id first and these columns filled. A header and separator without rows declare
+an empty catalogue. Citations in prose, results, examples or findings add no IDs.
+
+The same publication writes [reference-evidence.yml](../schemas/replay-reference-evidence.schema.yml)
+beside `reference/`, under `STORE/stage-4/` or `STORE/sre/stage-4/`. Its only fields are
+`version: 1`, `assessment`, `stage: 4`, `source_commit` and the sorted unique `evidence_ids`
+(`[]` when empty). Notes, queries and results stay out of the index. Each combined pass has
+its own index, even when IDs overlap. Keep both indexes outside the runner and delete them
+with their store folders. Withdrawal stops their use and purge confirmation requires deletion.
+
+Before use, `verify` checks the index offline from the type's own folder. Missing files (RM10),
+links or unsafe reads (RM09), changed bytes (RM11) and invalid content (RM24) refuse processing.
+The manifest binds the path, SHA-256 and full reference commit (RM06).
+
 ### The manifest
 
 Schema: [replay-manifest.schema.yml](../schemas/replay-manifest.schema.yml). It holds paths,
 classes, `sha256` hashes and commits, never a file's content:
 
 ```yaml
-manifest: 2                       # the version of this form
+manifest: 3                       # the version of this form
 stage: 4
 assessment: sre                   # the type replayed; replay/sre/manifest.yml for SRE
 written_on: '2027-07-15'          # UTC
@@ -548,6 +569,10 @@ input:
     sha256: …
     rows: [{id: F-001, creation_commit: 18b4fce…, type: observability, reason: …, actor: …, date: '2027-07-02'}]
 reference: {commit: bdaa634…, reason: the confirmation that closed that run}
+reference_evidence:
+  path: sre/stage-4/reference-evidence.yml
+  sha256: …
+  source_commit: bdaa634…        # same full commit as reference.commit
 checks:                           # the checks that held: RB, then RS
   - {rule: RB05, held: "the input … is on the first-parent history of the reference …"}
 snapshot:
@@ -610,6 +635,7 @@ workspace.
 | RS29 | The engagement's replay lock cannot be taken: another command holds it past the wait, or this system cannot lock (no `flock`, or no way to open a folder without following a link); or, once it is held, the repository is no longer the folder locked (story 2.4; "One publication at a time") |
 | RS30 | The store cannot be recorded in the deletion inventory before the snapshot is written: the inventory cannot be read or is not whole, the store cannot be checked, or the entry cannot be written or flushed to disk; an entry found already is not on the store's device now or cannot be flushed to disk again; the store's data not purged is recorded on another device; the inventory it appends to does not continue the copy committed at HEAD (RI11); the store is not the folder checked (story 1.2a) |
 | RS31 | The repository is not the folder the lock is held on, the store at its path is not the folder registered in the inventory (another folder, a link), or a folder the publication writes in (`replay/`, a type's folder, the stage-4 folder or one under it) is no longer the one opened at its path: before the copy (nothing is copied), or at a check during the publication or after its failure, which works by handle and is undone there by identity (rolled back, in part, or not established, each object left named where it is now) (story 1.2a) |
+| RS32 | The reference catalogue is absent, unreadable or malformed |
 
 Every reason found is reported. RS21 to RS28 are story 2.5's (RS27 and RS28 came from its review): the plan first proposed RS13 to
 RS17 for the first five, ids story 2.2 had already given, so they took the next free numbers. The
@@ -625,7 +651,10 @@ manifest's path), 1 refused, 2 on a usage error (a malformed `--supplied` among 
 ## Reading a manifest
 
 Every command that reads a snapshot (story 2.3's `verify` and every later one) reads the type's
-manifest with `read_manifest(root, assessment)`, which returns it or refuses. A version 1
+manifest with `read_manifest(root, assessment)`, which returns it or refuses. Version 2 lacks reference evidence provenance.
+Delete the old manifest and its store folder under the leave, then run `snapshot` again
+with the original pinned boundaries. There is no in-place migration or Git fallback.
+Withdrawal and purge checks remain available. A version 1
 manifest (story 2.2's, observability alone) is never migrated: one written on a combined
 engagement may have taken the other type's findings as supplied. The person deletes it and its
 store folder under the leave, and snapshots again.
@@ -633,7 +662,7 @@ store folder under the leave, and snapshots again.
 | ID | Refuses when |
 |---|---|
 | RM01 | The manifest cannot be read, is not YAML, has a key twice, or is not a mapping |
-| RM02 | The manifest is not version 2 |
+| RM02 | The manifest is not version 3 |
 | RM03 | Its `assessment` is not the command's (`--assessment`) |
 | RM04 | Its `assessment` is not the type whose manifest path it was read from (`replay/manifest.yml` for observability, `replay/sre/manifest.yml` for SRE) |
 | RM05 | Its `snapshot.folder` or `reference_findings.folder` is not the type's (`stage-4/snapshot` and `stage-4/reference`, under `sre/` for SRE), or its input attribution's `file` is not the type's record (`attribution-input.yml`, `sre/attribution-input.yml`) |
@@ -787,6 +816,7 @@ Exit 0 when the snapshot holds (it prints the counts verified), 1 refused (one l
 | RM10 | A file the manifest lists, the input attribution record it names, or the type's `snapshot/` or `reference/` folder (empty or not) is missing from the store |
 | RM11 | A stored file's `sha256` hash, or the input attribution record's, is not the manifest's |
 | RM12 | The type's `snapshot/` or `reference/` holds a file or folder the manifest does not list (a folder that holds no listed file) |
+| RM24 | The reference evidence index fails its schema, ordering, assessment or commit check |
 
 ## Eligibility
 

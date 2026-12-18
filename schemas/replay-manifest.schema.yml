@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# JSON Schema (draft-07), written in YAML, for a replay's manifest, version 2 (replay/manifest.yml
+# JSON Schema (draft-07), written in YAML, for a replay's manifest, version 3 (replay/manifest.yml
 # for observability, replay/sre/manifest.yml for SRE, in the engagement repository;
 # planning/replay, stories 2.2, 2.5 and 2.4). tools/replay.py snapshot writes it once; the first
 # prepare adds frozen, once (story 2.4); nobody edits it. It records what the store holds, by path, artifact class, SHA-256 and source commit, with
@@ -15,12 +15,12 @@ $schema: http://json-schema.org/draft-07/schema#
 title: Replay manifest
 type: object
 additionalProperties: false
-required: [manifest, stage, assessment, written_on, decision_ref, state, combined, input, reference, checks,
+required: [manifest, stage, assessment, written_on, decision_ref, state, combined, input, reference, reference_evidence, checks,
            snapshot, reference_findings, left_out]
 properties:
   manifest:
     description: The version of this form; every consuming command refuses another (RM02).
-    const: 2
+    const: 3
   stage:
     description: The stage a replay drafts again.
     const: 4
@@ -111,6 +111,15 @@ properties:
             attribution: {$ref: '#/definitions/attribution'}
             sha256: {$ref: '#/definitions/sha256'}
             commit: {$ref: '#/definitions/commit'}
+  reference_evidence:
+    type: object
+    additionalProperties: false
+    required: [path, sha256, source_commit]
+    properties:
+      path:
+        enum: [stage-4/reference-evidence.yml, sre/stage-4/reference-evidence.yml]
+      sha256: {$ref: '#/definitions/sha256'}
+      source_commit: {$ref: '#/definitions/commit'}
   reference_findings:
     description: >-
       The stage 4 findings with their verdicts, read at the reference commit; never where an agent
