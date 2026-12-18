@@ -1083,7 +1083,14 @@ Once the workspace is registered, and before anything is made at its path, `prep
 the preparation as **pending** in the inventory (its `pending`), durably; if that cannot be
 written, nothing is made (RL10). A pending preparation is **settled** (the inventory's
 `settled`) only once the run is in the ledger (`prepared`), the workspace is retained whole
-(`retained`), or everything made was verified removed (`rolled_back`). Until then purge-check
+(`retained`), or everything made was verified removed (`rolled_back`). Prepared or retained is
+settled only after a last look establishes the workspace still where it was registered: the
+runner folder it was made in, by identity, holding at the workspace's name the folder prepare
+made, by identity. If it has moved, or that cannot be told, nothing is undone (the ledger may
+name the run) and the preparation stays pending, which the refusal says (RL10 after the run is
+appended, RL11 when publication is uncertain). A settlement that is not written leaves the
+preparation pending, and the message says so; one whose publication or durability is uncertain
+is reported as uncertain, never as pending. Until then purge-check
 refuses the confirmation (RP10) and never takes that workspace for deleted, its path gone or
 not ([purge-check](#purge-check)): a crash, an interruption the command cannot handle, or a
 record that cannot be written all leave the preparation pending, so nothing between the first
@@ -1210,8 +1217,12 @@ the same store) and naming as `record_ref` the leave it leads from, a leave with
 most once, a purge only of registered workspaces and never of nothing, a pending preparation, a
 settlement and a cleanup only of a registered workspace, its type and run the registration's, each
 once per path, a settlement only of a pending preparation and never of one with a cleanup, and a
-path in a confirmation's `resolved` only of a pending preparation or a cleanup, once across all
-confirmations. A decision ref is text, never null, in a list too (RI02). An inventory with no
+preparation's lifecycle whole: registered, then pending, then at most one of settled or
+reconciled (never both); a cleanup only of a pending preparation; a path in a confirmation's
+`resolved` only of a pending preparation, of a workspace that confirmation confirms deleted, once
+across all confirmations; a confirmation that confirms deleted a workspace whose preparation is
+not settled reconciles it; each step dated on or after the one before it (registration, pending,
+cleanup, settlement or the reconciling confirmation). A decision ref is text, never null, in a list too (RI02). An inventory with no
 `pending`, `settled` or `cleanups` reads as one with none, and a confirmation with no `resolved`
 as one that reconciled nothing.
 
@@ -1628,6 +1639,10 @@ Story 3.1 (`prepare --arm`, the run ledgers) takes these:
   the inventory before anything is made, settled only on a ledger commit, a retained workspace or
   a verified rollback, so a crash or a cleanup that cannot be recorded still leaves purge-check a
   reason to refuse. Optional parts again (`pending`, `settled`), so existing inventories stay valid.
+- **Settled only where it is** (from the third review): prepared or retained is settled only once
+  the workspace is established at its registered path by identity; otherwise it stays pending and
+  nothing is undone. The lifecycle (pending, then settled or reconciled, never both) is checked
+  whenever the inventory is read (RI03).
 - **A reconciliation is a path in the confirmation** (from the second review): `resolved` in the
   purge entry is the key, checked against the pending preparation or cleanup; the attested text
   only describes it, never matched across confirmations, so one attestation belongs to one

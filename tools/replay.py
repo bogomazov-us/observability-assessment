@@ -4930,19 +4930,52 @@ def inventory_refusals(doc, root=None):
             if reg.get(c["path"]) != (c["assessment"], c["run"]):
                 out.append(("RI03", f"{part} entry {n} names {c['path']}, which is not the workspace registered for "
                                     f"the {c['assessment']} run {c['run']}"))
-    pending = {c["path"] for c in doc.get("pending", [])}
-    cleaned = {c["path"] for c in doc.get("cleanups", [])}
-    for n, c in enumerate(doc.get("settled", []), 1):
-        if c["path"] not in pending:
-            out.append(("RI03", f"settled entry {n} settles {c['path']}, which has no preparation pending"))
-        if c["path"] in cleaned:
-            out.append(("RI03", f"settled entry {n} settles {c['path']}, which has a cleanup: what rollback left is "
-                                "reconciled at a purge, never settled"))
+    # A preparation's lifecycle (story 3.1): registered, then pending (recorded before anything is
+    # made), then at most one of: settled (prepared, retained, rolled_back), or reconciled (the
+    # path in the resolved of the one confirmation that confirms that workspace deleted). A
+    # cleanup belongs to a pending preparation and is never settled. Each step on or after the one
+    # before it.
+    registered = {w["path"]: as_day(w["registered"]) for w in doc["workspaces"]}
+    pending = {c["path"]: as_day(c["recorded"]) for c in doc.get("pending", [])}
+    cleaned = {c["path"]: as_day(c["recorded"]) for c in doc.get("cleanups", [])}
+    settled = {c["path"]: as_day(c["recorded"]) for c in doc.get("settled", [])}
+    resolved = {x: (n, as_day(p["date"])) for n, p in enumerate(doc["purges"], 1) for x in p.get("resolved", [])}
+    for n, c in enumerate(doc.get("pending", []), 1):
+        day = registered.get(c["path"])
+        if day and pending[c["path"]] < day:
+            out.append(("RI03", f"pending entry {n}: {c['path']} is pending from {pending[c['path']]}, before it was "
+                                f"registered ({day})"))
+    for part, days in (("settled", settled), ("cleanups", cleaned)):
+        for n, c in enumerate(doc.get(part, []), 1):
+            if c["path"] not in pending:
+                out.append(("RI03", f"{part} entry {n} {'settles' if part == 'settled' else 'cleans up after'} "
+                                    f"{c['path']}, which has no preparation pending"))
+            elif days[c["path"]] < pending[c["path"]]:
+                out.append(("RI03", f"{part} entry {n}: {c['path']} is recorded on {days[c['path']]}, before its "
+                                    f"preparation was pending ({pending[c['path']]})"))
+            if part == "settled" and c["path"] in cleaned:
+                out.append(("RI03", f"settled entry {n} settles {c['path']}, which has a cleanup: what rollback left "
+                                    "is reconciled at a purge, never settled"))
+            if part == "settled" and c["path"] in resolved:
+                out.append(("RI03", f"settled entry {n} settles {c['path']}, which purges entry "
+                                    f"{resolved[c['path']][0]} reconciles: a preparation is settled or reconciled, "
+                                    "never both"))
     twice([x for p in doc["purges"] for x in p.get("resolved", [])], "the reconciliation of")
     for n, p in enumerate(doc["purges"], 1):
+        for x in p["workspaces"]:
+            if x in pending and x not in settled and x not in p.get("resolved", []):
+                out.append(("RI03", f"purges entry {n} confirms {x} deleted, whose preparation is not settled, "
+                                    "without reconciling it"))
         for x in p.get("resolved", []):
-            if x not in pending | cleaned:
-                out.append(("RI03", f"purges entry {n} reconciles {x}, which has no preparation pending and no cleanup"))
+            if x not in pending:
+                out.append(("RI03", f"purges entry {n} reconciles {x}, which has no preparation pending"))
+                continue
+            if x not in p["workspaces"]:
+                out.append(("RI03", f"purges entry {n} reconciles {x}, a workspace it does not confirm deleted"))
+            last = max(pending[x], cleaned.get(x, pending[x]))
+            if resolved[x][1] < last:
+                out.append(("RI03", f"purges entry {n} reconciles {x} on {resolved[x][1]}, before what it "
+                                    f"reconciles was recorded ({last})"))
     return out
 
 
@@ -6223,7 +6256,7 @@ def purge_locked(root, attested, by, day, seen=None, resolved=()):
         for p in covering[-1:]:
             new = [x for x in attested if x not in p["attested"]]
             lacking = [x for x in p["attested"] if x not in attested]
-            if set(p.get("resolved", [])) != set(resolved):
+            if set(p.get("resolved", [])) != set(resolved):  # also seen in the items: each has its description
                 new.append(f"resolved {', '.join(resolved) or 'nothing'}")
                 lacking.append(f"resolved {', '.join(p.get('resolved', [])) or 'nothing'}")
             if new or lacking:
@@ -6679,6 +6712,35 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, entry):
     ledger = LedgerCommit()
     hashes = {}
 
+    def located():
+        """None when the workspace is still the folder prepare made, at its registered path (the
+        runner folder it was made in, by identity, and the entry there, by identity); else why
+        not, or why that cannot be told. Never undoes anything: a run the ledger may name stays."""
+        if top is None or top[3] is None or rfd is None:
+            return "the workspace's identity was never read"
+        try:
+            fd, why = open_folder(parent, None, parent, {})
+            if why:
+                return f"the runner folder {why}"
+            try:
+                st = os.fstat(fd)
+                if (st.st_dev, st.st_ino) != p.idents[rfd]:
+                    return f"the runner folder {parent} is not the folder the workspace was made in"
+                got, why = entry_in(fd, name)
+            finally:
+                os.close(fd)
+        except OSError as x:
+            return f"whether it is there cannot be checked ({x.strerror or x})"
+        if why:
+            return f"whether it is there cannot be checked ({why})"
+        if got is None:
+            return "nothing is at that path"
+        if tuple(got[:2]) != tuple(top[3]):
+            return "what is at that path is not the folder prepare made"
+        return None
+
+    top = rfd = None
+
     def check_workspace(when):
         p.check(when)
         for item in p.made:
@@ -6794,14 +6856,18 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, entry):
                 raise PrepareError("RL10", f"{path}: the workspace cannot be flushed to disk ({x.strerror or x}): the "
                                            "run is not appended") from x
             publish_ledger(retention, m, seen, assessment, entry, ledger, check_workspace)
-            return copies
+            return copies, located()
         except BaseException as e:
             if ledger.state == "unpublished":
                 p.undo(e)
             state = "durably published" if ledger.state == "committed" else "publication or durability is uncertain"
             temporary = f"; check temporary path {ledger.temporary}" if ledger.temporary else ""
-            raise PrepareError("RL11", f"{run}: ledger {state} ({str(e) or type(e).__name__}); "
-                                       f"workspace retained at {path}{temporary}") from e
+            where = located()
+            err = PrepareError("RL11", f"{run}: ledger {state} ({str(e) or type(e).__name__}); " + (
+                f"workspace retained at {path}" if where is None else
+                f"the workspace is not undone, and is not established at {path}: {where}") + temporary)
+            err.located = where
+            raise err from e
     finally:
         p.close()
 
@@ -6852,29 +6918,30 @@ def publish_ledger(retention, m, seen, assessment, entry, ledger=None, check_wor
 def preparation_note(retention, seen, part, entry):
     """An entry appended to the deletion inventory's part (pending, settled, cleanups) under the
     engagement's lock, on the inventory as read now, which must continue its copy at HEAD; the
-    whole inventory checked before it is written (write_inventory()). None, or why it could not
-    be recorded, durably (an Indeterminate write is a failure)."""
+    whole inventory checked before it is written (write_inventory()). (None, False) when it is
+    recorded durably; else (why, uncertain): uncertain when it may be published (Indeterminate),
+    False when it is established that it is not written."""
     root = retention.root
     inv, ident, why = read_inventory(root, seen)
     if why:
-        return f"{why[0][0]} {why[0][1]}"
+        return f"{why[0][0]} {why[0][1]}", False
     broken = inventory_continuity(root, inv)
     if broken:
-        return broken
+        return broken, False
     doc = dict(inv or empty_inventory())
     doc[part] = list(doc.get(part, [])) + [entry]
     try:
         leftovers_note(write_inventory(root, doc, ident, seen))
     except PublishError as e:
-        return publish_failure(e)
-    return None
+        return publish_failure(e), isinstance(e, Indeterminate)
+    return None, False
 
 
 def record_cleanup(retention, seen, assessment, run, path, residual, day):
     """What a failed preparation's rollback could not remove, recorded in the inventory's cleanups
     before prepare returns: purge-check refuses (RP10) until a person reconciles it. If this
     fails, the preparation pending recorded before anything was made stays unsettled, and
-    purge-check refuses it the same way. None, or why it could not be recorded."""
+    purge-check refuses it the same way. As preparation_note()."""
     return preparation_note(retention, seen, "cleanups", {
         "path": path, "assessment": assessment, "run": run, "residual": [str(x) for x in residual],
         "recorded": day.isoformat()})
@@ -6883,7 +6950,7 @@ def record_cleanup(retention, seen, assessment, run, path, residual, day):
 def settle_preparation(retention, seen, assessment, run, path, outcome, day):
     """The preparation pending at path settled (outcome: prepared, retained, rolled_back): only
     once the ledger is committed, the workspace retained whole, or what was made verified
-    removed. None, or why it could not be recorded (the preparation then stays pending)."""
+    removed. As preparation_note(): unless it is uncertain, a failure leaves it pending."""
     return preparation_note(retention, seen, "settled", {
         "path": path, "assessment": assessment, "run": run, "outcome": outcome, "recorded": day.isoformat()})
 
@@ -6906,43 +6973,63 @@ def prepare_run(retention, m, seen, held, a, today, doc, inv, kit):
     # The preparation pending, durably, before anything is made at the path: whatever happens next
     # (a crash, a cleanup that cannot be recorded), purge-check refuses (RP10) until it is settled
     # or a person reconciles it.
-    why = preparation_note(retention, seen, "pending", {"path": canonical, "assessment": t, "run": run,
-                                                        "recorded": day.isoformat()})
+    why, uncertain = preparation_note(retention, seen, "pending", {"path": canonical, "assessment": t, "run": run,
+                                                                    "recorded": day.isoformat()})
     if why:
         print(Refusal(canonical, "RL10", f"the preparation cannot be recorded as pending in {INVENTORY} ({why}): "
                                          f"nothing is made at {canonical}; it stays registered, and the run id {run} "
-                                         "is never given again"), file=sys.stderr)
+                                         "is never given again" + (
+                                             "; whether it is recorded pending is not established: if it is, "
+                                             f"purge-check refuses (RP10) until a person gives --resolved {canonical}"
+                                             if uncertain else "")), file=sys.stderr)
         return 1
     entry = {"run": run, "assessment": t, "arm": arm, "kit_version": kit["version"], "kit_commit": kit["commit"],
              "kit_tree": kit["tree"], "workspace": canonical,
              "decision_ref": ref_text(retention.record["decision_ref"]), "prepared": day.isoformat(),
              "frozen": frozen_of(m), "outcome": None, "collection": "prepared"}
 
-    def settle(outcome):
-        why = settle_preparation(retention, seen, t, run, canonical, outcome, day)
-        return "" if why is None else (f" The preparation could not be settled in {INVENTORY} ({why}): it stays "
-                                       f"pending, and purge-check refuses (RP10) until a person gives --resolved "
-                                       f"{canonical}.")
+    def settle(outcome, located=None):
+        """A settlement only of what is established: a workspace prepared or retained is settled
+        only while it is still the folder made at its registered path (located None)."""
+        if located is not None:
+            return (f" The preparation stays pending in {INVENTORY}: the workspace is not established at its "
+                    f"registered path ({located}), so purge-check refuses (RP10) until a person reconciles it "
+                    f"and gives --resolved {canonical}.")
+        why, uncertain = settle_preparation(retention, seen, t, run, canonical, outcome, day)
+        if why is None:
+            return ""
+        if uncertain:
+            return (f" Whether the settlement ({outcome}) is recorded in {INVENTORY} is not established ({why}): if "
+                    f"it is not, the preparation is pending and purge-check refuses (RP10) until a person gives "
+                    f"--resolved {canonical}.")
+        return (f" The settlement could not be written to {INVENTORY} ({why}): the preparation stays pending, and "
+                f"purge-check refuses (RP10) until a person gives --resolved {canonical}.")
     try:
-        copies = make_workspace(retention, m, seen, canonical, t, arm, run, kit, entry)
-    except PrepareError as e:  # the ledger may hold the run: the workspace is retained whole
-        print(Refusal(where, e.rule, str(e) + settle("retained")), file=sys.stderr)
+        copies, located = make_workspace(retention, m, seen, canonical, t, arm, run, kit, entry)
+    except PrepareError as e:  # the ledger may hold the run: the workspace is never undone
+        print(Refusal(where, e.rule, str(e) + settle("retained", getattr(e, "located", "not checked"))),
+              file=sys.stderr)
         return 1
     except PublishError as e:
         cause = e.__cause__
         rule = cause.rule if isinstance(cause, PrepareError) else "RL10"
         left = "; what it had made is removed" + (settle("rolled_back") if not e.residual else "")
         if e.residual:
-            why = record_cleanup(retention, seen, t, run, canonical, e.residual, day)
+            why, uncertain = record_cleanup(retention, seen, t, run, canonical, e.residual, day)
             left = (f"; what could not be removed is left: {'; '.join(e.residual)}; "
                     + (f"it is recorded in the inventory as an unresolved cleanup: purge-check refuses (RP10) until "
                        f"a person deletes it and gives --resolved {canonical}" if why is None else
-                       f"it could not be recorded in the inventory ({why}): the preparation stays pending there, "
-                       f"never settled, so purge-check refuses (RP10) until a person deletes it and gives --resolved "
-                       f"{canonical}"))
+                       f"{'whether it is recorded in the inventory is not established' if uncertain else 'it could not be recorded in the inventory'} "
+                       f"({why}); either way the preparation stays pending there, never settled, so purge-check "
+                       f"refuses (RP10) until a person deletes it and gives --resolved {canonical}"))
         print(Refusal(canonical if rule in ("RL08", "RL09", "RL10") else where, rule,
                       f"{e}{left}. The workspace stays registered in the inventory ({INVENTORY}), so purge-check "
                       f"lists {canonical}; the run id {run} is never given again"), file=sys.stderr)
+        return 1
+    if located is not None:
+        print(Refusal(canonical, "RL10", f"the run {run} is appended to the ledger, but once it was the workspace "
+                                         f"was no longer established at {canonical}: {located}."
+                                         + settle("prepared", located)), file=sys.stderr)
         return 1
     print(f"run {run} prepared ({t}, arm {arm}): workspace {canonical}")
     print(f"  kit {kit['version']} at {kit['commit']} (tree {kit['tree']}), read-only in {KIT_DIR}/")

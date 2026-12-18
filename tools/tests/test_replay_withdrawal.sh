@@ -834,8 +834,9 @@ doc = yaml.safe_load(open(sys.argv[1])); del doc["purges"][0]["resolved"]
 open(sys.argv[1], "w").write(yaml.safe_dump(doc, sort_keys=False))
 PY
 rp purge-check --repo "$E"
-has RP10 "baseline-8" && has RP10 "baseline-9" \
-  && ok E-317 "the description attested without the path in resolved reconciles nothing (RP10): the text is never the key" || ko E-317 "text: $out"
+has RI03 "confirms $WS/obs-8 deleted, whose preparation is not settled, without reconciling it" && has RI03 "$WS/obs-9 deleted" \
+  && ! grep -qF "confirmed already" <<<"$out" \
+  && ok E-317 "the description attested without the path in resolved reconciles nothing: such a confirmation is not a whole inventory (RI03); the text is never the key" || ko E-317 "text: $out"
 cp "$T/inv-reconciled" "$INV"
 python3 - "$kit/tools" "$INV" "$WS" <<'PY' && ok E-318 "the inventory's resolved name only pending or cleaned-up workspaces, each once across confirmations; a settlement has a pending preparation and no cleanup (RI03)" || ko E-318 "relations"
 import copy, sys, yaml
@@ -845,21 +846,53 @@ doc, ws = yaml.safe_load(open(sys.argv[2])), sys.argv[3]
 def refused(d, text):
     got = replay.inventory_refusals(d)
     assert any(r == "RI03" and text in m for r, m in got), (text, got)
-d = copy.deepcopy(doc); d["purges"][0]["resolved"].append(f"{ws}/obs-1"); refused(d, "which has no preparation pending and no cleanup")
+d = copy.deepcopy(doc); d["purges"][0]["resolved"].append(f"{ws}/obs-1"); refused(d, "reconciles " + f"{ws}/obs-1, which has no preparation pending")
 d = copy.deepcopy(doc); d["purges"].append(dict(d["purges"][0])); refused(d, "listed twice")
 d = copy.deepcopy(doc)
 d["settled"] = [{"path": f"{ws}/obs-9", "assessment": "observability", "run": "baseline-9", "outcome": "prepared", "recorded": "2027-07-01"}]
 refused(d, "which has a cleanup")
 d = copy.deepcopy(doc); d["pending"] = d["pending"][1:]
 d["settled"] = [{"path": f"{ws}/obs-8", "assessment": "observability", "run": "baseline-8", "outcome": "prepared", "recorded": "2027-07-01"}]
-refused(d, "which has no preparation pending")
+refused(d, f"settled entry 1 settles {ws}/obs-8, which has no preparation pending")
 d = copy.deepcopy(doc); d["purges"][0]["resolved"] = []
 assert any(r == "RI02" and "resolved is malformed" in m for r, m in replay.inventory_refusals(d))
 d = copy.deepcopy(doc); d["pending"] = d["pending"][:1]
 d["settled"] = [{"path": f"{ws}/obs-8", "assessment": "observability", "run": "baseline-8", "outcome": "done", "recorded": "2027-07-01"}]
 assert any(r == "RI02" and "outcome is malformed" in m for r, m in replay.inventory_refusals(d))
-d["settled"][0]["outcome"] = "retained"
+PY
+python3 - "$kit/tools" "$INV" "$WS" <<'PY' && ok E-320 "a preparation's lifecycle is checked when the inventory is read (RI03): settled or reconciled, never both; reconciled only by the confirmation of its workspace, and that one must; a cleanup only of a pending preparation; each step dated on or after the one before" || ko E-320 "lifecycle"
+import copy, sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay
+doc, ws = yaml.safe_load(open(sys.argv[2])), sys.argv[3]
+w8, w9 = f"{ws}/obs-8", f"{ws}/obs-9"
+assert replay.inventory_refusals(doc) == []
+def only(d, text):
+    got = replay.inventory_refusals(d)
+    assert len(got) == 1 and got[0][0] == "RI03" and text in got[0][1], (text, got)
+def settle(d, path, run, day="2027-07-01"):
+    d.setdefault("settled", []).append({"path": path, "assessment": "observability", "run": run, "outcome": "retained",
+                                        "recorded": day})
+d = copy.deepcopy(doc); settle(d, w8, "baseline-8")
+only(d, f"settles {w8}, which purges entry 1 reconciles: a preparation is settled or reconciled, never both")
+d = copy.deepcopy(doc); d["purges"][0]["workspaces"].remove(w8)
+only(d, f"reconciles {w8}, a workspace it does not confirm deleted")
+d = copy.deepcopy(doc); d["purges"][0]["resolved"].remove(w8)
+only(d, f"confirms {w8} deleted, whose preparation is not settled, without reconciling it")
+d = copy.deepcopy(doc); d["purges"][0]["resolved"].remove(w8); settle(d, w8, "baseline-8")
 assert replay.inventory_refusals(d) == [], replay.inventory_refusals(d)
+d["settled"][0]["recorded"] = "2027-06-30"; d["workspaces"][0]["registered"] = d["pending"][0]["recorded"] = "2027-06-30"
+assert replay.inventory_refusals(d) == [], replay.inventory_refusals(d)
+d["pending"][0]["recorded"] = "2027-07-01"
+only(d, f"{w8} is recorded on 2027-06-30, before its preparation was pending (2027-07-01)")
+d = copy.deepcopy(doc); d["pending"][0]["recorded"] = "2027-06-30"
+only(d, f"{w8} is pending from 2027-06-30, before it was registered (2027-07-01)")
+d = copy.deepcopy(doc); d["pending"] = d["pending"][:1]; d["purges"][0]["resolved"].remove(w9)
+only(d, f"cleanups entry 1 cleans up after {w9}, which has no preparation pending")
+d = copy.deepcopy(doc); d["cleanups"][0]["recorded"] = "2027-06-30"
+only(d, f"{w9} is recorded on 2027-06-30, before its preparation was pending (2027-07-01)")
+d = copy.deepcopy(doc); d["cleanups"][0]["recorded"] = "2027-07-02"
+only(d, f"reconciles {w9} on 2027-07-01, before what it reconciles was recorded (2027-07-02)")
 PY
 python3 - "$INV" "$WS" "$WDEV" <<'PY'
 import sys, yaml

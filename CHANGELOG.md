@@ -254,8 +254,10 @@ GitHub are taken from the section of the tagged version.
   Once it may have been published, the workspace stays registered and intact for inspection
   and deletion. Each preparation is recorded as pending in the deletion inventory (a new, optional
   `pending` part) before anything is made, and settled (`settled`: prepared, retained or
-  rolled_back) only once the ledger is committed, the workspace retained, or what was made
-  verified removed; what rollback cannot remove is recorded in an optional `cleanups` part. A
+  rolled_back) only once the ledger is committed, the workspace retained (prepared or retained
+  only while the workspace is established at its registered path by identity), or what was made
+  verified removed; the lifecycle (pending, then settled or reconciled, never both, dates in
+  order) is checked whenever the inventory is read (RI03); what rollback cannot remove is recorded in an optional `cleanups` part. A
   preparation pending and never settled, or a cleanup, makes `purge-check` refuse (RP10), never
   taking that workspace for deleted, until a person reconciles it and gives `--resolved PATH`;
   the confirmation records the path in its `resolved`, the attested text only describing it. The

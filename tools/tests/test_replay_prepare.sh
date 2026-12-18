@@ -48,6 +48,10 @@ export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMM
 #   DENY_DIRSYNC=1         flushing a folder under the runner fails (EIO)
 #   DENY_NOTE=PART         the inventory write that records the preparation's PART (pending,
 #                          settled, cleanups) fails (PublishError, nothing written)
+#   MOVE_WS=SRC|DST        once the ledger's rename or link has happened, SRC is moved to DST
+#                          (and, with MOVE_WS_REPLACE=1, an empty folder made at SRC)
+#   SETTLE_EVENT=flush     the settlement's inventory is renamed in place, then flushing replay/
+#                          fails (EIO): published, durability uncertain
 #   MOVE_RUNNER=PATH       at the 5th write_at(), the runner folder is moved to PATH and an empty
 #                          folder made in its place
 cat >"$T/drive.py" <<'PY'
@@ -159,6 +163,32 @@ if env("SWAP_LATE"):
         open(path, "w").write("replacement")
         return real_pl(*a, **k)
     replay.publish_ledger = late
+if env("MOVE_WS"):
+    src, _, dst = env("MOVE_WS").partition("|")
+    def mover(real):
+        def f(a, b, **kw):
+            got = real(a, b, **kw)
+            if b == "runs.yml" and os.path.exists(src):
+                os.rename(src, dst)
+                if env("MOVE_WS_REPLACE"):
+                    os.mkdir(src)
+            return got
+        return f
+    os.rename, os.link = mover(os.rename), mover(os.link)
+if env("SETTLE_EVENT") == "flush":
+    import inspect, stat as _st
+    real_rename2, real_fsync2, armed = os.rename, os.fsync, [False]
+    def s_rename(a, b, **kw):
+        got = real_rename2(a, b, **kw)
+        if b == "inventory.yml" and any(f.function == "settle_preparation" for f in inspect.stack()):
+            armed[0] = True
+        return got
+    def s_fsync(fd):
+        if armed[0] and _st.S_ISDIR(os.fstat(fd).st_mode):
+            armed[0] = False
+            raise OSError(5, "injected: replay/ cannot be flushed")
+        return real_fsync2(fd)
+    os.rename, os.fsync = s_rename, s_fsync
 if env("LEDGER_EVENT"):
     real_rename, real_fsync, real_unlink = os.rename, os.fsync, os.unlink
     renamed = False
@@ -803,10 +833,11 @@ chmod u+w "$CS/sre/stage-4/eligibility.yml"; cp "$CS/sre/stage-4/eligibility.yml
 printf '# changed after the freeze\n' >>"$CS/sre/stage-4/eligibility.yml"
 b="$(cat "$C/replay/inventory.yml" "$C/replay/sre/runs.yml"; ls "$R")"
 : >"$T/creads"; READ_LOG="$T/creads" prep "$C" sre --arm candidate --kit-commit "$K1" --runner "$R" --kit "$K"
-[ $code -eq 1 ] && grep -qx "$CS/sre/stage-4/eligibility.yml" "$T/creads" && [ -z "$(payload "$CS" "$T/creads")" ] \
+has RM18 "changed since the first prepare" && grep -qx "$CS/sre/stage-4/eligibility.yml" "$T/creads" && [ -z "$(payload "$CS" "$T/creads")" ] \
   && [ "$b" = "$(cat "$C/replay/inventory.yml" "$C/replay/sre/runs.yml"; ls "$R")" ] \
   && ok P-095 "combined: a prepare that holds reads the input attribution record, the D14 index and the snapshot; once the frozen sheet changes, it refuses with the sheet read and none of them opened" \
   || ko P-095 "combined frozen gate: $(payload "$CS" "$T/creads" | head -3): $out"
+only RM18
 cp "$T/c-sheet" "$CS/sre/stage-4/eligibility.yml"
 
 # ---- the default kit: this kit, at a commit of its own repository ----
@@ -872,7 +903,7 @@ for event in io flush; do
         LEDGER_EVENT=flush prep "$F" observability --arm baseline --kit-commit "$K1" --runner "$FR" --kit "$K" ;;
   esac
   has RL11 "$expected" && grep -qF "workspace retained" <<<"$out" && [ "$(runs "$F/replay/runs.yml")" = "baseline-1" ] \
-    && { [ -n "$settled" ] || grep -qF "it stays pending" <<<"$out"; } \
+    && { [ -n "$settled" ] || grep -qF "the preparation stays pending" <<<"$out"; } \
     && [ -f "$FR/observability-baseline-1/assessment/owner-questions.md" ] \
     && python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); sys.exit(0 if [c["outcome"] for c in d.get("settled", [])] == sys.argv[2:] and len(d["pending"]) == 1 else 1)' "$F/replay/inventory.yml" $settled \
     && ok "$id" "first run, ledger linked then $event fails: the workspace retained; $what" || ko "$id" "first run $event: $out"
@@ -997,6 +1028,36 @@ rp purge-check --repo "$E"
   && grep -qF "$W11: RP10 the preparation of the observability run baseline-$n, pending since 2027-07-16, never settled" <<<"$out" \
   && ! grep -qF "$W11 deleted" <<<"$out" \
   && ok P-093 "a crash once copying has started leaves the preparation pending: purge-check refuses (RP10), never takes the gone path for deleted" || ko P-093 "crash: $crashed $out"
+# state W: "pending" when W's preparation is pending and not settled, else its outcome
+state() { python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); s = {c["path"]: c["outcome"] for c in d.get("settled", [])}; p = {c["path"] for c in d.get("pending", [])}; print(s.get(sys.argv[2], "pending" if sys.argv[2] in p else "none"))' "$E/replay/inventory.yml" "$1"; }
+refuses() { rp purge-check --repo "$E"; grep -qF "$1: RP10 the preparation of the observability run" <<<"$out" && ! grep -qF "$1 deleted" <<<"$out"; }
+for branch in committed uncertain; do
+  n="$(next_id)"; W12="$R/observability-baseline-$n"; b="$(runs "$L")"
+  if [ $branch = committed ]; then
+    MOVE_WS="$W12|$T/moved-$branch" arm baseline
+    has RL10 "the run baseline-$n is appended to the ledger, but once it was the workspace was no longer established at $W12: nothing is at that path" \
+      && ! grep -qF "run baseline-$n prepared" <<<"$out"; ok_msg=$?; id=P-099
+  else
+    MOVE_WS="$W12|$T/moved-$branch" MOVE_WS_REPLACE=1 LEDGER_EVENT=io arm baseline
+    has RL11 "the workspace is not undone, and is not established at $W12: what is at that path is not the folder prepare made" \
+      && ! grep -qF "workspace retained" <<<"$out"; ok_msg=$?; id=P-100
+  fi
+  [ $ok_msg -eq 0 ] && grep -qF "The preparation stays pending in replay/inventory.yml" <<<"$out" \
+    && [ "$(runs "$L")" = "$b baseline-$n" ] && [ -d "$T/moved-$branch" ] && [ "$(state "$W12")" = pending ] && refuses "$W12" \
+    && ok "$id" "the workspace moved (another folder put in its place, when uncertain) once the ledger is $branch: never undone, the preparation left pending and purge-check refusing (RP10)" \
+    || ko "$id" "moved, $branch: $(state "$W12") $out"
+  chmod -R u+w "$T/moved-$branch"; rm -rf "$T/moved-$branch"; [ ! -d "$W12" ] || rmdir "$W12"
+done
+n="$(next_id)"; W13="$R/observability-baseline-$n"
+DENY_NOTE=settled arm baseline
+[ $code -eq 0 ] && grep -qF "The settlement could not be written to replay/inventory.yml" <<<"$out" && grep -qF "the preparation stays pending" <<<"$out" \
+  && [ "$(state "$W13")" = pending ] && refuses "$W13" \
+  && ok P-101 "a settlement that is not written: the preparation said, and left, pending; purge-check refuses (RP10)" || ko P-101 "settle unwritten: $(state "$W13") $out"
+n="$(next_id)"; W14="$R/observability-baseline-$n"
+SETTLE_EVENT=flush arm baseline
+[ $code -eq 0 ] && grep -qF "Whether the settlement (prepared) is recorded in replay/inventory.yml is not established" <<<"$out" \
+  && ! grep -qF "stays pending" <<<"$out" && [ "$(state "$W14")" = prepared ] \
+  && ok P-102 "a settlement published whose flush fails: said to be uncertain, never said to be pending (it is in the inventory)" || ko P-102 "settle uncertain: $(state "$W14") $out"
 chmod u+w "$ST/stage-4/snapshot/assessment/scan.md"; cp "$ST/stage-4/snapshot/assessment/scan.md" "$T/scan-saved"
 printf ' ' >>"$ST/stage-4/snapshot/assessment/scan.md"
 b="$(snap)"
