@@ -147,6 +147,34 @@ risks are written down and the client decides: extend, or hand over with those r
 - Working material stays in the engagement's repository; nothing from this engagement goes into
   another client's deliverable.
 
+### Optional permission to replay stage 4
+
+Delete this clause unless the client agrees in writing before a snapshot is kept.
+The client permits [authorised operators] to retain and use the following material
+solely to [compare specified harness versions on the same stage 4 evidence].
+As an exception to the repository rule above, only the replay copies authorised
+here may be kept outside the repository, in the agreed store and processing
+environment and subject to the retention and deletion terms below.
+Record this permission in the decision register and the
+[replay retention record](../method/agent-replay.md).
+
+| Term | Agreed |
+|---|---|
+| Permission (`decision_ref`) | [decision id] |
+| Assessment types (`assessments`) | [observability, sre or both, run and reported separately] |
+| Shared context (`cross_type_context`) | [true / false]. A combined assessment requires both types or explicit permission to use the other type's findings and state metadata for context and attribution only. |
+| Data (`data_categories`) | [list, including any shared context, outputs and logs] |
+| Store (`store`) | [absolute path outside the engagement repository] |
+| Processing (`environment`, `model_provider`) | [isolated environment], [approved provider] |
+| Responsible person (`responsible`) | [name] |
+| Retention (`delete_by`) | [start date] through [YYYY-MM-DD, inclusive, UTC] |
+| Withdrawal (`withdrawn_ref`) | `null` until the client withdraws via [channel], then [later decision id] |
+
+On expiry or withdrawal the supplier stops all replay runs immediately without
+collecting further output. The responsible person arranges deletion of every copy,
+including workspaces, backups and provider records, under [procedure and deadlines]
+and provides [recipient] with dated confirmation by [deadline].
+
 ## 13. Signatures
 
 | Role | Name | Signature | Date |
