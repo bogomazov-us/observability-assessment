@@ -1,0 +1,706 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Tests for tools/replay.py prepare --arm (story 3.1 of planning/replay), on the observability, SRE
+# and combined engagements of stories 5.4 and 5.5 (fixtures/replay), each snapshotted and its
+# eligibility sheet filled from the ground truth first. prepare runs its phases in order and stops
+# at the first that refuses: the run ledger (RL01 to RL05: read whole, continuing HEAD, every run
+# registered in the inventory and prepared under the manifest's freeze), the kit at --kit-commit
+# (RL06), the eligibility gate of story 2.4 (frozen, or the first freeze), the run id, the
+# workspace registered (register_workspace(), story 1.2a) before anything is made, then made by
+# handle and verified (RL08 to RL10), then the run appended to the type's ledger (RL07, RL11). A
+# failure undoes what was made; the registration stays, so purge-check lists the path. A driver
+# injects failures and interruptions (below). No network.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+kit="$here/../.."
+fx="$here/fixtures/replay"
+T="$(mktemp -d)"; trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
+fail=0
+ok() { local id="$1"; shift; LAST="$id"; echo "✓ [$id] $*"; }
+ko() { local id="$1"; shift; LAST="$id"; echo "✗ [$id] $*"; fail=1; }
+run() { set +e; out="$("$@" 2>&1)"; code=$?; set -e; }
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export GIT_AUTHOR_NAME="Replay Fixture" GIT_AUTHOR_EMAIL=fixture@replay GIT_COMMITTER_NAME="Replay Fixture" \
+  GIT_COMMITTER_EMAIL=fixture@replay GIT_AUTHOR_DATE=2027-07-10T09:00:00+00:00 GIT_COMMITTER_DATE=2027-07-10T09:00:00+00:00
+# The driver: replay.main() on a fixed day (argv[2]). Each variable injects one event:
+#   CRASH_AT=FUNCTION[:N]  the process ends at once (os._exit(3), as a crash: no undo runs) at the
+#                          Nth call of replay.FUNCTION (default the first), before it runs
+#   STOP_AT=FUNCTION[:N]   KeyboardInterrupt there instead: an interruption the command handles
+#   TAMPER_STORE=PATH      just before the first stored_file() read, a byte is appended to PATH
+#   TAMPER_COPY=GLOB       after write_at() writes a file whose full path matches, a byte is
+#                          appended to it, so the copy read back differs from what was written
+#   GIT_REMOTE=1           the workspace's .git/config is written with a remote
+#   FAIL_RENDER=1          the 3.3a renderer raises ValueError
+#   NO_REGISTER=1          register_workspace() returns the path and registers nothing
+#   MAKE_FIRST=1           once register_workspace() returns, a folder is made at the workspace's path
+#   DENY_LEDGER=1          the publication of a runs.yml fails (PublishError)
+#   LEDGER_SWAP=PATH       just before the run is appended, the ledger's bytes become PATH's
+#   WRONG_DEVICE=1         make_workspace() reads the registration with another device recorded
+#   MOVE_RUNNER=PATH       at the 5th write_at(), the runner folder is moved to PATH and an empty
+#                          folder made in its place
+cat >"$T/drive.py" <<'PY'
+import datetime, errno, fcntl, fnmatch, os, sys
+sys.path.insert(0, sys.argv[1])
+import replay
+env = os.environ.get
+def fdpath(fd):
+    try:
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+def at_call(var, act):
+    if not env(var):
+        return
+    name, _, n = env(var).partition(":")
+    real, count = getattr(replay, name), [0]
+    def f(*a, **k):
+        count[0] += 1
+        if count[0] == int(n or 1):
+            act()
+        return real(*a, **k)
+    setattr(replay, name, f)
+at_call("CRASH_AT", lambda: os._exit(3))
+def stop():
+    raise KeyboardInterrupt
+at_call("STOP_AT", stop)
+if env("TAMPER_STORE"):
+    real_stored = replay.stored_file
+    def o_stored(*a, **k):
+        p = env("TAMPER_STORE")
+        if os.path.exists(p) and not os.path.exists(p + ".tampered"):
+            os.chmod(p, 0o644)
+            open(p, "ab").write(b" ")
+            open(p + ".tampered", "w").close()
+        return real_stored(*a, **k)
+    replay.stored_file = o_stored
+real_write_at, writes = replay.write_at, [0]
+def o_write_at(dir_fd, name, data, mode, made=None):
+    full = os.path.join(fdpath(dir_fd), name)
+    if env("GIT_REMOTE") and full.endswith("/.git/config"):
+        data = data + b'[remote "origin"]\n\turl = /elsewhere\n'
+    writes[0] += 1
+    if env("MOVE_RUNNER") and writes[0] == 5:
+        os.rename(os.environ["RUNNER"], env("MOVE_RUNNER"))
+        os.mkdir(os.environ["RUNNER"])
+    got = real_write_at(dir_fd, name, data, mode, made)
+    if env("TAMPER_COPY") and fnmatch.fnmatchcase(full, env("TAMPER_COPY")):
+        os.chmod(full, 0o644)
+        open(full, "ab").write(b" ")
+    return got
+replay.write_at = o_write_at
+if env("FAIL_RENDER"):
+    import replay_instructions
+    def no_render(*a, **k):
+        raise ValueError("injected: the template cannot be rendered")
+    replay_instructions.render = no_render
+    sys.modules.setdefault("replay", replay)
+real_register = replay.register_workspace
+def o_register(retention, assessment, run, path, held, seen, *a, **k):
+    if env("NO_REGISTER"):
+        return os.path.realpath(path), []
+    got = real_register(retention, assessment, run, path, held, seen, *a, **k)
+    if env("MAKE_FIRST") and got[0]:
+        os.mkdir(got[0])
+        open(os.path.join(got[0], "foreign"), "w").write("not the replay's\n")
+    return got
+replay.register_workspace = o_register
+if env("LEDGER_SWAP"):
+    real_pl = replay.publish_ledger
+    def o_pl(retention, *a, **k):
+        open(os.path.join(retention.root, "replay", "runs.yml"), "wb").write(open(env("LEDGER_SWAP"), "rb").read())
+        return real_pl(retention, *a, **k)
+    replay.publish_ledger = o_pl
+if env("WRONG_DEVICE"):
+    import inspect
+    real_ri = replay.read_inventory
+    def o_ri(*a, **k):
+        got = real_ri(*a, **k)
+        if inspect.stack()[1].function == "make_workspace" and got[0]:
+            for w in got[0]["workspaces"]:
+                w["device"] += 1
+        return got
+    replay.read_inventory = o_ri
+if env("DENY_LEDGER"):
+    real_publish = replay.publish_control
+    def o_publish(root, name, *a, **k):
+        if name == "runs.yml":
+            raise replay.PublishError("Permission denied (injected)", [])
+        return real_publish(root, name, *a, **k)
+    replay.publish_control = o_publish
+sys.exit(replay.main(sys.argv[3:], today=datetime.date.fromisoformat(sys.argv[2])))
+PY
+rp() { local day="${DAY:-2027-07-16}"; run python3 "$T/drive.py" "$kit/tools" "$day" "$@"; }
+# prep REPO TYPE [ARGS...]: prepare for the type
+prep() { local repo="$1" type="$2"; shift 2; rp prepare --repo "$repo" --assessment "$type" "$@"; }
+# only RULE...: the refusals in $out name exactly these rules
+only() {
+  local got want
+  got="$({ grep -oE ': R[A-Z][0-9]{2} ' <<<"$out" || true; } | tr -d ': ' | sort -u | tr '\n' ' ')"
+  want="$(printf '%s\n' "$@" | sort -u | tr '\n' ' ')"
+  local id="$LAST/only"
+  [ "$got" = "$want" ] && ok "$id" "  and no other reason" || ko "$id" "  reasons $got, expected $want: $out"
+}
+# has RULE TEXT: exit 1 and a line holding `: RULE ` and TEXT
+has() { [ $code -eq 1 ] && grep -F ": $1 " <<<"$out" | grep -qF -- "$2"; }
+record() {
+  local repo="$1" ref="$2" store="$3"; shift 3
+  { cat <<REC
+decision_ref: $ref
+store: $store
+environment: an isolated runner with no client credentials
+model_provider: the provider approved in D-02
+responsible: the engagement lead
+data_categories: [evidence exports, the scan report, incident, paging, deploy and backup exports, findings, transcripts]
+delete_by: 2027-10-31
+withdrawn_ref: null
+REC
+    printf '%s\n' "$@"; } >"$repo/replay/retention.yml"
+}
+snapshot() {
+  local repo="$1" type="$2" a="$3" b="$4"; shift 4
+  DAY=2027-07-15 rp snapshot --repo "$repo" --assessment "$type" --input-commit "$a" --reference-commit "$b" \
+    --reason-input "the last commit before stage 4 began drafting" --reason-reference "the confirmation that closed that run" "$@"
+}
+# fill SHEET TRUTH: the sheet as a person fills it from the ground truth (story 2.4's tests)
+cat >"$T/fill.py" <<'PY'
+import sys, yaml
+path, truth = sys.argv[1], yaml.safe_load(open(sys.argv[2]))["findings"]
+doc = yaml.safe_load(open(path))
+rows = [r for r in doc["findings"] if r["id"] in truth and truth[r["id"]].get("class", "reference_finding")
+        in ("reference_finding", "supplied_finding")]
+for r in rows:
+    r["eligibility"] = truth[r["id"]]["eligibility"]
+    r["reason"] = None if r["eligibility"] == "eligible" else "the claim rests on a read stage 4 made"
+doc["findings"] = rows
+open(path, "w").write(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True))
+PY
+fill() { python3 "$T/fill.py" "$@"; }
+# schema_ok FILE SCHEMA: FILE validates (skipped without jsonschema, unless KIT_REQUIRE_SCHEMA_TOOLS)
+schema_ok() {
+  python3 - "$1" "$kit/schemas/$2" <<'PY'
+import os, sys, yaml
+try:
+    from jsonschema import Draft7Validator
+except ImportError:
+    if os.environ.get("KIT_REQUIRE_SCHEMA_TOOLS", "0") not in ("", "0"):
+        print("jsonschema not installed, and KIT_REQUIRE_SCHEMA_TOOLS is set"); sys.exit(1)
+    print("- skipped: schema validation: jsonschema not installed"); sys.exit(0)
+errs = [e.message for e in Draft7Validator(yaml.safe_load(open(sys.argv[2]))).iter_errors(yaml.safe_load(open(sys.argv[1])))]
+print(errs[:3]) if errs else None
+sys.exit(1 if errs else 0)
+PY
+}
+# A kit repository of its own: K1 a kit commit (a version, an executable, a nested folder), K2 one
+# with a symbolic link, K3 one whose README states no version.
+K="$T/kit"; mkdir -p "$K/tools/agent" "$K/docs"
+git -C "$K" init -q -b main
+printf '# A kit\n\n| Author | Version | Licence |\n|---|---|---|\n| someone | 9.1.0 | none |\n' >"$K/README.md"
+printf '#!/bin/sh\necho prompt\n' >"$K/tools/agent/prompt.sh"; chmod +x "$K/tools/agent/prompt.sh"
+printf 'a page\n' >"$K/docs/page.md"
+git -C "$K" add -A; git -C "$K" commit -qm "kit"; K1="$(git -C "$K" rev-parse HEAD)"
+ln -s ../README.md "$K/docs/link.md"; git -C "$K" add -A; git -C "$K" commit -qm "link"; K2="$(git -C "$K" rev-parse HEAD)"
+git -C "$K" rm -q docs/link.md; printf '# A kit with no version\n' >"$K/README.md"; git -C "$K" commit -qam "no version"
+K3="$(git -C "$K" rev-parse HEAD)"
+mkdir "$T/runner"; R="$(cd "$T/runner" && pwd -P)"
+export RUNNER="$R"
+# arm ARM [ARGS...]: prepare --arm ARM with the kit at K1 and the runner R, for observability on E
+arm() { local a="$1"; shift; prep "$E" observability --arm "$a" "--kit-commit=${KC:-$K1}" --runner "$R" --kit "$K" "$@"; }
+# snap: the inventory's workspaces, the ledger, the runner's listing and the manifest, to see that
+# nothing changed
+snap() { cat "$E/replay/inventory.yml" "$E/replay/runs.yml" "$E/replay/manifest.yml" 2>/dev/null; ls -a "$R"; }
+regs() { python3 -c 'import sys, yaml; print(" ".join(w["run"] for w in yaml.safe_load(open(sys.argv[1]))["workspaces"]))' "$1/replay/inventory.yml"; }
+runs() { python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])) if __import__("os").path.exists(sys.argv[1]) else None; print(" ".join(r["run"] for r in d["runs"]) if d else "")' "$1"; }
+frozen_in() { python3 -c 'import sys, yaml; sys.exit(0 if "frozen" in yaml.safe_load(open(sys.argv[1])) else 1)' "$1"; }
+
+# ---- the observability fixture ----
+E="$T/eng"
+run "$fx/build.sh" "$E"; [ $code -eq 0 ] || { ko P-000 "the fixture does not build: $out"; exit 1; }
+mkdir -p "$E/replay" "$T/store"
+ST="$(cd "$T/store" && pwd -P)"
+record "$E" D-14 "$ST"
+snapshot "$E" observability input reference --supplied F-001,F-002
+[ $code -eq 0 ] || { ko P-000 "the observability snapshot is not written: $out"; exit 1; }
+M="$E/replay/manifest.yml" L="$E/replay/runs.yml"
+rp eligibility --repo "$E"; [ $code -eq 0 ] || { ko P-000 "eligibility: $out"; exit 1; }
+cp "$M" "$T/m-unfrozen"
+
+before="$(snap)"
+arm baseline
+has RM15 "eligibility is not filled" && [ "$before" = "$(snap)" ] && [ ! -e "$L" ] \
+  && ok P-001 "prepare --arm before the sheet is filled refuses in the eligibility gate (RM15): nothing registered, made or appended" || ko P-001 "gate: $out"
+only RM15
+fill "$ST/stage-4/eligibility.yml" "$fx/reference.yml"
+
+arm baseline
+W="$R/observability-baseline-1"
+[ $code -eq 0 ] && frozen_in "$M" && grep -qF "run baseline-1 prepared (observability, arm baseline): workspace $W" <<<"$out" \
+  && ok P-002 "the first prepare --arm freezes the sheet, then makes the workspace TYPE-RUN in the runner: baseline-1" || ko P-002 "first prepare: $out"
+python3 - "$kit/tools" "$E" "$W" "$ST" "$K" "$K1" <<'PY' && ok P-003 "the workspace: every snapshot file at the engagement's path, each the manifest's bytes; read-only (0444) but the working copies (0644): the state, owner-questions.md, the findings; the state with stage 4 in draft and the replay block only, every other byte kept; nothing of the reference; CLAUDE.md the 3.3a renderer's, read-only; the kit at K1, its files read-only (0555 when executable) and its folders 0555; a git repository of its own with no remote" || ko P-003 "workspace contents"
+import hashlib, os, stat, subprocess, sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay, replay_instructions
+repo, w, store, kitrepo, k1 = sys.argv[2:7]
+m = yaml.safe_load(open(f"{repo}/replay/manifest.yml"))
+mode = lambda p: stat.S_IMODE(os.lstat(p).st_mode)  # noqa: E731
+writable = {"assessment/engagement-state.yml", "assessment/owner-questions.md", "assessment/findings/F-001.md",
+            "assessment/findings/F-002.md"}
+listed = set()
+for e in m["snapshot"]["files"]:
+    p = os.path.join(w, e["path"])
+    listed.add(e["path"])
+    data = open(p, "rb").read()
+    if e["class"] == "state":
+        src = open(os.path.join(store, "stage-4/snapshot", e["path"]), "rb").read().decode()
+        new = data.decode()
+        assert new.endswith("replay:\n  arm: baseline\n  run: baseline-1\n"), new[-80:]
+        body = new[:-len("replay:\n  arm: baseline\n  run: baseline-1\n")]
+        a, b = src.splitlines(), body.splitlines()
+        diff = [(x, y) for x, y in zip(a, b) if x != y]
+        assert len(a) == len(b) and len(diff) == 1 and diff[0][1] == diff[0][0].replace("not_started", "draft"), diff
+        got, want = yaml.safe_load(new), yaml.safe_load(src)
+        want["replay"] = {"arm": "baseline", "run": "baseline-1"}
+        next(s for s in want["stages"] if s["number"] == 4)["status"] = "draft"
+        assert got == want
+    else:
+        assert hashlib.sha256(data).hexdigest() == e["sha256"], e["path"]
+    assert mode(p) == (0o644 if e["path"] in writable else 0o444), (e["path"], oct(mode(p)))
+assert {e["path"] for e in m["snapshot"]["files"] if e["path"] in writable} == writable
+everything = set()
+for top, dirs, files in os.walk(w):
+    dirs[:] = [d for d in dirs if not (top == w and d in (".git", "kit"))]
+    everything |= {os.path.relpath(os.path.join(top, f), w) for f in files}
+assert everything == listed | {"CLAUDE.md"}, everything ^ (listed | {"CLAUDE.md"})
+assert not any("F-003" in x for x in everything)
+assert open(f"{w}/CLAUDE.md").read() == replay_instructions.render("observability", "assessment/engagement-state.yml")
+assert mode(f"{w}/CLAUDE.md") == 0o444
+tree = subprocess.run(["git", "-C", kitrepo, "ls-tree", "-r", "--full-tree", k1], capture_output=True, text=True, check=True).stdout
+want = {line.split("\t")[1]: line.split()[0] for line in tree.splitlines()}
+got = set()
+for top, dirs, files in os.walk(f"{w}/kit"):
+    assert mode(top) == 0o555, top
+    got |= {os.path.relpath(os.path.join(top, f), f"{w}/kit") for f in files}
+assert got == set(want), got
+for p, md in want.items():
+    blob = subprocess.run(["git", "-C", kitrepo, "show", f"{k1}:{p}"], capture_output=True, check=True).stdout
+    assert open(f"{w}/kit/{p}", "rb").read() == blob, p
+    assert mode(f"{w}/kit/{p}") == (0o555 if md == "100755" else 0o444), (p, oct(mode(f"{w}/kit/{p}")))
+top = subprocess.run(["git", "-C", w, "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
+assert os.path.realpath(top) == w, top
+assert subprocess.run(["git", "-C", w, "remote"], capture_output=True, text=True, check=True).stdout == ""
+PY
+python3 - "$E" "$W" "$K1" "$(git -C "$K" rev-parse "$K1^{tree}")" "$M" <<'PY' && ok P-004 "the ledger replay/runs.yml: the run with its type, arm, kit version, commit and tree hash, workspace, leave, day, the freeze it runs under, outcome null and collection prepared; the inventory registers the same workspace" || ko P-004 "ledger: $(cat "$L")"
+import sys, yaml
+repo, w, k1, tree, mpath = sys.argv[1:6]
+doc = yaml.safe_load(open(f"{repo}/replay/runs.yml"))
+fz = yaml.safe_load(open(mpath))["frozen"]
+assert doc["ledger"] == 1 and doc["assessment"] == "observability", doc
+assert doc["runs"] == [{"run": "baseline-1", "assessment": "observability", "arm": "baseline", "kit_version": "9.1.0",
+                        "kit_commit": k1, "kit_tree": tree, "workspace": w, "decision_ref": "D-14",
+                        "prepared": "2027-07-16", "frozen": {"sheet": fz["sheet"]["sha256"], "attribution": None},
+                        "outcome": None, "collection": "prepared"}], doc
+inv = yaml.safe_load(open(f"{repo}/replay/inventory.yml"))
+assert [(x["path"], x["assessment"], x["run"], x["decision_ref"], x["registered"]) for x in inv["workspaces"]] == \
+    [(w, "observability", "baseline-1", "D-14", "2027-07-16")], inv["workspaces"]
+PY
+schema_ok "$L" replay-ledger.schema.yml && ok P-005 "  the ledger validates against schemas/replay-ledger.schema.yml" || ko P-005 "  schema"
+rp purge-check --repo "$E"
+grep -qF "$W: RP03 the observability workspace of baseline-1 is still there" <<<"$out" \
+  && ok P-006 "purge-check lists the workspace prepare made (RP03)" || ko P-006 "purge-check: $out"
+
+arm baseline; c1=$code
+arm candidate; c2=$code
+[ $c1 -eq 0 ] && [ $c2 -eq 0 ] && [ "$(runs "$L")" = "baseline-1 baseline-2 candidate-1" ] \
+  && [ "$(regs "$E")" = "baseline-1 baseline-2 candidate-1" ] && [ -d "$R/observability-candidate-1/kit" ] \
+  && ok P-007 "later prepares run under the freeze: baseline-2, then candidate-1; each id once in the ledger and the inventory" || ko P-007 "ids: $(runs "$L"): $out"
+prep "$E" observability
+[ $code -eq 0 ] && grep -qF "the sheet is the frozen one" <<<"$out" && [ "$(runs "$L")" = "baseline-1 baseline-2 candidate-1" ] \
+  && ok P-008 "prepare without --arm checks the freeze and makes no run (story 2.4's check)" || ko P-008 "no arm: $out"
+rp prepare --repo "$E" --arm baseline --runner "$R"
+[ $code -eq 2 ] && grep -qF -- "--kit-commit" <<<"$out" && ok P-009 "--arm without --kit-commit is a usage error (exit 2)" || ko P-009 "usage: $out"
+rp prepare --repo "$E" --runner "$R"
+[ $code -eq 2 ] && grep -qF "go with --arm" <<<"$out" && ok P-010 "--runner without --arm is a usage error (exit 2)" || ko P-010 "usage: $out"
+cp "$L" "$T/ledger-3"
+
+# ---- the ledger, read whole before anything else (RL01 to RL05) ----
+# ledger_case ID RULE TEXT PYTHON: the ledger changed by PYTHON (doc, its runs r), then prepare
+# --arm refuses with RULE and TEXT; nothing registered, made or appended
+cat >"$T/edit.py" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1])); r = doc["runs"]
+exec(sys.argv[2])
+open(sys.argv[1], "w").write(yaml.safe_dump(doc, sort_keys=False))
+PY
+ledger_case() {
+  local id="$1" rule="$2" text="$3"
+  cp "$T/ledger-3" "$L"; python3 "$T/edit.py" "$L" "$4"
+  local b; b="$(snap)"
+  arm baseline
+  has "$rule" "$text" && [ "$b" = "$(snap)" ] && ok "$id" "a ledger with $5 refuses prepare ($rule) before anything is registered" || ko "$id" "$5: $out"
+  only "$rule"
+}
+ledger_case P-011 RL02 "runs entry 2: collection is malformed: 'done'" 'r[1]["collection"] = "done"' "a status outside its set"
+ledger_case P-012 RL02 "runs entry 1 has exactly the fields" 'del r[0]["kit_tree"]' "a field missing"
+ledger_case P-013 RL03 "the run baseline-1 is listed twice: a run id is never reused" 'r.append(dict(r[0], workspace=r[0]["workspace"] + "x"))' "a run id given twice"
+ledger_case P-014 RL03 "the run baseline-7 has no workspace registered in the inventory" 'r.append(dict(r[0], run="baseline-7", workspace=r[0]["workspace"] + "-7"))' "a run no workspace is registered for"
+ledger_case P-015 RL03 "the run baseline-1 is not the workspace the inventory registered for it" 'r[0]["workspace"] = r[0]["workspace"] + "-elsewhere"' "a run whose workspace is not the one registered"
+ledger_case P-016 RL03 "the ledger is the sre type's, and it is read for observability" 'doc["assessment"] = "sre"; [x.update(assessment="sre") for x in r]' "the other type's runs"
+ledger_case P-017 RL03 "the run id candidate-1 is not of its arm, baseline" 'r[2]["arm"] = "baseline"' "a run id not of its arm"
+ledger_case P-018 RL05 "the run baseline-2 was prepared under the freeze" 'r[1]["frozen"]["sheet"] = "0" * 64' "a run prepared under another freeze"
+cp "$T/ledger-3" "$L"; cp "$M" "$T/m-frozen-16"
+python3 - "$M" <<'PY'
+import sys, yaml
+m = yaml.safe_load(open(sys.argv[1])); m["frozen"]["date"] = "2027-07-17"
+open(sys.argv[1], "w").write(yaml.safe_dump(m, sort_keys=False))
+PY
+b="$(snap)"
+arm baseline
+has RL05 "the run baseline-1 was prepared on 2027-07-16, before the freeze of 2027-07-17" && [ "$b" = "$(snap)" ] \
+  && ok P-019 "a run prepared before the manifest's freeze refuses (RL05)" || ko P-019 "before the freeze: $out"
+only RL05
+cp "$T/m-frozen-16" "$M"
+cp "$T/ledger-3" "$L"; printf 'runs: []\n' >>"$L"; b="$(snap)"
+arm baseline
+has RL01 "runs is given twice" && [ "$b" = "$(snap)" ] && ok P-020 "a ledger with a key given twice refuses (RL01)" || ko P-020 "dup key: $out"
+only RL01
+rm -f "$L"; mv "$T/ledger-3" "$T/ledger-elsewhere"; ln -s "$T/ledger-elsewhere" "$L"
+arm baseline
+has RL01 "is a symbolic link" && ok P-021 "a ledger that is a symbolic link refuses (RL01); it is never followed" || ko P-021 "link: $out"
+only RL01
+rm "$L"; mv "$T/ledger-elsewhere" "$T/ledger-3"; cp "$T/ledger-3" "$L"
+
+# The gate of story 2.4, extended: a ledger with runs and a manifest with no freeze refuses before
+# anything is frozen again.
+cp "$M" "$T/m-frozen"; cp "$T/m-unfrozen" "$M"
+prep "$E" observability
+has RL05 "the ledger holds 3 run(s), and the manifest has no freeze" && ! frozen_in "$M" \
+  && ok P-022 "a manifest restored from before the freeze, with runs in the ledger, refuses prepare (RL05): eligibility is never frozen again after a run" || ko P-022 "unfrozen: $out"
+only RL05
+b="$(snap)"
+arm candidate
+has RL05 "and the manifest has no freeze" && [ "$b" = "$(snap)" ] && ok P-023 "  and prepare --arm too, nothing registered" || ko P-023 "unfrozen arm: $out"
+only RL05
+cp "$T/m-frozen" "$M"
+
+# The ledger continues the copy committed at HEAD: runs are only appended, their identity kept.
+git -C "$E" add replay/runs.yml replay/inventory.yml; git -C "$E" commit -qm "the run ledger"
+python3 "$T/edit.py" "$L" 'r[0]["collection"] = "running"'
+arm baseline; c=$code
+[ $c -eq 0 ] && [ "$(runs "$L")" = "baseline-1 baseline-2 candidate-1 baseline-3" ] \
+  && ok P-024 "a status field changed since HEAD (collection running) continues the ledger: prepare appends baseline-3" || ko P-024 "status: $out"
+cp "$L" "$T/ledger-4"
+python3 "$T/edit.py" "$L" 'del r[1]'; b="$(snap)"
+arm baseline
+has RL04 "the run baseline-2 committed at HEAD is not the run at its place now" && [ "$b" = "$(snap)" ] \
+  && ok P-025 "a run removed from the ledger since HEAD refuses (RL04), nothing registered" || ko P-025 "continuity: $out"
+only RL04
+cp "$T/ledger-4" "$L"; python3 "$T/edit.py" "$L" 'r[0]["kit_version"] = "9.9.9"'
+arm baseline
+has RL04 "the run baseline-1 committed at HEAD is not the run at its place now" && ok P-026 "a run's identity changed since HEAD refuses (RL04)" || ko P-026 "identity: $out"
+only RL04
+rm "$L"
+arm baseline
+has RL04 "HEAD holds the ledger and the working tree has none" && ok P-027 "a ledger missing while HEAD holds one refuses (RL04), never taken for empty" || ko P-027 "missing: $out"
+only RL04
+cp "$T/ledger-4" "$L"
+
+# ---- the kit (RL06), before the gate and the registration ----
+b="$(snap)"
+KC=0123456789abcdef0123456789abcdef01234567 arm baseline
+has RL06 "has no commit" && [ "$b" = "$(snap)" ] && ok P-028 "a kit commit the kit repository does not have refuses (RL06)" || ko P-028 "unknown: $out"
+only RL06
+KC="$K2" arm baseline
+has RL06 "holds a symbolic link, docs/link.md" && [ "$b" = "$(snap)" ] && ok P-029 "a kit commit with a symbolic link refuses (RL06): never followed or written" || ko P-029 "link: $out"
+only RL06
+KC="$K3" arm baseline
+has RL06 "states no version" && [ "$b" = "$(snap)" ] && ok P-030 "a kit commit whose README states no version refuses (RL06)" || ko P-030 "version: $out"
+only RL06
+KC=--output=x arm baseline
+has RL06 "names no commit" && ok P-031 "a kit commit that reads as an option refuses (RL06), never passed to git" || ko P-031 "option: $out"
+only RL06
+
+# ---- the other type's manifest ----
+python3 - "$M" <<'PY'
+import sys, yaml
+m = yaml.safe_load(open(sys.argv[1])); m["assessment"] = "sre"
+open(sys.argv[1] + ".other", "w").write(yaml.safe_dump(m, sort_keys=False))
+PY
+cp "$M" "$T/m-own"; cp "$M.other" "$M"; b="$(snap)"
+arm baseline
+has RM03 "the manifest's assessment is 'sre', not observability" && grep -qF ": RM04 " <<<"$out" && [ "$b" = "$(snap)" ] \
+  && ok P-032 "an observability run is not prepared from an SRE manifest (RM03, RM04): nothing registered" || ko P-032 "other manifest: $out"
+cp "$T/m-own" "$M"; rm -f "$M.other"
+
+# ---- interruptions: before and after the registration, before the ledger ----
+b="$(snap)"
+CRASH_AT=register_workspace arm baseline
+[ $code -eq 3 ] && [ "$b" = "$(snap)" ] && ok P-033 "interrupted before the registration: nothing registered, made or appended" || ko P-033 "crash before: $code $out"
+CRASH_AT=stored_file:3 arm baseline
+W5="$R/observability-baseline-5"
+[ $code -eq 3 ] && [ "$(regs "$E")" = "baseline-1 baseline-2 candidate-1 baseline-3 baseline-4" ] && [ -f "$R/observability-baseline-4/assessment/exports/alerts-2027-03-07.yml" ] \
+  && [ "$(runs "$L")" = "baseline-1 baseline-2 candidate-1 baseline-3" ] \
+  && ok P-034 "interrupted after the registration, client data copied: the workspace is registered (baseline-4 took the id the crash before did not consume) and holds what was copied; the ledger has no entry" || ko P-034 "crash after: $code $(regs "$E"): $out"
+rp purge-check --repo "$E"
+grep -qF "$R/observability-baseline-4: RP03 the observability workspace of baseline-4 is still there" <<<"$out" \
+  && ok P-035 "  purge-check lists the partial workspace (RP03)" || ko P-035 "  purge-check: $out"
+CRASH_AT=publish_ledger arm baseline
+[ $code -eq 3 ] && [ -f "$W5/CLAUDE.md" ] && [ -f "$W5/.git/HEAD" ] && [ "$(runs "$L")" = "baseline-1 baseline-2 candidate-1 baseline-3" ] \
+  && ok P-036 "interrupted before the ledger's publication: the whole workspace (baseline-5) is there and registered, no ledger entry" || ko P-036 "crash before ledger: $code $out"
+rp purge-check --repo "$E"
+grep -qF "$W5: RP03 the observability workspace of baseline-5 is still there" <<<"$out" \
+  && ok P-037 "  purge-check lists it (RP03)" || ko P-037 "  purge-check: $out"
+STOP_AT=publish_ledger arm baseline
+W6="$R/observability-baseline-6"
+[ $code -ne 0 ] && [ ! -e "$W6" ] && grep -qF "baseline-6" <<<"$(regs "$E")" && [ "$(runs "$L")" = "baseline-1 baseline-2 candidate-1 baseline-3" ] \
+  && ok P-038 "an interruption the command handles before the ledger: what it made is removed (baseline-6 gone), the registration stays, nothing appended" || ko P-038 "stop: $code $out"
+rp purge-check --repo "$E"
+grep -qF "workspace observability baseline-6: $W6 deleted" <<<"$out" && ! grep -qF "$W6: RP03" <<<"$out" \
+  && ok P-039 "  purge-check finds it deleted" || ko P-039 "  purge-check: $out"
+arm baseline
+[ $code -eq 0 ] && [ "$(runs "$L")" = "baseline-1 baseline-2 candidate-1 baseline-3 baseline-7" ] \
+  && ok P-040 "the next run is baseline-7: an id registered by a preparation that failed is never given again" || ko P-040 "next id: $(runs "$L"): $out"
+chmod -R u+w "$R/observability-baseline-4" "$W5"; rm -rf "$R/observability-baseline-4" "$W5"
+
+# ---- the workspace: verified on creation (RL08 to RL10), the ledger last (RL11) ----
+# made_case ID RULE TEXT WHAT VAR=VALUE...: prepare --arm with the injection refuses with RULE and
+# TEXT; the run's workspace is removed, its registration stays, and the ledger is unchanged
+next_id() {
+  python3 -c 'import sys, yaml; print(max(int(w["run"].split("-")[1]) for w in yaml.safe_load(open(sys.argv[1]))["workspaces"] if w["run"].startswith("baseline-")) + 1)' "$E/replay/inventory.yml"
+}
+made_case() {
+  local id="$1" rule="$2" text="$3" what="$4"; shift 4
+  local n b; b="$(runs "$L")"; n="$(next_id)"
+  set +e; out="$(env "$@" python3 "$T/drive.py" "$kit/tools" 2027-07-16 prepare --repo "$E" --assessment observability \
+    --arm baseline --kit-commit "$K1" --runner "$R" --kit "$K" 2>&1)"; code=$?; set -e
+  has "$rule" "$text" && [ ! -e "$R/observability-baseline-$n" ] && grep -qw "baseline-$n" <<<"$(regs "$E")" \
+    && [ "$b" = "$(runs "$L")" ] && grep -qF "what it had made is removed" <<<"$out" \
+    && ok "$id" "$what ($rule): what was made is removed, the registration kept, nothing appended" || ko "$id" "$what: $out"
+  only "$rule"
+}
+made_case P-041 RL08 "has the SHA-256" "a stored file changed after verify, before it is copied, refuses" \
+  "TAMPER_STORE=$ST/stage-4/snapshot/assessment/scan.md"
+chmod u+w "$ST/stage-4/snapshot/assessment/scan.md"; rm -f "$ST/stage-4/snapshot/assessment/scan.md.tampered"
+python3 - "$ST/stage-4/snapshot/assessment/scan.md" <<'PY'
+import sys
+p = sys.argv[1]; d = open(p, "rb").read()
+assert d.endswith(b" "); open(p, "wb").write(d[:-1])
+PY
+chmod 444 "$ST/stage-4/snapshot/assessment/scan.md"
+made_case P-042 RL08 "the copy written has the SHA-256" "a working copy that is not the manifest's bytes when read back refuses" \
+  "TAMPER_COPY=*/assessment/findings/F-001.md"
+made_case P-043 RL09 "the copy written has the SHA-256" "the state's working copy not the transformed text when read back refuses" \
+  "TAMPER_COPY=*/assessment/engagement-state.yml"
+made_case P-044 RL10 "the instructions cannot be rendered" "the 3.3a renderer failing refuses" FAIL_RENDER=1
+made_case P-045 RL10 "is not a git repository of its own with no remote" "a workspace repository with a remote refuses" GIT_REMOTE=1
+made_case P-046 RL11 "the run cannot be appended to replay/runs.yml" "a ledger that cannot be written refuses" DENY_LEDGER=1
+made_case P-047 RL10 "is not the folder the publication opened" "the runner folder moved while the workspace is made refuses" \
+  "MOVE_RUNNER=$T/runner-moved"
+rmdir "$R"; mv "$T/runner-moved" "$R"
+n="$(next_id)"; b="$(runs "$L")"
+NO_REGISTER=1 arm baseline
+has RL10 "the inventory holds no registration of $R/observability-baseline-$n" && [ ! -e "$R/observability-baseline-$n" ] && [ "$b" = "$(runs "$L")" ] \
+  && ok P-048 "a workspace the inventory does not register is never made (RL10): nothing at a path purge-check cannot list" || ko P-048 "unregistered: $out"
+only RL10
+n="$(next_id)"
+MAKE_FIRST=1 arm baseline
+has RL10 "$R/observability-baseline-$n is there already" && [ -f "$R/observability-baseline-$n/foreign" ] && [ "$b" = "$(runs "$L")" ] \
+  && ok P-049 "something made at the path after the registration refuses (RL10), and is left as it is: never taken for the workspace" || ko P-049 "made first: $out"
+only RL10
+rm -rf "$R/observability-baseline-$n"
+made_case P-060 RL10 "is not on the device the inventory recorded" "a runner folder not on the device the registration recorded refuses" \
+  WRONG_DEVICE=1
+# The ledger is checked again on the read the run is appended to: a run removed since HEAD (RL04),
+# or a run that no longer holds with the freeze (RL05), found only then, refuses.
+swap_case() {
+  local id="$1" rule="$2" text="$3" what="$4" edit="$5"
+  local n; n="$(next_id)"; cp "$L" "$T/ledger-before"; cp "$L" "$T/ledger-swap"; python3 "$T/edit.py" "$T/ledger-swap" "$edit"
+  LEDGER_SWAP="$T/ledger-swap" arm baseline
+  has "$rule" "$text" && grep -qF "$L: $rule " <<<"$out" && [ ! -e "$R/observability-baseline-$n" ] \
+    && grep -qw "baseline-$n" <<<"$(regs "$E")" && cmp -s "$L" "$T/ledger-swap" \
+    && ok "$id" "$what ($rule): nothing appended, the workspace removed, the registration kept" || ko "$id" "$what: $out"
+  only "$rule"
+  cp "$T/ledger-before" "$L"
+}
+swap_case P-059 RL04 "the run baseline-2 committed at HEAD is not the run at its place now" \
+  "a run removed from the ledger after it was first read, found on the read the run is appended to," 'del r[1]'
+swap_case P-061 RL05 "the ledger would not hold with the run appended" \
+  "a run whose freeze changed after the ledger was first read, found on the whole ledger the run is appended to," \
+  'r[-1]["frozen"]["sheet"] = "1" * 64'
+
+# A run id already in the ledger, or registered for another workspace, is never appended (RL07):
+# prepare's own assignment never gives one, so the guard is called directly.
+python3 - "$kit/tools" "$E" "$L" <<'PY' && ok P-050 "the ledger's publication refuses a run id the ledger holds, or the inventory registers for another workspace (RL07)" || ko P-050 "reused id"
+import datetime, sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay
+retention = replay.require_retention(sys.argv[2], today=datetime.date(2027, 7, 16))
+m, _, bad = replay.verify_store(retention, "observability")
+assert not bad, bad
+first = yaml.safe_load(open(sys.argv[3]))["runs"][0]
+for entry, text in ((dict(first), "the run baseline-1 is in the ledger already: a run id is never reused"),
+                    (dict(first, run="baseline-4", workspace=first["workspace"] + "-new"),
+                     "the run baseline-4 is registered for another workspace")):
+    try:
+        replay.publish_ledger(retention, m, {}, "observability", entry)
+    except replay.PrepareError as e:
+        assert e.rule == "RL07" and text in str(e), (e.rule, str(e))
+    else:
+        raise AssertionError("appended")
+PY
+
+# The state's working copy (RL09): every other byte kept, or refused.
+python3 - "$kit/tools" <<'PY' && ok P-051 "the state's working copy keeps every other byte, comments included, and refuses a state it cannot change with only the permitted changes (RL09's cases)" || ko P-051 "working_state"
+import sys
+sys.path.insert(0, sys.argv[1])
+import replay
+base = ("# a comment kept\nscope: {decision_ref: D-01}\nstages:\n  - number: 3\n    status: confirmed\n"
+        "  - {number: 4, status: 'not_started'}  # flow style\n")
+text, why = replay.working_state(base.encode(), "candidate", "candidate-2")
+assert why is None and text == base.replace("'not_started'", "draft") + "replay:\n  arm: candidate\n  run: candidate-2\n", text
+for data, want in ((base + "replay: {arm: x}\n", "has a replay block already"),
+                   ("{stages: [{number: 4, status: draft}]}\n", "not a block mapping"),
+                   (base.replace("'not_started'", "confirmed"), "stage 4 is confirmed in it"),
+                   ("stages:\n  - number: 3\n    status: confirmed\n", "no single stage 4 with a status"),
+                   (base + "  - number: 4\n    status: draft\n", "no single stage 4 with a status"),
+                   ("stages: []\nstages: []\n", "not YAML"),
+                   ("stages: [\n", "not YAML"),
+                   (base + "...\nmore: 1\n", "not YAML"),
+                   ("stages:\n  - number: 4\n    status: |\n      not_started\n  - number: 5\n    status: x\n",
+                    "would not read as the input's state with only stage 4's status")):
+    got, why = replay.working_state(data.encode(), "baseline", "baseline-1")
+    assert got is None and want in why, (data, why)
+PY
+
+# ---- the SRE fixture ----
+S="$T/sre"
+run "$fx/build.sh" --engagement sre "$S"; [ $code -eq 0 ] || { ko P-052 "the SRE fixture does not build: $out"; exit 1; }
+mkdir -p "$S/replay" "$T/store-sre"; SS="$(cd "$T/store-sre" && pwd -P)"
+record "$S" D-11 "$SS" "assessments: [sre]"
+snapshot "$S" sre input reference --supplied F-001,F-002
+[ $code -eq 0 ] || { ko P-052 "the SRE snapshot is not written: $out"; exit 1; }
+rp eligibility --repo "$S" --assessment sre; fill "$SS/sre/stage-4/eligibility.yml" "$fx/sre/reference.yml"
+prep "$S" sre --arm baseline --kit-commit "$K1" --runner "$R" --kit "$K"
+SW="$R/sre-baseline-1"
+[ $code -eq 0 ] && [ -f "$S/replay/sre/runs.yml" ] && [ ! -e "$S/replay/runs.yml" ] && python3 - "$kit/tools" "$S" "$SW" <<'PY' \
+  && ok P-052 "sre: the workspace keeps the SRE paths: the state in assessment/sre/ (stage 4 in draft, the replay block), the findings and owner-questions.md in assessment/, each writable; the SRE instructions; the run in replay/sre/runs.yml" || ko P-052 "sre: $out"
+import os, stat, sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay_instructions
+repo, w = sys.argv[2:4]
+m = yaml.safe_load(open(f"{repo}/replay/sre/manifest.yml"))
+assert m["state"] == "assessment/sre/engagement-state.yml"
+st = yaml.safe_load(open(f"{w}/assessment/sre/engagement-state.yml"))
+assert st["replay"] == {"arm": "baseline", "run": "baseline-1"} and st["assessment"] == "sre"
+assert next(s for s in st["stages"] if s["number"] == 4)["status"] == "draft"
+mode = lambda p: stat.S_IMODE(os.lstat(p).st_mode)  # noqa: E731
+for e in m["snapshot"]["files"]:
+    want = 0o644 if (e["class"] in ("state", "supplied_finding", "context_finding", "unattributed_finding")
+                     or e["path"] == "assessment/owner-questions.md") else 0o444
+    assert mode(f"{w}/{e['path']}") == want, e["path"]
+assert os.path.isfile(f"{w}/assessment/findings/F-001.md") and os.path.isfile(f"{w}/assessment/owner-questions.md")
+assert not os.path.exists(f"{w}/assessment/sre/findings")
+assert open(f"{w}/CLAUDE.md").read() == replay_instructions.render("sre", "assessment/sre/engagement-state.yml")
+doc = yaml.safe_load(open(f"{repo}/replay/sre/runs.yml"))
+assert doc["assessment"] == "sre" and [(r["run"], r["assessment"]) for r in doc["runs"]] == [("baseline-1", "sre")]
+PY
+schema_ok "$S/replay/sre/runs.yml" replay-ledger.schema.yml && ok P-053 "  the SRE ledger validates against the schema" || ko P-053 "  schema"
+cp "$S/replay/sre/runs.yml" "$T/sre-ledger"; cp "$L" "$S/replay/sre/runs.yml"
+prep "$S" sre --arm baseline --kit-commit "$K1" --runner "$R" --kit "$K"
+has RL03 "the ledger is the observability type's, and it is read for sre" && [ ! -e "$R/sre-baseline-2" ] \
+  && ok P-054 "sre: the observability ledger at the SRE ledger's path refuses (RL03)" || ko P-054 "sre: other ledger: $out"
+cp "$T/sre-ledger" "$S/replay/sre/runs.yml"
+
+# ---- the combined engagement: the SRE run, the context findings writable in findings/ ----
+C="$T/combined"
+run "$fx/build.sh" --engagement combined "$C"; [ $code -eq 0 ] || { ko P-055 "the combined fixture does not build: $out"; exit 1; }
+mkdir -p "$C/replay" "$T/store-combined/sre"; CS="$(cd "$T/store-combined" && pwd -P)"
+record "$C" D-22 "$CS" "assessments: [observability, sre]"
+python3 - "$fx/combined/attribution-input.yml" "$C" >"$CS/sre/attribution-input.yml" <<'PY'
+import subprocess, sys
+import yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+for r in doc["rows"]:
+    r["creation_commit"] = subprocess.run(["git", "-C", sys.argv[2], "rev-parse", f"{r['creation_commit']}^{{commit}}"],
+                                          capture_output=True, text=True, check=True).stdout.strip()
+sys.stdout.write(yaml.safe_dump(doc, sort_keys=False))
+PY
+snapshot "$C" observability input reference --supplied F-001,F-002; c1=$code
+snapshot "$C" sre sre-input sre-reference; c2=$code
+[ $c1 -eq 0 ] && [ $c2 -eq 0 ] || { ko P-055 "combined: the snapshots are not written: $out"; exit 1; }
+rp eligibility --repo "$C" --assessment sre
+python3 - "$CS/sre/stage-4/eligibility.yml" "$fx/combined/reference.yml" "$CS/sre/stage-4/attribution.yml" "$fx/combined/attribution.yml" <<'PY'
+import sys, yaml
+path, truth = sys.argv[1], yaml.safe_load(open(sys.argv[2]))["findings"]
+doc = yaml.safe_load(open(path))
+rows = [r for r in doc["findings"] if r["id"] in truth and truth[r["id"]].get("class", "reference_finding")
+        in ("reference_finding", "supplied_finding")]
+for r in rows:
+    r["eligibility"] = truth[r["id"]]["eligibility"]
+    r["reason"] = None if r["eligibility"] == "eligible" else "the claim rests on a read stage 4 made"
+doc["findings"] = rows
+open(path, "w").write(yaml.safe_dump(doc, sort_keys=False))
+given = {r["id"]: r for r in yaml.safe_load(open(sys.argv[4]))["rows"]}
+rec = yaml.safe_load(open(sys.argv[3]))
+for row in rec["rows"]:
+    for k in ("type", "reason", "actor", "date"):
+        row[k] = given[row["id"]][k]
+open(sys.argv[3], "w").write(yaml.safe_dump(rec, sort_keys=False))
+PY
+obs_before="$(cat "$C/replay/manifest.yml"; ls "$C/replay")"
+prep "$C" sre --arm candidate --kit-commit "$K1" --runner "$R" --kit "$K"
+CW="$R/sre-candidate-1"
+[ $code -eq 0 ] && [ "$obs_before" = "$(cat "$C/replay/manifest.yml"; ls "$C/replay")" ] && python3 - "$C" "$CW" <<'PY' \
+  && ok P-055 "combined: the SRE run's workspace holds the observability findings as context in the writable assessment/findings/, each the manifest's bytes; its ledger is replay/sre/runs.yml, the observability type's manifest untouched and no observability ledger" || ko P-055 "combined: $out"
+import hashlib, os, stat, sys, yaml
+repo, w = sys.argv[1:3]
+m = yaml.safe_load(open(f"{repo}/replay/sre/manifest.yml"))
+context = [e for e in m["snapshot"]["files"] if e["class"] == "context_finding"]
+assert context, "no context finding in the combined SRE snapshot"
+for e in context:
+    p = f"{w}/{e['path']}"
+    assert e["path"].startswith("assessment/findings/"), e["path"]
+    assert stat.S_IMODE(os.lstat(p).st_mode) == 0o644 and hashlib.sha256(open(p, "rb").read()).hexdigest() == e["sha256"]
+doc = yaml.safe_load(open(f"{repo}/replay/sre/runs.yml"))
+assert [(r["run"], r["frozen"]["attribution"] is not None) for r in doc["runs"]] == [("candidate-1", True)], doc
+assert not os.path.exists(f"{repo}/replay/runs.yml")
+PY
+cp "$C/replay/manifest.yml" "$T/c-obs"; cp "$C/replay/sre/manifest.yml" "$C/replay/manifest.yml"
+b="$(cat "$C/replay/inventory.yml"; ls "$R")"
+prep "$C" observability --arm baseline --kit-commit "$K1" --runner "$R" --kit "$K"
+has RM03 "the manifest's assessment is 'sre', not observability" && grep -qF ": RM04 " <<<"$out" && [ "$b" = "$(cat "$C/replay/inventory.yml"; ls "$R")" ] \
+  && ok P-056 "combined: an observability run is not prepared from the SRE manifest (RM03, RM04): nothing registered or made" || ko P-056 "combined: other manifest: $out"
+cp "$T/c-obs" "$C/replay/manifest.yml"
+
+# ---- the default kit: this kit, at a commit of its own repository ----
+if git -C "$kit" rev-parse --verify -q HEAD >/dev/null; then
+  rp prepare --repo "$E" --assessment observability --arm candidate --kit-commit HEAD --runner "$R"
+  python3 - "$L" "$kit" <<'PY' && [ $code -eq 0 ] && ok P-057 "without --kit, the kit is this one's repository: its commit, tree and version (scripts/version.sh) recorded" || ko P-057 "default kit: $out"
+import subprocess, sys, yaml
+run = yaml.safe_load(open(sys.argv[1]))["runs"][-1]
+git = lambda *a: subprocess.run(["git", "-C", sys.argv[2], *a], capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731
+assert run["run"] == "candidate-2" and run["kit_commit"] == git("rev-parse", "HEAD") and run["kit_tree"] == git("rev-parse", "HEAD^{tree}")
+assert run["kit_version"] == subprocess.run(["bash", f"{sys.argv[2]}/scripts/version.sh"], capture_output=True, text=True, check=True).stdout.strip()
+PY
+else
+  echo "- skipped: P-057, the kit is not a git repository here"
+fi
+
+# ---- the rule table and the schema ----
+python3 - "$kit/tools" "$kit/tools/replay.md" "$kit/schemas/replay-ledger.schema.yml" <<'PY' && ok P-058 "the rule table RL01 to RL11 is the tool's and tools/replay.md's; the schema's fields and values are the tool's" || ko P-058 "rules"
+import re, sys, yaml
+sys.path.insert(0, sys.argv[1])
+import replay
+assert set(replay.PREPARE_RULES) == {f"RL{n:02d}" for n in range(1, 12)}
+doc = open(sys.argv[2]).read()
+for rule in replay.PREPARE_RULES:
+    assert re.search(rf"^\| {rule} \|", doc, re.M), rule
+s = yaml.safe_load(open(sys.argv[3]))
+assert tuple(s["required"]) == replay.LEDGER_FIELDS
+item = s["properties"]["runs"]["items"]
+assert tuple(item["required"]) == replay.RUN_FIELDS and set(item["properties"]) == set(replay.RUN_FIELDS)
+assert tuple(item["properties"]["arm"]["enum"]) == replay.ARMS
+assert tuple(item["properties"]["outcome"]["enum"]) == (None,) + replay.OUTCOMES
+assert tuple(item["properties"]["collection"]["enum"]) == replay.COLLECTIONS
+assert tuple(s["properties"]["assessment"]["enum"]) == replay.TYPES
+PY
+
+[ $fail -eq 0 ] && echo "all prepare tests passed" || { echo "some prepare tests failed"; exit 1; }

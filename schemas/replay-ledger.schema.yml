@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+# JSON Schema (draft-07), written in YAML, for a replay's run ledger (replay/runs.yml, or
+# replay/sre/runs.yml for SRE, in the engagement repository; planning/replay, story 3.1).
+# tools/replay.py prepare writes it and is the authority (tools/replay.md, "Prepare"): it also
+# checks what a schema cannot: the ledger's type is the type of the folder it is in and of each
+# run, a run id is its arm's and listed once, each run's workspace is registered for it in the
+# deletion inventory (the same path, leave and day), each run was prepared under the manifest's
+# freeze and not before it, and the runs committed at HEAD are the first runs now, their identity
+# unchanged (RL03 to RL05). tools/tests/test_replay_prepare.sh keeps the fields here equal to the
+# tool's.
+$schema: http://json-schema.org/draft-07/schema#
+title: Replay run ledger
+description: >-
+  Control metadata, no client data: every run prepare made for one assessment type, appended once
+  and never removed. A run's outcome and collection status are its only fields that change, each
+  set apart from the other; the rest is its identity.
+type: object
+additionalProperties: false
+required: [ledger, assessment, runs]
+properties:
+  ledger:
+    description: The version of this form.
+    const: 1
+  assessment:
+    description: The type whose runs these are; each type has its own ledger.
+    enum: [observability, sre]
+  runs:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [run, assessment, arm, kit_version, kit_commit, kit_tree, workspace, decision_ref, prepared,
+                 frozen, outcome, collection]
+      properties:
+        run:
+          description: The run id prepare assigned, ARM-N; never reused within the ledger.
+          type: string
+          pattern: '^(baseline|candidate)-[1-9][0-9]{0,8}$'
+        assessment: {enum: [observability, sre]}
+        arm: {enum: [baseline, candidate]}
+        kit_version:
+          description: The kit version at the run's kit commit, from its README status table.
+          type: string
+          pattern: '^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$'
+        kit_commit: {$ref: '#/definitions/object_id'}
+        kit_tree: {$ref: '#/definitions/object_id'}
+        workspace:
+          description: The workspace, as registered in the deletion inventory before it was made.
+          type: string
+          pattern: '^/'
+        decision_ref:
+          description: The leave the run was prepared under.
+          type: string
+          pattern: '^(?!\[[^\n]*\]$)\S(?:[^\n]*\S)?$'
+        prepared:
+          description: The day prepare made the workspace, UTC.
+          type: string
+          format: date
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+        frozen:
+          description: >-
+            The freeze the run is prepared under: the SHA-256 of the frozen eligibility sheet and of
+            the frozen reference attribution record (null for a reference of one type).
+          type: object
+          additionalProperties: false
+          required: [sheet, attribution]
+          properties:
+            sheet: {$ref: '#/definitions/sha256'}
+            attribution:
+              oneOf:
+                - {type: 'null'}
+                - {$ref: '#/definitions/sha256'}
+        outcome:
+          description: How the run ended; null until it does.
+          enum: [null, completed, blocked, failed, stopped]
+        collection:
+          description: Where the run's outputs are; prepare writes prepared.
+          enum: [prepared, running, collected, discarded]
+definitions:
+  object_id:
+    description: A full git object id (SHA-1 or SHA-256).
+    type: string
+    pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$'
+  sha256:
+    type: string
+    pattern: '^[0-9a-f]{64}$'

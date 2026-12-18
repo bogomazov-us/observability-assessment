@@ -232,6 +232,28 @@ GitHub are taken from the section of the tagged version.
   `test_replay_boundary.sh` expect the inventory beside the manifest; the 2.3 and 2.4 suites
   expect the record read under the control files' policy and the one `git cat-file` of the
   continuity check.
+- **Replay prepare and the run ledger** (backlog 33, story 3.1; new
+  `schemas/replay-ledger.schema.yml`): `replay.py prepare --arm baseline|candidate --kit-commit C
+  --runner DIR [--kit DIR]` makes one run of the type. Under the engagement's lock it reads the
+  type's run ledger (`replay/runs.yml`, `replay/sre/runs.yml`) whole (RL01, RL02), one to one with
+  the deletion inventory and itself (RL03), continuing the copy at HEAD (RL04) and under the
+  manifest's eligibility freeze (RL05: a manifest with no freeze and runs in the ledger refuses,
+  so eligibility is never frozen after a run); reads the kit at `C` with git, every entry a
+  regular file and a version in its README (RL06); runs story 2.4's gate; assigns the run id
+  `ARM-N`, never reused, an id spent by a failed preparation included; registers the workspace
+  `DIR/TYPE-RUN` with `register_workspace()` before anything is made; makes it by handle: the
+  snapshot's files at the engagement's paths, each checked against the manifest before it is
+  written and read back after (RL08), read-only but the working copies (the state, the owner
+  questions, the findings, at the SRE paths for SRE), the state with stage 4 in `draft` and a
+  `replay:` block and every other byte kept (RL09), `CLAUDE.md` from the 3.3a renderer, the kit
+  read-only in `kit/`, and a local git repository with no remote (RL10); then appends the run
+  (type, arm, kit version, commit and tree, workspace, leave, day, freeze, `outcome` null,
+  `collection` prepared) to the ledger, checked again on the read it appends to (RL07, RL11). A
+  failure or interruption removes what it made and only that; the registration stays, so
+  purge-check lists the path. `prepare` without `--arm` is unchanged. The snapshot's
+  publication-and-undo code is now one class, `Publication`, which `prepare` reuses. Preflight
+  (story 3.2), running and stopping agents (1.2b) and collection (4.1) are not here. Tests:
+  `tools/tests/test_replay_prepare.sh`.
 
 ## 0.23.0 — 2026-12-07
 
