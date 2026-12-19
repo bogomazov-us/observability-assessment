@@ -28,7 +28,7 @@ def exercise(root, assessment, combined, arm):
     finding = "assessment/findings/supplied.md"
     context = "assessment/findings/context.md"
     snapshot = {state: ("state", original), questions: ("register", b"questions"),
-                "register.md": ("register", b"frozen")}
+                "inputs/register.md": ("register", b"frozen")}
     if combined:
         snapshot.update({finding: ("supplied_finding", b"supplied"), context: ("context_finding", b"context")})
     files = [{"path": p, "class": kind, "sha256": replay.sha256(data)} for p, (kind, data) in snapshot.items()]
@@ -54,7 +54,7 @@ def exercise(root, assessment, combined, arm):
     for path, (_, data) in snapshot.items():
         if path == state:
             data = original.replace(b"pending", b"draft") + f"replay:\n  arm: {arm}\n  run: {run}\n".encode()
-        place(path, data, 0o444 if path == "register.md" else 0o644)
+        place(path, data, 0o444 if path == "inputs/register.md" else 0o644)
     for folder in ("assessment/findings", ".git/objects/info", ".git/objects/pack", ".git/refs/heads", ".git/refs/tags"):
         (root / folder).mkdir(parents=True, exist_ok=True)
     place(".git/HEAD", b"ref: refs/heads/main\n", 0o644)
@@ -74,6 +74,27 @@ def exercise(root, assessment, combined, arm):
 
     try:
         assert check() == (), check()
+        inputs = root / "inputs"
+        saved_mode = inputs.stat().st_mode & 0o777
+        try:
+            inputs.chmod(0o555)
+            assert check() == ()
+        finally:
+            inputs.chmod(saved_mode)
+        # Files can remain writable even when the runner cannot create a
+        # finding, replace state, or commit to the prepared local repository.
+        for folder in (root / "assessment/findings", root / ".git/objects",
+                       root / ".git", root / ".git/refs", root / ".git/refs/heads", root / "assessment",
+                       (root / state).parent):
+            saved_mode = folder.stat().st_mode & 0o777
+            try:
+                for mode in (0o555, 0o666):
+                    folder.chmod(mode)
+                    assert not os.access(folder, os.W_OK | os.X_OK, effective_ids=True)
+                    refuse()
+            finally:
+                folder.chmod(saved_mode)
+            assert check() == ()
         refuse(assessment="sre" if assessment == "observability" else "observability")
         refuse(run=arm+"-2")
         refuse(expected=None)

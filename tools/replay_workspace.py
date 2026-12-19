@@ -77,7 +77,9 @@ def expectations(manifest, state: bytes, kit, entry):
     file(".git/config", 0o644, replay.sha256(replay.GIT_CONFIG))
     for path in ("objects/info", "objects/pack", "refs/heads", "refs/tags"):
         folder(".git/" + path)
-    return {"assessment": assessment, "arm": arm, "run": run, "tree": tree}
+    return {"assessment": assessment, "arm": arm, "run": run, "tree": tree,
+            "state": manifest["state"]}
+
 
 
 def _access(parent, name, writable):
@@ -91,7 +93,13 @@ def _access(parent, name, writable):
     return writable
 
 
-def _check(fd, tree, kit=None):
+def _check(fd, tree, working_dirs, path=""):
+    # Check the runner's effective permissions on the opened directory, including
+    # empty folders where reading the existing entries would not prove traversal.
+    required = os.X_OK | (os.W_OK if path in working_dirs else 0)
+    if not os.access(".", required, dir_fd=fd, effective_ids=True):
+        return ("workspace directory lacks required access",)
+    kit = path == replay.KIT_DIR or path.startswith(replay.KIT_DIR + "/")
     if set(os.listdir(fd)) != tree.keys():
         return ("missing or unexpected workspace entries",)
     if kit and (stat.S_IMODE(os.fstat(fd).st_mode) != 0o555
@@ -105,7 +113,7 @@ def _check(fd, tree, kit=None):
             if why:
                 return ("unsafe or inaccessible workspace directory",)
             try:
-                refused = _check(child, expected, name == replay.KIT_DIR if kit is None else kit)
+                refused = _check(child, expected, working_dirs, posixpath.join(path, name))
                 if refused:
                     return refused
             finally:
@@ -133,11 +141,20 @@ def check_workspace(workspace, *, assessment, arm, run, expected) -> tuple[str, 
                 or not tree.get("kit") or not tree.get(".git") or not tree.get(replay.INSTRUCTIONS)
                 or not os.path.isabs(path) or ".." in path.split("/")):
             return ("invalid workspace or run expectations",)
+        # Derive output locations from the trusted state path, including
+        # non-default layouts. Input-only directories need no write access.
+        state = expected["state"]
+        if not isinstance(state, str) or not replay.is_git_path(state):
+            return ("invalid workspace state path",)
+        stage = posixpath.dirname(state)
+        work = posixpath.dirname(stage) if assessment == "sre" else stage
+        working_dirs = {work, stage, posixpath.join(work, "findings"), posixpath.join(stage, "progress"),
+                        ".git", ".git/objects", ".git/refs", ".git/refs/heads"}
         fd, why = replay.open_folders("/", path)
         if why:
             return ("workspace inaccessible or unsafe",)
         try:
-            return _check(fd, tree)
+            return _check(fd, tree, working_dirs)
         finally:
             os.close(fd)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, NotImplementedError, RecursionError):
