@@ -1265,7 +1265,7 @@ for rule in replay.PREPARE_RULES:
 s = yaml.safe_load(open(sys.argv[3]))
 assert tuple(s["required"]) == replay.LEDGER_FIELDS
 item = s["properties"]["runs"]["items"]
-assert tuple(item["required"]) == replay.RUN_FIELDS and set(item["properties"]) == set(replay.RUN_FIELDS)
+assert tuple(item["required"]) == replay.RUN_FIELDS and set(item["properties"]) == set(replay.RUN_FIELDS) | {"preflight"}
 assert tuple(item["properties"]["arm"]["enum"]) == replay.ARMS
 assert tuple(item["properties"]["outcome"]["enum"]) == (None,) + replay.OUTCOMES
 assert tuple(item["properties"]["collection"]["enum"]) == replay.COLLECTIONS

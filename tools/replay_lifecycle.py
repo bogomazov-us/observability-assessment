@@ -165,9 +165,59 @@ def stop(repo):
         r.release(held)
 
 
-def preflight(retention, entry):
-    """3.2 must return the approved runner argv after all checks pass."""
-    raise LifecycleError("preflight unavailable: the run stays prepared")
+# Installed by the operator outside both the engagement and the prepared kit.
+RUNNER = ["/usr/local/libexec/replay-runner"]
+
+
+def _request(a, retention, entry, manifest, seen):
+    import replay_workspace
+    kit, why = r.kit_at(a.kit, entry["kit_commit"])
+    if why:
+        raise LifecycleError("preflight cannot verify the kit")
+    rel = f"{r.store_folder(entry['assessment'])}/{r.SNAPSHOT_DIR}/{manifest['state']}"
+    state, why = r.stored_file(retention.store, rel, seen)
+    if why:
+        raise LifecycleError("preflight cannot verify the original state")
+    expected = replay_workspace.expectations(manifest, state, kit, entry)
+    return dict(assessment=entry["assessment"], arm=entry["arm"], run=entry["run"],
+                workspace=entry["workspace"], network_attested=True, expected=expected)
+
+
+def preflight(a, retention, entry, manifest, seen, lock, fd):
+    """Start only the gate. It stays in the worker's namespace awaiting permission."""
+    if getattr(a, "attest_model_only", False) is not True:
+        raise LifecycleError("preflight unavailable without this run's network attestation")
+    try:
+        request = _request(a, retention, entry, manifest, seen)
+        decisions = os.path.abspath(a.decisions) if a.decisions else None
+        config = [retention.root, entry["assessment"], entry["run"], decisions, RUNNER,
+                  lock, fd, _deadline(retention.record), request]
+        payload = json.dumps(config).encode() + b"\n"
+    except Exception:
+        raise LifecycleError("preflight could not build trusted expectations") from None
+    bootstrap = ("import sys,json; sys.path.insert(0, sys.argv[1]); "
+                 "import replay_lifecycle as life; life._watch(*json.loads(sys.stdin.buffer.readline()))")
+    watcher = subprocess.Popen([sys.executable, "-B", "-c", bootstrap, r.KIT + "/tools"],
+                               start_new_session=True, pass_fds=(lock, fd),
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        watcher.stdin.write(payload)
+        watcher.stdin.flush()
+        verdict = watcher.stdout.read(1) if select.select([watcher.stdout], [], [], 90)[0] else b""
+        if verdict != b"P":
+            why = {b"E": "runner isolation", b"W": "workspace integrity"}.get(verdict, "incomplete runner check")
+            raise LifecycleError("preflight refused: " + why)
+        return watcher
+    except BaseException:
+        _cancel(watcher)
+        raise
+
+
+def _cancel(watcher):
+    # EOF before permission makes the supervisor reap the entire group.
+    watcher.stdin.close()
+    watcher.stdout.close()
+    watcher.wait(timeout=100)
 
 
 def _entry(doc, name):
@@ -198,7 +248,7 @@ def launch(a):
     """Return the watchdog handle. No CLI command, flag or environment bypasses preflight."""
     retention, manifest, seen, lock, _ = r.consumer(a, None, lock=True)
     root, kind = retention.root, a.assessment
-    fd = None
+    fd = watcher = None
     try:
         doc, ident = _ledger(root, kind, seen)
         entry = _entry(doc, a.run)
@@ -218,9 +268,14 @@ def launch(a):
             raise LifecycleError("workspace device changed")
         if _started(fd):
             raise LifecycleError("workspace already started")
-        argv = preflight(retention, dict(entry))
-        if not isinstance(argv, list) or not argv or not all(isinstance(x, str) and x for x in argv):
-            raise LifecycleError("preflight did not approve a runner")
+        check = dict(result="refused", network_attested=getattr(a, "attest_model_only", False) is True)
+        try:
+            watcher = preflight(a, retention, entry, manifest, seen, lock, fd)
+        except (LifecycleError, OSError):
+            if _ledger(root, kind, seen) == (doc, ident):
+                entry["preflight"] = check
+                _publish(root, doc, ident, seen)
+            raise
         current = r.require_retention(root, a.decisions, retention.store, assessment=kind)
         if current.record != retention.record or r.lock_holds(root, current.root, seen, "before launch"):
             raise LifecycleError("leave or repository changed during preflight")
@@ -232,22 +287,16 @@ def launch(a):
         # workspace. Stop can reconcile it without ever launching the same run twice.
         _started(fd, reserve=True)
         entry["collection"] = "running"
+        entry["preflight"] = dict(check, result="passed")
         _publish(root, doc, ident, seen)
-        decisions = os.path.abspath(a.decisions) if a.decisions else None
-        config = [root, kind, a.run, decisions, argv, lock, fd, _deadline(current.record)]
         try:
-            # The private runner entry point is only invoked with inherited lock handles.
-            bootstrap = ("import sys, json; sys.path.insert(0, sys.argv[1]); "
-                         "import replay_lifecycle as life; life._watch(*json.load(sys.stdin))")
-            watcher = subprocess.Popen([sys.executable, "-B", "-c", bootstrap, r.KIT + "/tools"],
-                                       start_new_session=True, pass_fds=(lock, fd),
-                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             with watcher.stdin:
-                watcher.stdin.write(json.dumps(config).encode())
+                watcher.stdin.write(b"+")
             with watcher.stdout:
                 if not select.select([watcher.stdout], [], [], 15)[0] or watcher.stdout.readline() != b"started\n":
                     raise LifecycleError("runner failed to start")
-            return watcher
+            running, watcher = watcher, None
+            return running
         except (LifecycleError, OSError):
             latest, current_id = _ledger(root, kind, seen)
             latest_run = _entry(latest, a.run)
@@ -256,9 +305,13 @@ def launch(a):
                 _publish(root, latest, current_id, seen)
             raise
     finally:
-        if fd is not None:
-            os.close(fd)
-        r.release(lock)
+        try:
+            if watcher is not None:
+                _cancel(watcher)
+        finally:
+            if fd is not None:
+                os.close(fd)
+            r.release(lock)
 
 
 def _finish(root, kind, name, outcome, decisions):
@@ -292,7 +345,7 @@ def _lead():
     workspace = int(sys.argv[3])
     os.fchdir(workspace)
     os.close(workspace)
-    worker = subprocess.Popen(sys.argv[4:], close_fds=True)
+    worker = subprocess.Popen(sys.argv[4:], close_fds=True, env={"PATH": os.defpath})
     # Only the worker owns the round pipes now. The leader must not hide EOF.
     os.close(sys.stdin.fileno())
     os.close(sys.stdout.fileno())
@@ -355,11 +408,20 @@ def _monitor(child, report, root, kind, name, decisions, deadline):
         stop.set()
 
 
-def _watch(root, kind, name, decisions, argv, lock, fd, deadline):
+def _send_request(pipe, request):
+    # A stalled adapter must not block the supervisor's timeout or stop cleanup.
+    try:
+        data = memoryview(json.dumps(request).encode() + b"\n")
+        while data:
+            data = data[os.write(pipe.fileno(), data):]
+    except (OSError, ValueError):
+        pass
+
+
+def _watch(root, kind, name, decisions, argv, lock, fd, deadline, request):
     child = report = None
     outcome = "stopped"
     try:
-        deadline = min(deadline, progress(root, kind, name, decisions))
         if time.time() >= deadline:
             return
         report, write_end = os.pipe()
@@ -370,6 +432,24 @@ def _watch(root, kind, name, decisions, argv, lock, fd, deadline):
         timeout = min(10, max(0, deadline - time.time()))
         if not select.select([report], [], [], timeout)[0] or os.read(report, 1) != b"+":
             return
+        sender = threading.Thread(target=_send_request, args=(child.stdin, request), daemon=True)
+        sender.start()
+        timeout = min(60, max(0, deadline - time.time()))
+        if not select.select([child.stdout], [], [], timeout)[0]:
+            return
+        # A stray log line or truncated response must never authorize a run.
+        reply = child.stdout.read(64)
+        result = {b"replay-v1:P\n": b"P", b"replay-v1:E\n": b"E", b"replay-v1:W\n": b"W"}.get(reply)
+        sender.join(timeout=1)
+        if sender.is_alive() or result is None:
+            return
+        os.write(1, result)
+        if result != b"P" or not select.select([sys.stdin], [], [], 30)[0] or sys.stdin.buffer.read(1) != b"+":
+            return
+        deadline = min(deadline, progress(root, kind, name, decisions))
+        if time.time() >= deadline:
+            return
+        child.stdin.write(b"+")
         print("started", flush=True)
         os.close(lock)
         lock = None
