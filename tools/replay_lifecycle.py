@@ -271,18 +271,21 @@ def launch(a):
         check = dict(result="refused", network_attested=getattr(a, "attest_model_only", False) is True)
         try:
             watcher = preflight(a, retention, entry, manifest, seen, lock, fd)
-        except (LifecycleError, OSError):
-            if _ledger(root, kind, seen) == (doc, ident):
+            current = r.require_retention(root, a.decisions, retention.store, assessment=kind)
+            if current.record != retention.record or r.lock_holds(root, current.root, seen, "before launch"):
+                raise LifecycleError("leave or repository changed during preflight")
+            if not os.path.samestat(os.fstat(fd), os.stat(path, follow_symlinks=False)):
+                raise LifecycleError("workspace changed during preflight")
+            if _ledger(root, kind, seen) != (doc, ident):
+                raise LifecycleError("ledger changed during preflight")
+        except (LifecycleError, OSError, SystemExit):
+            # require_retention exits on expiry. Record this attempt only while
+            # the locked repository and the ledger we read are still current.
+            if (not r.lock_holds(root, root, seen, "recording preflight refusal")
+                    and _ledger(root, kind, seen) == (doc, ident)):
                 entry["preflight"] = check
                 _publish(root, doc, ident, seen)
             raise
-        current = r.require_retention(root, a.decisions, retention.store, assessment=kind)
-        if current.record != retention.record or r.lock_holds(root, current.root, seen, "before launch"):
-            raise LifecycleError("leave or repository changed during preflight")
-        if not os.path.samestat(os.fstat(fd), os.stat(path, follow_symlinks=False)):
-            raise LifecycleError("workspace changed during preflight")
-        if _ledger(root, kind, seen) != (doc, ident):
-            raise LifecycleError("ledger changed during preflight")
         # Reserve under both locks before publishing. A crash here consumes the
         # workspace. Stop can reconcile it without ever launching the same run twice.
         _started(fd, reserve=True)

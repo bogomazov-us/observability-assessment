@@ -111,6 +111,29 @@ except life.LifecycleError as exc:
 else:
     raise AssertionError("missing preflight accepted")
 assert status(obs) == ("prepared", None)
+
+# A replacement with identical bytes still belongs to a different ledger inode.
+ledger = folder / "runs.yml"
+replacement = folder / "replacement.yml"
+replacement.write_bytes(ledger.read_bytes())
+replacement_id = replacement.stat().st_ino
+
+
+def replace_ledger(*_):
+    replacement.replace(ledger)
+    raise life.LifecycleError("preflight refused")
+
+
+with patch.object(life, "preflight", replace_ledger):
+    try:
+        life.launch(SimpleNamespace(repo=root, assessment=obs, run=name, decisions=None, attest_model_only=True))
+    except life.LifecycleError as exc:
+        assert str(exc) == "preflight refused"
+    else:
+        raise AssertionError("replaced ledger accepted")
+assert ledger.stat().st_ino == replacement_id
+assert life._ledger(root, obs)[0]["runs"][0]["preflight"]["network_attested"] is False
+
 # A child can outlive the worker while retaining the same process group.
 # A held lock detects live descendants even on systems that retain zombie PIDs.
 descendant = """
@@ -322,6 +345,7 @@ if git rev-parse --verify -q HEAD >/dev/null; then
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from unittest.mock import patch
 import subprocess
 
 import yaml
@@ -410,6 +434,33 @@ def refused(case="clean", reason="runner isolation"):
 
 
 assert life._ledger(root, a.assessment)[0]["runs"][0]["preflight"] == dict(result="refused", network_attested=False)
+
+# Retry with attestation immediately after the unattested refusal. Expiry
+# after both checks must update the ledger even though no run starts.
+runner("clean")
+original = life.preflight
+
+
+def expire(*args):
+    watcher = original(*args)
+    retention_path.write_text(yaml.safe_dump(dict(record, delete_by="2000-01-01")))
+    return watcher
+
+
+retention_path = base / "real/replay/retention.yml"
+with patch.object(life, "preflight", expire):
+    try:
+        life.launch(a)
+    except SystemExit as exc:
+        assert exc.code == 1
+    else:
+        raise AssertionError("expired leave allowed launch")
+assert not worker.exists() and not marker.exists()
+entry = life._ledger(root, a.assessment)[0]["runs"][0]
+assert entry["collection"] == "prepared" and entry["outcome"] is None
+assert entry["preflight"] == dict(result="refused", network_attested=True), entry["preflight"]
+retention_path.write_text(yaml.safe_dump(record))
+
 for case in ("credential", "server"):
     refused(case)
 refused("incomplete", "workspace integrity")
@@ -443,26 +494,6 @@ frozen.chmod(0o644)
 refused(reason="workspace integrity")
 frozen.chmod(0o444)
 runner("clean")
-from unittest.mock import patch
-original = life.preflight
-
-
-def expire(*args):
-    watcher = original(*args)
-    retention_path.write_text(yaml.safe_dump(dict(record, delete_by="2000-01-01")))
-    return watcher
-
-
-retention_path = base / "real/replay/retention.yml"
-with patch.object(life, "preflight", expire):
-    try:
-        life.launch(a)
-    except SystemExit as exc:
-        assert exc.code == 1
-    else:
-        raise AssertionError("expired leave allowed launch")
-assert not worker.exists() and not marker.exists()
-retention_path.write_text(yaml.safe_dump(record))
 watch = life.launch(a)
 import time
 for _ in range(100):
