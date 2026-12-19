@@ -75,7 +75,8 @@ adapter = None
 
 def synthetic_request(a, held, entry, *_):
     # Exercise the same two-phase supervision as the installed adapter.
-    life.RUNNER = [sys.executable, "-c",
+    # setup-python on Linux needs its own libpython to start the test interpreter.
+    life.RUNNER = ["/usr/bin/env", "LD_LIBRARY_PATH=" + sys.base_prefix + "/lib", sys.executable, "-c",
                    "import os,sys; sys.stdin.buffer.readline(); os.write(1,b'replay-v1:P\\n'); "
                    "assert os.read(0,1)==b'+'; os.execv(sys.argv[1],sys.argv[1:])",
                    *adapter(held, entry)]
@@ -379,7 +380,7 @@ if case == "partial":
     sys.exit(0)
 if case == "missing":
     sys.exit(0)
-gate.run([sys.executable, "-c", "import os,pathlib,time; pathlib.Path(os.environ['HOME'],'started').touch(); time.sleep(15)"],
+gate.run(["/bin/sh", "-c", 'test -z "${LD_LIBRARY_PATH-}" && : > "$HOME/started" && exec /bin/sleep 15'],
          tool="codex", servers={"mcp_servers": ("client",) if case == "server" else ()},
          repositories=(Path.cwd(),), store_roots=(Path(store),), credential_files=())
 """
@@ -388,7 +389,10 @@ a = SimpleNamespace(repo=root, assessment="observability", run="candidate-1", de
 
 
 def runner(case):
-    life.RUNNER = [sys.executable, "-I", "-B", "-c", gate, r.KIT + "/tools", str(home), str(hidden), case]
+    # Only the test interpreter needs its library path. The gate clears
+    # its startup environment before checking the final worker environment.
+    life.RUNNER = ["/usr/bin/env", "LD_LIBRARY_PATH=" + sys.base_prefix + "/lib",
+                   sys.executable, "-I", "-B", "-c", gate, r.KIT + "/tools", str(home), str(hidden), case]
 
 
 def refused(case="clean", reason="runner isolation"):
