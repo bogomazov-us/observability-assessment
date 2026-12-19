@@ -70,8 +70,24 @@ def status(kind):
     return entry["collection"], entry["outcome"]
 
 
+adapter = None
+
+
+def synthetic_request(a, held, entry, *_):
+    # Exercise the same two-phase supervision as the installed adapter.
+    life.RUNNER = [sys.executable, "-c",
+                   "import os,sys; sys.stdin.buffer.readline(); os.write(1,b'replay-v1:P\\n'); "
+                   "assert os.read(0,1)==b'+'; os.execv(sys.argv[1],sys.argv[1:])",
+                   *adapter(held, entry)]
+    return {}
+
+
+life._request = synthetic_request
+
+
 def launch(kind):
-    return life.launch(SimpleNamespace(repo=root, assessment=kind, run=name, decisions=None))
+    return life.launch(SimpleNamespace(repo=root, assessment=kind, run=name, decisions=None,
+                                       attest_model_only=adapter is not None))
 
 
 def stub(held, entry):
@@ -110,7 +126,7 @@ for code, expected in ((0, "completed"), (2, "blocked"), (1, "failed")):
                 "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', sys.argv[1]], "
                 "stdout=subprocess.PIPE); assert p.stdout.read(1) == b'!'; sys.exit(int(sys.argv[2]))",
                 descendant, str(code)]
-    life.preflight = tree
+    adapter = tree
     w = launch(obs)
     assert w.wait(timeout=6) == 0
     assert status(obs) == ("running", expected), status(obs)
@@ -119,7 +135,7 @@ for code, expected in ((0, "completed"), (2, "blocked"), (1, "failed")):
     assert cli("withdraw", "D-15").returncode == cli("stop").returncode == 0
 print("no live descendants after worker exit, including blocked and failed runs")
 
-life.preflight = stub
+adapter = stub
 for manual in (False, True):
     setup()
     ledger = folder / "runs.yml"
@@ -144,7 +160,7 @@ print("restoring prepared neither loses a stop nor permits reuse")
 
 setup()
 # The leader must not hide a worker closing its progress pipe and continuing.
-life.preflight = lambda *_: [sys.executable, "-c", "import os,time; os.close(1); time.sleep(1.4)"]
+adapter = lambda *_: [sys.executable, "-c", "import os,time; os.close(1); time.sleep(1.4)"]
 w = launch(obs)
 assert w.wait(timeout=6) == 0
 stopped(obs)
@@ -156,23 +172,28 @@ for code, expected in ((0, "completed"), (2, "blocked"), (1, "failed")):
     def rounds(held, entry):
         return [sys.executable, "-c", "import os; " + "os.write(1,b'?'); assert os.read(0,1)==b'+'; " * 2
                 + f"raise SystemExit({code})"]
-    life.preflight = rounds
+    adapter = rounds
     w = launch(obs)
     assert w.wait(timeout=10) == 0
     assert status(obs) == ("running", expected), status(obs)
     assert cli("stop").returncode == 0 and status(obs)[1] == expected
 
 setup()
-life.preflight = lambda held, entry: [str(base / "missing-runner")]
+def missing(*_):
+    raise OSError("missing runner")
+
+
+adapter = missing
 try:
     launch(obs)
 except life.LifecycleError:
-    stopped(obs)
+    assert status(obs) == ("prepared", None)
+    assert not (base / obs / ".git/replay-started").exists()
 else:
     raise AssertionError("missing worker accepted")
 
 setup()
-life.preflight = stub
+adapter = stub
 watchers = [launch(kind) for kind in r.TYPES]
 for kind in r.TYPES:
     assert status(kind) == ("running", None)
@@ -278,7 +299,7 @@ def racing(held, entry):
     assert other.poll() is None
     return stub(held, entry)
 
-life.preflight = racing
+adapter = racing
 w = launch(obs)
 assert other.wait(timeout=10) == 0 and w.wait(timeout=8) == 0
 stopped(obs)
@@ -329,8 +350,123 @@ args = ["--repo", root]
 refusal = subprocess.run([sys.executable, "tools/replay.py", "launch", "candidate-1", *args],
                          capture_output=True, text=True)
 assert refusal.returncode == 1 and "preflight unavailable" in refusal.stderr, refusal
-life.preflight = lambda *_: [sys.executable, "-c", "import time; time.sleep(15)"]
-watch = life.launch(SimpleNamespace(repo=root, assessment="observability", run="candidate-1", decisions=None))
+# The site adapter is the only double. It runs the real checks in the same
+# process and cwd as the controlled worker, with a synthetic mount inventory.
+workspace = base / "runner/observability-candidate-1"
+home = base / "runner-home"
+home.mkdir()
+hidden = base / "runner-store"
+worker = home / "started"
+marker = workspace / ".git/replay-started"
+gate = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import replay_preflight as gate
+home, store, case = sys.argv[2:]
+# Set the actual final worker environment, including on macOS where the
+# runtime can add platform-specific names during Python startup.
+os.environ.clear()
+os.environ.update(HOME=home, PATH=os.defpath)
+if case == "credential":
+    os.environ["GITHUB_TOKEN"] = "private-marker"
+if case == "incomplete":
+    gate.check_workspace = lambda *a, **kw: None
+if case == "error":
+    raise RuntimeError("private-marker")
+if case == "partial":
+    os.write(1, b"P")
+    sys.exit(0)
+if case == "missing":
+    sys.exit(0)
+gate.run([sys.executable, "-c", "import os,pathlib,time; pathlib.Path(os.environ['HOME'],'started').touch(); time.sleep(15)"],
+         tool="codex", servers={"mcp_servers": ("client",) if case == "server" else ()},
+         repositories=(Path.cwd(),), store_roots=(Path(store),), credential_files=())
+"""
+a = SimpleNamespace(repo=root, assessment="observability", run="candidate-1", decisions=None,
+                    kit=r.KIT, attest_model_only=True)
+
+
+def runner(case):
+    life.RUNNER = [sys.executable, "-I", "-B", "-c", gate, r.KIT + "/tools", str(home), str(hidden), case]
+
+
+def refused(case="clean", reason="runner isolation"):
+    runner(case)
+    try:
+        life.launch(a)
+    except life.LifecycleError as exc:
+        assert reason in str(exc) and "private-marker" not in str(exc), exc
+    else:
+        raise AssertionError(case)
+    entry = life._ledger(root, a.assessment)[0]["runs"][0]
+    assert entry["collection"] == "prepared" and entry["outcome"] is None
+    assert entry["preflight"] == dict(result="refused", network_attested=True)
+    assert not marker.exists() and not worker.exists()
+
+
+assert life._ledger(root, a.assessment)[0]["runs"][0]["preflight"] == dict(result="refused", network_attested=False)
+for case in ("credential", "server"):
+    refused(case)
+refused("incomplete", "workspace integrity")
+for case in ("error", "missing", "partial"):
+    refused(case, "incomplete runner check")
+for name in ("stage-4/reference", "stage-4/reference-evidence.yml", "sre/stage-4/reference",
+             "sre/stage-4/reference-evidence.yml", "sre/stage-4/snapshot", "sre/stage-4/eligibility.yml",
+             "sre/stage-4/attribution.yml", "sre/stage-4/runs", "sre/stage-4/groups",
+             "sre/stage-4/reviews", "sre/stage-4/report", "stage-4/runs"):
+    target = hidden / name
+    target.parent.mkdir(parents=True)
+    target.write_text("synthetic")
+    refused()
+    target.unlink()
+    for parent in target.parents:
+        parent.rmdir()
+        if parent == hidden:
+            break
+for name, extra in ((".git/config", b'[remote "client"]\n  url = /fixture/local\n'), (r.STATES[a.assessment], b"# changed\n"),
+                    ("assessment/findings/prior.md", b"output")):
+    path = workspace / name
+    saved = path.read_bytes() if path.exists() else None
+    path.write_bytes((saved or b"") + extra)
+    refused(reason="runner isolation" if name == ".git/config" else "workspace integrity")
+    if saved is None:
+        path.unlink()
+    else:
+        path.write_bytes(saved)
+frozen = workspace / "CLAUDE.md"
+frozen.chmod(0o644)
+refused(reason="workspace integrity")
+frozen.chmod(0o444)
+runner("clean")
+from unittest.mock import patch
+original = life.preflight
+
+
+def expire(*args):
+    watcher = original(*args)
+    retention_path.write_text(yaml.safe_dump(dict(record, delete_by="2000-01-01")))
+    return watcher
+
+
+retention_path = base / "real/replay/retention.yml"
+with patch.object(life, "preflight", expire):
+    try:
+        life.launch(a)
+    except SystemExit as exc:
+        assert exc.code == 1
+    else:
+        raise AssertionError("expired leave allowed launch")
+assert not worker.exists() and not marker.exists()
+retention_path.write_text(yaml.safe_dump(record))
+watch = life.launch(a)
+import time
+for _ in range(100):
+    if worker.exists():
+        break
+    time.sleep(.05)
+assert worker.exists() and marker.exists()
+assert life._ledger(root, a.assessment)[0]["runs"][0]["preflight"] == dict(result="passed", network_attested=True)
 assert r.main(["stop", *args]) == 0 and watch.wait(timeout=8) == 0
 run = r.read_ledger(root, "observability")[0]["runs"][0]
 assert (run["outcome"], run["collection"]) == ("stopped", "discarded")

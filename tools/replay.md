@@ -28,7 +28,7 @@ tools/replay.py eligibility [--assessment observability|sre] [--repo DIR] [--dec
 tools/replay.py prepare [--assessment observability|sre] [--repo DIR] [--decisions FILE]
                         [--arm baseline|candidate --kit-commit C --runner DIR [--kit DIR]]
 tools/replay.py group [--assessment observability|sre] [--repo DIR] [--decisions FILE]
-tools/replay.py launch ARM-N [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+tools/replay.py launch ARM-N --attest-model-only [--assessment observability|sre] [--repo DIR] [--decisions FILE] [--kit DIR]
 tools/replay.py stop [--repo DIR]
 tools/replay.py withdraw D-NN [--repo DIR] [--decisions FILE]
 tools/replay.py reauthorize D-NN [--repo DIR] [--decisions FILE]
@@ -1138,9 +1138,11 @@ runs:
     collection: prepared                 # running, collected or discarded later
 ```
 
-Schema: [replay-ledger.schema.yml](../schemas/replay-ledger.schema.yml). The two status fields,
-`outcome` and `collection`, are the only ones that may change after `prepare` (stories 1.2b, 4.1);
-everything else is the run's identity and is checked against HEAD (RL04). A run's entry and its
+Schema: [replay-ledger.schema.yml](../schemas/replay-ledger.schema.yml). After `prepare`, only
+`preflight`, `outcome` and `collection` may change. The first field is optional for older runs and
+absent until a check. It holds the latest result (`passed` or `refused`) and `network_attested`.
+A saved result never authorizes a launch.
+Everything else is the run's identity and is checked against HEAD (RL04). A run's entry and its
 inventory registration match one to one: the same type, run id, path, leave and day (RL03).
 
 **What prepare does not do.** It does not check the runner's environment before a run (no
@@ -1180,10 +1182,40 @@ If it reports an error, check the runner and retry. No process ID from the ledge
 or the workspace is used to signal a process.
 
 `launch` checks the leave, frozen inputs, prepared run and workspace registration
-under the engagement lock. **Real launches stay disabled until preflight (3.2).**
-There is no CLI override. The lifecycle tests supply a local stub for preflight
-and a worker that uses no client data. The preflight adapter must return the
-approved runner command only on success. A refusal leaves the run prepared.
+under the engagement lock. Supply the same kit repository as for `prepare` if different
+from this checkout. The controller uses the recorded commit, verified manifest and
+original state to build the expected workspace. Only the run identity, workspace path,
+expected tree (names, modes and hashes), state path and attestation go to the runner.
+The controller keeps the store and ledger outside the runner.
+
+For each launch the operator must first confirm that the runner can reach only the
+approved model endpoint and supply `--attest-model-only`. The tool makes no network
+probe. A missing attestation, failed check or missing adapter leaves the run prepared.
+The ledger stores no environment values or raw runner output.
+
+### Site adapter
+
+D12 leaves the isolation technology to the operator. Install a trusted executable
+at `/usr/local/libexec/replay-runner` on the controller. The kit supplies the checks,
+not a site-specific container or VM. The controller invokes this fixed executable
+with the registered workspace as its current directory and a minimal environment.
+Keep stdout and stdin exclusively for the supervisor. The adapter must
+
+1. Enter the approved boundary with just the prepared workspace mounted at the
+   same absolute path, in a dedicated parent. Keep the tree exclusive and the
+   mounts, identity and configuration fixed until the worker exits. Preserve the
+   supervisor pipes and process group so termination stops the entire run.
+2. Set the worker's final environment including a fresh absolute `HOME`. Use trusted
+   installed copies of the current checks outside the workspace, with isolated
+   Python imports. Derive the absolute worker command and the complete inventories
+   from the effective configuration. Include all possible store mount locations,
+   even when absent. An unknown inventory must cause refusal.
+3. Call `replay_preflight.run(argv, tool=..., servers=..., credential_files=...,
+   repositories=..., store_roots=...)` in that environment. See
+   [the inventory contract](replay_environment.py). The helper runs both checks
+   on the same workspace. On approval it waits for the controller to recheck
+   retention, locks and ledger and reserve the run. Only then does it replace
+   itself with the worker. No workspace script or CLI option selects the adapter.
 
 After preflight, the launcher reserves the workspace by creating an empty
 `.git/replay-started` marker exclusively, then writes `running` before starting
@@ -1672,8 +1704,8 @@ Story 3.1 (`prepare --arm`, the run ledgers) takes these:
 - **A run id is spent when registered.** A preparation that fails after `register_workspace()`
   keeps its id: the next run gets the next one, so ids are never reused, and a ledger may skip.
 - **The ledger follows the inventory.** Each run's entry matches its registration one to one, and
-  the ledger continues its copy at HEAD as the inventory does; the two status fields are the only
-  ones that change.
+  the ledger continues its copy at HEAD as the inventory does. Only preflight and the two
+  status fields change.
 - **The state's working copy** is the input's text with two changes, stage 4 in `draft` and the
   `replay:` block the plan names, made in the text so that every other byte stays.
 - **The workspace's repository** is made by hand, with no commit and no remote, so that nothing in
