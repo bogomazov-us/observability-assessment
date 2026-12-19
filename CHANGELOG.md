@@ -5,6 +5,11 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- **Replay launch preflight (3.2)** checks the runner environment and prepared
+  workspace before starting a worker. Launch now requires the site adapter and
+  per-run network attestation. The run ledger records the result. See
+  [Runner lifecycle](tools/replay.md#runner-lifecycle).
+
 - **Tests: a fictional engagement for replay** (backlog 33, story 5.4):
   `tools/tests/fixtures/replay/build.sh` builds a git repository whose tags mark the input and
   the reference of stage 4, a re-opened stage on each side, the leave and its withdrawal; stub

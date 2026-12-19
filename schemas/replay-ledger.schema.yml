@@ -12,8 +12,7 @@ $schema: http://json-schema.org/draft-07/schema#
 title: Replay run ledger
 description: >-
   Control metadata, no client data: every run prepare made for one assessment type, appended once
-  and never removed. A run's outcome and collection status are its only fields that change, each
-  set apart from the other; the rest is its identity.
+  and never removed. Preflight, outcome and collection status may change. The rest is the run's identity.
 type: object
 additionalProperties: false
 required: [ledger, assessment, runs]
@@ -70,6 +69,16 @@ properties:
               oneOf:
                 - {type: 'null'}
                 - {$ref: '#/definitions/sha256'}
+        preflight:
+          description: Latest launch check. Absent before the first check and on older runs.
+          type: object
+          additionalProperties: false
+          required: [result, network_attested]
+          properties:
+            result: {enum: [passed, refused]}
+            network_attested: {type: boolean}
+          if: {properties: {result: {const: passed}}}
+          then: {properties: {network_attested: {const: true}}}
         outcome:
           description: How the run ended; null until it does.
           enum: [null, completed, blocked, failed, stopped]

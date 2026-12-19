@@ -6338,7 +6338,7 @@ GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_
 GIT_CONFIG = b"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n"
 LEDGER_HEAD = ("# The run ledger of a replay, written by tools/replay.py prepare (tools/replay.md, \"Prepare\").\n"
                "# Control metadata, no client data: commit it, never edit or delete it. A run is appended once;\n"
-               "# its outcome and collection status are the only fields later steps set.\n")
+               "# later steps record preflight, outcome and collection status.\n")
 PREPARE_RULES = {
     "RL01": "the run ledger cannot be read",
     "RL02": "the run ledger is not a whole record of its form",
@@ -6413,9 +6413,16 @@ def ledger_refusals(doc, assessment):
         "collection": lambda v: isinstance(v, str) and v in COLLECTIONS,
     }
     for n, e in enumerate(doc["runs"], 1):
-        if not isinstance(e, dict) or set(e) != set(RUN_FIELDS):
+        if not isinstance(e, dict) or set(e) - {"preflight"} != set(RUN_FIELDS):
             out.append(("RL02", f"runs entry {n} has exactly the fields {', '.join(RUN_FIELDS)}"))
             continue
+        if "preflight" in e:
+            check = e["preflight"]
+            if (not isinstance(check, dict) or set(check) != {"result", "network_attested"}
+                    or type(check["network_attested"]) is not bool
+                    or check["result"] not in ("passed", "refused")
+                    or (check["result"] == "passed" and not check["network_attested"])):
+                out.append(("RL02", f"runs entry {n}: malformed preflight record"))
         for k in RUN_FIELDS:
             if not kinds[k](e[k]):
                 out.append(("RL02", f"runs entry {n}: {k} is malformed: {e[k]!r}"))
@@ -7135,6 +7142,9 @@ def main(argv=None, today=None):
     launch.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE)
     launch.add_argument("--repo", default=".", metavar="DIR")
     launch.add_argument("--decisions", metavar="FILE")
+    launch.add_argument("--kit", default=KIT, metavar="DIR", help="kit repository used by prepare")
+    launch.add_argument("--attest-model-only", action="store_true",
+                        help="confirm only the approved model endpoint is reachable for this run")
     wd = sub.add_parser("withdraw", help="record the leave's withdrawal: in the deletion inventory, then in the record")
     wd.add_argument("decision", metavar="D-NN", help="the register decision that withdraws the leave")
     wd.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
