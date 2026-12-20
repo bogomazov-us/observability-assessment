@@ -26,4 +26,4 @@ sed 's/0.23.0/0.24.0+5e1f0aa/' "$kit/README.md" >"$kit/candidate"
 mv "$kit/candidate" "$kit/README.md"
 git -C "$kit" commit -qam candidate
 git -C "$kit" tag candidate
-PYTHONPATH=tools python3 -B tools/tests/check_replay_launch.py "$T"
+PYTHONPATH=tools python3 -B tools/tests/check_replay_cycle.py "$T"
