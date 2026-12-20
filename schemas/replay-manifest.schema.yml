@@ -39,6 +39,9 @@ properties:
   state:
     description: The state file, from the repository root.
     $ref: '#/definitions/path'
+  facts:
+    description: Custom facts ledger from the repository root. Defaults to facts.md.
+    $ref: '#/definitions/path'
   combined:
     description: Whether the type's state file declares scope.combined at the input and at the reference.
     type: object

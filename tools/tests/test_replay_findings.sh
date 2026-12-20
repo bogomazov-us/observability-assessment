@@ -606,6 +606,14 @@ assert parse_finding(facts).units == {"J1.1", "J2.3"}
 assert not parse_finding(facts, frozenset()).units
 assert not parse_finding("**What we see.** S-99 E-101", services).units
 assert not parse_finding("**What we see.** B-01 T-01 G-01 E-102", services).units
+legacy = "**What follows.** Test recovery. Moves SRE dimension 6. **Model:** sre"
+assert parse_finding(legacy).dimension == "dimension 6"
+assert parse_finding(legacy.replace(". **Model:", ".\n**Model:")).dimension == "dimension 6"
+assert parse_finding(legacy + ", dimension 4").dimension == "dimension 4"
+for invalid in (legacy.replace("What follows", "What we see"), legacy.replace("sre", "observability"), legacy + "-other",
+                legacy.replace("SRE dimension", "observability dimension"), legacy.replace("6.", "6. Other text."),
+                legacy.replace("6.", "6.\n\n"), legacy.replace("Moves", "Does not move")):
+    assert parse_finding(invalid).dimension is None, invalid
 wrapped = parse_finding("**Model:** SRE,\ndimension 6 · **Decision:** proposed")
 assert wrapped.model == "sre" and wrapped.dimension == "dimension 6"
 for ref in ("dimension 6", "dimension 6.", "**dimension 6**", "**dimension 6.**",

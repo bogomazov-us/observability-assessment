@@ -31,7 +31,17 @@ def code(text):
     return fence + text + fence
 
 
-def render(assessment, state_path=None, *, template_bytes=None):
+def render_arm(manifest, kit):
+    """Render from pinned arm files for both prepare and workspace verification."""
+    files = {path: data for path, _, data in kit["files"]}
+    template = files.get("templates/replay-instructions.md")
+    legacy_sre = (template is None and "sre/agent/reference/stage-4-reference.md" in files
+                  and "tools/agent/reference/evidence-sources.md" not in files)
+    return render(manifest["assessment"], manifest["state"], facts=manifest.get("facts"),
+                  template_bytes=template, legacy_sre=legacy_sre)
+
+
+def render(assessment, state_path=None, *, facts=None, template_bytes=None, legacy_sre=False):
     """Return the complete instructions, or raise ValueError for invalid input."""
     if assessment not in replay.TYPES:
         raise ValueError("unknown assessment type")
@@ -61,17 +71,23 @@ def render(assessment, state_path=None, *, template_bytes=None):
                     "prompt", "gate", "references", "systems"}
         if required - fields:
             raise ValueError("incomplete replay template: missing " + ", ".join(sorted(required - fields)))
+    if facts is not None and not replay.facts_allowed(facts, state, assessment):
+        raise ValueError("invalid facts ledger path")
+    references = ("Read the binding reference in the arm's kit, "
+                  "`kit/sre/agent/reference/stage-4-reference.md`.\n" if legacy_sre else
+                  "Read both binding references in the arm's kit, "
+                  "`kit/sre/agent/reference/stage-4-reference.md` and "
+                  "`kit/tools/agent/reference/evidence-sources.md`.\n")
     return template.substitute(
         assessment=assessment, state=code(state), work=code(work or "."),
         findings=code(posixpath.join(work, "findings/")),
-        questions=code(posixpath.join(work, "owner-questions.md")),
+        questions=code(posixpath.join(work, "owner-questions.md")) + (
+            "\n- Read-only facts ledger: " + code(facts) if facts and facts != "facts.md" else ""),
         notes=code(posixpath.join(folder, "stage-4-notes.md")),
         progress=code(posixpath.join(folder, "progress/stage-4.md")),
         prompt="kit/tools/agent/prompt.sh " + ("--assessment sre " if sre else "") + "4",
         gate=code(shlex.join(["python3", "kit/tools/stagegate.py", "check", gate_path, "4"])),
-        references=("Read both binding references in the arm's kit, "
-                    "`kit/sre/agent/reference/stage-4-reference.md` and "
-                    "`kit/tools/agent/reference/evidence-sources.md`.\n" if sre else ""),
+        references=references if sre else "",
         systems=("Include the delivery pipeline, incident tracker, paging tool, backup console "
                  "and infrastructure as code.\n" if sre else ""),
     )
@@ -81,9 +97,10 @@ def main():
     parser = argparse.ArgumentParser(description="Render stage 4 replay instructions to stdout.")
     parser.add_argument("--assessment", choices=replay.TYPES, default=replay.DEFAULT_TYPE)
     parser.add_argument("--state", help="state file path relative to the workspace root")
+    parser.add_argument("--facts", help="facts ledger relative to the workspace root")
     args = parser.parse_args()
     try:
-        result = render(args.assessment, args.state)
+        result = render(args.assessment, args.state, facts=args.facts)
     except (KeyError, ValueError, OSError) as exc:
         parser.error(str(exc))
     sys.stdout.buffer.write(result.encode("utf-8"))

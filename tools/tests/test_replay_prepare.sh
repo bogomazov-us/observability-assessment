@@ -1253,6 +1253,75 @@ for kind in observability sre; do
   fi
 done
 
+# Historical SRE layout, both commits built from synthetic fixtures. Exercise a real
+# baseline too when the local checkout has the tag (no network in shallow CI).
+historical="$T/historical"
+mkdir "$T/archive" "$T/runners"
+archive="$(cd "$T/archive" && pwd -P)"
+runners="$(cd "$T/runners" && pwd -P)"
+"$fx/build.sh" --engagement sre "$historical"
+git -C "$historical" checkout -q input
+mkdir -p "$historical/records" "$historical/replay"
+git -C "$historical" mv facts.md "records/checked facts.md"
+git -C "$historical" commit -qm "Store the ledger in records"
+boundary="$(git -C "$historical" rev-parse HEAD)"
+confirmed="$(git -C "$historical" commit-tree 'reference^{tree}' -p "$boundary" -m Confirmed)"
+git -C "$historical" checkout -q -
+record "$historical" D-11 "$archive" "assessments: [sre]"
+snapshot "$historical" sre "$boundary" "$confirmed" --supplied F-001,F-002 --facts "records/checked facts.md"
+[ "$code" = 0 ] || { ko P-HISTORY "snapshot: $out"; exit 1; }
+schema_ok "$historical/replay/sre/manifest.yml" replay-manifest.schema.yml || ko P-HISTORY schema
+rp verify --repo "$historical" --assessment sre
+[ "$code" = 0 ] || ko P-HISTORY "verify: $out"
+manifest="$historical/replay/sre/manifest.yml"
+cp "$manifest" "$T/original.yml"
+for replacement in ../bad.md decisions.md assessment/owner-questions.md absent.md; do
+  sed "s|^facts: .*|facts: $replacement|" "$T/original.yml" >"$manifest"
+  rp verify --repo "$historical" --assessment sre
+  has RM06 "facts must name" || ko P-HISTORY "altered ledger: $out"
+done
+cp "$T/original.yml" "$manifest"
+rp eligibility --repo "$historical" --assessment sre
+[ "$code" = 0 ] || { ko P-HISTORY "eligibility: $out"; exit 1; }
+fill "$archive/sre/stage-4/eligibility.yml" "$fx/sre/reference.yml"
+prep "$historical" sre --arm candidate --kit-commit "$legacy" --kit "$K" --runner "$runners"
+workspace="$runners/sre-candidate-1"
+if [ "$code" = 0 ] && grep -Fq 'Read-only facts ledger: `records/checked facts.md`' "$workspace/CLAUDE.md" \
+    && [ ! -e "$workspace/facts.md" ] \
+    && python3 -c 'import os, sys; assert os.stat(sys.argv[1]).st_mode & 0o777 == 0o444' "$workspace/records/checked facts.md" \
+    && cmp "$workspace/records/checked facts.md" "$historical/facts.md"; then
+  ok P-HISTORY "verify and prepare keep the frozen custom ledger"
+else
+  ko P-HISTORY "custom ledger: $out"
+fi
+if git -C "$kit" rev-parse --verify -q 'refs/tags/v0.16.0^{commit}' >/dev/null; then
+  prep "$historical" sre --arm baseline --kit-commit refs/tags/v0.16.0 --kit "$kit" --runner "$runners"
+  workspace="$runners/sre-baseline-1"
+  if [ "$code" = 0 ] && grep -Fq 'stage-4-reference.md' "$workspace/CLAUDE.md" \
+      && ! grep -Fq 'evidence-sources.md' "$workspace/CLAUDE.md"; then
+    ok P-HISTORY "the v0.16.0 adapter names the available SRE reference"
+  else
+    ko P-HISTORY "v0.16.0: $out"
+  fi
+fi
+
+python3 - "$kit" "$manifest" "$archive" "$K" <<'PY' || ko P-HISTORY "workspace integrity"
+from pathlib import Path
+import sys, yaml
+sys.path.insert(0, sys.argv[1] + "/tools")
+import replay, replay_workspace
+path = Path(sys.argv[2])
+manifest = yaml.safe_load(path.read_bytes())
+state = (Path(sys.argv[3]) / manifest["snapshot"]["folder"] / manifest["state"]).read_bytes()
+for entry in yaml.safe_load(path.with_name("runs.yml").read_bytes())["runs"]:
+    kit, why = replay.kit_at(sys.argv[4 if entry["arm"] == "candidate" else 1], entry["kit_commit"])
+    assert not why, why
+    expected = replay_workspace.expectations(manifest, state, kit, entry)
+    failures = replay_workspace.check_workspace(entry["workspace"], assessment="sre", arm=entry["arm"],
+                                                run=entry["run"], expected=expected)
+    assert not failures, failures
+PY
+
 # Use the synthetic prepared workspaces above with stub worker outputs.
 for fixture in stub sre/stub combined/stub; do
   case "$fixture" in
