@@ -152,6 +152,36 @@ snap, ref = m["snapshot"]["files"], m["reference_findings"]["files"]
 paths = [f["path"] for f in snap]
 left = [f["path"] for f in m["left_out"]]
 
+# A non-default decisions path is still a decision register, never a facts ledger.
+import copy
+custom = copy.deepcopy(m)
+decision = next(e for e in custom["snapshot"]["files"] if e["path"] == "decisions.md")
+decision["path"] = "records/decision.md"
+check(not replay.manifest_refusals(custom, "observability"), "custom decisions and standard v3 facts")
+custom["facts"] = decision["path"]
+check(("RM06", "facts must name the unique custom facts ledger") in replay.manifest_refusals(custom, "observability"),
+      "a custom decision register cannot be selected as facts")
+ledger = next(e for e in custom["snapshot"]["files"] if e["path"] == "facts.md")
+ledger.update(path="records/input.md", **{"class": "facts_ledger"})
+custom["facts"] = ledger["path"]
+check(not replay.manifest_refusals(custom, "observability"), "one matching custom facts ledger")
+for field in (None, decision["path"]):
+    altered = dict(custom, facts=field)
+    if field is None:
+        del altered["facts"]
+    check(bool(replay.manifest_refusals(altered, "observability")), "missing or redirected facts field")
+decision["class"] = "facts_ledger"
+check(bool(replay.manifest_refusals(custom, "observability")), "duplicate custom ledger class")
+
+for kind, state in replay.STATES.items():
+    for path in ("risks.md", "RISKS.md", "risks.md/data", "owner-questions.md/data",
+                 "assessment/owner-questions.md/data", "assessment/sre/stage-4-notes.md/data",
+                 "assessment/sre/progress", "assessment/progress", "assessment/findings", state + "/data",
+                 "assessment/sre/exports", "assessment/stage-4-notes.md/data"):
+        assert not replay.facts_allowed(path, state, kind), (path, state, kind)
+    assert replay.facts_allowed("records/input.md", state, kind)
+    assert replay.facts_allowed("assessment/inputs/ledger.md", state, kind)
+
 # every file once
 check(len(paths) == len(set(paths)) and len(left) == len(set(left)) and not set(paths) & set(left),
       "the manifest lists each snapshot file once, and each left-out file once, apart")
@@ -264,8 +294,8 @@ check(m["manifest"] == 3 and m["assessment"] == "observability" and m["decision_
 # the schema
 S_ = yaml.safe_load(open(os.path.join(kit, "schemas/replay-manifest.schema.yml")))
 props = S_["properties"]
-check(set(S_["required"]) == set(m) == set(props) - {"frozen"},
-      "schemas/replay-manifest.schema.yml: the manifest's keys, all required; frozen is the first prepare's (story 2.4)")
+check(set(S_["required"]) == set(m) == set(props) - {"frozen", "facts"},
+      "schemas/replay-manifest.schema.yml: the manifest's keys, all required except custom facts; frozen is the first prepare's (story 2.4)")
 check(set(props["snapshot"]["properties"]["files"]["items"]["properties"]["class"]["enum"]) == set(replay.SNAPSHOT_CLASSES)
       and set(props["left_out"]["items"]["properties"]["class"]["enum"]) == set(replay.LEFT_OUT_CLASSES)
       and set(props["reference_findings"]["properties"]["files"]["items"]["properties"]["class"]["enum"]) == set(replay.REFERENCE_CLASSES)
@@ -315,6 +345,39 @@ clean
 
 # D14: change only the pinned tree. The worktree still holds the populated catalogue.
 notes=assessment/stage-4-notes.md
+# Historical names and placeholders are read from the pinned trees.
+marker=assessment/findings/.gitkeep
+empty="$(G hash-object -w --stdin </dev/null)"
+intro='## 3. Evidence catalog\nChecks E-410 through E-499 follow the\n[earlier report](scan.md).\n'
+table='| Id | Window | Result | Limits |\n|---|---|---|---|\n| E-401 | today | cites E-410 | none |'
+catalog="$(printf '%b%b\n' "$intro" "$table" | G hash-object -w --stdin)"
+I="$(ct "$(indexed input "100644,$empty,$marker")" placeholder input)"
+B="$(ct "$(indexed reference "100644,$empty,$marker" "100644,$catalog,$notes")" numbered "$I")"
+snapshot "$I" "$B"
+if [ "$code" = 0 ] && [ ! -e "$STORE/stage-4/snapshot/$marker" ] && [ ! -e "$STORE/stage-4/reference/$marker" ] \
+    && [ "$(grep '^-' "$STORE/stage-4/reference-evidence.yml")" = '- E-401' ]; then
+  ok "empty findings placeholders on both sides and numbered catalogue with citations"
+else
+  ko "historical snapshot: $out"
+fi
+for prefix in '### E-403' '| broken' 'introduction\ncontinued\nextra' '## Evidence catalog'; do
+  catalog="$(printf '%b%b\n%b\n' '## 3. Evidence catalog\n' "$prefix" "$table" | G hash-object -w --stdin)"
+  refuses "malformed historical catalogue" RS32 "$notes" input "$(ct "$(indexed reference "100644,$catalog,$notes")" invalid input)"
+done
+for entry in "100644,$blob,$marker" "100644,$empty,assessment/findings/nested/.gitkeep" "100644,$empty,assessment/findings/.keep"; do
+  read -r I B <<<"$(late "$(indexed input "$entry")" invalid)"
+  refuses "unexpected input placeholder" RS19 findings "$I" "$B"
+  refuses "unexpected reference placeholder" RS19 findings input "$(ct "$(indexed reference "$entry")" invalid input)"
+done
+refuses "symlink placeholder" RS02 "$marker" input "$(ct "$(indexed reference "120000,$blob,$marker")" invalid input)"
+for path in risks.md assessment/stage-4-notes.md/data; do
+  read -r I B <<<"$(late "$(indexed input "100644,$blob,$path")" reserved)"
+  refuses "reserved ledger $path" RS13 "protected path" "$I" "$B" --facts "$path"
+done
+for path in ../facts.md /facts.md .git/config missing.md decisions.md assessment/engagement-state.yml \
+    assessment/owner-questions.md assessment/scan.md assessment/findings/F-001.md; do
+  refuses "invalid or protected ledger $path" RS13 '' input reference --facts "$path"
+done
 refuses "missing catalogue" RS32 "$notes" input "$(ct "$(without reference "$notes")" missing input)"
 for payload in 'not a catalogue' '## Evidence catalog\n### E-401\nWindow:\nResult:\nLimits:\n' \
   '## Evidence catalog\n| Id | Window | Result | Limits |\n|---|---|---|---|\n| E-401 | today |  | none |' \
@@ -470,6 +533,9 @@ check(snap is None and [r.rule for r in out] == ["RS13"], f"a register folder th
 snap, out = plan(only_findings, "assessment/findings", ["F-001", "F-002", "F-011"])
 check(snap is None and "RS13" in [r.rule for r in out] and any("holds no file that enters the snapshot as a register" in str(r) for r in out),
       f"a register folder whose files are all findings: RS13 {[str(r) for r in out]}")
+lay = dict(lay, facts="registers/D-01.md")
+snap, out = plan(with_file, "facts.md", ["F-001", "F-002"])
+check(snap is None and any(r.rule == "RS13" for r in out), "custom facts cannot repurpose facts.md as decisions")
 sys.exit(bad)
 PY
 read -r I B <<<"$(late "$(indexed input "100644,$blob,assessment/findings/README.md")" "A README among the findings")"

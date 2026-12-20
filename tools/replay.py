@@ -11,7 +11,7 @@
 
     tools/replay.py snapshot [--assessment observability|sre] --input-commit A --reference-commit B
                              --reason-input TEXT --reason-reference TEXT [--supplied IDS] [--repo DIR]
-                             [--decisions FILE] [--state PATH]
+                             [--decisions FILE] [--state PATH] [--facts PATH]
         after the retention check, for the leave and the type, check the two boundaries of a
         replay of stage 4 of the type (FR4, D13) on its state file (the type's by default): A on
         B's first-parent history; at A stages 1 to 3 confirmed and 4 not; at B stage 4
@@ -1092,7 +1092,7 @@ COMMIT_ID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 # Where each class goes: the snapshot (the agent sees it), the reference (never), or nowhere.
 # unattributed_finding in the snapshot is a finding at the input a person attributed `unresolved`:
 # given to the run as context, in neither population (architecture, "Attribution records").
-SNAPSHOT_CLASSES = ("confirmed_output", "register", "state", "supplied_finding", "context_finding",
+SNAPSHOT_CLASSES = ("confirmed_output", "register", "facts_ledger", "state", "supplied_finding", "context_finding",
                     "unattributed_finding")
 LEFT_OUT_CLASSES = ("process_record", "not_an_input", "other_type")
 REFERENCE_CLASS = "reference_finding"
@@ -1730,7 +1730,7 @@ def catalogue_lines(data):
         if marker:
             fence = marker[0]
             continue
-        if re.fullmatch(r"## (?:Appendix [A-Z]\. )?Evidence catalog(?:ue)?", stripped, re.I):
+        if re.fullmatch(r"## (?:(?:Appendix [A-Z]|[0-9]+)\. )?Evidence catalog(?:ue)?", stripped, re.I):
             if section is not None:
                 raise ValueError
             section = True
@@ -1750,6 +1750,14 @@ def catalogue_ids(data):
     if not lines:
         raise ValueError
     ids = set()
+    # A short introduction may cite evidence, but never supplies definitions.
+    # Skip it only before a table, never past a heading, pipe or broken row.
+    for index in (1, 2):
+        if len(lines) <= index or "|" in lines[index - 1] or lines[index - 1].startswith("#"):
+            break
+        if recordcheck.cells(lines[index]):
+            lines = lines[index:]
+            break
     head = recordcheck.cells(lines[0])
     if head:
         columns = [h.lower() for h in head]
@@ -1794,6 +1802,35 @@ def catalogue_ids(data):
     return sorted(ids)
 
 
+def facts_allowed(path, state, assessment):
+    """A custom ledger cannot claim a workspace control or an artifact of either type."""
+    if not is_git_path(path):
+        return False
+    path, state = (unicodedata.normalize("NFC", p).casefold() for p in (path, state))
+    work = posixpath.dirname(state)
+    if assessment == "sre":
+        work = posixpath.dirname(work)
+
+    # Reserve both directions. A ledger cannot turn an output file into a
+    # directory, or occupy a directory that must hold a future output.
+    def overlaps(other):
+        return under(path, other) or under(other, path)
+
+    if any(overlaps(p) for p in (state, KIT_DIR, INSTRUCTIONS.casefold(), "replay")):
+        return False
+    if STATE_NAME in path.split("/"):
+        return False
+    protected = {"findings", "owner-questions.md", "risks.md", REGISTER}
+    if assessment == "observability":
+        protected.add("sre")
+    for lay in LAYOUTS.values():
+        # The stage 4 review prefix is already covered by its reviews folder.
+        protected.update(p.rstrip("/") for p in lay["process_records"] + lay["stage_4_work"])
+        for outputs in lay["confirmed_outputs"].values():
+            protected.update(p.rstrip("/") for p in outputs)
+    return not any(overlaps(p) or overlaps(posixpath.join(work, p)) for p in protected)
+
+
 def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(False, False), store=None):
     """Read both trees and classify every file (architecture, "Snapshot and reference" and
     "Assessment types"): (Snapshot or None, refusals). declared is the --supplied list, or None
@@ -1833,6 +1870,23 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
     at_a = read_tree(g, a, "input", out)
     at_b = read_tree(g, b, "reference", out)
     unsafe_found = {x.rule for x in out[n_out:]}
+    facts = lay["facts"]
+    if facts != LAYOUTS[assessment]["facts"] and at_a is not None:
+        if (not facts_allowed(facts, held.state, assessment) or register.casefold() == LAYOUTS[assessment]["facts"]
+                or under(facts.casefold(), register.casefold()) or under(register.casefold(), facts.casefold())
+                or facts in named_reviews(g, a, at_a)):
+            out.append(Refusal("snapshot", "RS13", f"--facts {facts!r} conflicts with a protected path"))
+
+    placeholder = own(findings + ".gitkeep")
+
+    def empty_marker(tree, path):
+        if path != placeholder:
+            return False
+        try:
+            return not g.blob(tree[path])
+        except HistoryError as error:
+            out.append(Refusal(path, "RS11", f"cannot read the findings placeholder: {error}"))
+            return False
 
     # Review files belong to the state file that names them, before any pattern (RS23); in a
     # combined engagement both state files are read, as metadata only, at both commits.
@@ -1903,11 +1957,13 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
         patterns only: a review file the other state names
         is the other type's (one both name, or a protected file named, refuses, RS23). Then this
         type's stage 4 work and the other type's own files: no configurable class (--decisions,
-        --state) can take a file out of them."""
+        --facts, --state) can take a file out of them."""
         r = rel(p)
         if p in named4:
             return "stage_4_work"
         if r is not None and r.startswith(findings):
+            if empty_marker(at_a, p):
+                return "not_an_input"
             return "finding" if FINDING.fullmatch(r[len(findings):]) else "bad_finding"
         if p in other_named and not protected(p):
             return "other_type"
@@ -1918,7 +1974,9 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
                 return "other_type"
         if p == held.state:
             return "state"
-        if p == lay["facts"] or under(p, register):
+        if p == facts and facts != LAYOUTS[assessment]["facts"]:
+            return "facts_ledger"
+        if p == facts or under(p, register):
             return "register"
         if r is None:
             return "not_an_input"
@@ -1956,8 +2014,7 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
                 missing.append(("the decision register", register, " (the folder holds no file that enters the "
                                                                     "snapshot as a register)"))
         for what, p, more in missing:
-            hint = (" (a facts ledger at another path is not supported in this version)"
-                    if p == lay["facts"] else more)
+            hint = " (use --facts PATH for another ledger)" if p == lay["facts"] else more
             out.append(Refusal(f"{p}@{g.name(a)}", "RS13", f"{what} is not a file at the input commit{hint}: the "
                                                             "snapshot is read from the commit, never the working "
                                                             "tree, and stage 4 needs it"))
@@ -2117,7 +2174,7 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
     if at_b is not None:
         for p in sorted(at_b):
             r = rel(p)
-            if r is None or not r.startswith(findings):
+            if r is None or not r.startswith(findings) or empty_marker(at_b, p):
                 continue
             m = FINDING.fullmatch(r[len(findings):])
             if not m:
@@ -2156,7 +2213,7 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
             if rule not in unsafe_found:
                 checks.append((rule, f"{what} in either tree ({len(at_a)} and {len(at_b)} files read)"))
         if not any(x.rule == "RS19" for x in out):
-            checks.append(("RS19", f"every file under {findings} in either tree is named F-NNN.md"))
+            checks.append(("RS19", f"every file under {findings} is named F-NNN.md or is an empty .gitkeep"))
         clash = collisions([f[0] for f in files], "snapshot", out)
         clash = collisions([f[0] for f in reference], "reference", out) or clash
         if not clash:
@@ -2373,7 +2430,7 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def manifest(held, retention, snap, today):
+def manifest(held, retention, snap, today, facts=None):
     """The manifest as a mapping (version 3): paths, classes, SHA-256 and source commits, both
     commits and reasons, the input's populations and attribution, each finding's original id,
     creation commit and provenance, the checks that held. Never a file's content."""
@@ -2397,6 +2454,7 @@ def manifest(held, retention, snap, today):
         "written_on": (today or today_utc()).isoformat(),
         "decision_ref": retention.record["decision_ref"].strip(),
         "state": held.state,
+        **({"facts": facts} if facts and facts != "facts.md" else {}),
         "combined": {"input": snap.combined[0], "reference": snap.combined[1]},
         "input": {"commit": held.input, "reason": held.reason_input,
                   "supplied_by": snap.populations["supplied_by"], "supplied": list(snap.supplied),
@@ -2608,7 +2666,7 @@ def manifest_refusals(m, assessment):
     def bad(msg):
         out.append(("RM06", msg))
 
-    for msg in fields_refusals(m, "the manifest", MANIFEST_FIELDS, ("frozen",)):
+    for msg in fields_refusals(m, "the manifest", MANIFEST_FIELDS, ("frozen", "facts")):
         bad(msg)
     if not (type(m.get("stage")) is int and m.get("stage") == REPLAYED):
         bad(f"stage is {m.get('stage')!r}, not {REPLAYED}")
@@ -2736,6 +2794,16 @@ def manifest_refusals(m, assessment):
             if len(out) == n:
                 good[part].append((label, e))
     snap, refs = good["snapshot.files"], good["reference_findings.files"]
+    # Standard v3 ledgers keep their register class. A custom path and the
+    # dedicated entry must identify each other, even with a custom --decisions.
+    ledgers = [e["path"] for _, e in snap if e["class"] == "facts_ledger"]
+    default_ledger = any(e["path"] == "facts.md" and e["class"] == "register" for _, e in snap)
+    if "facts" in m:
+        if (default_ledger or ledgers != [m["facts"]] or m["facts"] == "facts.md"
+                or not is_git_path(m.get("state")) or not facts_allowed(m["facts"], m["state"], assessment)):
+            bad("facts must name the unique custom facts ledger")
+    elif ledgers or not default_ledger:
+        bad("facts must name a custom ledger when the default facts register is absent")
     for label, e in snap:
         if "input" in commits and e["commit"] != commits["input"]:
             bad(f"{label}: commit {e['commit']} is not the input commit: a snapshot file is read at the input")
@@ -3444,6 +3512,11 @@ def snapshot_locked(a, today, retention, seen):
         print(f"  ok {rule}: {what}")
     snap = None
     lay, work, refusals, layout_checks = check_layout(g, held, assessment)
+    if a.facts is not None and lay is not None:
+        if not is_git_path(a.facts):
+            refusals.append(Refusal("snapshot", "RS13", "--facts must be a safe repository-relative Git path"))
+        else:
+            lay = dict(lay, facts=a.facts)
     register = decisions_path(held.root, a.decisions)
     if register is None:
         refusals.append(Refusal("snapshot", "RS07", f"--decisions {a.decisions} is not inside the engagement "
@@ -3483,7 +3556,7 @@ def snapshot_locked(a, today, retention, seen):
         for r in refusals:
             print(r, file=sys.stderr)
         return 1
-    text = MANIFEST_HEAD + yaml.safe_dump(manifest(held, retention, snap, today), sort_keys=False,
+    text = MANIFEST_HEAD + yaml.safe_dump(manifest(held, retention, snap, today, a.facts), sort_keys=False,
                                           allow_unicode=True, width=10000)
     why = lock_holds(retention.root, held.root, seen, "before publishing")
     if why:  # the last look before anything is written
@@ -6862,9 +6935,7 @@ def make_workspace(retention, m, seen, path, assessment, arm, run, kit, entry):
             sys.modules.setdefault("replay", sys.modules[__name__])  # one module, run as a script too
             import replay_instructions  # the 3.3a renderer, which imports this module as replay
             try:
-                template = next((data for rel, _, data in kit["files"]
-                                 if rel == "templates/replay-instructions.md"), None)
-                text = replay_instructions.render(assessment, m["state"], template_bytes=template)
+                text = replay_instructions.render_arm(m, kit)
             except (KeyError, ValueError, OSError) as x:
                 raise PrepareError("RL10", f"the instructions cannot be rendered ({x})") from x
             place(INSTRUCTIONS, text.encode("utf-8"), 0o444, sha256(text.encode("utf-8")), "RL10")
@@ -7128,6 +7199,7 @@ def main(argv=None, today=None):
                     help="the commit that first confirms stage 4 after A")
     sn.add_argument("--reason-input", metavar="TEXT", help="why A is the input boundary (required)")
     sn.add_argument("--reason-reference", metavar="TEXT", help="why B is the reference boundary (required)")
+    sn.add_argument("--facts", metavar="PATH", help="facts ledger from the repository root (default: facts.md)")
     sn.add_argument("--state", metavar="PATH",
                     help=f"the state file, from the repository root (default: the type's, {STATES['observability']} "
                          f"or {STATES['sre']})")

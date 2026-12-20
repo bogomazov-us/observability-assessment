@@ -11,7 +11,7 @@ See [Runner lifecycle](#runner-lifecycle) for the required site adapter.
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
 tools/replay.py snapshot [--assessment observability|sre] --input-commit A --reference-commit B
                          --reason-input TEXT --reason-reference TEXT [--supplied IDS] [--repo DIR]
-                         [--decisions FILE] [--state PATH]
+                         [--decisions FILE] [--state PATH] [--facts PATH]
 tools/replay.py verify [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py eligibility [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py prepare [--assessment observability|sre] [--repo DIR] [--decisions FILE]
@@ -266,6 +266,7 @@ cannot name.
 | `context_finding` | combined only: a finding at the input the other type's stage 4 produced, or a person attributed to it | the same | snapshot, never supplied, never in the reference |
 | `unattributed_finding` | combined only: at the input, a finding a person attributed `unresolved`; new at the reference, one the history leaves unattributed | the same | snapshot (input) or reference (new at the reference) |
 | `state` | the state file | `sre/engagement-state.yml` | snapshot |
+| `facts_ledger` | custom `--facts` path only | the same file, shared | snapshot |
 | `register` | `facts.md` and the decision register (`decisions.md`, or `--decisions`) at the root; `owner-questions.md` | the same files, shared | snapshot |
 | `confirmed_output` | `inventory.md`, `scan.md`, `exports/` (stage 1); `spec/observability-spec.yml`, `stage-2-notes.md` (2); `stage-3-gap.md` (3) | `sre/inventory.md`, `sre/service-catalogue.md`, `sre/baseline.md`, `sre/exports/` (1); `sre/targets/`, `sre/target-model.md` and the catalogue's tiers (2); `sre/stage-3-gap.md` (3) | snapshot |
 | `process_record` | the other files under `progress/` and `reviews/` | the other files under `sre/progress/` and `sre/reviews/` | nowhere, listed in the manifest |
@@ -287,17 +288,26 @@ stage 4 pattern matches is `other_type`, not RS04, but never over a protected fi
 entry that names a file under `findings/`, a state file, a register or a confirmed output of
 either type's layout refuses (RS23). This
 type's stage 4 patterns and the other type's files come next, so no configurable path
-(`--decisions`, `--state`) can take a stage 4 output out of RS04 or the other type's file into
+(`--decisions`, `--facts`, `--state`) can take a stage 4 output out of RS04 or the other type's file into
 the snapshot: a `--decisions` that is, or holds, one of the other type's files refuses (RS28). A
 file under `findings/` that is not named `F-NNN.md` refuses (RS19), at the input and at the
-reference: it would otherwise be neither a finding nor visibly left out.
+reference. The only exception is an empty regular `findings/.gitkeep`. It stays out of
+both trees in the store. The manifest lists an input placeholder under `left_out`.
 
 The progress logs and reviews of stages 1 to 3 are not stage 4's inputs (its prompt does not
 list them) and carry reviewers' text, so they are left out, as is the risk register, which the
 architecture does not list among stage 4's inputs. "Left out" is a class the manifest lists; a
-required file that is missing is a refusal (RS13), never left out. A facts ledger at another path
-than `facts.md` is not supported either: it is missing at the input (RS13), and the refusal says
-so.
+required file that is missing is a refusal (RS13), never left out. For a ledger outside the default location,
+pass `--facts records/facts.md` to `snapshot`. Give the exact Git path relative to the repository
+root at the input commit. Absolute paths, traversal, workspace controls, reviews and other
+protected artifacts refuse. This includes `risks.md`, files nested below a reserved
+file path and directories needed for stage 4 outputs. Replay never searches for an
+alternative ledger.
+
+Version 3 manifests omit `facts` for the default `facts.md`. A custom path is recorded in
+`facts` and must match the only snapshot entry of class `facts_ledger`. A decision
+register cannot serve as that entry. Later commands use that manifest. Both arms
+receive the verified file read-only at its original path and the custom path in `CLAUDE.md`.
 
 **Review files** belong to the state file that names them, before any pattern: the kit finds a
 review file beside the state file or one folder up (`harness-metrics.py`), the first that exists,
@@ -527,6 +537,8 @@ Evidence catalog as in the stage report template). Give each definition a level-
 level-four E-ID heading. Fill in `Window:` (or `Data window:` or `Checked at:`), `Result:`
 and `Limits:`, with the value on the same line as each label. Bullet lists are supported.
 Alternatively, use the catalogue table with Id first and these columns filled.
+Numbered headings such as `## 3. Evidence catalog` are accepted. Up to two lines of introductory
+prose may precede the table. Only IDs in the first column define evidence.
 Fenced and indented code blocks are examples and supply no definitions. A header and separator without rows declare
 an empty catalogue. Citations in prose, results, examples or findings add no IDs.
 
@@ -619,7 +631,7 @@ workspace.
 | RS16 | A finding named by `--supplied` was changed by a commit where stage 4 had begun before or after it (or whose state there cannot be read) |
 | RS17 | `replay/`, `replay/sre/` or `STORE/sre/` when present, or a folder built in the store, is a symbolic link or not a folder |
 | RS18 | An earlier snapshot was left incomplete: the marker, one half without the other, or a temporary file; each path to delete is named; or a folder where a temporary file would be cannot be listed |
-| RS19 | A file under `findings/`, at the input or the reference, is not named `F-NNN.md` |
+| RS19 | A file under `findings/`, at the input or the reference, is neither named `F-NNN.md` nor an empty regular `findings/.gitkeep` |
 | RS20 | The assessment type has no table (not reached from the command line, which offers the two types that have one) |
 | RS21 | The state file's `assessment` (absent: observability) is not the type chosen with `--assessment`, at the input or at the reference |
 | RS22 | An SRE state file is not in a folder named `sre`, or an observability one is |
@@ -851,6 +863,10 @@ The command uses the selected type's frozen input catalogues, including both
 verified `reference-evidence.yml` and each run's own stage 4 catalogue. Equal local IDs
 in different catalogues do not identify shared evidence. Context findings stay out of
 the sheet. Supplied findings keep their original IDs.
+
+Replay reads the dimension after `**Model:**` first. For older SRE findings, it also recognizes
+`Moves SRE dimension 6. **Model:** sre` in the same **What follows** paragraph when the
+dimension after the model is absent.
 
 Each `STORE[/sre]/stage-4/groups/ARM-N.md` contains the findings, flags, frozen eligibility,
 reference verdicts and blank decision cells. Publication is atomic per run. Rerunning
@@ -1807,6 +1823,8 @@ Story 3.1 (`prepare --arm`, the run ledgers) takes these:
   tool's template, including all seven controls. A missing or changed control or a malformed
   template fails preparation (RL10). Run the prompt from the
   workspace's read-only kit. For SRE, read both binding references from that same copy.
+  Older kits such as v0.16.0 predate the shared evidence sources reference and the adapter.
+  Their fallback instructions point to the SRE stage 4 reference in the selected kit.
 - **Undo on failure, not on a crash.** An interruption the command handles removes what it made;
   a process killed outright leaves a registered partial workspace, its preparation pending, which
   purge-check refuses (RP10) until a person reconciles it.

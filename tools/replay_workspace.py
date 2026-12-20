@@ -64,14 +64,11 @@ def expectations(manifest, state: bytes, kit, entry):
     if not found:
         raise ValueError("missing input state")
 
-    template = None
     for path, mode, data in kit["files"]:
         if not replay.is_git_path(path) or mode not in ("100644", "100755"):
             raise ValueError("invalid kit entry")
-        if path == "templates/replay-instructions.md":
-            template = data
         file(f"kit/{path}", 0o555 if mode == "100755" else 0o444, replay.sha256(data))
-    instructions = replay_instructions.render(assessment, manifest["state"], template_bytes=template)
+    instructions = replay_instructions.render_arm(manifest, kit)
     file(replay.INSTRUCTIONS, 0o444, replay.sha256(instructions.encode()))
     file(".git/HEAD", 0o644, replay.sha256(b"ref: refs/heads/main\n"))
     file(".git/config", 0o644, replay.sha256(replay.GIT_CONFIG))

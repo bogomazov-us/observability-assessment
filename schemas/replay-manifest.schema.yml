@@ -39,6 +39,9 @@ properties:
   state:
     description: The state file, from the repository root.
     $ref: '#/definitions/path'
+  facts:
+    description: Custom facts ledger from the repository root. Defaults to facts.md.
+    $ref: '#/definitions/path'
   combined:
     description: Whether the type's state file declares scope.combined at the input and at the reference.
     type: object
@@ -104,7 +107,7 @@ properties:
           required: [path, class, sha256, commit]
           properties:
             path: {$ref: '#/definitions/path'}
-            class: {enum: [confirmed_output, register, state, supplied_finding, context_finding, unattributed_finding]}
+            class: {enum: [confirmed_output, register, facts_ledger, state, supplied_finding, context_finding, unattributed_finding]}
             id: {$ref: '#/definitions/finding_id'}
             creation_commit: {$ref: '#/definitions/commit'}
             provenance: {$ref: '#/definitions/provenance'}

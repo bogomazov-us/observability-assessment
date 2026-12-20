@@ -78,6 +78,17 @@ def parse_finding(text, services=None):
                      if line.startswith("**Severity:**")), None)
     model = recordcheck.finding_model(text)
     dimension = dimension_ref(text[model.end():]) if model else None
+    if (model and dimension is None and model[1].lower() == "sre"
+            and re.match(r"(?:$|[\s.,;·])", text[model.end():])):
+        # Older SRE findings put the number in the last sentence before Model.
+        # Stay in the same labelled paragraph, including soft line breaks.
+        before = re.split(r"\n[ \t]*\n", text[:model.start()])[-1]
+        label = "**What follows.**"
+        body = " ".join(before.removeprefix(label).split())
+        if before.startswith(label) and "**" not in body:
+            moves = re.search(r"(?:^|[.!?] )Moves SRE dimension ([0-9]+)\.$", body)
+            if moves:
+                dimension = f"dimension {moves[1]}"
     return Finding(units, unknown, evidence, severity[1] if severity else None,
                    dimension, model[1].lower() if model else None)
 

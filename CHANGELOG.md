@@ -3,6 +3,13 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
+## Unreleased
+
+- **[Replay](tools/replay.md)** accepts a custom facts ledger with `snapshot --facts PATH`,
+  empty `findings/.gitkeep` files and numbered evidence catalogues with a short introduction.
+  Historical SRE runs use the references available in v0.16.0 and recognize the dimension
+  stated immediately before the model in older findings.
+
 ## 0.24.0 — 2026-12-20
 
 - **[Stage 4 replay](method/agent-replay.md)** now compares collected runs with
