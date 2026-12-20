@@ -8,11 +8,46 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import yaml
 import replay as r
 import replay_lifecycle as life
+import replay_collect
+
+
+def check_nested_retry():
+    # No files directly under client/ would otherwise force a directory flush.
+    with TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        parent = base / ".candidate-1.partial/client"
+        data = {"client/assessment/engagement-state.yml": b"state", "collection.json": b"receipt"}
+        sync = os.fsync
+
+        def fail_nested(fd):
+            if (parent / "assessment").exists() and os.path.samestat(os.fstat(fd), parent.stat()):
+                raise OSError("nested directory sync failed")
+            sync(fd)
+
+        def stage():
+            replay_collect._stage(str(base), "candidate-1", data, {}, lambda full=False: None)
+
+        with patch.object(os, "fsync", fail_nested):
+            for _ in range(2):
+                try:
+                    stage()
+                except OSError as exc:
+                    assert "nested directory sync failed" in str(exc), exc
+                else:
+                    raise AssertionError("published after a failed directory flush")
+                assert not (base / "candidate-1").exists()
+        stage()
+        for path, content in data.items():
+            assert (base / "candidate-1" / path).read_bytes() == content
+
+
+
 
 repo, kit, fixture = sys.argv[1:]
 kind = "observability" if fixture == "stub" else "sre"
@@ -122,6 +157,7 @@ def tamper_after_commit(*args):
 
 
 if fixture == "stub":
+    check_nested_retry()
     # The renamed ledger is visible but not durable. Retrying while the
     # directory flush still fails must not start cleanup.
     sync = os.fsync

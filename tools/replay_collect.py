@@ -137,7 +137,9 @@ def _stage(runs, name, data, seen, tick):
     parents = _parents(data)
     if files.keys() - data.keys() or folders - parents:
         raise LifecycleError("unexpected staging contents")
-    for path in sorted(parents - folders):
+    # A prior mkdir may have succeeded just before its parent failed to
+    # flush. _mkdir also syncs the parent of an already visible directory.
+    for path in sorted(parents):
         tick()
         with _folder(os.path.dirname(f"{base}/{path}"), seen) as parent:
             _mkdir(parent, posixpath.basename(path))
