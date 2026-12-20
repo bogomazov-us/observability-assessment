@@ -101,7 +101,7 @@ def _score(assessment, name, frozen, run):
         if cell.kind == "new":
             new[fid] = cell.value or "not_reviewed"
         elif cell.kind == "refuted":
-            if cell.value == "claim_repeated":
+            if frozen.eligibility[fid] == "eligible" and cell.value == "claim_repeated":
                 repeated.append(fid)
         elif fid in eligible:
             selected += cell.selected
