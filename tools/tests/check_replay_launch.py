@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run the offline fixture pipeline through the supervised worker (Replay 3.5a)."""
+"""Run the offline fixture pipeline through collection (Replay 3.5a/b)."""
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -62,11 +64,12 @@ def launch(repo, kind, kit, expected, stub):
     workspace = runner / f"{kind}-{name}"
     ledger = repo / replay.LEDGERS[kind]
     command(repo, kind, "prepare", "--runner", runner, "--kit", kit,
-            "--arm", expected["arm"], "--kit-commit", commit(kit, "HEAD"))
+            "--arm", expected["arm"], "--kit-commit", commit(kit, expected["arm"]))
     prepared = read(ledger)
     entry = prepared["runs"][-1]
     assert prepared["assessment"] == entry["assessment"] == kind
     assert entry["run"] == name and entry["workspace"] == str(workspace)
+    assert entry["arm"] == expected["arm"] and entry["kit_version"] == expected["harness"]
     assert entry["collection"] == "prepared" and entry["outcome"] is None
 
     # setup-python on Linux needs its libpython to bootstrap the adapter.
@@ -143,13 +146,12 @@ def smoke(root, engagement, kinds, decision, after_launch=None):
         command(repo, kind, "eligibility")
         fill(store / replay.store_folder(kind), fixture)
         for expected in read(fixture / "stub/runs.yml")["runs"]:
-            if expected["arm"] == "baseline":
-                stub = fixture / "stub" / expected["run"]
-                workspace = launch(repo, kind, root / "kit", expected, stub)
-                runs.append((kind, workspace, expected, stub))
+            stub = fixture / "stub" / expected["run"]
+            workspace = launch(repo, kind, root / "kit", expected, stub)
+            runs.append((kind, workspace, expected, stub))
         assert [path.read_bytes() if path.exists() else None for path in untouched] == before
     # Check at the end so a later launch cannot silently overwrite an earlier run.
-    assert len(runs) == (3 if engagement == "combined" else 2)
+    assert len(runs) == {"observability": 4, "sre": 3, "combined": 6}[engagement]
     for kind, workspace, expected, stub in runs:
         check_outputs(workspace, kind, stub)
         print(engagement, kind, expected["run"], expected["outcome"])
@@ -157,8 +159,50 @@ def smoke(root, engagement, kinds, decision, after_launch=None):
         after_launch(repo, store, root / "kit", runs)
 
 
+def check_publication(final, kind, expected, stub):
+    outputs = {str(path.relative_to(stub)): path.read_bytes() for path in stub.rglob("*") if path.is_file()}
+    outputs["transcript.md"] = b"synthetic\n"
+    assert {str(path.relative_to(final)) for path in final.rglob("*") if path.is_file()} == {
+        *outputs, "collection.json"}, final
+    for path, data in outputs.items():
+        assert (final / path).read_bytes() == data, final / path
+    receipt = json.loads((final / "collection.json").read_bytes())
+    assert receipt["sha256"] == {path: hashlib.sha256(data).hexdigest() for path, data in outputs.items()}
+    assert receipt["assessment"] == kind and receipt["run"] == expected["run"]
+    assert receipt["outcome"] == expected["outcome"]
+    assert receipt["context"] == expected.get("context", {})
+    assert receipt["findings"] == {f"assessment/findings/{fid}.md": status
+                                   for fid, status in (expected["supplied"] | receipt["context"]).items()}
+    assert receipt["would_check"] == ["not new" if c.startswith("E-") else c for c in expected["would_check"]]
+    assert [(q["qid"], q["asked_again"]) for q in receipt["would_ask"]] == [
+        (qid, group == "old") for group in ("new", "old") for qid in expected["would_ask"][group]]
+
+
+def collect(repo, store, kit, runs):
+    kinds = {kind for kind, *_ in runs}
+    ledgers = {kind: read(repo / replay.LEDGERS[kind]) for kind in kinds}
+    for kind, doc in ledgers.items():
+        assert [row["run"] for row in doc["runs"]] == [e["run"] for k, _, e, _ in runs if k == kind]
+    for kind, workspace, expected, _ in runs:
+        command(repo, kind, "collect", expected["run"], "--kit", kit)
+        assert not workspace.exists(), workspace
+        entry = next(row for row in ledgers[kind]["runs"] if row["run"] == expected["run"])
+        entry["collection"] = "collected"
+        for assessment, doc in ledgers.items():
+            assert read(repo / replay.LEDGERS[assessment]) == doc, (assessment, expected["run"])
+    for kind, doc in ledgers.items():
+        published = store / replay.store_folder(kind) / "runs"
+        assert {p.name for p in published.iterdir()} == {row["run"] for row in doc["runs"]}
+    for kind, _, expected, stub in runs:
+        check_publication(store / replay.store_folder(kind) / "runs" / expected["run"], kind, expected, stub)
+
+
+def fixtures(root, after_launch=collect):
+    """A later stage can call collect in its callback, then read the verified publications."""
+    smoke(root, "observability", ("observability",), "D-14", after_launch)
+    smoke(root, "sre", ("sre",), "D-11", after_launch)
+    smoke(root, "combined", ("observability", "sre"), "D-22", after_launch)
+
+
 if __name__ == "__main__":
-    root = Path(sys.argv[1]).resolve()
-    smoke(root, "observability", ("observability",), "D-14")
-    smoke(root, "sre", ("sre",), "D-11")
-    smoke(root, "combined", ("observability", "sre"), "D-22")
+    fixtures(Path(sys.argv[1]).resolve())
