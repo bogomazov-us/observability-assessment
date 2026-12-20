@@ -8,9 +8,13 @@ T="$(mktemp -d)"
 trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 python3 - "$T" <<'PY'
+import contextlib
 import datetime
+import io
 import hashlib
 import random
+import shutil
+from unittest.mock import patch
 import subprocess
 import sys
 from pathlib import Path
@@ -21,7 +25,10 @@ fx = Path("tools/tests/fixtures/replay")
 sys.path[:0] = ["tools", str(fx)]
 import recordcheck
 import shapes
+import build
 import replay
+import replay_group
+from replay_group_sheet import render_group_sheet
 from replay_grouping import group_findings
 from replay_findings import FindingReader, parse_finding, service_ids
 
@@ -48,10 +55,44 @@ def compare(found, folder, excluded):
             assert getattr(f, field) == e[field], (folder, fid, field, f, e)
 
 
+kit = Path(sys.argv[1]).resolve() / "kit"
+kit.mkdir()
+for name in ("tools/agent", "sre/agent"):
+    shutil.copytree(name, kit / name)
+shutil.copy("README.md", kit)
+subprocess.run(["git", "init", "-q", "-b", "main", kit], check=True)
+subprocess.run(["git", "-C", kit, "add", "."], check=True)
+subprocess.run(["git", "-C", kit, "-c", "user.name=Fixture", "-c", "user.email=fixture@replay",
+                "commit", "-qm", "kit"], check=True)
+commit = subprocess.check_output(["git", "-C", kit, "rev-parse", "HEAD"], text=True).strip()
+
+
+def split_catalogue(repo):
+    # Same engagement, but stage 1 defines E-101 only in the inventory.
+    write = build.write
+
+    def split(path, text):
+        if path == "assessment/scan.md":
+            catalog = text.split("## Evidence catalog", 1)[1].strip().splitlines()
+            header, separator, row = catalog[:3]
+            assert row.startswith("| E-101 |")
+            inventory = "assessment/inventory.md"
+            write(inventory, (repo / inventory).read_text() +
+                  f"\n## Evidence catalog\n\n{header}\n{separator}\n{row}\n")
+            text = text.replace(row + "\n", "")
+        write(path, text)
+
+    with patch.object(build, "write", split), patch.object(sys, "argv", ["build.py", str(repo)]):
+        assert build.main() == 0
+
+
 def exercise(kind, decision):
     repo = Path(sys.argv[1]).resolve() / kind
     store = repo.with_name(kind + "-store")
-    subprocess.run(["bash", fx / "build.sh", "--engagement", kind, repo], check=True)
+    if kind == "observability":
+        split_catalogue(repo)
+    else:
+        subprocess.run(["bash", fx / "build.sh", "--engagement", kind, repo], check=True)
     (repo / "replay").mkdir(exist_ok=True)
     store.mkdir()
     save(repo / "replay/retention.yml", dict(
@@ -198,6 +239,11 @@ def check_side(repo, store, kind):
         assert reader.run({"F-001": "**Model:** sre"}) == {}
     notes = "assessment/" + ("sre/" if sre else "") + "stage-4-notes.md"
     inputs = shapes.shared(stage / "snapshot/assessment")
+    if repo.name == "observability":
+        assert "E-101" not in inputs
+        inventory_ids = shapes.ids_in(stage / "snapshot/assessment", ("inventory.md",))
+        assert inventory_ids == {"E-101"}
+        inputs.update(inventory_ids)
     reference_ids, refusal = replay.reference_evidence_ids(str(store), t, manifest, {})
     start = 405 if combined else 401
     assert not refusal and reference_ids == {f"E-{n}" for n in range(start, start + 4)}
@@ -217,7 +263,31 @@ def check_side(repo, store, kind):
         randomizer.shuffle(items)
         return dict(items)
 
+    runner = repo.with_name(repo.name + "-runner")
+    runner.mkdir(exist_ok=True)
+    ledger = repo / replay.LEDGERS[t]
+
+    def prepare_stub(run, source_name=None):
+        name = run["run"]
+        command("prepare", "--arm", run["arm"], "--kit", str(kit), "--kit-commit", commit, "--runner", str(runner))
+        doc = load(ledger)
+        entry = doc["runs"][-1]
+        assert entry["run"] == name
+        workspace = Path(entry["workspace"])
+        (workspace / ".git/replay-started").touch()
+        entry.update(outcome=run["outcome"], collection="running", preflight=dict(result="passed", network_attested=True))
+        save(ledger, doc)
+        for path in (workspace / "assessment/findings").glob("F-*.md"):
+            path.unlink()
+        shutil.copytree(source / "stub" / (source_name or name), workspace, dirs_exist_ok=True)
+        return workspace
+
+    expected = {}
     for run in load(source / "stub/runs.yml")["runs"]:
+        name = run["run"]
+        workspace = prepare_stub(run)
+        command("collect", name, "--kit", str(kit))
+        assert not workspace.exists()
         folder = source / "stub" / run["run"] / "assessment/findings"
         outputs = {path.stem: path.read_text() for path in folder.glob("F-*.md")}
         found = reader.run(outputs)
@@ -233,7 +303,87 @@ def check_side(repo, store, kind):
         assert actual == run["groups"], (kind, run["run"], actual)
         for _ in range(10):
             assert group_findings(t, shuffled(reference), shuffled(found), **catalogs) == result
-    print("✓", repo.name, t, "reference and runs")
+        expected[name] = render_group_sheet(t, name, run["arm"], result,
+            {fid: read(reader.entries[fid]) for fid in selected}, {fid: outputs[fid] for fid in found},
+            {fid: truth[fid]["eligibility"] for fid in selected}, {fid: truth[fid]["verdict"] for fid in selected},
+            set(manifest["input"]["supplied"]))
+    command("group")
+    groups = stage / "groups"
+    assert {path.stem: path.read_text() for path in groups.iterdir()} == expected
+    original = replay_group.collect._published
+    with patch.object(replay_group.collect, "_published", lambda *args: shuffled(original(*args))):
+        command("group")
+    assert {path.stem: path.read_text() for path in groups.iterdir()} == expected
+
+    def refuse(reason):
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            try:
+                status = replay.main(["group", "--repo", str(repo), "--assessment", t],
+                                     today=datetime.date(2027, 7, 15))
+            except SystemExit as exc:
+                status = exc.code
+        assert status == 1 and reason in output.getvalue(), output.getvalue()
+
+    target = groups / "candidate-1.md"
+    target.write_text(expected["candidate-1"] + "reviewer's decision")
+    refuse("leaving existing decisions untouched")
+    assert target.read_text().endswith("reviewer's decision")
+    target.unlink()
+    target.symlink_to(ledger)
+    refuse("unsafe group sheet")
+    target.unlink()
+    for path, reason in ((stage / "runs/candidate-1" / notes, "publication or workspace changed"),
+                         (stage / "runs/candidate-1/collection.json", "publication or workspace changed"),
+                         (stage / "reference-evidence.yml", "RM11")):
+        saved = path.read_bytes()
+        path.chmod(0o600)
+        path.write_bytes(saved + b" ")
+        refuse(reason)
+        path.write_bytes(saved)
+        assert not target.exists()
+    index_path = stage / "reference-evidence.yml"
+    index_path.rename(index_path.with_suffix(".aside"))
+    refuse("RM10")
+    index_path.with_suffix(".aside").rename(index_path)
+    ledger.rename(ledger.with_suffix(".aside"))
+    refuse("missing ledger entry")
+    ledger.with_suffix(".aside").rename(ledger)
+    command("group")
+    assert target.read_text() == expected["candidate-1"]
+    print("✓", repo.name, t, "reference and collected runs")
+
+    if repo.name == "observability":
+        # A real run and the reference both define E-401. No edge, no unresolved flag.
+        # E-101 is both input and local on the run side, so it is unresolved there.
+        extra = dict(run="candidate-3", arm="candidate", outcome="completed")
+        workspace = prepare_stub(extra, "candidate-1")
+        findings = workspace / "assessment/findings"
+        for path in findings.glob("F-*.md"):
+            path.unlink()
+        (findings / "F-007.md").write_text(read(reader.entries["F-007"]))
+        (findings / "F-008.md").write_text("**What we see.** J1.1 E-101")
+        (workspace / notes).write_text("## Evidence catalog\n### E-401\nResult: cites E-999\n### E-101\n")
+        command("collect", extra["run"], "--kit", str(kit))
+        command("group")
+        text = (groups / "candidate-3.md").read_text()
+        assert text.count("unresolved_evidence") == 1
+        assert "missing`" in text.split("### reference `F-007`")[0].split("## Group ")[-1]
+        assert "new`" in text.split("### replay `F-007`")[0].split("## Group ")[-1]
+
+        # Retained runs keep the original leave in their ledger and receipt.
+        register = repo / "decisions.md"
+        contents = register.read_text()
+        original = next(line for line in contents.splitlines() if line.startswith("| D-14 |"))
+        register.write_text(contents.replace(original, original + "\n| D-16 | Extend leave | sponsor | 2027-07-15 |"))
+        before = ledger.read_bytes()
+        assert replay.main(["reauthorize", "D-16", "--repo", str(repo)], today=datetime.date(2027, 7, 15)) == 0
+        command("verify")
+        target.unlink()
+        command("group")
+        assert ledger.read_bytes() == before
+        assert target.read_text() == expected["candidate-1"]
+
 
 
 services = service_ids("""| ID | Service | Tier | Upstream |

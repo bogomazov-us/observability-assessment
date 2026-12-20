@@ -695,8 +695,8 @@ has RM22 "flock is not supported there" && unmanifested && unwritten && [ ! -e "
 only RM22
 cp "$T/o-sheet-filled" "$SH"
 DENY_FLOCK=1 cmd group "$E" observability
-has RM19 "nothing is frozen" && ok E-126 "observability: group, which publishes nothing, takes no lock" || ko E-126 "observability: group no flock: $out"
-only RM19
+has RM22 "flock is not supported there" && ok E-126 "observability: group takes the publication lock" || ko E-126 "observability: group no flock: $out"
+only RM22
 cp "$M" "$T/m-keep"; chmod -R u+w "$ST"; mv "$ST" "$T/store-aside"; mkdir "$ST"; mv "$M" "$T/m-aside"
 DENY_FLOCK=1 snapshot "$E" observability input reference --supplied F-001,F-002
 has RS29 "flock is not supported there" && [ ! -e "$M" ] && [ -z "$(ls -A "$ST")" ] \
@@ -949,7 +949,7 @@ done
 only RM21
 rm -f "$M.swapped"
 # The temporary file cannot be removed after a failure: it is named, never a claim of a full rollback;
-# the next prepare (under the lock) refuses while it is there (RM07); verify and group ignore it.
+# the next prepare (under the lock) refuses while it is there (RM07); group refuses too, verify ignores it.
 opristine; cp "$T/o-sheet-filled" "$SH"; cp "$M" "$T/m-before"
 DENY_RENAME="$ER/replay/manifest.yml" DENY_UNLINK="$ER/replay/.freeze.*" cmd prepare "$E" observability
 left="$(find "$ER/replay" -name '.freeze.*.partial')"
@@ -963,7 +963,7 @@ has RM07 "$left: RM07 a temporary file of a freeze that failed or was interrupte
 only RM07
 cmd verify "$E" observability; c1=$code
 cmd group "$E" observability
-[ $c1 -eq 0 ] && has RM19 "nothing is frozen" && ok E-135 "  verify and group, which hold no lock, ignore it: the manifest beside it is the one that counts" || ko E-135 "  leftover, verify $c1 / group: $out"
+[ $c1 -eq 0 ] && has RM07 "$left" && ok E-135 "  group refuses the leftover, verify ignores it" || ko E-135 "  leftover, verify $c1 / group: $out"
 rm -f "$left"
 cmd prepare "$E" observability
 [ $code -eq 0 ] && frozen_in "$M" && ok E-136 "  deleted, prepare freezes" || ko E-136 "  after deleting: $out"

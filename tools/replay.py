@@ -49,7 +49,7 @@
         until the record holds row by row (the input record's checks) and agrees with the other
         type's frozen records, and the sheet covers the type's reference population once, filled;
         its first run freezes both hashes in the manifest (frozen), and a later run refuses a
-        change. group, in this version its first check only, refuses before the freeze and when
+        change. group writes groups/RUN-ID.md for completed, collected runs. It refuses before the freeze or when
         either file changed since, or the frozen rows, the record and the sheet disagree
 
     tools/replay.py prepare --arm baseline|candidate --kit-commit C --runner DIR [--kit DIR] ...
@@ -1604,7 +1604,7 @@ def engagement_lock(root, seen=None):
     commands that publish attribution or a freeze (snapshot, eligibility, prepare) take it before
     they read a manifest and hold it until they return, so that reading the manifests, checking
     for a freeze, validating (the other type's records included) and publishing are one step;
-    verify and group publish nothing and do not take it. It waits at most LOCK_WAIT seconds.
+    verify publishes nothing and does not take it. It waits at most LOCK_WAIT seconds.
     (descriptor, None): held until the descriptor is closed or the process ends, however it ends;
     or (None, why): another command holds it, or this system cannot lock (no flock, or flock not
     supported on that file system). A command never runs unlocked."""
@@ -1703,7 +1703,7 @@ def other_attribution(root, assessment, rule="RS24"):
     return frozen, []
 
 
-def catalogue_ids(data):
+def catalogue_lines(data):
     """Stage report appendix or the compact table. Only definitions inside the catalogue count."""
     section = None
     lines = []
@@ -1738,7 +1738,15 @@ def catalogue_ids(data):
                 section = False
         elif section and stripped:
             lines.append(stripped)
-    if section is None or not lines or fence or comment:
+    if fence or comment:
+        raise ValueError
+    return None if section is None else lines
+
+
+def catalogue_ids(data):
+    """Require a complete catalogue when freezing the reference."""
+    lines = catalogue_lines(data)
+    if not lines:
         raise ValueError
     ids = set()
     head = recordcheck.cells(lines[0])
@@ -3546,10 +3554,10 @@ def publication_refusals(store, root, assessment, seen, locked=False):
     type's folders in the store and under replay/ are real folders when present (RM09); then the
     marker stage-4/.incomplete, a temporary .stage-4.*.partial or .manifest.*.partial (story 2.2's
     two-step publication), or the stage-4 folder without the manifest or the manifest without the
-    folder refuse (RM07). Under the engagement's lock (locked: eligibility and prepare), a
+    folder refuse (RM07). Under the engagement's lock (locked: eligibility, prepare and group), a
     temporary .freeze.*.partial beside the manifest refuses too (RM07): no other freeze can be
-    under way then, so it is what an interrupted or failed freeze left. Without the lock (verify,
-    group) it is not looked at: the manifest is replaced by a rename, so a temporary file is never
+    under way then, so it is what an interrupted or failed freeze left. Without the lock (verify) it is not looked at:
+    the manifest is replaced by a rename, so a temporary file is never
     read as the manifest. Entries are checked and folders listed from their folder's handle; no
     file is opened. A presence that cannot be checked is never taken for an absence (RM09)."""
     t = assessment
@@ -4422,7 +4430,7 @@ def record_text(m, assessment):
 
 def consumer(a, today, lock=False, payload=True):
     """The start every story 2.4 command shares: the retention check for the type; then, for a
-    command that publishes (lock: eligibility, prepare), the engagement's lock (engagement_lock();
+    command that publishes (lock: eligibility, prepare, group), the engagement's lock (engagement_lock();
     RM22 when it cannot be taken); then verify_store() (the publication, the manifest through
     read_manifest(), shared context, the inventory, every hash), before any file of the type's
     stage-4 folder is read. (retention, manifest, seen, the lock's descriptor or None) or the
@@ -4652,17 +4660,26 @@ def prepare_locked(retention, m, seen, a, today, held, todo):
 
 
 def cmd_group(a, today=None):
-    retention, m, seen, _, _ = consumer(a, today)
-    out = frozen_check(retention, a.assessment, m, seen)
-    if out:
-        for r in out:
-            print(r, file=sys.stderr)
+    sys.modules.setdefault("replay", sys.modules[__name__])
+    import replay_group
+    retention, m, seen, held, _ = consumer(a, today, lock=True)
+    try:
+        out = frozen_check(retention, a.assessment, m, seen)
+        if out:
+            for refusal in out:
+                print(refusal, file=sys.stderr)
+            return 1
+        count = replay_group.publish(a, retention, m, seen, today)
+        both = m["frozen"]["attribution"] is not None
+        print(f"group: the eligibility sheet{' and the reference attribution record' if both else ''} "
+              f"{'are the ones' if both else 'is the one'} frozen on {m['frozen']['date']}")
+        print(f"  {a.assessment}: {count} completed, collected run(s) grouped")
+        return 0
+    except (replay_group.LifecycleError, OSError, PublishError, ValueError) as exc:
+        print(f"group: {exc}", file=sys.stderr)
         return 1
-    both = m["frozen"]["attribution"] is not None
-    print(f"group: the eligibility sheet{' and the reference attribution record' if both else ''} "
-          f"{'are the ones' if both else 'is the one'} frozen on {m['frozen']['date']}")
-    print("  grouping itself comes with story 4.2")
-    return 0
+    finally:
+        release(held)
 
 
 # ---- withdrawal and the deletion inventory (story 1.2a) ----
@@ -7120,8 +7137,7 @@ def main(argv=None, today=None):
                                         "record) from the reference in the store"),
                        ("prepare", "check the filled sheet and record, and freeze their hashes in the manifest at the "
                                    "first prepare; with --arm, make a run's workspace and append it to the run ledger"),
-                       ("group", "in this version: the check group runs first, that the sheet and record are the "
-                                 "frozen ones (grouping comes with story 4.2)")):
+                       ("group", "verify the freeze and group completed, collected runs for adjudication")):
         c = sub.add_parser(name, help=what)
         c.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
         c.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
