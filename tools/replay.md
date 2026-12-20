@@ -9,8 +9,8 @@ which every later command reads a manifest with, `verify`, which checks a type's
 the store against its manifest, and the eligibility sheet (story 2.4): `eligibility` writes it,
 `prepare` checks it and freezes it at its first run, and `group` refuses when it changed since.
 Story 3.1 adds a run to `prepare`: with `--arm` it assigns a run id, registers and makes the
-run's workspace, and appends the run to the type's run ledger ([Prepare](#prepare)). `group` is
-its check only: grouping comes with story 4.2. Story 1.2a adds the deletion side: `withdraw`, which records a
+run's workspace, and appends the run to the type's run ledger ([Prepare](#prepare)). `group` writes one
+adjudication sheet per completed, collected run. Story 1.2a adds the deletion side: `withdraw`, which records a
 withdrawal so that no copy of the record authorizes processing again, the deletion inventory
 (`replay/inventory.yml`), `reauthorize`, which records that the retained data passes to a later
 decision, `register_workspace()`, which `prepare --arm` calls before it copies client
@@ -847,8 +847,21 @@ measured on. Three commands carry it, each for one type (`--assessment`, default
   ledger: once a run is in it, a manifest with no freeze refuses (RL05), so eligibility is never
   frozen after a run was prepared.
 - `group` refuses before the first `prepare` (RM19), when the sheet or the record is not the
-  file frozen (RM18), and when the frozen rows, the record and the sheet disagree (RM23). In this
-  version that check is all it does; grouping comes with story 4.2.
+  file frozen (RM18), and when the frozen rows, the record and the sheet disagree (RM23).
+
+After the freeze, run `group` once per assessment. It checks the run ledger against the
+inventory and frozen manifest, then verifies each completed, collected run against its
+`collection.json`. With no such runs it writes nothing. Blocked, failed and discarded
+runs have no groups. The command uses the selected type's frozen input catalogues, the
+verified `reference-evidence.yml` and each run's own stage 4 catalogue. Equal local IDs
+in different catalogues do not identify shared evidence. Context findings stay out of
+the sheet. Supplied findings keep their original IDs.
+
+Each `STORE[/sre]/stage-4/groups/ARM-N.md` contains the findings, flags, frozen eligibility,
+reference verdicts and blank decision cells. Publication is atomic per run. Rerunning
+`group` accepts identical sheets and refuses a changed sheet before writing further sheets.
+Finish collecting both arms before filling in decisions. Keep the sheets inside the
+store under the same retention and deletion rules as the runs.
 
 ```yaml
 # STORE/sre/stage-4/eligibility.yml, filled
@@ -878,10 +891,9 @@ outside this type's population, and `unresolved` keeps it out of both.
 **Each command starts the same way**, in this order, and a step that refuses stops it:
 
 1. The retention check, for the type (RT, RT15 included), before the manifest or the store is read.
-2. For `eligibility` and `prepare`, which publish, the engagement's lock (below; RM22 when it
+2. For `eligibility`, `prepare` and `group`, which publish, the engagement's lock (below; RM22 when it
    cannot be taken), held until the command returns. Under it the retention check runs again, and
-   its result is the one used; the repository must still be the folder locked (RM22). `group`
-   publishes nothing and takes none.
+   its result is the one used; the repository must still be the folder locked (RM22).
 3. `verify_store()` whole: the publication, the manifest through `read_manifest()`, shared context
    for a combined manifest, the inventory and every hash (RM01 to RM12). `prepare` runs its
    metadata part here (`verify_store_metadata()`: no stored file opened) and the hashing
@@ -917,8 +929,8 @@ outside this type's population, and `unresolved` keeps it out of both.
    still be the file `verify_store()` read, checked before the temporary file is made and again
    just before the rename (RM21 otherwise). A failure leaves the manifest as it was and removes
    the temporary file; one that cannot be removed is named in the refusal, never reported as
-   removed, and the next `eligibility` or `prepare` refuses while it is there (RM07) until a
-   person deletes it. `verify` and `group`, which hold no lock, do not look at it: the manifest is
+   removed, and the next `eligibility`, `prepare` or `group` refuses while it is there (RM07) until a
+   person deletes it. `verify`, which holds no lock, ignores it: the manifest is
    replaced by a rename, so a temporary file is never read as the manifest.
 
 ```yaml
@@ -948,7 +960,7 @@ read alone.
 ### One publication at a time
 
 The commands that publish attribution or a freeze, `snapshot`, `eligibility` and `prepare` for
-either type, and those that write the deletion inventory (`withdraw`, `reauthorize`, `purge-check --confirm`,
+either type, `group` when checking and publishing sheets, and those that write the deletion inventory (`withdraw`, `reauthorize`, `purge-check --confirm`,
 and `prepare --arm`, which registers a workspace and appends to a run ledger; stories 1.2a and 3.1), take one lock for
 the engagement: an exclusive advisory lock (`flock`) on the
 engagement repository's top folder, the folder `git rev-parse --show-toplevel` gives, opened as a
@@ -981,10 +993,10 @@ command returns, refusing or not, and by the system when its process ends, howev
 - **Advisory.** The lock orders the tool's own commands. A person editing the sheet, the record or
   a manifest by hand is not stopped by it; the freeze checks (RM18, RM23) and the manifest's
   identity check (RM21) are what catch that.
-- `verify` and `group` publish nothing and take no lock: a manifest is replaced by a rename, so
-  they read either the old one or the new one, whole. Unlocked, they check a file's identity more
+- `verify` publishes nothing and takes no lock. A manifest is replaced by a rename, so
+  it reads either the old one or the new one, whole. Unlocked, it checks a file's identity more
   than once; a legitimate replacement (a `prepare` freezing) that lands between two of those checks
-  makes them refuse with RM09 (it "changed while it was checked") or, when the manifest file is
+  makes it refuse with RM09 (it "changed while it was checked") or, when the manifest file is
   replaced between its check and its read, with RM01 (it "changed while it was read"): which one
   depends on the check that finds the change. Either refusal is safe, nothing
   is taken from a half-read state, and running the command again reads the new manifest whole.
@@ -1687,10 +1699,6 @@ Story 2.4 (`eligibility`, `prepare`, `group`) takes these:
 - **The freeze is in the manifest**, as the plan places it: a `frozen` field the first `prepare`
   adds, with the record's rows beside its hash, as the input record's are. The manifest is
   replaced whole, from a temporary file renamed over it in its own folder.
-- **`prepare` and `group` are their checks only.** The plan gives `prepare` (story 3.1) and
-  `group` (story 4.2) much more; this version builds what freezing the sheet needs: the shared
-  checks (`eligibility_gate()`, `frozen_check()`) and the two commands that run them, which the
-  later stories extend.
 - **A record exactly when the reference is combined.** A combined reference has a reference
   attribution record, even with no unattributed candidate (`rows: []`); a reference of one type
   has none, and a file there refuses.
