@@ -7135,6 +7135,12 @@ def main(argv=None, today=None):
             c.add_argument("--runner", metavar="DIR", help="with --arm: the runner's folder, where the workspace "
                                                            "TYPE-RUN is made (required; absolute)")
             c.add_argument("--kit", metavar="DIR", help=f"with --arm: the kit's git repository (default: this kit, {KIT})")
+    collect = sub.add_parser("collect", help="publish a finished run and delete its workspace")
+    collect.add_argument("run", metavar="ARM-N")
+    collect.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE)
+    collect.add_argument("--repo", default=".", metavar="DIR")
+    collect.add_argument("--decisions", metavar="FILE")
+    collect.add_argument("--kit", default=KIT, metavar="DIR", help="kit repository used by prepare")
     stop = sub.add_parser("stop", help="stop both types and list their discarded workspaces for deletion")
     stop.add_argument("--repo", default=".", metavar="DIR")
     launch = sub.add_parser("launch", help="start a prepared run only after successful preflight")
@@ -7181,12 +7187,17 @@ def main(argv=None, today=None):
         a.kit = KIT
     if a.cmd in ("eligibility", "prepare", "group"):
         return {"eligibility": cmd_eligibility, "prepare": cmd_prepare, "group": cmd_group}[a.cmd](a, today)
-    if a.cmd in ("stop", "launch"):
+    if a.cmd in ("stop", "launch", "collect"):
         sys.modules.setdefault("replay", sys.modules[__name__])
         import replay_lifecycle
         try:
             if a.cmd == "stop":
                 return replay_lifecycle.stop(a.repo)
+            if a.cmd == "collect":
+                import replay_collect
+                replay_collect.collect(a, today)
+                print(f"collected {a.assessment} {a.run}")
+                return 0
             replay_lifecycle.launch(a)
             print(f"started {a.assessment} {a.run}")
             return 0

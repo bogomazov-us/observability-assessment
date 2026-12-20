@@ -1253,6 +1253,16 @@ for kind in observability sre; do
   fi
 done
 
+# Use the synthetic prepared workspaces above with stub worker outputs.
+for fixture in stub sre/stub combined/stub; do
+  case "$fixture" in
+    stub) repo="$T/arm-observability" ;;
+    sre/stub) repo="$T/arm-sre" ;;
+    combined/stub) repo="$C" ;;
+  esac
+  PYTHONPATH="$kit/tools" python3 -B "$here/check_replay_collect.py" "$repo" "$K" "$fixture"
+done
+
 # ---- the rule table and the schema ----
 python3 - "$kit/tools" "$kit/tools/replay.md" "$kit/schemas/replay-ledger.schema.yml" <<'PY' && ok P-058 "the rule table RL01 to RL12 is the tool's and tools/replay.md's; the schema's fields and values are the tool's" || ko P-058 "rules"
 import re, sys, yaml
