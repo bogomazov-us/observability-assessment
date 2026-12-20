@@ -18,6 +18,7 @@ from unittest.mock import patch
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
@@ -28,6 +29,7 @@ import shapes
 import build
 import replay
 import replay_group
+import replay_reporting
 from replay_group_sheet import render_group_sheet
 from replay_grouping import group_findings
 from replay_findings import FindingReader, parse_finding, service_ids
@@ -86,9 +88,9 @@ def split_catalogue(repo):
         assert build.main() == 0
 
 
-def exercise(kind, decision):
-    repo = Path(sys.argv[1]).resolve() / kind
-    store = repo.with_name(kind + "-store")
+def exercise(kind, decision, historical=False):
+    repo = Path(sys.argv[1]).resolve() / ("historical" if historical else kind)
+    store = repo.with_name(repo.name + "-store")
     if kind == "observability":
         split_catalogue(repo)
     else:
@@ -105,6 +107,9 @@ def exercise(kind, decision):
         # scope.combined and has the standalone observability ground truth.
         check_side(repo, store, "observability")
         check_side(repo, store, "combined")
+        for assessment, other in (("observability", "sre"), ("sre", "observability")):
+            text = (store / replay.store_folder(assessment) / "report.md").read_text()
+            assert f"Assessment type — {assessment}" in text and f"Assessment type — {other}" not in text
         # A collision across passes changes neither the observability index nor its verification.
         obs = load(repo / replay.MANIFESTS["observability"])
         sre = load(repo / replay.MANIFESTS["sre"])
@@ -123,7 +128,7 @@ def exercise(kind, decision):
         assert replay.reference_evidence_ids(str(store), "sre", sre, {})[1].rule == "RM10"
         assert replay.reference_evidence_ids(str(store), "observability", obs, {}) == (left, None)
     else:
-        check_side(repo, store, kind)
+        check_side(repo, store, kind, historical)
 
 
 # Headings, citations, code examples and table rows in other sections.
@@ -177,7 +182,7 @@ for invalid in (heading.replace(b"today", b" "), heading.replace(b"ok", b""), he
     raise AssertionError("accepted malformed catalogue")
 
 
-def check_side(repo, store, kind):
+def check_side(repo, store, kind, historical=False):
     sre, combined = kind != "observability", kind == "combined"
     source = fx / kind if sre else fx
     truth = load(source / "reference.yml")["findings"]
@@ -204,6 +209,11 @@ def check_side(repo, store, kind):
     command("snapshot", "--input-commit", prefix + "input", "--reference-commit", prefix + "reference",
             "--reason-input", "before drafting", "--reason-reference", "first confirmation",
             *([] if combined else ["--supplied", "F-001,F-002"]))
+    args = SimpleNamespace(repo=str(repo), assessment=t, decisions=None)
+    def results():
+        return replay_reporting.read_results(args, datetime.date(2027, 7, 15))
+
+    assert results() == ([], None)
     command("eligibility")
     stage = store / replay.store_folder(t)
     if combined:
@@ -211,7 +221,7 @@ def check_side(repo, store, kind):
     sheet = load(stage / "eligibility.yml")
     sheet["findings"] = [r for r in sheet["findings"] if r["id"] in selected]
     for row in sheet["findings"]:
-        row["eligibility"] = truth[row["id"]]["eligibility"]
+        row["eligibility"] = "uncertain" if historical else truth[row["id"]]["eligibility"]
         if row["eligibility"] != "eligible":
             row["reason"] = "reads from stage 4"
     save(stage / "eligibility.yml", sheet)
@@ -282,6 +292,33 @@ def check_side(repo, store, kind):
         shutil.copytree(source / "stub" / (source_name or name), workspace, dirs_exist_ok=True)
         return workspace
 
+    if historical:
+        # No baseline, no eligible findings, a supplied finding alone in a new group.
+        for number, outcome in enumerate(("completed", "failed", "stopped"), 1):
+            name = f"candidate-{number}"
+            workspace = prepare_stub(dict(run=name, arm="candidate", outcome=outcome), "candidate-1")
+            if outcome == "stopped":
+                doc = load(ledger)
+                doc["runs"][-1]["collection"] = "discarded"
+                save(ledger, doc)
+                continue
+            if outcome == "completed":
+                findings = workspace / "assessment/findings"
+                for path in findings.glob("F-*.md"):
+                    path.unlink()
+                (findings / "F-001.md").write_text("**What we see.** S-01 E-999\n")
+            command("collect", name, "--kit", str(kit))
+        command("group")
+        command("report")
+        text = (stage / "report.md").read_text()
+        assert text.startswith("# historical agreement under restricted evidence")
+        assert "Agreement not measured" in text and "Median agreement not measured" in text
+        assert "blocked 0, completed 1, failed 1, stopped 1" in text
+        assert 'Changed `"F-001"`' in text and "S-01 E-999" in text and 'Dropped `"F-002"`' in text
+        assert "New findings 0" in text
+        assert results()[1]["arms"]["candidate"]["median"] is None
+        return
+
     expected = {}
     for run in load(source / "stub/runs.yml")["runs"]:
         name = run["run"]
@@ -324,11 +361,11 @@ def check_side(repo, store, kind):
         command("group")
     assert {path.stem: path.read_text() for path in groups.iterdir()} == expected
 
-    def refuse(reason):
+    def refuse(reason, action="group"):
         output = io.StringIO()
         with contextlib.redirect_stderr(output):
             try:
-                status = replay.main(["group", "--repo", str(repo), "--assessment", t],
+                status = replay.main([action, "--repo", str(repo), "--assessment", t],
                                      today=datetime.date(2027, 7, 15))
             except SystemExit as exc:
                 status = exc.code
@@ -389,6 +426,77 @@ def check_side(repo, store, kind):
             refuse("leaving existing decisions untouched")
             assert path.read_text() == edited
         path.write_text(expected[name])
+    report = stage / "report.md"
+    assert results() == (load(ledger)["runs"], None)
+    command("report")
+    blank_report = report.read_bytes()
+    assert report.stat().st_mode & 0o777 == 0o600
+    assert results()[1]["arms"]["candidate"]["median"] == 0
+    target.write_text(expected["candidate-1"] + "edited outside the decision cells")
+    refuse("invalid group sheet", "report")
+    assert report.read_bytes() == blank_report
+    target.write_text(expected["candidate-1"])
+    ledger.rename(ledger.with_suffix(".aside"))
+    refuse("missing ledger entry", "report")
+    ledger.with_suffix(".aside").rename(ledger)
+    report.unlink()
+    report.symlink_to(target)
+    refuse("unsafe or unreadable report", "report")
+    assert target.read_text() == expected["candidate-1"]
+    report.unlink()
+
+    # One eligible decision, with a second eligible row selected and unanswered.
+    ids = ("F-010", "F-011") if combined else ("F-003", "F-004")
+    lines = target.read_text().splitlines(True)
+    for i, line in enumerate(lines):
+        if line.endswith(" |  | yes |\n"):
+            if line.startswith(f"| reference | `{ids[0]}` |"):
+                lines[i] = line.replace(" |  | yes |", " | equivalent | yes |")
+            elif not line.startswith(f"| reference | `{ids[1]}` |"):
+                lines[i] = line.replace(" |  | yes |", " |  | no |")
+    target.write_text("".join(lines))
+    command("report")
+    md = report.read_text()
+    assert "Sample share 50.00% among 2 eligible" in md, md
+    assert "significan" not in md and "descriptive only" in md
+    assert "Sample size 2" in md and "Agreement lower bound over all eligible " + (
+        "16.67%" if combined else "33.33%") in md
+    if combined:
+        assert 'Changed `"F-006"`' in md and "Model:" in md
+        assert 'provenance unresolved 1 — `"F-020"`' in md
+        assert "Would ask 2, asked again 1" in md
+        assert "Would check — comparability unknown 0, new 1, not new 1" in md
+    else:
+        assert 'Kept `"F-001"`, `"F-002"`' in md
+        assert "blocked 1, completed 1, failed 0, stopped 0" in md
+        receipt = stage / "runs/baseline-2/collection.json"
+        receipt.chmod(0o600)
+        saved = receipt.read_bytes()
+        receipt.write_bytes(saved + b" ")
+        refuse("publication or workspace changed", "report")
+        receipt.write_bytes(saved)
+    if not sre:
+        assert "Median agreement 16.67%" in md and "Agreement range 0.00% to 33.33%" in md
+        assert "candidate minus baseline) — +16.67 percentage points" in md
+    assert results()[1]["arms"]["candidate"]["runs"]["candidate-1"]["sample"]["share"] == .5
+    target.write_text(expected["candidate-1"])
+    try:
+        results()
+    except replay_group.LifecycleError as exc:
+        assert "differs" in str(exc)
+    else:
+        raise AssertionError("accepted stale report")
+    command("report")
+    assert report.read_bytes() == blank_report
+    if combined:
+        workspace = prepare_stub(dict(run="candidate-2", arm="candidate", outcome="completed"), "candidate-1")
+        (workspace / "assessment/findings/F-006.md").unlink()
+        command("collect", "candidate-2", "--kit", str(kit))
+        command("group")
+        command("report")
+        assert 'Dropped `"F-006"`' in report.read_text()
+        score = results()[1]["arms"]["candidate"]["runs"]["candidate-2"]
+        assert score["context"]["dropped"] == ["F-006"] and score["new_count"] == 0
     print("✓", repo.name, t, "reference and collected runs")
 
     if repo.name == "observability":
@@ -396,6 +504,7 @@ def check_side(repo, store, kind):
         # E-101 is both input and local on the run side, so it is unresolved there.
         extra = dict(run="candidate-3", arm="candidate", outcome="completed")
         workspace = prepare_stub(extra, "candidate-1")
+        refuse("unfinished or inconsistent run", "report")
         findings = workspace / "assessment/findings"
         for path in findings.glob("F-*.md"):
             path.unlink()
@@ -419,6 +528,8 @@ def check_side(repo, store, kind):
         command("verify")
         target.unlink()
         command("group")
+        command("report")
+        assert 'Dropped `"F-001"`, `"F-002"`' in report.read_text()
         assert ledger.read_bytes() == before
         assert target.read_text() == expected["candidate-1"]
 
@@ -458,4 +569,5 @@ assert parse_finding("**Model:** sre · **Decision:** proposed").dimension is No
 assert not parse_finding("**What we see.** E-301").malformed
 for kind, decision in [("observability", "D-14"), ("sre", "D-11"), ("combined", "D-22")]:
     exercise(kind, decision)
+exercise("sre", "D-11", historical=True)
 PY

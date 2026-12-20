@@ -40,7 +40,7 @@
         changed or extra file refuses. No git history and no source path is read; nothing is
         written
 
-    tools/replay.py eligibility|prepare|group [--assessment observability|sre] [--repo DIR]
+    tools/replay.py eligibility|prepare|group|report [--assessment observability|sre] [--repo DIR]
                                               [--decisions FILE]
         story 2.4, D10, FR7; each after the retention check for the type and verify_store().
         eligibility writes the type's eligibility sheet (STORE[/sre]/stage-4/eligibility.yml) from
@@ -50,7 +50,8 @@
         type's frozen records, and the sheet covers the type's reference population once, filled;
         its first run freezes both hashes in the manifest (frozen), and a later run refuses a
         change. group writes groups/RUN-ID.md for completed, collected runs. It refuses before the freeze or when
-        either file changed since, or the frozen rows, the record and the sheet disagree
+        either file changed since, or the frozen rows, the record and the sheet disagree.
+        report reads those decisions and writes the selected type’s stage-4/report.md.
 
     tools/replay.py prepare --arm baseline|candidate --kit-commit C --runner DIR [--kit DIR] ...
         story 3.1: under the engagement's lock, the type's run ledger (ROOT/replay/runs.yml, SRE:
@@ -4659,7 +4660,7 @@ def prepare_locked(retention, m, seen, a, today, held, todo):
     return prepare_run(retention, new, seen, held, a, today, doc, inv, kit)
 
 
-def cmd_group(a, today=None):
+def cmd_group_or_report(a, today=None):
     sys.modules.setdefault("replay", sys.modules[__name__])
     import replay_group
     retention, m, seen, held, _ = consumer(a, today, lock=True)
@@ -4669,6 +4670,11 @@ def cmd_group(a, today=None):
             for refusal in out:
                 print(refusal, file=sys.stderr)
             return 1
+        if a.cmd == "report":
+            import replay_reporting
+            replay_reporting.publish(a, retention, m, seen, today)
+            print(f"report: {a.assessment} — {store_folder(a.assessment)}/report.md")
+            return 0
         count = replay_group.publish(a, retention, m, seen, today)
         both = m["frozen"]["attribution"] is not None
         print(f"group: the eligibility sheet{' and the reference attribution record' if both else ''} "
@@ -4676,7 +4682,7 @@ def cmd_group(a, today=None):
         print(f"  {a.assessment}: {count} completed, collected run(s) grouped")
         return 0
     except (replay_group.LifecycleError, OSError, PublishError, ValueError) as exc:
-        print(f"group: {exc}", file=sys.stderr)
+        print(f"{a.cmd}: {exc}", file=sys.stderr)
         return 1
     finally:
         release(held)
@@ -7137,7 +7143,8 @@ def main(argv=None, today=None):
                                         "record) from the reference in the store"),
                        ("prepare", "check the filled sheet and record, and freeze their hashes in the manifest at the "
                                    "first prepare; with --arm, make a run's workspace and append it to the run ledger"),
-                       ("group", "verify the freeze and group completed, collected runs for adjudication")):
+                       ("group", "verify the freeze and group completed, collected runs for adjudication"),
+                       ("report", "publish the selected assessment’s Replay report from verified decisions")):
         c = sub.add_parser(name, help=what)
         c.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
         c.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
@@ -7199,8 +7206,10 @@ def main(argv=None, today=None):
         ap.error("prepare --arm needs --kit-commit C and --runner DIR")
     if a.cmd == "prepare" and a.arm is not None and a.kit is None:
         a.kit = KIT
-    if a.cmd in ("eligibility", "prepare", "group"):
-        return {"eligibility": cmd_eligibility, "prepare": cmd_prepare, "group": cmd_group}[a.cmd](a, today)
+    if a.cmd in ("eligibility", "prepare"):
+        return {"eligibility": cmd_eligibility, "prepare": cmd_prepare}[a.cmd](a, today)
+    if a.cmd in ("group", "report"):
+        return cmd_group_or_report(a, today)
     if a.cmd in ("stop", "launch", "collect"):
         sys.modules.setdefault("replay", sys.modules[__name__])
         import replay_lifecycle

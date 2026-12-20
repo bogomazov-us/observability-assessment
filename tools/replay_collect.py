@@ -221,7 +221,11 @@ def _verify(base, data, seen, tick):
 
 
 def _published(final, manifest, entry, store, seen, tick, workspace_id=None):
-    """Verify the complete publication independently of any cleanup progress."""
+    return verified_publication(final, manifest, entry, store, seen, tick, workspace_id)[0]
+
+
+def verified_publication(final, manifest, entry, store, seen, tick, workspace_id=None):
+    """Return output bytes and their verified, recomputed comparison receipt."""
     files, folders = _scan(final, seen, tick)
     receipt = files.pop("collection.json", None)
     allowed, _ = _layout(manifest, entry["assessment"])
@@ -240,7 +244,7 @@ def _published(final, manifest, entry, store, seen, tick, workspace_id=None):
         data[path] = _read(final, path, seen, ident)
     if saved != _receipt(manifest, data, entry, workspace_id, store, seen, tick):
         raise LifecycleError("publication or workspace changed")
-    return data
+    return data, json.loads(saved)
 
 
 def _delete(base, files, folders, seen, tick):

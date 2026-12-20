@@ -880,6 +880,31 @@ records the sample size and each selected finding by assessment, run, side and I
 Review each reference in a merge separately. A new replay finding can have the
 same ID as a reference and has its own decision.
 
+**Publish a Replay report.** Finish collection for every run of the selected type,
+then run the corresponding command after reviewing the group sheets.
+
+```sh
+python3 tools/replay.py report --repo DIR --assessment observability
+python3 tools/replay.py report --repo DIR --assessment sre
+```
+
+The first command writes `STORE/stage-4/report.md`, the second
+`STORE/sre/stage-4/report.md`. A combined engagement keeps both reports separate.
+Keep the generated files in the store under the same retention rules as the sheets.
+Edit decisions in the sheets and rerun the command to replace a report atomically.
+It checks the freeze, ledger, inventory, collected files and comparison receipts,
+then reads each completed run's decisions against the regenerated sheet. A missing
+sheet, an invalid edit, an empty ledger or an unfinished run prevents publication.
+Stopped runs use the ledger alone. Blocked and failed runs count beside completed
+ones and require no decisions.
+
+Agreement uses eligible, confirmed or resolved reference findings, excluding supplied
+findings. Only equivalent decisions count toward agreement. A sample shows its share
+and the lower bound over all eligible findings. The arm median and range use measured
+completed runs, with the lower bound for sampled runs. Without a baseline the report
+describes historical agreement under restricted evidence. Changed input findings
+include a line diff with escaped newlines. Model counts describe the Model lines only.
+
 ```yaml
 # STORE/sre/stage-4/eligibility.yml, filled
 assessment: sre
