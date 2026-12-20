@@ -3,13 +3,24 @@
 What changed in each release, for someone who used the previous one. The release notes on
 GitHub are taken from the section of the tagged version.
 
-## Unreleased
+## 0.24.0 — 2026-12-20
 
 - **[Stage 4 replay](method/agent-replay.md)** now compares collected runs with
   confirmed findings. Use `group` for human review, then `report` for agreement
   and changes by harness version. Reports and harness metrics keep observability
   and SRE separate, including in combined engagements. Draft and final packages
   exclude replay paths, recorded stores and registered workspaces.
+
+- **Before your first run**, record permission to retain the evidence and set a
+  deletion date. Use a fresh snapshot with a version 3 manifest. Earlier development
+  snapshots lack the required reference evidence index and cannot be upgraded in place.
+  See the [replay instructions](tools/replay.md) for setup, withdrawal and deletion.
+
+- **Review and measures.** Run `collect` after the worker finishes. In the sheets
+  produced by `group`, record decisions and sample membership. Run `report` to publish
+  the results. `harness-metrics.py` shows them under `replay` separately from the
+  engagement's own measures. Agreement describes how closely a run reproduces the
+  reviewed findings under restricted evidence.
 
 - **Replay launch preflight (3.2)** checks the runner environment and prepared
   workspace before starting a worker. Launch now requires the site adapter and
@@ -58,7 +69,7 @@ GitHub are taken from the section of the tagged version.
   as observability only, without shared context. A list that is empty, null, not a list, or holds
   an unknown or repeated type, and a `cross_type_context` that is not a boolean, refuse (RT04).
   `check_retention()` and `require_retention()` take the command's type and refuse a type the
-  leave does not cover (RT15, new); `snapshot` needs a leave that covers observability, and
+  leave does not cover (RT15, new); `snapshot` requires permission for the selected type, and
   `processing=False` (stop, purge-check) never checks the type. `retention` names the types
   covered and whether shared context is. The schema has both fields.
   Tests: `tools/tests/test_replay_retention.sh`.
@@ -72,8 +83,7 @@ GitHub are taken from the section of the tagged version.
   merge on the path whose side branch changes any field of stage 4's record, a history that
   cannot be read whole (shallow, grafted, a missing commit, a failed git read), a merged
   unrelated history that holds a state file, and a merge that brings a side commit where stage 4
-  is already confirmed (a confirmation inherited, not made on the first-parent line). The reasons are printed beside the checks. It writes nothing yet: the
-  snapshot is story 2.2. `tools/stagegate.py` is unchanged in behaviour: its state file reading
+  is already confirmed (a confirmation inherited, not made on the first-parent line). The checks run before publication. `tools/stagegate.py` is unchanged in behaviour: its state file reading
   (`read_state`) and the gate's test of a whole confirmation (`confirmation_gaps`) are split out
   so the replay reads stages at a commit by the gate's own rules.
   Tests: `tools/tests/test_replay_boundary.sh`, on the fixture engagement, with side branches
@@ -124,16 +134,17 @@ GitHub are taken from the section of the tagged version.
   state, a history that fails during provenance, an unusable or incomplete frozen attribution of
   the other type (or one whose presence cannot be checked) and a linked `STORE/sre/` each refuse
   before anything after them is read.
-  The manifest is version 2 (`schemas/replay-manifest.schema.yml`): the type, each finding's
-  original id, creation commit and provenance, the input's populations and attribution record.
-  `read_manifest()`, for every later command, refuses a version 1 manifest and one read with the
+  The manifest is version 3 (`schemas/replay-manifest.schema.yml`): the type, each finding's
+  original id, creation commit and provenance, the input's populations and attribution record,
+  and the binding to the frozen reference evidence index.
+  `read_manifest()`, for every later command, refuses a version 1 or 2 manifest and one read with the
   other type (RM01 to RM04), one reached through a link (RM01) and one naming another type's
   store folders (RM05). The plan's proposed RS13 to RS17 were ids story 2.2 had already
   given: the new refusals take RS21 to RS28, and the plan says so. Fixture: F-020's narrative now
   claims only what its evidence shows, and the combined build's branch is `joint-review`, so the
   tag `review-conflict` names one ref; the observability build is unchanged.
   Tests: `tools/tests/test_replay_types.sh`, on the SRE and combined engagements; the snapshot
-  test covers version 2 and the SRE table.
+  test covers the manifest and the SRE table.
 - **Replay verify** (backlog 33, story 2.3): `replay.py verify [--assessment observability|sre]`
   checks one type's snapshot in the store against that type's manifest, from the store alone (no
   git history, no source path), and writes nothing. It recomputes every hash: a file missing
@@ -175,17 +186,17 @@ GitHub are taken from the section of the tagged version.
   a row per reference finding, the supplied ones listed apart, for a person to mark eligible,
   unavailable or uncertain (D10) with a reason for each not eligible; in a combined engagement it
   also writes the reference attribution record (`attribution.yml` beside the sheet), a row for
-  each finding new at the reference that the history leaves unattributed. `replay.py prepare`,
-  in this version only its first check (the workspace is story 3.1), refuses until the sheet
+  each finding new at the reference that the history leaves unattributed. `replay.py prepare`
+  refuses until the sheet
   covers the type's reference population exactly once and names no other id (RM13 to RM15), the
   record holds row by row with the input record's checks, the same code (RM16), and agrees with
   the other type's frozen records (RM17); its first run then freezes both hashes, and the record's
-  rows, in the manifest (`frozen`), and every later run refuses a change (RM18). `replay.py group`,
-  in this version only its first check (grouping is story 4.2), refuses before the freeze (RM19)
+  rows, in the manifest (`frozen`), and every later run refuses a change (RM18). `replay.py group`
+  refuses before the freeze (RM19)
   and when either file changed since (RM18), or when the frozen rows, the record and the sheet
   disagree (RM23). `eligibility` writes once (RM20); a write that fails is undone, and what could
   not be removed is named (RM21); the freeze keeps the manifest's mode. `snapshot`,
-  `eligibility` and `prepare` hold one engagement lock (an exclusive `flock` on the repository's
+  `eligibility`, `prepare`, `group` and `report` hold one engagement lock (an exclusive `flock` on the repository's
   top folder, a bounded wait, refusing where it cannot be held: RM22, RS29) from before they read
   a manifest until they publish, so a freeze is written once and both types' attributions are
   checked and published one at a time; under the lock the retention check runs again, and the
@@ -278,8 +289,7 @@ GitHub are taken from the section of the tagged version.
   `verify_store_metadata()` and `verify_payload()`, which `prepare` runs after the gate. An arm
   runs one kit commit and tree (RL12). `write_at()` sets each file's mode on its descriptor and
   reads it back, whatever the umask. `prepare` without `--arm` is unchanged. The snapshot's
-  publication-and-undo code is now one class, `Publication`, which `prepare` reuses. Preflight
-  (story 3.2), running and stopping agents (1.2b) and collection (4.1) are not here. Tests:
+  publication-and-undo code is now one class, `Publication`, which `prepare` reuses. Tests:
   `tools/tests/test_replay_prepare.sh`.
 - **Replay prepare and eligibility: review follow-ups** (backlog 33, stories 2.4 and 3.1): a
   failed inventory write during `prepare` names the temporary file it left, whether the write is
