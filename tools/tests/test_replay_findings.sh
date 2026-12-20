@@ -25,6 +25,7 @@ fx = Path("tools/tests/fixtures/replay")
 sys.path[:0] = ["tools", str(fx)]
 import recordcheck
 import shapes
+import build
 import replay
 import replay_group
 from replay_group_sheet import render_group_sheet
@@ -66,10 +67,32 @@ subprocess.run(["git", "-C", kit, "-c", "user.name=Fixture", "-c", "user.email=f
 commit = subprocess.check_output(["git", "-C", kit, "rev-parse", "HEAD"], text=True).strip()
 
 
+def split_catalogue(repo):
+    # Same engagement, but stage 1 defines E-101 only in the inventory.
+    write = build.write
+
+    def split(path, text):
+        if path == "assessment/scan.md":
+            catalog = text.split("## Evidence catalog", 1)[1].strip().splitlines()
+            header, separator, row = catalog[:3]
+            assert row.startswith("| E-101 |")
+            inventory = "assessment/inventory.md"
+            write(inventory, (repo / inventory).read_text() +
+                  f"\n## Evidence catalog\n\n{header}\n{separator}\n{row}\n")
+            text = text.replace(row + "\n", "")
+        write(path, text)
+
+    with patch.object(build, "write", split), patch.object(sys, "argv", ["build.py", str(repo)]):
+        assert build.main() == 0
+
+
 def exercise(kind, decision):
     repo = Path(sys.argv[1]).resolve() / kind
     store = repo.with_name(kind + "-store")
-    subprocess.run(["bash", fx / "build.sh", "--engagement", kind, repo], check=True)
+    if kind == "observability":
+        split_catalogue(repo)
+    else:
+        subprocess.run(["bash", fx / "build.sh", "--engagement", kind, repo], check=True)
     (repo / "replay").mkdir(exist_ok=True)
     store.mkdir()
     save(repo / "replay/retention.yml", dict(
@@ -216,6 +239,11 @@ def check_side(repo, store, kind):
         assert reader.run({"F-001": "**Model:** sre"}) == {}
     notes = "assessment/" + ("sre/" if sre else "") + "stage-4-notes.md"
     inputs = shapes.shared(stage / "snapshot/assessment")
+    if repo.name == "observability":
+        assert "E-101" not in inputs
+        inventory_ids = shapes.ids_in(stage / "snapshot/assessment", ("inventory.md",))
+        assert inventory_ids == {"E-101"}
+        inputs.update(inventory_ids)
     reference_ids, refusal = replay.reference_evidence_ids(str(store), t, manifest, {})
     start = 405 if combined else 401
     assert not refusal and reference_ids == {f"E-{n}" for n in range(start, start + 4)}
@@ -342,6 +370,19 @@ def check_side(repo, store, kind):
         assert text.count("unresolved_evidence") == 1
         assert "missing`" in text.split("### reference `F-007`")[0].split("## Group ")[-1]
         assert "new`" in text.split("### replay `F-007`")[0].split("## Group ")[-1]
+
+        # Retained runs keep the original leave in their ledger and receipt.
+        register = repo / "decisions.md"
+        contents = register.read_text()
+        original = next(line for line in contents.splitlines() if line.startswith("| D-14 |"))
+        register.write_text(contents.replace(original, original + "\n| D-16 | Extend leave | sponsor | 2027-07-15 |"))
+        before = ledger.read_bytes()
+        assert replay.main(["reauthorize", "D-16", "--repo", str(repo)], today=datetime.date(2027, 7, 15)) == 0
+        command("verify")
+        target.unlink()
+        command("group")
+        assert ledger.read_bytes() == before
+        assert target.read_text() == expected["candidate-1"]
 
 
 

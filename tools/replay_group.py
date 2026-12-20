@@ -59,7 +59,7 @@ def verified_runs(retention, manifest, seen, tick):
         if entry["collection"] != "collected":
             continue
         if (entry["outcome"] not in ("completed", "blocked", "failed")
-                or entry["decision_ref"] != retention.record["decision_ref"].strip()):
+                or r.chain(inv, store, entry["decision_ref"])[-1] != r.ref_text(retention.record["decision_ref"])):
             raise LifecycleError("invalid collected run")
         if entry["outcome"] == "completed":
             entries.append(entry)
@@ -93,8 +93,10 @@ def verified_runs(retention, manifest, seen, tick):
         raise LifecycleError(str(bad))
     sre = kind == "sre"
     input_ids = _definitions(frozen("inventory.md" if sre else "scan.md")) | _definitions(frozen("stage-3-gap.md"))
-    if not sre and posixpath.join(stage, "stage-2-notes.md") in snapshot:
-        input_ids.update(_definitions(frozen("stage-2-notes.md")))
+    if not sre:
+        for name in ("inventory.md", "stage-2-notes.md"):
+            if posixpath.join(stage, name) in snapshot:
+                input_ids.update(_definitions(frozen(name)))
     reader = FindingReader(manifest, frozen("service-catalogue.md").decode() if sre else None)
     texts = {fid: checked(r.REFERENCE_DIR, item).decode() for fid, item in reader.entries.items()}
     reference = reader.reference(lambda item: texts[item["id"]])

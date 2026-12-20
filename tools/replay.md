@@ -852,7 +852,11 @@ measured on. Three commands carry it, each for one type (`--assessment`, default
 After the freeze, run `group` once per assessment. It checks the run ledger against the
 inventory and frozen manifest, then verifies each completed, collected run against its
 `collection.json`. With no such runs it writes nothing. Blocked, failed and discarded
-runs have no groups. The command uses the selected type's frozen input catalogues, the
+runs have no groups. After `reauthorize`, the inventory must trace the run's original
+decision to the current one for this store. The run ledger keeps its original decision.
+
+The command uses the selected type's frozen input catalogues, including both
+`inventory.md` and `scan.md` for observability when present, the
 verified `reference-evidence.yml` and each run's own stage 4 catalogue. Equal local IDs
 in different catalogues do not identify shared evidence. Context findings stay out of
 the sheet. Supplied findings keep their original IDs.

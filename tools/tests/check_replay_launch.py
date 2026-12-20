@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run the offline fixture pipeline through collection (Replay 3.5a/b)."""
+"""Run the offline fixture pipeline through grouping (Replay 4.2b.2)."""
 import hashlib
 import json
 import os
@@ -197,7 +197,28 @@ def collect(repo, store, kit, runs):
         check_publication(store / replay.store_folder(kind) / "runs" / expected["run"], kind, expected, stub)
 
 
-def fixtures(root, after_launch=collect):
+def group(repo, store, kit, runs):
+    collect(repo, store, kit, runs)
+    for kind in sorted({kind for kind, *_ in runs}):
+        command(repo, kind, "group")
+        folder = store / replay.store_folder(kind) / "groups"
+        completed = {e["run"]: e for k, _, e, _ in runs if k == kind and e["outcome"] == "completed"}
+        assert {path.name for path in folder.iterdir()} == {name + ".md" for name in completed}
+        for name, expected in completed.items():
+            text = (folder / (name + ".md")).read_text()
+            sections = text.split("\n## Group ")[1:]
+            assert len(sections) == len(expected["groups"])
+            for section, wanted in zip(sections, expected["groups"], strict=True):
+                assert section.splitlines()[0].endswith(f"`{wanted['shape']}`")
+                flags = ", ".join(f"`{flag}`" for flag in sorted(wanted["flags"])) or "none"
+                assert f"Flags: {flags}\n" in section
+                for side in ("reference", "replay"):
+                    assert section.count(f"### {side} ") == len(wanted[side])
+                    for fid in wanted[side]:
+                        assert f"### {side} `{fid}`" in section
+
+
+def fixtures(root, after_launch=group):
     """A later stage can call collect in its callback, then read the verified publications."""
     smoke(root, "observability", ("observability",), "D-14", after_launch)
     smoke(root, "sre", ("sre",), "D-11", after_launch)
