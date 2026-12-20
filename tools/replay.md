@@ -1256,7 +1256,7 @@ registration. A finished run has `collection: running` and an outcome of
 Under `STORE[/sre]/stage-4/runs/ARM-N/`, the manifest's state path determines the
 locations of the following files.
 
-- The run state is required. Stage 4 notes (`stage-4-notes.md`) and progress
+- The run state and shared question register are required. Stage 4 notes (`stage-4-notes.md`) and progress
   (`progress/stage-4.md`) go beside the state when present.
 - The working folder holds `owner-questions.md` and `findings/F-N.md` (one
   or more digits), including context copies. For SRE this is the parent of
@@ -1264,8 +1264,22 @@ locations of the following files.
 - The controller writes `collection.json` with run, assessment, workspace device
   and inode, `sha256` by relative output path and `findings` by frozen finding
   path (`kept`, `changed` or `dropped`). The manifest still defines each finding's
-  class. Comparison uses these copies and the frozen snapshot. The ledger
-  remains authoritative for outcome and preflight.
+  class. The receipt also records the following comparison results.
+
+| Field | Meaning |
+|---|---|
+| `outcome` | The ledger's `completed`, `blocked` or `failed` result, even when stage notes disagree. |
+| `context` | Status by original context finding ID. A model edit changes the status and leaves the ID and class intact. |
+| `would_ask` | Events in first mention order, each with `qid`, `wording` and boolean `asked_again`. An open ID from either type counts once. Register wording takes priority over a state mention. New IDs follow the shared sequence. |
+| `would_check` | One classification per Would check row in notes order, including repeats. Missing notes produce an empty list. |
+
+Checks use the frozen `scan.md` and `stage-3-gap.md` for observability, or
+`sre/inventory.md` and `sre/stage-3-gap.md` for SRE. An exact match on kind,
+source, query or path, and purpose wins (`not new`). A compatible incomplete
+entry gives `comparability unknown`, as does a missing or unparseable catalog.
+All known differences or valid empty catalogs give `new`. A store read or
+digest failure stops collection. A retry recomputes the receipt from the
+published bytes, frozen inputs and ledger before cleanup.
 
 Keep the workspace idle. The collector rejects links, special files and
 unexpected output paths. It uses the prepared tree to recognize inputs and
