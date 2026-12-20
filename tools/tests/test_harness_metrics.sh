@@ -635,4 +635,18 @@ grep -q "H06 review file not found" <<<"$out" && ok "H06 a review file the state
 run "$tool" "$T/none.yml"
 [ $code -eq 2 ] && ok "unreadable state file exits 2" || ko "unreadable: exit $code"
 
+PYTHONPATH="$here/.." python3 -B - <<'CHECK'
+from replay_metrics import _summary, text
+from replay_report import Frozen, Run, report
+
+entries = [{"arm": "baseline", "outcome": "stopped"}]
+result = report("sre", Frozen({}, {}, frozenset()), {"candidate": {}, "baseline": {"baseline-1": Run("stopped")}})
+summary = _summary(entries, result)
+assert summary["arms"]["baseline"]["outcomes"]["stopped"] == 1
+candidate = summary["arms"]["candidate"]
+assert not any(candidate["outcomes"].values()) and candidate["runs"] == [] and candidate["median"] is None
+assert "Median difference (candidate minus baseline): not measured" in text({"sre": summary})
+assert "candidate" not in _summary(entries, None)["arms"]
+CHECK
+
 exit $fail

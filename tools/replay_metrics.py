@@ -37,8 +37,10 @@ def _summary(entries, report):
         result["difference_of_medians"] = report["difference_of_medians"]
         for name, data in report["arms"].items():
             # Keep report order and omit the private ledger identifiers.
-            arms[name].update(median=data["median"], range=data["range"],
-                              runs=[_score(score) for score in data["runs"].values()])
+            # A baseline-only ledger has an empty candidate arm in the report.
+            arm = arms.setdefault(name, {"outcomes": {**data["outcomes"], "pending": 0}})
+            arm.update(median=data["median"], range=data["range"],
+                       runs=[_score(score) for score in data["runs"].values()])
     return result
 
 
