@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Collect a finished replay under the engagement and workspace locks."""
 from contextlib import contextmanager, ExitStack
+from dataclasses import asdict
 import json
 import os
 import posixpath
@@ -8,6 +9,8 @@ import re
 import stat
 
 import replay as r
+import replay_comparison as comparison
+import replay_comparison_inputs as inputs
 import replay_lifecycle as life
 from replay_lifecycle import LifecycleError
 
@@ -114,15 +117,60 @@ def _outputs(manifest, expected, files, folders, seen, tick, entry):
     return data
 
 
-def _receipt(manifest, data, entry, workspace_id):
+def _compare(manifest, data, kind, store, seen, tick):
+    """Compare only the checked run bytes and the selected snapshot."""
+    work, _ = r.workspace_layout(manifest, kind)
+    state = manifest["state"]
+    stage = posixpath.dirname(state)
+    register = posixpath.join(work, "owner-questions.md")
+    notes = posixpath.join(stage, "stage-4-notes.md")
+    digests = {item["path"]: item["sha256"] for item in manifest["snapshot"]["files"]}
+
+    def frozen(path):
+        if path not in digests:
+            return None
+        tick()
+        content, why = r.stored_file(store, f"{r.store_folder(kind)}/{r.SNAPSHOT_DIR}/{path}", seen)
+        if why or r.sha256(content) != digests[path]:
+            raise LifecycleError("comparison input changed or unavailable")
+        try:
+            return content.decode()
+        except UnicodeDecodeError:
+            return None
+
+    if register not in data:
+        raise LifecycleError("missing run question register")
+    shared, original = frozen(register), frozen(state)
+    if shared is None or original is None:
+        raise LifecycleError("unreadable frozen questions or state")
+    try:
+        questions = inputs.question_inputs(shared, data[register].decode(), original, data[state].decode())
+        events = comparison.compare_questions(*questions)
+        checks = inputs.would_checks(data.get(notes, b"").decode())
+    except (ValueError, RecursionError, OverflowError):
+        raise LifecycleError("invalid comparison questions, state or notes") from None
+
+    gap = frozen(posixpath.join(stage, "stage-3-gap.md"))
+    if kind == "sre":
+        catalogs = inputs.catalogs(kind, sre_inventory=frozen(posixpath.join(stage, "inventory.md")), sre_gap=gap)
+    else:
+        catalogs = inputs.catalogs(kind, scan=frozen(posixpath.join(stage, "scan.md")), gap=gap)
+    return [asdict(event) for event in events], comparison.compare_checks(kind, checks, catalogs)
+
+
+def _receipt(manifest, data, entry, workspace_id, store, seen, tick):
+    asks, checks = _compare(manifest, data, entry["assessment"], store, seen, tick)
     hashes = {p: r.sha256(value) for p, value in data.items()}
-    statuses = {}
+    statuses, context = {}, {}
     for item in manifest["snapshot"]["files"]:
         if item["class"] in r.FINDING_CLASSES:
             path = item["path"]
             statuses[path] = ("dropped" if path not in hashes else
                               "kept" if hashes[path] == item["sha256"] else "changed")
-    receipt = dict(run=entry["run"], assessment=entry["assessment"], workspace_id=workspace_id,
+            if item["class"] == "context_finding":
+                context[item["id"]] = statuses[path]
+    receipt = dict(outcome=entry["outcome"], context=context, would_ask=asks, would_check=checks,
+                   run=entry["run"], assessment=entry["assessment"], workspace_id=workspace_id,
                    sha256=hashes, findings=statuses)
     return (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode()
 
@@ -172,7 +220,7 @@ def _verify(base, data, seen, tick):
             raise LifecycleError("output bytes differ")
 
 
-def _published(final, manifest, entry, seen, tick, workspace_id=None):
+def _published(final, manifest, entry, store, seen, tick, workspace_id=None):
     """Verify the complete publication independently of any cleanup progress."""
     files, folders = _scan(final, seen, tick)
     receipt = files.pop("collection.json", None)
@@ -190,7 +238,7 @@ def _published(final, manifest, entry, seen, tick, workspace_id=None):
     for path, ident in files.items():
         tick()
         data[path] = _read(final, path, seen, ident)
-    if saved != _receipt(manifest, data, entry, workspace_id):
+    if saved != _receipt(manifest, data, entry, workspace_id, store, seen, tick):
         raise LifecycleError("publication or workspace changed")
     return data
 
@@ -255,7 +303,7 @@ def collect(a, today=None):
             if why:
                 raise LifecycleError(why)
         if done and r.entry_in(parent, os.path.basename(path)) == (None, None):
-            _published(final, manifest, entry, seen, tick)
+            _published(final, manifest, entry, retention.store, seen, tick)
             return
         fd = stack.enter_context(_folder(path, seen))
         r.fcntl.flock(fd, r.fcntl.LOCK_EX | r.fcntl.LOCK_NB)
@@ -271,7 +319,7 @@ def collect(a, today=None):
         if not done:
             if manifest["state"] not in data:
                 raise LifecycleError("missing run state")
-            data["collection.json"] = _receipt(manifest, data, entry, seen[path])
+            data["collection.json"] = _receipt(manifest, data, entry, seen[path], retention.store, seen, tick)
             tick(full=True)
             with _folder(stage, seen) as stage_fd:
                 _mkdir(stage_fd, "runs")
@@ -288,7 +336,7 @@ def collect(a, today=None):
             entry["collection"] = "collected"
             life._publish(root, doc, ident, seen)
         tick(full=True)
-        published = _published(final, manifest, entry, seen, tick, seen[path])
+        published = _published(final, manifest, entry, retention.store, seen, tick, seen[path])
         # On retry only a subset may remain. Never delete a changed copy.
         current, dirs = _scan(path, seen, tick)
         if (current, dirs) != (files, folders):

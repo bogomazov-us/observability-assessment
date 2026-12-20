@@ -49,6 +49,47 @@ def check_nested_retry():
 
 
 
+def check_catalogs(kind):
+    stage = "client/sre" if kind == "sre" else "client"
+    first = "inventory.md" if kind == "sre" else "scan.md"
+    state = f"{stage}/engagement-state.yml"
+    original = {state: b"questions: []", "client/owner-questions.md": b"# Owner questions\n"}
+    data = {**original, f"{stage}/stage-4-notes.md": b"""## Would check
+| Kind | Source | Query or path | Purpose |
+|---|---|---|---|
+| code read | repo | src/a.py | find retries |
+| code read | other | src/a.py | find retries |
+"""}
+    empty = b"## Evidence catalog\n"
+    exact = empty + b"""| E | Source | Method | Purpose |
+|---|---|---|---|
+| E-501 | repo | code read of src/a.py | find retries |
+"""
+    partial = exact.replace(b"find retries", b"")
+    entry = dict(assessment=kind, outcome="failed", run="candidate-1")
+
+    def compare(one, gap):
+        files = {**original, f"{stage}/{first}": one, f"{stage}/stage-3-gap.md": gap}
+        manifest = dict(state=state, snapshot=dict(files=[]))
+        with TemporaryDirectory() as tmp:
+            for path, content in files.items():
+                target = Path(tmp, r.store_folder(kind), r.SNAPSHOT_DIR, path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+                manifest["snapshot"]["files"].append(dict(path=path, sha256=r.sha256(content), **{"class": "input"}))
+            result = json.loads(replay_collect._receipt(manifest, data, entry, (1, 2), tmp, {}, lambda: None))
+        assert result["outcome"] == "failed" and not result["would_ask"]
+        return result["would_check"]
+
+    unknown = "comparability unknown"
+    assert compare(empty, empty) == ["new", "new"]
+    assert compare(empty, partial) == [unknown, "new"]
+    assert compare(partial, exact) == ["not new", "new"]
+    assert compare(exact, partial) == ["not new", "new"]
+    assert compare(exact, b"unreadable") == [unknown, unknown]
+    assert compare(empty, b"\xff") == [unknown, unknown]
+
+
 repo, kit, fixture = sys.argv[1:]
 kind = "observability" if fixture == "stub" else "sre"
 name = "candidate-1"
@@ -79,7 +120,8 @@ invoke(1, "unknown run", ["collect", "../candidate-1", *args[2:]])
 entry.update(outcome="stopped", collection="discarded")
 ledger.write_text(yaml.safe_dump(doc))
 invoke(1, "finished run")
-entry.update(outcome="blocked" if kind == "observability" else "completed", collection="running",
+entry.update(outcome={"stub": "blocked", "sre/stub": "failed", "combined/stub": "completed"}[fixture],
+             collection="running",
              preflight=dict(result="passed", network_attested=True))
 ledger.write_text(yaml.safe_dump(doc))
 before = ledger.read_bytes()
@@ -101,6 +143,12 @@ link.unlink()
 os.link(ledger, link)
 invoke(1, "unsafe")
 link.unlink()
+register = work / "assessment/owner-questions.md"
+questions = register.read_bytes()
+register.unlink()
+invoke(1, "missing run question register")
+assert work.exists() and not final.exists() and ledger.read_bytes() == before
+register.write_bytes(questions)
 runs.symlink_to(work)
 invoke(1, "symbolic link")
 runs.unlink()
@@ -198,9 +246,23 @@ for p in stub.rglob("*"):
         assert not (final / rel).exists()
     elif p.is_file():
         assert (final / rel).read_bytes() == p.read_bytes(), rel
+receipt = json.loads((final / "collection.json").read_bytes())
+expected = next(run for run in yaml.safe_load((stub.parent / "runs.yml").read_bytes())["runs"] if run["run"] == name)
+assert receipt["outcome"] == entry["outcome"]
+assert receipt["would_check"] == ["not new" if c.startswith("E-") else c for c in expected["would_check"]]
+events = receipt["would_ask"]
+assert [(q["qid"], q["asked_again"]) for q in events] == [
+    (qid, group == "old") for group in ("new", "old") for qid in expected["would_ask"][group]]
 if fixture == "combined/stub":
-    changes = json.loads((final / "collection.json").read_bytes())["findings"]
+    assert events[1]["wording"] == "Who is paged when a wallet top-up fails?"
+    assert receipt["context"] == {**expected["context"], "F-001": "dropped"}
+    changes = receipt["findings"]
     assert changes["assessment/findings/F-006.md"] == "changed"
     assert changes["assessment/findings/F-001.md"] == "dropped"
     assert changes["assessment/findings/F-002.md"] == "kept"
+else:
+    assert not receipt["context"]
+    check_catalogs(kind)
+(final / "collection.json").write_text(json.dumps({**receipt, "would_check": [*receipt["would_check"], "new"]}, indent=2, sort_keys=True) + "\n")
+invoke(1, "publication or workspace changed")
 print(f"✓ collect {fixture} passed")
