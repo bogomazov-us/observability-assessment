@@ -246,6 +246,12 @@ def collect(a, today=None):
         runs = f"{stage}/runs"
         final = f"{runs}/{a.run}"
         parent = stack.enter_context(_folder(os.path.dirname(path), seen))
+        if done:
+            # A visible rename may precede a failed directory flush. Never
+            # delete the workspace until the collected ledger is durable.
+            why = r.settle(root, ident, seen, rel=r.LEDGERS[kind])
+            if why:
+                raise LifecycleError(why)
         if done and r.entry_in(parent, os.path.basename(path)) == (None, None):
             _published(final, manifest, entry, seen, tick)
             return
@@ -276,6 +282,7 @@ def collect(a, today=None):
         if life._ledger(root, kind, seen) != (doc, ident):
             raise LifecycleError("ledger changed during collection")
         if not done:
+            tick(full=True)
             entry["collection"] = "collected"
             life._publish(root, doc, ident, seen)
         tick(full=True)

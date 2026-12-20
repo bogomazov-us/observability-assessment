@@ -5258,30 +5258,28 @@ def leftovers_note(left):
         print(f"  written; a temporary file could not be removed and is left: {', '.join(left)}: delete it")
 
 
-def settle(root, ident, seen=None):
-    """A command that finds its entry in the inventory already (a retry) relies on it only once it
-    is on disk: the run that published it may have failed to flush it (Indeterminate). The
-    inventory, the file read (ident), and replay/ are flushed again (fsync), through the
-    transaction's folders (seen). None when that is established, else why not: the caller then
-    goes no further and writes nothing."""
-    fd, why = open_folders(root, "replay", seen)
+def settle(root, ident, seen=None, rel=INVENTORY):
+    """Before relying on a visible inventory or ledger after an interruption,
+    flush the exact file we read and its containing directory again."""
+    folder, name = posixpath.split(rel)
+    fd, why = open_folders(root, folder, seen)
     if why:
         return why
     try:
         try:
-            ffd = os.open(INVENTORY_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         except OSError as e:
-            return f"{INVENTORY} cannot be opened ({e.strerror or e})"
+            return f"{rel} cannot be opened ({e.strerror or e})"
         try:
             st = os.fstat(ffd)
             if (st.st_dev, st.st_ino) != ident:
-                return f"{INVENTORY} {CHANGED}"
+                return f"{rel} {CHANGED}"
             os.fsync(ffd)
         finally:
             os.close(ffd)
         os.fsync(fd)
     except OSError as e:
-        return (f"{INVENTORY} and replay/ cannot be flushed to disk ({e.strerror or e}): whether the entry found "
+        return (f"{rel} and {folder}/ cannot be flushed to disk ({e.strerror or e}): whether the entry found "
                 "survives a crash is not established")
     finally:
         os.close(fd)

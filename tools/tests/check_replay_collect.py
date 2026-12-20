@@ -95,6 +95,24 @@ saved = (final / "transcript.md").read_bytes()
 invoke(1, "output bytes differ")
 assert ledger.read_bytes() == before and work.exists()
 (final / "transcript.md").write_bytes(saved)
+# A rollover during the final ledger read must prevent the status change.
+read_ledger = life._ledger
+reads = 0
+
+
+def expire_on_recheck(*args):
+    global day, reads
+    result = read_ledger(*args)
+    reads += 1
+    if reads == 2:
+        day = datetime.date(2027, 11, 1)
+    return result
+
+
+with patch.object(life, "_ledger", expire_on_recheck):
+    invoke(1, "expired during collection")
+assert reads == 2 and ledger.read_bytes() == before and work.exists()
+day = datetime.date(2027, 7, 17)
 publish = life._publish
 
 
@@ -103,8 +121,29 @@ def tamper_after_commit(*args):
     (final / "transcript.md").write_text("changed")
 
 
-with patch.object(life, "_publish", tamper_after_commit):
+if fixture == "stub":
+    # The renamed ledger is visible but not durable. Retrying while the
+    # directory flush still fails must not start cleanup.
+    sync = os.fsync
+    failures = 0
+
+    def fail_directory(fd):
+        global failures
+        if os.path.samestat(os.fstat(fd), ledger.parent.stat()):
+            failures += 1
+            raise OSError("ledger directory sync failed")
+        sync(fd)
+
+    with patch.object(os, "fsync", fail_directory):
+        invoke(1, "cannot be flushed")
+        assert yaml.safe_load(ledger.read_bytes())["runs"][0]["collection"] == "collected"
+        invoke(1, "cannot be flushed")
+    assert failures == 2 and (work / "transcript.md").read_bytes() == saved
+    (final / "transcript.md").write_text("changed")
     invoke(1, "publication or workspace changed")
+else:
+    with patch.object(life, "_publish", tamper_after_commit):
+        invoke(1, "publication or workspace changed")
 assert work.exists() and (work / "transcript.md").read_bytes() == saved
 (final / "transcript.md").write_bytes(saved)
 with patch.object(r, "remove_tree", return_value=["busy"]):
