@@ -1147,7 +1147,7 @@ inventory registration match one to one: the same type, run id, path, leave and 
 
 **What prepare does not do.** It does not check the runner's environment before a run (no
 credentials, the agent mode, the network: story 3.2), start an agent, stop one (story 1.2b) or
-collect a run's outputs (story 4.1). The instructions use the arm's committed
+collect a run's outputs (story 3.4a). The instructions use the arm's committed
 template when available. The running tool renders it without executing the arm's code. The workspace repository has no
 commit: a harness that reads its own version from git there finds none.
 
@@ -1240,6 +1240,42 @@ deadline is the midnight following the inclusive `delete_by`, capped at the
 deadline at launch. On loss of permission, expiry or a stop request, the
 watchdog ends the worker group before final bookkeeping. A manual stop wins
 over a concurrent completion. The inventory keeps every workspace registration.
+
+## Collect a finished run
+
+```sh
+tools/replay.py collect candidate-1 --repo /engagement --kit /kit --assessment sre
+```
+
+Use the same kit repository as prepare (default this kit), assessment (default
+observability) and optional `--decisions FILE`. Wait for the watchdog to finish.
+Collection takes both locks and checks the leave, store, freeze, ledger and settled
+registration. A finished run has `collection: running` and an outcome of
+`completed`, `blocked` or `failed`. A stopped run stays discarded.
+
+Under `STORE[/sre]/stage-4/runs/ARM-N/`, the manifest's state path determines the
+locations of the following files.
+
+- The run state is required. Stage 4 notes (`stage-4-notes.md`) and progress
+  (`progress/stage-4.md`) go beside the state when present.
+- The working folder holds `owner-questions.md` and `findings/F-N.md` (one
+  or more digits), including context copies. For SRE this is the parent of
+  the state folder. A runner may also write `transcript.md` at workspace root.
+- The controller writes `collection.json` with run, assessment, workspace device
+  and inode, `sha256` by relative output path and `findings` by frozen finding
+  path (`kept`, `changed` or `dropped`). The manifest still defines each finding's
+  class. Comparison uses these copies and the frozen snapshot. The ledger
+  remains authoritative for outcome and preflight.
+
+Keep the workspace idle. The collector rejects links, special files and
+unexpected output paths. It uses the prepared tree to recognize inputs and
+kit files and excludes local Git metadata from the copy. It stages files in
+`runs/.ARM-N.partial`, verifies the bytes, renames the directory, then records
+`collected` before deleting the workspace. Run the same command again after
+an interruption. Staged prefixes must match, an existing publication must
+agree and cleanup can resume on the same workspace. Registration stays in
+the inventory even after deletion. On expiry stop processing and use
+`purge-check` to locate the store (including staging) and any remaining workspace.
 
 ## Withdrawal and deletion
 

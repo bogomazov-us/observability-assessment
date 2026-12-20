@@ -5258,30 +5258,28 @@ def leftovers_note(left):
         print(f"  written; a temporary file could not be removed and is left: {', '.join(left)}: delete it")
 
 
-def settle(root, ident, seen=None):
-    """A command that finds its entry in the inventory already (a retry) relies on it only once it
-    is on disk: the run that published it may have failed to flush it (Indeterminate). The
-    inventory, the file read (ident), and replay/ are flushed again (fsync), through the
-    transaction's folders (seen). None when that is established, else why not: the caller then
-    goes no further and writes nothing."""
-    fd, why = open_folders(root, "replay", seen)
+def settle(root, ident, seen=None, rel=INVENTORY):
+    """Before relying on a visible inventory or ledger after an interruption,
+    flush the exact file we read and its containing directory again."""
+    folder, name = posixpath.split(rel)
+    fd, why = open_folders(root, folder, seen)
     if why:
         return why
     try:
         try:
-            ffd = os.open(INVENTORY_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         except OSError as e:
-            return f"{INVENTORY} cannot be opened ({e.strerror or e})"
+            return f"{rel} cannot be opened ({e.strerror or e})"
         try:
             st = os.fstat(ffd)
             if (st.st_dev, st.st_ino) != ident:
-                return f"{INVENTORY} {CHANGED}"
+                return f"{rel} {CHANGED}"
             os.fsync(ffd)
         finally:
             os.close(ffd)
         os.fsync(fd)
     except OSError as e:
-        return (f"{INVENTORY} and replay/ cannot be flushed to disk ({e.strerror or e}): whether the entry found "
+        return (f"{rel} and {folder}/ cannot be flushed to disk ({e.strerror or e}): whether the entry found "
                 "survives a crash is not established")
     finally:
         os.close(fd)
@@ -7135,6 +7133,12 @@ def main(argv=None, today=None):
             c.add_argument("--runner", metavar="DIR", help="with --arm: the runner's folder, where the workspace "
                                                            "TYPE-RUN is made (required; absolute)")
             c.add_argument("--kit", metavar="DIR", help=f"with --arm: the kit's git repository (default: this kit, {KIT})")
+    collect = sub.add_parser("collect", help="publish a finished run and delete its workspace")
+    collect.add_argument("run", metavar="ARM-N")
+    collect.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE)
+    collect.add_argument("--repo", default=".", metavar="DIR")
+    collect.add_argument("--decisions", metavar="FILE")
+    collect.add_argument("--kit", default=KIT, metavar="DIR", help="kit repository used by prepare")
     stop = sub.add_parser("stop", help="stop both types and list their discarded workspaces for deletion")
     stop.add_argument("--repo", default=".", metavar="DIR")
     launch = sub.add_parser("launch", help="start a prepared run only after successful preflight")
@@ -7181,12 +7185,17 @@ def main(argv=None, today=None):
         a.kit = KIT
     if a.cmd in ("eligibility", "prepare", "group"):
         return {"eligibility": cmd_eligibility, "prepare": cmd_prepare, "group": cmd_group}[a.cmd](a, today)
-    if a.cmd in ("stop", "launch"):
+    if a.cmd in ("stop", "launch", "collect"):
         sys.modules.setdefault("replay", sys.modules[__name__])
         import replay_lifecycle
         try:
             if a.cmd == "stop":
                 return replay_lifecycle.stop(a.repo)
+            if a.cmd == "collect":
+                import replay_collect
+                replay_collect.collect(a, today)
+                print(f"collected {a.assessment} {a.run}")
+                return 0
             replay_lifecycle.launch(a)
             print(f"started {a.assessment} {a.run}")
             return 0
