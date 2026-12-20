@@ -128,9 +128,13 @@ def _check(fields, command=None):
         explicit = re.search(r"\b(query|code read)\b", method, re.I)
         if explicit and not kind:
             kind = explicit[1].lower()
-        path = re.search(r"(?:^|\s)([\w./-]+/[\w./-]+)(?=\s|$)", method)
-        if path and not query and not command:
-            query = path[1]
+        # A fraction in a query description is not a path. Require an
+        # explicit code read or path label, including for root-level files.
+        path = re.search(r"\b(?:code read(?: of)?|path)[: ]+([\w./-]+)(?=\s|$)", method, re.I)
+        if path and not query and not command and kind != "query":
+            value = path[1]
+            if ("/" in value or "." in value or value.isupper()) and not re.fullmatch(r"\d+/\d+", value):
+                query = value
     return Check(kind, source, query or command, purpose)
 
 
@@ -183,12 +187,18 @@ def _catalog(text):
     lines = _visible(text)
     present = False
     for start, head, rows in _rows(lines, {"id", "e", "evidence"}):
-        if "source" in head and ("method" in head or "query or path" in head):
-            present = True
-        for n, row in rows:
-            eid = _plain(next(iter(row.values())))
-            if re.fullmatch(r"E-[0-9]+", eid or ""):
-                entries[n] = _check(row)
+        # Generic ID/Source/Method columns also occur in metrics tables.
+        # Only count a table identified as evidence, or containing E- rows.
+        ids = [_plain(row[head[0]]) or "" for _, row in rows]
+        if head[0] == "id" and not any(eid.startswith("E-") for eid in ids):
+            heading = next((line for line in reversed(lines[:start - 1]) if line.startswith("#")), "")
+            if not re.search(r"\bevidence catalog(?:ue)?\b", heading, re.I):
+                continue
+        present = True
+        for (n, row), eid in zip(rows, ids, strict=True):
+            if not re.fullmatch(r"E-[0-9]+", eid):
+                raise ValueError(f"Malformed evidence ID at line {n}")
+            entries[n] = _check(row)
     for n, line in enumerate(lines, 1):
         if re.match(r"^#+ .*\bevidence catalog(?:ue)?\b", line, re.I):
             present = True

@@ -135,8 +135,16 @@ for kind in ("observability", "sre"):
     assert compare(partial, exact) == ("not new", "not new")
     assert compare(table, empty) == ("new", "not new")
     assert compare(empty, table) == ("new", "not new")
-    for broken in (None, "", "not a catalog", table.replace("| repo |", "|")):
+    assert compare(partial.replace("export", "query over 1/2 of requests"), empty) == (unknown, "new")
+    metrics = "| ID | Number | Value | n | Method | Window | Source |\n|---|---|---|---|---|---|---|"
+    for broken in (None, "", "not a catalog", table.replace("| repo |", "|"), metrics,
+                   table.replace("E-501", "broken"), empty + table.replace("E-501", "broken").replace("| E |", "| ID |")):
         assert compare(exact, broken) == (unknown, unknown)
+
+    root_file = table.replace("src/a.py", "`README.md`")
+    docs = dict(scan=root_file, gap=empty) if kind == "observability" else dict(sre_inventory=root_file, sre_gap=empty)
+    root_check = Check("code read", "repo", "README.md", "find retries")
+    assert compare_checks(kind, [root_check], catalogs(kind, **docs)) == ("not new",)
 
 assert catalogs("sre", sre_inventory=partial, sre_gap=empty)["sre"] == (Check(source="logs"),)
 assert catalogs("sre", sre_inventory=empty, sre_gap=empty, scan=exact, gap=exact) == {"sre": ()}
