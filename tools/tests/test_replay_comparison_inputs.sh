@@ -147,7 +147,9 @@ for kind in ("observability", "sre"):
                    table.replace("E-501", "broken"), empty + table.replace("E-501", "broken").replace("| E |", "| ID |")):
         assert compare(exact, broken) == (unknown, unknown)
 
-    for operand in ("README.md", "`README.md`", "Dockerfile", "`Dockerfile`"):
+    for operand in ("README.md", "`README.md`", "Dockerfile", "`Dockerfile`",
+                    "src/hires/end.ts:88", "`src/hires/end.ts:88`",
+                    "src/hires/unlock.ts:140", "`src/hires/unlock.ts:140`"):
         filename = operand.strip("`")
         root_file = table.replace("src/a.py", operand)
         docs = dict(scan=root_file, gap=empty) if kind == "observability" else dict(sre_inventory=root_file, sre_gap=empty)

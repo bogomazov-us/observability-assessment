@@ -144,11 +144,11 @@ def _check(fields, command=None):
         if not query and not command and kind != "query":
             path = re.search(
                 r"\b(?:code read(?: of| in| at| from)?|path)[: ]+"
-                r"(?:`([^`]+)`|([\w./-]+)(?=[,;:)]|\s|$))", fields["method"], re.I)
+                r"(?:`([^`]+)`|([^\s`,;)]+))", fields["method"], re.I)
             if path:
                 # A code span delimits the exact path, even if it has no
                 # extension. Sentence punctuation outside it is not part of it.
-                value = path[1] or path[2].rstrip(".")
+                value = path[1] or path[2].rstrip(".:")
                 # A single explicit operand can also be a bare filename.
                 tail = fields["method"][path.end():].strip()
                 explicit_path = path[1] or "/" in value or "." in value or not tail
