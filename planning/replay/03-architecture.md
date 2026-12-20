@@ -417,7 +417,7 @@ Story 2.6 freezes that distinction while the original repository is available.
 4. Apply the same folder identity, regular-file and hash checks as for other frozen files.
    Verify the schema, assessment, stage and commit from the verified bytes. Reject missing,
    replaced, linked or inconsistent data. No fallback to live Git or guessed provenance.
-5. Story 4.2b passes three separate ID sets to 4.2a from the frozen input catalogues, this
+5. Story 4.2b.2 passes three separate ID sets to 4.2a from the frozen input catalogues, this
    verified reference index and the collected run catalogue. An ID defined by both the input
    and its side's catalogue is unresolved on that side, as is an ID defined by neither.
    Two sides defining their own `E-401` do not share evidence.
