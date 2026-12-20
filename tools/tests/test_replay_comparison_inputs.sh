@@ -136,15 +136,20 @@ for kind in ("observability", "sre"):
     assert compare(table, empty) == ("new", "not new")
     assert compare(empty, table) == ("new", "not new")
     assert compare(partial.replace("export", "query over 1/2 of requests"), empty) == (unknown, "new")
+    for method in ("code read in `src/a.py`", "code read of `src/a.py`.", "code read of src/a.py."):
+        assert compare(table.replace("code read of src/a.py", method), empty) == ("new", "not new")
+    for bad_id in ("E001", "E-abc", "E 001"):
+        assert compare(partial.replace("E-101", bad_id), empty) == (unknown, unknown)
     metrics = "| ID | Number | Value | n | Method | Window | Source |\n|---|---|---|---|---|---|---|"
     for broken in (None, "", "not a catalog", table.replace("| repo |", "|"), metrics,
                    table.replace("E-501", "broken"), empty + table.replace("E-501", "broken").replace("| E |", "| ID |")):
         assert compare(exact, broken) == (unknown, unknown)
 
-    root_file = table.replace("src/a.py", "`README.md`")
-    docs = dict(scan=root_file, gap=empty) if kind == "observability" else dict(sre_inventory=root_file, sre_gap=empty)
-    root_check = Check("code read", "repo", "README.md", "find retries")
-    assert compare_checks(kind, [root_check], catalogs(kind, **docs)) == ("not new",)
+    for filename in ("README.md", "Dockerfile"):
+        root_file = table.replace("src/a.py", f"`{filename}`")
+        docs = dict(scan=root_file, gap=empty) if kind == "observability" else dict(sre_inventory=root_file, sre_gap=empty)
+        root_check = Check("code read", "repo", filename, "find retries")
+        assert compare_checks(kind, [root_check], catalogs(kind, **docs)) == ("not new",)
 
 assert catalogs("sre", sre_inventory=partial, sre_gap=empty)["sre"] == (Check(source="logs"),)
 assert catalogs("sre", sre_inventory=empty, sre_gap=empty, scan=exact, gap=exact) == {"sre": ()}

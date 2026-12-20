@@ -130,11 +130,16 @@ def _check(fields, command=None):
             kind = explicit[1].lower()
         # A fraction in a query description is not a path. Require an
         # explicit code read or path label, including for root-level files.
-        path = re.search(r"\b(?:code read(?: of)?|path)[: ]+([\w./-]+)(?=\s|$)", method, re.I)
-        if path and not query and not command and kind != "query":
-            value = path[1]
-            if ("/" in value or "." in value or value.isupper()) and not re.fullmatch(r"\d+/\d+", value):
-                query = value
+        if not query and not command and kind != "query":
+            path = re.search(
+                r"\b(?:code read(?: of| in| at| from)?|path)[: ]+"
+                r"(?:`([^`]+)`|([\w./-]+)(?=[,;:)]|\s|$))", fields["method"], re.I)
+            if path:
+                # A code span delimits the exact path, even if it has no
+                # extension. Sentence punctuation outside it is not part of it.
+                value = path[1] or path[2].rstrip(".")
+                if (path[1] or "/" in value or "." in value or value.isupper()) and not re.fullmatch(r"\d+/\d+", value):
+                    query = value
     return Check(kind, source, query or command, purpose)
 
 
@@ -205,7 +210,7 @@ def _catalog(text):
         if re.match(r"^#{2,4} E-\d+\b", line):
             end = next((i for i in range(n, len(lines)) if lines[i].startswith("#")), len(lines))
             entries[n] = _heading("\n".join(raw[n:end]))
-        if n not in entries and re.match(r"^(?:#+ |\|\s*[`*]*)E-", line):
+        if n not in entries and re.match(r"^\s*(?:#+\s+|\|\s*)[`*]*E(?:-|\s*\d)", line, re.I):
             raise ValueError("Malformed evidence entry")
     if not entries and not present:
         raise ValueError("Missing evidence catalog")
