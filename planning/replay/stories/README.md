@@ -220,7 +220,7 @@ binds without appending (`sre/agent/reference/stage-4-reference.md`,
 arm's commit; the template states every row of the adapter table, for each type.
 
 **3.4a Collect outputs (M).** Collect only known output paths for the type, including the
-context copies and state needed for 3.4b.2 before workspace deletion. Preserve the
+context copies and state needed for 3.4b.2b before workspace deletion. Preserve the
 execution outcome in its ledger, including blocked. Publish outputs before marking collected
 and deleting the workspace. Keep registration until deletion succeeds.
 *Done when:* refuse symlinks, traversal and unknown files. A blocked run collects as blocked.
@@ -229,7 +229,7 @@ processing, leaves no partial result marked collected and keeps remaining paths 
 
 **3.4b.1 Comparison engine (M).** Implement D6 in `tools/replay_comparison.py` using
 in-memory inputs. Compare questions by shared Q-ID and checks by kind, source, query
-or path, and purpose. Document the API for 3.4b.2 in the module.
+or path, and purpose. Document the API for 3.4b.2a in the module.
 *Done when:* `tools/tests/test_replay_comparison.sh` covers both types and the combined
 fixture. Re-asking an open question records one event with its original ID and the run's
 wording, even if the other type opened it or the run also lists it in its state. New IDs
@@ -238,8 +238,21 @@ An exact match wins over a compatible incomplete entry. The latter alone gives
 "comparability unknown", as does an unreadable catalog. A valid empty catalog or a known
 difference in every entry gives "new". Never infer missing fields.
 
-**3.4b.2 Integrate comparison with collected outputs (M).** Use 3.4b.1 on the outputs
-of 3.4a and the frozen inputs. Read the shared questions file and the type's own paths.
+**3.4b.2a Parse comparison inputs (M).** In `tools/replay_comparison_inputs.py`, parse
+file contents in memory for the 3.4b.1 engine. Document the API for 3.4b.2b. This work
+can proceed alongside 3.4a because the caller supplies the contents.
+*Done when:* `tools/tests/test_replay_comparison_inputs.sh` exercises D6 for observability,
+SRE and combined fixtures. Read the full shared input question index, the run's questions
+and its own state. Distinguish unchanged questions from re-asks. Preserve IDs, wording
+and order, deduplicate state mentions through the engine and allocate new IDs after both
+types' questions. Parse all four Would check columns and only explicit fields from the
+selected type's catalogs, including SRE inventory and `sre/stage-3-gap.md`. Test exact
+matches, compatible incomplete entries, precedence, known differences, unreadable and
+valid empty catalogs, and matches present only in the other type's catalog.
+
+**3.4b.2b Integrate comparison with collected outputs (M).** Read the outputs of 3.4a
+and the frozen inputs at the shared questions path and the type's own paths. Pass the
+contents to 3.4b.2a, run 3.4b.1 and publish the comparison results for 3.5.
 Use the ledger for the outcome even when notes disagree.
 *Done when:* the 3.4b.1 cases pass through collection for all three fixtures. Test exact,
 incomplete and unreadable SRE inputs in `sre/stage-3-gap.md`. A check found only in the
@@ -424,13 +437,14 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#169](https://github.com/bogomazov-us/observability-assessment/issues/169) · 3.3a Instructions and renderer | 2.3 | Merged · [#171](https://github.com/bogomazov-us/observability-assessment/pull/171) |
 | [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b Prepare integration | 3.1, 3.3a | Merged · [#191](https://github.com/bogomazov-us/observability-assessment/pull/191) |
 | [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b Lifecycle | 1.2a, 3.1 | Merged · [#192](https://github.com/bogomazov-us/observability-assessment/pull/192) |
-| [#194](https://github.com/bogomazov-us/observability-assessment/issues/194) · 3.2a Runner environment isolation | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b | Core · independent |
-| [#195](https://github.com/bogomazov-us/observability-assessment/issues/195) · 3.2b Prepared workspace integrity | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b | Core · independent |
-| [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c Integrate preflight with launch | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b, [#194](https://github.com/bogomazov-us/observability-assessment/issues/194) · 3.2a, [#195](https://github.com/bogomazov-us/observability-assessment/issues/195) · 3.2b | Waiting · coordinator (arno49) |
-| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c, [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b | Waiting |
+| [#194](https://github.com/bogomazov-us/observability-assessment/issues/194) · 3.2a Runner environment isolation | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b | Merged · [#197](https://github.com/bogomazov-us/observability-assessment/pull/197) |
+| [#195](https://github.com/bogomazov-us/observability-assessment/issues/195) · 3.2b Prepared workspace integrity | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b | Merged · [#198](https://github.com/bogomazov-us/observability-assessment/pull/198) |
+| [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c Integrate preflight with launch | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b, [#194](https://github.com/bogomazov-us/observability-assessment/issues/194) · 3.2a, [#195](https://github.com/bogomazov-us/observability-assessment/issues/195) · 3.2b | Merged · [#199](https://github.com/bogomazov-us/observability-assessment/pull/199) |
+| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c, [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b | In progress |
 | [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 Comparison engine | 5.4, 5.5 | Merged · [#183](https://github.com/bogomazov-us/observability-assessment/pull/183) |
-| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2 Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 | Waiting |
-| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2 | Waiting |
+| [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a Parse comparison inputs | [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 | In progress |
+| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1, [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a | Waiting |
+| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b | Waiting |
 | [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a Grouping algorithm | 4.1 | Merged · [#173](https://github.com/bogomazov-us/observability-assessment/pull/173) |
 | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 2.6, 4.1, 3.5, 4.2a | Waiting |
 | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a Adjudication engine | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1, [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a | Merged · [#184](https://github.com/bogomazov-us/observability-assessment/pull/184) |
