@@ -16,7 +16,8 @@ GitHub are taken from the section of the tagged version.
   snapshots lack the required reference evidence index and cannot be upgraded in place.
   See the [replay instructions](tools/replay.md) for setup, withdrawal and deletion.
 
-- **Review and measures.** Run `collect` after the worker finishes. In the sheets
+- **Review and measures.** Wait for the watchdog to finish. Run `collect` for
+  completed, blocked and failed runs. Stopped runs are discarded. In the sheets
   produced by `group`, record decisions and sample membership. Run `report` to publish
   the results. `harness-metrics.py` shows them under `replay` separately from the
   engagement's own measures. Agreement describes how closely a run reproduces the
