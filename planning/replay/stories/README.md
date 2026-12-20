@@ -88,7 +88,7 @@ input record of 2.5 (duplicate, unknown id, invalid type, missing field, creatio
 consumers' RM series: RM13 to RM15 for the sheet, RM16 (the input record's row checks, the same
 code) and RM17 (a contradiction) for the reference attribution record, RM18 (changed since the
 freeze) and RM19 (nothing frozen), RM20 and RM21 for writing. `prepare` and `group` are their
-first checks only (`eligibility_gate()`, `frozen_check()`), which stories 3.1 and 4.2b extend; the
+first checks only (`eligibility_gate()`, `frozen_check()`), which stories 3.1 and 4.2b.2 extend; the
 freeze is a `frozen` field of the manifest. From its review: RM22 and RS29 (the engagement lock
 `snapshot`, `eligibility` and `prepare` hold while they check and publish, so a freeze is written
 once and the two types' attributions are published one at a time; under it the retention check
@@ -157,7 +157,7 @@ on the fixtures and ground truth of 5.5; 2.2 ships for observability alone.
 
 **2.6 Freeze the reference evidence index (M).** Implement [D14](../03-architecture.md#frozen-reference-evidence-d14)
 after 1.2a. Publish the per-type ID index with the snapshot, bind it in manifest v3,
-update schemas and CLI documentation, and expose verified IDs for 4.2b.
+update schemas and CLI documentation, and expose verified IDs for 4.2b.2.
 *Done when:* all three fixtures verify offline, including both combined passes. An empty
 catalogue and an unavailable one give distinct outcomes. Test local ID collisions, absence
 of notes and query text, wrong type or commit, malformed, missing, linked and modified indexes.
@@ -273,7 +273,7 @@ through the real collect command with the comparison from 3.4b.2b.
 *Done when:* all three fixtures reproduce expected outcomes, per-type ledger entries,
 published outputs and comparison results without network access. Verify blocked outcomes,
 type isolation, collection status, workspace removal and worker termination. Preserve the
-collected input contract for 4.2b. Keep the full report checks in 5.6.
+collected input contract for 4.2b.2. Keep the full report checks in 5.6.
 
 ## Epic 4. Comparison
 
@@ -300,8 +300,16 @@ type's population, an SRE finding naming observability dimension 8 is grouped in
 with "model differs" where it applies, and an `E-` id from the other type's catalogs, or one a run
 defines that the input also defines, is `unresolved:` and joins nothing.
 
-**4.2b Integrate grouping with collected runs (S).** Use the verified 2.6 index for reference-local IDs. Extend the 2.4 frozen gate in `group`.
-Use the ledger and collected outputs from 3.5b with the 4.2a module. Publish deterministic
+**4.2b.1 Render per-run groups in memory (S).** Use 4.2a groups and 4.3a decision cells
+to render the Markdown for `groups/RUN-ID.md` for one assessment type, run and arm.
+Show findings, flags, unknown services, reference eligibility and verdict. Leave decision
+cells empty for each reference and each genuinely new replay finding.
+*Done when:* all shapes render deterministically under reordering, including three cells
+for a three-reference merge. Check exact membership on each side and isolation between
+types and runs. Keep file access in 4.2b.2 and decision read-back in 4.3b.
+
+**4.2b.2 Integrate grouping with collected runs (S).** Use the verified 2.6 index for reference-local IDs. Extend the 2.4 frozen gate in `group`.
+Use the ledger and collected outputs from 3.5b with 4.2a and the 4.2b.1 renderer. Publish deterministic
 groups separately by type, run and arm for 4.3b.
 *Done when:* missing or changed frozen inputs refuse. All three fixtures reproduce 4.2a's
 shapes, flags, provenance decisions and accounting under input reordering.
@@ -316,7 +324,7 @@ or duplicate decisions. Preserve unreviewed cells. Check deterministic results a
 isolation across sides, types and runs. Leave scoring to 4.4a.
 
 **4.3b Integrate the adjudication sheet (S).** Use 4.3a with the verified groups from
-4.2b. Render the sheet and read back decisions and sample membership for 4.4b.
+4.2b.2. Render the sheet and read back decisions and sample membership for 4.4b.
 *Done when:* cells of each kind, unreviewed entries and sampled IDs and counts round-trip
 for both types and the combined fixture. Keep types, arms and runs separate. Refuse
 invalid or duplicate decisions and verify the three-cell merge through the sheet.
@@ -453,13 +461,14 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c, [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b | Merged · [#202](https://github.com/bogomazov-us/observability-assessment/pull/202) |
 | [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 Comparison engine | 5.4, 5.5 | Merged · [#183](https://github.com/bogomazov-us/observability-assessment/pull/183) |
 | [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a Parse comparison inputs | [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 | Merged · [#203](https://github.com/bogomazov-us/observability-assessment/pull/203) |
-| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1, [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a | In progress |
-| [#204](https://github.com/bogomazov-us/observability-assessment/issues/204) · 3.5a Offline runner through launch | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c | In progress |
-| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5b Offline collection and comparison | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b, [#204](https://github.com/bogomazov-us/observability-assessment/issues/204) · 3.5a | Waiting |
+| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1, [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a | Merged · [#206](https://github.com/bogomazov-us/observability-assessment/pull/206) |
+| [#204](https://github.com/bogomazov-us/observability-assessment/issues/204) · 3.5a Offline runner through launch | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c | Merged · [#207](https://github.com/bogomazov-us/observability-assessment/pull/207) |
+| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5b Offline collection and comparison | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b, [#204](https://github.com/bogomazov-us/observability-assessment/issues/204) · 3.5a | [Live status](https://github.com/orgs/bogomazov-us/projects/1/views/2) |
 | [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a Grouping algorithm | 4.1 | Merged · [#173](https://github.com/bogomazov-us/observability-assessment/pull/173) |
-| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 2.6, 4.1, 3.5b, 4.2a | Waiting |
+| [#209](https://github.com/bogomazov-us/observability-assessment/issues/209) · 4.2b.1 Render per-run groups | [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a, [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | [Live status](https://github.com/orgs/bogomazov-us/projects/1/views/2) |
+| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b.2 Group collected runs | 2.4, 2.6, 4.1, 3.5b, 4.2a, [#209](https://github.com/bogomazov-us/observability-assessment/issues/209) · 4.2b.1 | [Live status](https://github.com/orgs/bogomazov-us/projects/1/views/2) |
 | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a Adjudication engine | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1, [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a | Merged · [#184](https://github.com/bogomazov-us/observability-assessment/pull/184) |
-| [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b Sheet integration | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b, [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Waiting |
+| [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b Sheet integration | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b.2, [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Waiting |
 | [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a Report engine | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Merged · [#189](https://github.com/bogomazov-us/observability-assessment/pull/189) |
 | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b Report integration | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b, [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a | Waiting |
 | [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b | Waiting |
