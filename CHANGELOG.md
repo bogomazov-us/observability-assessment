@@ -5,6 +5,12 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- **[Stage 4 replay](method/agent-replay.md)** now compares collected runs with
+  confirmed findings. Use `group` for human review, then `report` for agreement
+  and changes by harness version. Reports and harness metrics keep observability
+  and SRE separate, including in combined engagements. Draft and final packages
+  exclude replay paths, recorded stores and registered workspaces.
+
 - **Replay launch preflight (3.2)** checks the runner environment and prepared
   workspace before starting a worker. Launch now requires the site adapter and
   per-run network attestation. The run ledger records the result. See

@@ -33,7 +33,8 @@ The privacy checklist covers the data the engagement collects from the estate. T
 where an agent route sends it, and what is kept afterwards.
 
 Keeping evidence to [replay stage 4](agent-replay.md) requires separate written permission
-before a snapshot is taken. The replay has its own retention record and deletion inventory.
+before a snapshot is taken. One retention record and deletion inventory cover
+the engagement. Replay and report each authorised assessment type separately.
 
 ## Where the decision sits
 

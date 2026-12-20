@@ -1,22 +1,11 @@
 # Replay
 
-`tools/replay.py` will replay a confirmed stage 4 under a new harness version and compare the
-result with the confirmed findings ([backlog](../backlog.md) 33, in progress). A replay
-processes client data, so every subcommand that does starts with the retention check below.
-This version has that check, `snapshot`: the boundary checks, then the snapshot, the reference
-and the manifest, for either assessment type, observability or SRE (D13), `read_manifest()`,
-which every later command reads a manifest with, `verify`, which checks a type's snapshot in
-the store against its manifest, and the eligibility sheet (story 2.4): `eligibility` writes it,
-`prepare` checks it and freezes it at its first run, and `group` refuses when it changed since.
-Story 3.1 adds a run to `prepare`: with `--arm` it assigns a run id, registers and makes the
-run's workspace, and appends the run to the type's run ledger ([Prepare](#prepare)). `group` writes one
-adjudication sheet per completed, collected run. Story 1.2a adds the deletion side: `withdraw`, which records a
-withdrawal so that no copy of the record authorizes processing again, the deletion inventory
-(`replay/inventory.yml`), `reauthorize`, which records that the retained data passes to a later
-decision, `register_workspace()`, which `prepare --arm` calls before it copies client
-data into a workspace, and `purge-check`, which lists what to delete, checks what it can see and
-records the confirmation ([Withdrawal and deletion](#withdrawal-and-deletion)). [Runner lifecycle](#runner-lifecycle) covers
-launch, the watchdog and stopping runs of both types.
+Use `tools/replay.py` to [replay a confirmed stage 4](../method/agent-replay.md).
+Commands that process client data first check the engagement's retention record.
+Use `--assessment` to select one type (default observability). Even in a combined
+engagement, prepare, launch, collect, group and report each type separately.
+See [Runner lifecycle](#runner-lifecycle) for the required site adapter.
+[Stop and deletion checks](#withdrawal-and-deletion) remain available after permission ends.
 
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
@@ -27,8 +16,10 @@ tools/replay.py verify [--assessment observability|sre] [--repo DIR] [--decision
 tools/replay.py eligibility [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py prepare [--assessment observability|sre] [--repo DIR] [--decisions FILE]
                         [--arm baseline|candidate --kit-commit C --runner DIR [--kit DIR]]
-tools/replay.py group [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py launch ARM-N --attest-model-only [--assessment observability|sre] [--repo DIR] [--decisions FILE] [--kit DIR]
+tools/replay.py collect ARM-N [--assessment observability|sre] [--repo DIR] [--decisions FILE] [--kit DIR]
+tools/replay.py group [--assessment observability|sre] [--repo DIR] [--decisions FILE]
+tools/replay.py report [--assessment observability|sre] [--repo DIR] [--decisions FILE]
 tools/replay.py stop [--repo DIR]
 tools/replay.py withdraw D-NN [--repo DIR] [--decisions FILE]
 tools/replay.py reauthorize D-NN [--repo DIR] [--decisions FILE]

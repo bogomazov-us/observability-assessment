@@ -155,6 +155,7 @@ solely to [compare specified harness versions on the same stage 4 evidence].
 As an exception to the repository rule above, only the replay copies authorised
 here may be kept outside the repository, in the agreed store and processing
 environment and subject to the retention and deletion terms below.
+Replay copies and reports are excluded from draft and final client packages.
 Record this permission in the decision register and the
 [replay retention record](../method/agent-replay.md).
 
@@ -164,7 +165,7 @@ Record this permission in the decision register and the
 | Assessment types (`assessments`) | [observability, sre or both, run and reported separately] |
 | Shared context (`cross_type_context`) | [true / false]. A combined assessment requires both types or explicit permission to use the other type's findings and state metadata for context and attribution only. |
 | Data (`data_categories`) | [list, including any shared context, outputs and logs] |
-| Store (`store`) | [absolute path outside the engagement repository] |
+| Store (`store`) | [absolute path, neither inside the engagement repository nor containing it] |
 | Processing (`environment`, `model_provider`) | [isolated environment], [approved provider] |
 | Responsible person (`responsible`) | [name] |
 | Retention (`delete_by`) | [start date] through [YYYY-MM-DD, inclusive, UTC] |

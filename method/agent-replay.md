@@ -4,10 +4,10 @@
 on the same evidence after a person has confirmed stage 4. **Read it when:** deciding
 whether to keep a snapshot with the client's permission, before the evidence is deleted.
 
-**Available now.** The [replay tool](../tools/replay.md) checks retention, takes and
-verifies a snapshot, records the reference and checks eligibility. It also records
-withdrawal and helps check deletion. The isolated runs, automatic stopping, comparison
-and reporting described below are planned. The checks alone cannot run a comparison.
+Use the [replay tool](../tools/replay.md) from the kit with `--repo DIR` pointing to
+the engagement repository. For each type-specific command, pass
+`--assessment observability` (the default) or `--assessment sre`. A combined
+engagement needs a separate cycle for each type you have permission to replay.
 
 ## Before keeping a copy
 
@@ -40,26 +40,39 @@ Check that the categories cover both. Permission for both types covers this use.
 With permission for one type only, require explicit consent to shared context.
 That consent alone never permits a run of the other type.
 
-Keep replay copies in the approved store, outside git. Only control records such as
-the manifest, retention record and deletion inventory belong in the engagement
-repository. Exclude replay material from client deliveries.
+Run `retention` to check the record. Keep snapshots, references, outputs and reports
+in the approved store outside git. Use temporary workspaces in the approved runner.
+Commit only replay control records under `replay/`, including the retention record,
+inventory, manifests and run ledgers.
+
+The [delivery build](report.md) protects `replay/`, the recorded store and all stores
+and workspaces in the inventory, even for drafts. It checks both committed and working
+records. Original deliverables still belong in the package even if a snapshot contains
+identical copies. Never copy replay results into a deliverable.
 
 ## What to freeze
 
-For each type separately, use its state file and record two commits and the reason
-for each. Take the inputs from the last commit before drafting began, including the
+Choose two commits for the selected type and record a reason for each. Take the
+inputs from the last commit before drafting began, including the
 confirmed work of stages 1 to 3. Keep the confirmation that closed that same stage 4
 as the reference, out of the agent's reach. A finding already supplied at the start
 cannot count as a discovery. In a combined engagement, use the stage that produced
 the finding to assign it, even when its Model line names both types.
 
+Run `snapshot` with the commits and reasons. For a combined input, if the command
+lists findings that history cannot attribute, complete the [input attribution
+record](../tools/replay.md#snapshot) and retry. Run `verify` to check the stored
+files against the manifest, then `eligibility` to generate the sheet. For a combined
+reference, complete the [reference attribution record](../tools/replay.md#eligibility)
+alongside the sheet.
+
 Before seeing any run, a person marks each reference finding eligible if the snapshot
 supports it, unavailable if it depends on a later read, or uncertain if they cannot
 tell. For example, a gap visible only in a query run during stage 4 is unavailable.
-Freeze that sheet for both versions. Each type has its own snapshot, reference,
+Run `prepare` to freeze the sheet for both versions. Each type has its own snapshot, reference,
 eligibility sheet, runs and report. Never pool results across types or engagements.
 
-## How the planned comparison works
+## How to run the comparison
 
 Run the original harness (baseline) and the proposed version (candidate) with the
 same snapshot, model settings, workspace layout and review rules. Before each run,
@@ -69,9 +82,22 @@ reviews or verdicts, no client code checkout, credentials, client tool servers o
 remotes. Allow network access only to the approved model endpoint. Record what the
 agent would ask an owner or check live. Send no questions and perform no live checks.
 
-Start with three runs per version. Show each value, median and range and the change
-between versions. Count blocked, failed and stopped runs separately. Only completed
-runs contribute to agreement. Without a runnable baseline, label the result
+Start with three runs per version. Repeat these steps for each run.
+
+1. Use `prepare --arm baseline` or `prepare --arm candidate` with `--kit-commit` and
+   `--runner`. Keep the assigned run id, for example `candidate-1`.
+2. Configure the [site adapter](../tools/replay.md#site-adapter) to isolate the worker.
+   Verify network access yourself before using `launch candidate-1 --attest-model-only`
+   with the assigned id. The tool checks the workspace and environment before launch.
+   It does not test network access.
+3. Wait for the watchdog to finish. Use `collect` with the same id for completed,
+   blocked and failed runs. A stopped run is discarded.
+
+After collection, run `group` to create the review sheets for completed runs. Edit
+only Decision and Sample. Then run `report` to write `stage-4/report.md` for
+observability or `sre/stage-4/report.md` for SRE inside the store. Review each value,
+median, range and change between versions. Count blocked, failed and stopped runs
+separately. Only completed runs contribute to agreement. Without a runnable baseline, label the result
 "historical agreement under restricted evidence". No difference can then be
 attributed to the harness version.
 
@@ -86,13 +112,15 @@ and support for new findings separately.
 Agreement measures how much of the reference can be reproduced with frozen evidence.
 It cannot tell whether the reference was complete, whether a new finding is correct
 or whether a client would accept a draft. Keep it separate from the engagement's
-review figures and the harness acceptance target.
+review figures and the harness acceptance target. [Harness metrics](../tools/harness-metrics.md#replay)
+show replay results separately for each assessment type.
 
 ## When permission ends
 
 On withdrawal or expiry, stop all active runs for both types, collect no further
-output and start no more processing. The responsible person must arrange the stop
-even where there is no automatic stop.
+output and start no more processing. Run `tools/replay.py stop` and verify the stop
+even if the watchdog has already detected the loss of permission. The command
+covers both types and lists discarded workspaces for deletion.
 
 On withdrawal, record the decision in the register and immediately follow the
 [withdrawal procedure](../tools/replay.md#withdrawal-and-deletion). Run
@@ -100,7 +128,8 @@ On withdrawal, record the decision in the register and immediately follow the
 records the withdrawal in `replay/inventory.yml` before updating `withdrawn_ref`
 in `replay/retention.yml`. Do not edit that field by hand.
 
-Use the deletion inventory to account for the store, every workspace, logs, caches,
-backups and provider copies. Delete under the agreed terms, check the locations
-the tool can see and obtain confirmation for the others. Record who confirmed
-deletion and when. The original engagement records follow their own retention terms.
+Run `purge-check` to list stores and workspaces. Arrange deletion under the agreed
+terms, including logs, caches, backups and provider copies. Obtain confirmation for
+copies the tool cannot check. Use `purge-check --confirm --attested-by NAME` with
+the required attestations to record deletion. The command never deletes files.
+The original engagement records follow their own retention terms.
