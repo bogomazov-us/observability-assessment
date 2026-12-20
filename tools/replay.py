@@ -1092,7 +1092,7 @@ COMMIT_ID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 # Where each class goes: the snapshot (the agent sees it), the reference (never), or nowhere.
 # unattributed_finding in the snapshot is a finding at the input a person attributed `unresolved`:
 # given to the run as context, in neither population (architecture, "Attribution records").
-SNAPSHOT_CLASSES = ("confirmed_output", "register", "state", "supplied_finding", "context_finding",
+SNAPSHOT_CLASSES = ("confirmed_output", "register", "facts_ledger", "state", "supplied_finding", "context_finding",
                     "unattributed_finding")
 LEFT_OUT_CLASSES = ("process_record", "not_an_input", "other_type")
 REFERENCE_CLASS = "reference_finding"
@@ -1806,22 +1806,29 @@ def facts_allowed(path, state, assessment):
     """A custom ledger cannot claim a workspace control or an artifact of either type."""
     if not is_git_path(path):
         return False
-    path, state = path.casefold(), state.casefold()
-    if (path in (state, REGISTER) or posixpath.basename(path) == STATE_NAME
-            or path.split("/")[0] in (KIT_DIR, INSTRUCTIONS.casefold(), "replay")):
-        return False
+    path, state = (unicodedata.normalize("NFC", p).casefold() for p in (path, state))
     work = posixpath.dirname(state)
     if assessment == "sre":
         work = posixpath.dirname(work)
-    rel = path.removeprefix(work + "/") if work else path
-    if assessment == "observability" and under(rel, "sre"):
+
+    # Reserve both directions. A ledger cannot turn an output file into a
+    # directory, or occupy a directory that must hold a future output.
+    def overlaps(other):
+        return under(path, other) or under(other, path)
+
+    if any(overlaps(p) for p in (state, KIT_DIR, INSTRUCTIONS.casefold(), "replay")):
         return False
-    patterns = ("findings", "findings/", "owner-questions.md")
+    if STATE_NAME in path.split("/"):
+        return False
+    protected = {"findings", "owner-questions.md", "risks.md", REGISTER}
+    if assessment == "observability":
+        protected.add("sre")
     for lay in LAYOUTS.values():
-        patterns += lay["stage_4_work"] + lay["process_records"]
+        # The stage 4 review prefix is already covered by its reviews folder.
+        protected.update(p.rstrip("/") for p in lay["process_records"] + lay["stage_4_work"])
         for outputs in lay["confirmed_outputs"].values():
-            patterns += outputs
-    return not any(matches(rel, pattern) for pattern in patterns)
+            protected.update(p.rstrip("/") for p in outputs)
+    return not any(overlaps(p) or overlaps(posixpath.join(work, p)) for p in protected)
 
 
 def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(False, False), store=None):
@@ -1865,9 +1872,9 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
     unsafe_found = {x.rule for x in out[n_out:]}
     facts = lay["facts"]
     if facts != LAYOUTS[assessment]["facts"] and at_a is not None:
-        if (not facts_allowed(facts, held.state, assessment) or under(facts, register)
-                or facts in named_reviews(g, a, at_a)
-                or facts.casefold() == register.casefold()):
+        if (not facts_allowed(facts, held.state, assessment) or register.casefold() == LAYOUTS[assessment]["facts"]
+                or under(facts.casefold(), register.casefold()) or under(register.casefold(), facts.casefold())
+                or facts in named_reviews(g, a, at_a)):
             out.append(Refusal("snapshot", "RS13", f"--facts {facts!r} conflicts with a protected path"))
 
     placeholder = own(findings + ".gitkeep")
@@ -1967,7 +1974,9 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
                 return "other_type"
         if p == held.state:
             return "state"
-        if p == lay["facts"] or under(p, register):
+        if p == facts and facts != LAYOUTS[assessment]["facts"]:
+            return "facts_ledger"
+        if p == facts or under(p, register):
             return "register"
         if r is None:
             return "not_an_input"
@@ -2785,10 +2794,16 @@ def manifest_refusals(m, assessment):
             if len(out) == n:
                 good[part].append((label, e))
     snap, refs = good["snapshot.files"], good["reference_findings.files"]
-    facts = m.get("facts", "facts.md")
-    if (not is_git_path(m.get("state")) or not facts_allowed(facts, m["state"], assessment)
-            or not any(e["path"] == facts and e["class"] == "register" for _, e in snap)):
-        bad("facts must name the snapshot's facts register")
+    # Standard v3 ledgers keep their register class. A custom path and the
+    # dedicated entry must identify each other, even with a custom --decisions.
+    ledgers = [e["path"] for _, e in snap if e["class"] == "facts_ledger"]
+    default_ledger = any(e["path"] == "facts.md" and e["class"] == "register" for _, e in snap)
+    if "facts" in m:
+        if (default_ledger or ledgers != [m["facts"]] or m["facts"] == "facts.md"
+                or not is_git_path(m.get("state")) or not facts_allowed(m["facts"], m["state"], assessment)):
+            bad("facts must name the unique custom facts ledger")
+    elif ledgers or not default_ledger:
+        bad("facts must name a custom ledger when the default facts register is absent")
     for label, e in snap:
         if "input" in commits and e["commit"] != commits["input"]:
             bad(f"{label}: commit {e['commit']} is not the input commit: a snapshot file is read at the input")

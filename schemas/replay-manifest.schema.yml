@@ -107,7 +107,7 @@ properties:
           required: [path, class, sha256, commit]
           properties:
             path: {$ref: '#/definitions/path'}
-            class: {enum: [confirmed_output, register, state, supplied_finding, context_finding, unattributed_finding]}
+            class: {enum: [confirmed_output, register, facts_ledger, state, supplied_finding, context_finding, unattributed_finding]}
             id: {$ref: '#/definitions/finding_id'}
             creation_commit: {$ref: '#/definitions/commit'}
             provenance: {$ref: '#/definitions/provenance'}

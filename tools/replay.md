@@ -266,7 +266,8 @@ cannot name.
 | `context_finding` | combined only: a finding at the input the other type's stage 4 produced, or a person attributed to it | the same | snapshot, never supplied, never in the reference |
 | `unattributed_finding` | combined only: at the input, a finding a person attributed `unresolved`; new at the reference, one the history leaves unattributed | the same | snapshot (input) or reference (new at the reference) |
 | `state` | the state file | `sre/engagement-state.yml` | snapshot |
-| `register` | `facts.md` (or `--facts`) and the decision register (`decisions.md`, or `--decisions`) at the root; `owner-questions.md` | the same files, shared | snapshot |
+| `facts_ledger` | custom `--facts` path only | the same file, shared | snapshot |
+| `register` | `facts.md` and the decision register (`decisions.md`, or `--decisions`) at the root; `owner-questions.md` | the same files, shared | snapshot |
 | `confirmed_output` | `inventory.md`, `scan.md`, `exports/` (stage 1); `spec/observability-spec.yml`, `stage-2-notes.md` (2); `stage-3-gap.md` (3) | `sre/inventory.md`, `sre/service-catalogue.md`, `sre/baseline.md`, `sre/exports/` (1); `sre/targets/`, `sre/target-model.md` and the catalogue's tiers (2); `sre/stage-3-gap.md` (3) | snapshot |
 | `process_record` | the other files under `progress/` and `reviews/` | the other files under `sre/progress/` and `sre/reviews/` | nowhere, listed in the manifest |
 | `other_type` | combined only: everything under `sre/`, and the files the SRE state names in its reviews; at the reference, a finding SRE stage 4 produced | combined only: the observability state file, outputs, stage 4 work, progress logs and reviews, and the files its state names; at the reference, a finding observability stage 4 produced | nowhere, listed in the manifest |
@@ -299,10 +300,13 @@ architecture does not list among stage 4's inputs. "Left out" is a class the man
 required file that is missing is a refusal (RS13), never left out. For a ledger outside the default location,
 pass `--facts records/facts.md` to `snapshot`. Give the exact Git path relative to the repository
 root at the input commit. Absolute paths, traversal, workspace controls, reviews and other
-protected artifacts refuse. Replay never searches for an alternative ledger.
+protected artifacts refuse. This includes `risks.md`, files nested below a reserved
+file path and directories needed for stage 4 outputs. Replay never searches for an
+alternative ledger.
 
 Version 3 manifests omit `facts` for the default `facts.md`. A custom path is recorded in
-`facts` and must identify a snapshot register. Later commands use that manifest. Both arms
+`facts` and must match the only snapshot entry of class `facts_ledger`. A decision
+register cannot serve as that entry. Later commands use that manifest. Both arms
 receive the verified file read-only at its original path and the custom path in `CLAUDE.md`.
 
 **Review files** belong to the state file that names them, before any pattern: the kit finds a
