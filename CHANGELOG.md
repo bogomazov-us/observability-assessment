@@ -5,6 +5,8 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+## 0.24.1 — 2026-12-20
+
 - **[Replay](tools/replay.md)** accepts a custom facts ledger with `snapshot --facts PATH`,
   empty `findings/.gitkeep` files and numbered evidence catalogues with a short introduction.
   Historical SRE runs use the references available in v0.16.0 and recognize the dimension
