@@ -867,6 +867,19 @@ reference verdicts and blank decision cells. Publication is atomic per run. Reru
 Finish collecting both arms before filling in decisions. Keep the sheets inside the
 store under the same retention and deletion rules as the runs.
 
+Edit only the **Decision** and **Sample** cells in the generated Markdown. Keep the
+row order, formatting and finding text intact. For each row, type one value from
+**Choices** without backticks. Leave Decision blank for an unanswered row. An
+explicit `not_reviewed` is recorded separately where offered. For a refuted claim,
+choose `claim_repeated` or `claim_not_repeated` if you reviewed it.
+
+Sample starts at `yes` for every row. To review a subset, set Sample to `no` and
+leave Decision blank on every excluded row. Selected rows count toward the sample
+even when unanswered. Older sheets without Sample select every row. The reader
+records the sample size and each selected finding by assessment, run, side and ID.
+Review each reference in a merge separately. A new replay finding can have the
+same ID as a reference and has its own decision.
+
 ```yaml
 # STORE/sre/stage-4/eligibility.yml, filled
 assessment: sre

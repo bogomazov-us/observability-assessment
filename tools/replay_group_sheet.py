@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Render groups/RUN-ID.md in memory for Replay 4.2b.1 (#209).
+"""Render and read groups/RUN-ID.md in memory.
 
 Call render_group_sheet once per verified completed run and assessment, including
 each type separately in a combined engagement. Pass group_findings output and
@@ -7,14 +7,14 @@ the original Markdown texts keyed by exactly the IDs used for grouping on each
 side (exclude context). Pass frozen eligibility and verdicts by reference ID
 and the manifest's supplied IDs, including dropped findings.
 
-The caller owns verification, reading and publication. For #155 each Decision
+The caller owns verification, reading and publication. Each Decision
 column belongs to the assessment and run above and the side and ID in its row.
 Only rows returned by adjudicate get a decision. No answer is preselected.
 """
 from collections.abc import Iterable, Mapping, Set
 import re
 
-from replay_adjudication import adjudicate
+from replay_adjudication import Decision, Review, adjudicate
 from replay_grouping import Group, check_accounting
 
 
@@ -37,6 +37,18 @@ def render_group_sheet(assessment: str, run: str, arm: str, groups: Iterable[Gro
                        eligibility: Mapping[str, str], verdicts: Mapping[str, str],
                        supplied_ids: Set[str]) -> str:
     """Return deterministic Markdown or raise ValueError on inconsistent membership or metadata."""
+    lines, _ = _template(assessment, run, arm, groups, reference, replay, eligibility, verdicts, supplied_ids)
+    return "\n".join(lines)
+
+
+_HEADER = "| Side | Finding | Choices | Decision |"
+_RULE = "| --- | --- | --- | --- |"
+
+
+def _template(assessment, run, arm, groups, reference, replay, eligibility, verdicts, supplied_ids):
+    # Only renderer-owned positions can be edited. Even a complete table inside
+    # a fenced finding remains literal text.
+    positions = {}
     groups = tuple(groups)
     check_accounting(groups, reference, replay)
     if (arm not in ("baseline", "candidate") or not isinstance(run, str)
@@ -66,11 +78,49 @@ def render_group_sheet(assessment: str, run: str, arm: str, groups: Iterable[Gro
                 metadata = ["Supplied: " + ("yes" if fid in supplied_ids else "no")]
                 if side == "reference":
                     metadata.extend([f"Eligibility: {_token(eligibility[fid])}", f"Verdict: {_token(verdicts[fid])}"])
-                lines.extend([" · ".join(metadata), "", _literal(texts[fid]), ""])
+                lines.extend([" · ".join(metadata), "", *_literal(texts[fid]).split("\n"), ""])
                 cell = cells.get((side, fid))
                 if cell:
                     choices = ", ".join(map(_token, cell.choices))
-                    rows.append(f"| {side} | {_token(fid)} | {choices} |  |")
+                    rows.append((cell.key, f"| {side} | {_token(fid)} | {choices} |"))
         if rows:
-            lines.extend(["| Side | Finding | Choices | Decision |", "| --- | --- | --- | --- |", *rows, ""])
-    return "\n".join(lines)
+            lines.extend([_HEADER + " Sample |", _RULE + " --- |"])
+            for key, prefix in rows:
+                positions[len(lines)] = key, prefix
+                lines.append(prefix + "  | yes |")
+            lines.append("")
+    return lines, positions
+
+
+def parse_group_sheet(text: str, *, assessment, run, arm, groups, reference, replay,
+                      eligibility, verdicts, supplied_ids) -> Review:
+    """Use verified render arguments. Reject all changes outside decision and sample cells."""
+    groups = tuple(groups)
+    expected, positions = _template(assessment, run, arm, groups, reference, replay,
+                                    eligibility, verdicts, supplied_ids)
+    actual = text.split("\n")
+    if len(actual) != len(expected):
+        raise ValueError("missing or extra group sheet lines")
+    # Original #209 sheets have no Sample column. Check the first real
+    # header and require a consistent layout across the entire sheet.
+    legacy = positions and actual[min(positions) - 2] == _HEADER
+    decisions, sample = [], []
+    for index, (key, prefix) in positions.items():
+        if legacy and expected[index - 2] == _HEADER + " Sample |":
+            expected[index - 2:index] = [_HEADER, _RULE]
+        row = actual[index]
+        fields = row[len(prefix):].split("|")
+        if not row.startswith(prefix) or len(fields) != (2 if legacy else 3) or fields[-1]:
+            raise ValueError(f"invalid decision row at line {index + 1}")
+        selected = "yes" if legacy else fields[1].strip()
+        if selected not in ("yes", "no"):
+            raise ValueError(f"invalid sample choice at line {index + 1}")
+        if selected == "yes":
+            sample.append(key)
+        value = fields[0].strip()
+        if value:
+            decisions.append(Decision(key, value))
+        expected[index] = row
+    if actual != expected:
+        raise ValueError("group sheet differs from verified run")
+    return adjudicate(assessment, run, groups, verdicts, supplied_ids, decisions=decisions, sample=sample)

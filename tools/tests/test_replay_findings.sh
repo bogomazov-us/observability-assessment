@@ -307,7 +307,16 @@ def check_side(repo, store, kind):
             {fid: read(reader.entries[fid]) for fid in selected}, {fid: outputs[fid] for fid in found},
             {fid: truth[fid]["eligibility"] for fid in selected}, {fid: truth[fid]["verdict"] for fid in selected},
             set(manifest["input"]["supplied"]))
-    command("group")
+    verified = {}
+    verify = replay_group.verified_runs
+
+    def capture(*args):
+        items = verify(*args)
+        verified.update({item["run"]: item for item in items})
+        return items
+
+    with patch.object(replay_group, "verified_runs", capture):
+        command("group")
     groups = stage / "groups"
     assert {path.stem: path.read_text() for path in groups.iterdir()} == expected
     original = replay_group.collect._published
@@ -351,6 +360,35 @@ def check_side(repo, store, kind):
     ledger.with_suffix(".aside").rename(ledger)
     command("group")
     assert target.read_text() == expected["candidate-1"]
+    for name, item in verified.items():
+        path = groups / (name + ".md")
+        blank = replay_group.read_review(str(store), {}, item)
+        assert all(c.selected and c.value is None for c in blank.cells)
+        assert {c.key.finding for c in blank.cells if c.supplied} == set(manifest["input"]["supplied"])
+        if not sre and name == "candidate-1":
+            merge = [c for c in blank.cells if c.group.shape == "merge"]
+            assert [(c.key.finding, c.kind) for c in merge] == [
+                ("F-003", "reference"), ("F-004", "reference"), ("F-005", "refuted")]
+        if combined and name == "baseline-1":
+            assert {c.key.side for c in blank.cells if c.key.finding == "F-013"} == {"reference", "replay"}
+        edited = expected[name]
+        for cell in blank.cells:
+            key = cell.key
+            assert (key.assessment, key.run) == (t, name)
+            prefix = f"| {key.side} | `{key.finding}` | "
+            choices = ", ".join(f"`{choice}`" for choice in cell.choices)
+            row = prefix + choices + " | "
+            answer = " | no |" if cell.supplied else cell.choices[0] + " | yes |"
+            edited = edited.replace(row + " | yes |", row + answer, 1)
+        path.write_text(edited)
+        review = replay_group.read_review(str(store), {}, item)
+        assert review.sample == tuple(c.key for c in blank.cells if not c.supplied)
+        assert review.sample_count == len(review.sample)
+        assert all(c.value == (None if c.supplied else c.choices[0]) for c in review.cells)
+        if name == "candidate-1":
+            refuse("leaving existing decisions untouched")
+            assert path.read_text() == edited
+        path.write_text(expected[name])
     print("✓", repo.name, t, "reference and collected runs")
 
     if repo.name == "observability":

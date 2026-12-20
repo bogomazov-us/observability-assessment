@@ -11,7 +11,7 @@ import replay as r
 import replay_collect as collect
 import replay_lifecycle as life
 from replay_findings import FindingReader
-from replay_group_sheet import render_group_sheet
+from replay_group_sheet import parse_group_sheet, render_group_sheet
 from replay_grouping import group_findings
 from replay_lifecycle import LifecycleError
 
@@ -115,6 +115,22 @@ def verified_runs(retention, manifest, seen, tick):
                            reference=texts, replay={fid: outputs[fid] for fid in found},
                            eligibility=eligibility, verdicts=verdicts, supplied_ids=set(manifest["input"]["supplied"])))
     return result
+
+
+def read_review(store, seen, item):
+    """Under the same lock, pass one verified_runs item. Return Review for Run.review."""
+    folder = r.store_folder(item["assessment"]) + "/groups"
+    name = item["run"] + ".md"
+    base = f"{store}/{folder}"
+    with collect._folder(base, seen) as fd:
+        st, why = r.entry_in(fd, name)
+        if why or st is None or not stat.S_ISREG(st[2]):
+            raise LifecycleError(f"missing or unsafe group sheet: {folder}/{name}")
+        data = collect._read(base, name, seen, st[:2])
+    try:
+        return parse_group_sheet(data.decode(), **item)
+    except ValueError as exc:
+        raise LifecycleError(f"invalid group sheet {folder}/{name}: {exc}") from exc
 
 
 def publish(a, retention, manifest, seen, today):
