@@ -81,7 +81,8 @@ for f in "${TRACKED[@]}"; do
   [[ "$f" == .github/* ]] && continue
   # Planning documents for work in progress are not kit pages.
   [[ "$f" == planning/* ]] && continue
-  printf '%s\n' "${KIT_FILES[@]}" | grep -qx -- "$f" || { echo "  not in scripts/files.sh: $f"; miss=1; }
+  # Read the full list. Early grep exit can send printf SIGPIPE under pipefail.
+  printf '%s\n' "${KIT_FILES[@]}" | grep -Fx -- "$f" >/dev/null || { echo "  not in scripts/files.sh: $f"; miss=1; }
 done
 for f in "${KIT_FILES[@]}"; do [[ "$f" == "PART: "* ]] || [ -f "$f" ] || { echo "  listed but missing: $f"; miss=1; }; done
 [ $miss -eq 0 ] && ok "build list matches files" || fail "build list out of sync"
