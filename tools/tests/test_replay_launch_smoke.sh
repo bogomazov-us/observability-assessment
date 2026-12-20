@@ -21,4 +21,9 @@ printf '# Fixture\n\n| Author | Version | Licence |\n|---|---|---|\n| Fixture | 
 git -C "$kit" init -q -b main
 git -C "$kit" add -A
 git -C "$kit" commit -qm fixture
+git -C "$kit" tag baseline
+sed 's/0.23.0/0.24.0+5e1f0aa/' "$kit/README.md" >"$kit/candidate"
+mv "$kit/candidate" "$kit/README.md"
+git -C "$kit" commit -qam candidate
+git -C "$kit" tag candidate
 PYTHONPATH=tools python3 -B tools/tests/check_replay_launch.py "$T"
