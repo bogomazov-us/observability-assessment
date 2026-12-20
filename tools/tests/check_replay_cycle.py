@@ -141,7 +141,13 @@ def check_run(text, truth, run, stub, expected):
         section = text.split(f"#### {key.capitalize()} findings\n")[1].split("####")[0]
         for status in ("kept", "dropped", "changed"):
             wanted = [fid for fid, value in run.get(key, {}).items() if value == status]
-            assert f"- {status.capitalize()} {ids(wanted)}" in section
+            prefix = f"- {status.capitalize()} "
+            values = [line[len(prefix):] for line in section.splitlines() if line.startswith(prefix)]
+            if status == "changed" and wanted:
+                assert all(" — " in value for value in values)
+                assert [value.split(" — ", 1)[0] for value in values] == [ids([fid]) for fid in sorted(wanted)]
+            else:
+                assert values == [ids(wanted)], (key, status, values)
     models = Counter(f.get("model", "observability") for f in truth["findings"].values() if "verdict" in f)
     models.pop(None, None)
     replay_models = Counter()
