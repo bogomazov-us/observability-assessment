@@ -45,7 +45,18 @@ def _visible(text):
 
 
 def _rows(lines, first):
-    for head, width, start, rows in recordcheck.batch_tables(lines):
+    # Markdown permits either outer pipe to be absent. Normalize before
+    # batch_tables so a missing pipe cannot silently terminate the table.
+    normalized = []
+    for line in lines:
+        text = line.strip()
+        if re.search(r"(?<!\\)\|", text):
+            if not text.startswith("|"):
+                text = "|" + text
+            if not text.endswith("|") or text.endswith("\\|"):
+                text += "|"
+        normalized.append(text)
+    for head, width, start, rows in recordcheck.batch_tables(normalized):
         head = [_plain(name) for name in head]
         if head[0] not in first:
             continue
@@ -138,7 +149,10 @@ def _check(fields, command=None):
                 # A code span delimits the exact path, even if it has no
                 # extension. Sentence punctuation outside it is not part of it.
                 value = path[1] or path[2].rstrip(".")
-                if (path[1] or "/" in value or "." in value or value.isupper()) and not re.fullmatch(r"\d+/\d+", value):
+                # A single explicit operand can also be a bare filename.
+                tail = fields["method"][path.end():].strip()
+                explicit_path = path[1] or "/" in value or "." in value or not tail
+                if value and explicit_path and not re.fullmatch(r"\d+/\d+", value):
                     query = value
     return Check(kind, source, query or command, purpose)
 
@@ -204,10 +218,19 @@ def _catalog(text):
             if not re.fullmatch(r"E-[0-9]+", eid):
                 raise ValueError(f"Malformed evidence ID at line {n}")
             entries[n] = _check(row)
+    catalog_depth = None
     for n, line in enumerate(lines, 1):
-        if re.match(r"^#+ .*\bevidence catalog(?:ue)?\b", line, re.I):
-            present = True
-        if re.match(r"^#{2,4} E-\d+\b", line):
+        heading = re.match(r"^\s*(#+)\s+(.+)", line)
+        if heading:
+            depth = len(heading[1])
+            if catalog_depth and depth <= catalog_depth:
+                catalog_depth = None
+            if re.search(r"\bevidence catalog(?:ue)?\b", heading[2], re.I):
+                present = True
+                catalog_depth = depth
+            elif catalog_depth and not re.match(r"^#{2,4} E-\d+(?:\s|$|:)", line):
+                raise ValueError(f"Malformed catalog heading at line {n}")
+        if re.match(r"^#{2,4} E-\d+(?:\s|$|:)", line):
             end = next((i for i in range(n, len(lines)) if lines[i].startswith("#")), len(lines))
             entries[n] = _heading("\n".join(raw[n:end]))
         if n not in entries and re.match(r"^\s*(?:#+\s+|\|\s*)[`*]*E(?:-|\s*\d)", line, re.I):

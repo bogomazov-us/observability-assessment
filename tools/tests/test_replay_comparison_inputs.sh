@@ -98,6 +98,8 @@ notes = r"""## Would check
 | code read | repo | src/a.py | find retries |
 """
 checks = would_checks(notes)
+assert would_checks(notes.replace("count errors |", "count errors")) == checks
+assert would_checks("\n".join(line.strip("|") for line in notes.splitlines())) == checks
 assert checks == (Check("query", "logs", "count(x) | sort", "count errors"),
                   Check("code read", "repo", "src/a.py", "find retries"))
 empty = "## Evidence catalog\n"
@@ -138,15 +140,16 @@ for kind in ("observability", "sre"):
     assert compare(partial.replace("export", "query over 1/2 of requests"), empty) == (unknown, "new")
     for method in ("code read in `src/a.py`", "code read of `src/a.py`.", "code read of src/a.py."):
         assert compare(table.replace("code read of src/a.py", method), empty) == ("new", "not new")
-    for bad_id in ("E001", "E-abc", "E 001"):
+    for bad_id in ("E001", "E-abc", "E 001", "E_001", "E–001", "broken"):
         assert compare(partial.replace("E-101", bad_id), empty) == (unknown, unknown)
     metrics = "| ID | Number | Value | n | Method | Window | Source |\n|---|---|---|---|---|---|---|"
     for broken in (None, "", "not a catalog", table.replace("| repo |", "|"), metrics,
                    table.replace("E-501", "broken"), empty + table.replace("E-501", "broken").replace("| E |", "| ID |")):
         assert compare(exact, broken) == (unknown, unknown)
 
-    for filename in ("README.md", "Dockerfile"):
-        root_file = table.replace("src/a.py", f"`{filename}`")
+    for operand in ("README.md", "`README.md`", "Dockerfile", "`Dockerfile`"):
+        filename = operand.strip("`")
+        root_file = table.replace("src/a.py", operand)
         docs = dict(scan=root_file, gap=empty) if kind == "observability" else dict(sre_inventory=root_file, sre_gap=empty)
         root_check = Check("code read", "repo", filename, "find retries")
         assert compare_checks(kind, [root_check], catalogs(kind, **docs)) == ("not new",)
