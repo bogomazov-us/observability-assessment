@@ -118,6 +118,13 @@ PY
 O="$T/obs"; build "$O" "$O" observability
 S="$T/sre-report"; build "$S" "$S/sre" sre
 
+run env PATH="" "$(command -v python3)" "$tool" "$O/engagement-state.yml" --json
+if [ "$code" -eq 0 ] && grep -q '"inputs_at": "not under git"' <<<"$out" && ! grep -q '"replay"' <<<"$out"; then
+  ok "engagement measures without git or Replay"
+else
+  ko "without git: $out"
+fi
+
 run "$tool" "$O/engagement-state.yml"
 [ $code -eq 0 ] && ok "fictional engagement measured, exit 0" || ko "exit $code: $out"
 grep -q "strict unchanged:  7/12 (58.3%; 95% interval 32–81%)" <<<"$out" && ok "strict 7/12 (58.3%) with its 95% interval; pending out of the denominator" || ko "strict: $out"

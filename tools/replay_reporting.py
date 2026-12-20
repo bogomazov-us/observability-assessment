@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Publish Replay reports and verify them for harness metrics under the same lock."""
 from difflib import unified_diff
+import posixpath
 import stat
 
 import recordcheck
@@ -112,11 +113,21 @@ def publish(a, retention, manifest, seen, today):
 def read_results(a, today=None):
     """For one manifest use a.repo, a.assessment, a.decisions as in replay.consumer.
 
+    With a.states (git path to type), skip unrelated state files.
     Return ledger entries and the report engine result (None before publication).
     Keep workspace paths and raw findings private. Never parse metrics from Markdown.
     """
     retention, manifest, seen, held, _ = r.consumer(a, today, lock=True)
     try:
+        if hasattr(a, "states"):
+            # An engagement may share a git root with unrelated state files.
+            kind = a.assessment
+            if a.states.get(manifest["state"]) != kind:
+                work, _ = r.workspace_layout(manifest, kind)
+                other = r.OTHER[kind]
+                companion = posixpath.join(work, r.TYPE_DIRS[other], r.STATE_NAME)
+                if a.states.get(companion) != other:
+                    return [], None
         tick = group.retention_guard(a, retention, seen, today)
         runs = group.verified_ledger(retention, manifest, seen)
         data, _ = _existing(retention.store, a.assessment, seen)

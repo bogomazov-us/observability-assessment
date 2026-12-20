@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compute the harness measures of one engagement from the records it already keeps.
 
-    tools/harness-metrics.py ENGAGEMENT-STATE.yml [--findings DIR] [--json]
+    tools/harness-metrics.py ENGAGEMENT-STATE.yml [--findings DIR] [--decisions FILE] [--json]
     tools/harness-metrics.py STATE.yml STATE.yml ... [--json]     compare engagements by harness version
 
 Reads, and never writes:
@@ -14,9 +14,10 @@ Reads, and never writes:
   - findings/F-NNN.md: the verdict, from the Status cell of the finding's first table;
   - progress/stage-N.md beside the state file: its rounds, waits, active-time lines and
     harness notes (a log without round lines is one span, first to last time).
+  - verified Replay ledgers and reports for a single engagement, when present.
 
-Exit: 0 measured (some values may be "not measured"), 1 the records break a rule (H01–H10;
-the measures are still printed), 2 usage or parse error. Rules and definitions:
+Exit: 0 measured (some values may be "not measured"), 1 a record or Replay verification fails
+(the measures are still printed), 2 usage or parse error. Rules and definitions:
 tools/harness-metrics.md; the measures: method/agent-harness.md, "Measuring the harness".
 """
 import argparse
@@ -35,6 +36,7 @@ except ImportError:
     sys.exit(2)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import replay_metrics  # noqa: E402
 from recordcheck import finding_model  # noqa: E402
 from parties import LEAD_ROLES, lead_names, normalize, parts_of, validate_scope  # noqa: E402  (shared with stagegate.py)
 
@@ -832,6 +834,7 @@ def main():
                                              "engagements by harness version")
     ap.add_argument("--findings", metavar="DIR", help="findings folder (default: findings/ beside the state file, or one up)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
+    ap.add_argument("--decisions", metavar="FILE", help="Replay decision register (default: ROOT/decisions.md)")
     a = ap.parse_args()
     if a.findings and not os.path.isdir(a.findings):
         print(f"harness-metrics.py: --findings {a.findings}: not a folder", file=sys.stderr)
@@ -842,7 +845,9 @@ def main():
     if len(a.state) == 1:
         r, rep = measure(a.state[0], a.findings)
         r.pop("findings_root")
-        print(json.dumps(r, indent=2, sort_keys=True) if a.json else text(r))
+        output, render = r, text
+        states = [(a.state[0], r["assessment"])]
+        single = True
         errors, warnings = rep.errors, rep.warnings
     else:
         real = [os.path.realpath(p) for p in a.state]
@@ -861,8 +866,19 @@ def main():
             results.append((path, r, rep.errors))
             errors += rep.errors
             warnings += rep.warnings
-        c = compare(results)
-        print(json.dumps(c, indent=2, sort_keys=True) if a.json else compare_text(c))
+        output, render = compare(results), compare_text
+        states = [(path, r["assessment"]) for path, r, _ in results]
+        single = output["engagements"] == 1
+    section, failures = replay_metrics.measures(states, a.decisions) if single else ({}, [])
+    errors = errors + failures
+    if a.json:
+        if section:
+            output["replay"] = section
+        print(json.dumps(output, indent=2, sort_keys=True))
+    else:
+        print(render(output))
+        if section:
+            print("\n" + replay_metrics.text(section))
     for e in warnings + errors:
         print(e, file=sys.stderr)
     return 1 if errors else 0

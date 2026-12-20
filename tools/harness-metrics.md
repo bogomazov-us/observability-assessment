@@ -18,6 +18,29 @@ Exit 2: the state file cannot be read. Needs Python 3.10+ and PyYAML. The first 
 git commit the inputs were read at, and says when an input has uncommitted changes, so a
 reported number can be traced to the records it came from.
 
+## Replay
+
+For a single engagement in git, either state file or the pair together includes a
+`Replay` section when verified runs exist. Read `replay.observability` and `replay.sre`
+separately in JSON. Comparing different engagements leaves Replay out. No run contributes
+to review classes, version pools or the 70% target. Without git the ordinary measures
+remain available.
+
+Each type uses its own [Replay](replay.md) manifest and ledger. Set `--decisions FILE`
+if the register is outside its usual location at the repository root. Before a report is
+published, `reported` is false and each arm shows outcome counts only. Pending means no
+outcome has been recorded yet. After publication, the tool verifies the report and adds
+median and range of agreement, the difference of medians when measurable, and figures for
+each completed run in report order. JSON uses fractions and `null` for unmeasured values.
+A sampled run contributes its lower bound over all eligible findings to the median.
+The sample share describes only selected eligible findings.
+
+The JSON run details include counts of decisions, supplied and context changes, new
+findings, repeated refuted claims, questions and checks. Raw findings, changes, run names
+and workspaces remain private. A failed verification (including withdrawn permission or
+a stale report) omits the affected type, prints a diagnostic to standard error and
+returns exit 1. The engagement measures still print.
+
 ## What it reads
 
 | Measure | Record | Written by, when |
