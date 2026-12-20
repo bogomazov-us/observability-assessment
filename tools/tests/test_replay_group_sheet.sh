@@ -6,7 +6,8 @@ PYTHONPATH=tools python3 - <<'PY'
 from dataclasses import replace
 
 from replay_group_sheet import render_group_sheet
-from replay_grouping import Group
+from replay_findings import parse_finding
+from replay_grouping import Group, group_findings
 
 
 def group(shape, left="", right=""):
@@ -68,6 +69,15 @@ for assessment, arm, run in (("observability", "candidate", "candidate-1"),
                 for g in reversed(current)]
     mappings = {k: dict(reversed(v.items())) for k, v in settings.items() if isinstance(v, dict)}
     assert sheet == render_group_sheet(**dict(settings, groups=iter(shuffled), **mappings))
+
+
+# Use the same decimal digits as the finding reader, even for unknown services.
+text = "**What we see.** E-101 S-01 S-１２"
+finding = parse_finding(text, frozenset({"S-01"}))
+actual = group_findings("sre", {}, {"F-01": finding}, input_ids={"E-101"}, reference_ids=set(), run_ids=set())
+sheet = render_group_sheet("sre", "candidate-1", "candidate", actual, {}, {"F-01": text}, {}, {}, set())
+assert "Unknown services: `S-１２`" in sheet
+assert "| replay | `F-01` | `supported`, `unsupported`, `not_reviewed` |  |" in sheet
 
 
 def reject(**changes):

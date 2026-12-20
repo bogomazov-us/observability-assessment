@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Render groups/RUN-ID.md in memory for Replay 4.2b (#154).
+"""Render groups/RUN-ID.md in memory for Replay 4.2b.1 (#209).
 
 Call render_group_sheet once per verified completed run and assessment, including
 each type separately in a combined engagement. Pass group_findings output and
@@ -27,7 +27,7 @@ def _literal(text):
 
 def _token(value):
     # Group metadata and identifiers appear inline, also inside table cells.
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
+    if not re.fullmatch(r"[A-Za-z\d._-]+", value):
         raise ValueError("invalid sheet identifier")
     return f"`{value}`"
 
