@@ -40,8 +40,8 @@ def _verdict(text):
     raise ValueError("missing reference status")
 
 
-def verified_runs(retention, manifest, seen, tick):
-    """After consumer(lock=True) and frozen_check, return render_group_sheet kwargs per run."""
+def verified_ledger(retention, manifest, seen):
+    """Bind every run to this snapshot, inventory and current leave under the lock."""
     root, store = retention.root, retention.store
     kind = manifest["assessment"]
     doc, _ = life._ledger(root, kind, seen)
@@ -54,15 +54,34 @@ def verified_runs(retention, manifest, seen, tick):
     runs = doc["runs"] if doc else []
     if (prepared & registered) != {entry["workspace"] for entry in runs}:
         raise LifecycleError("missing ledger entry or unsettled preparation")
-    entries = []
     for entry in runs:
-        if entry["collection"] != "collected":
-            continue
-        if (entry["outcome"] not in ("completed", "blocked", "failed")
-                or r.chain(inv, store, entry["decision_ref"])[-1] != r.ref_text(retention.record["decision_ref"])):
+        if r.chain(inv, store, entry["decision_ref"])[-1] != r.ref_text(retention.record["decision_ref"]):
+            raise LifecycleError("run not covered by the current leave")
+        collection, outcome = entry["collection"], entry["outcome"]
+        if collection == "collected" and outcome not in ("completed", "blocked", "failed"):
             raise LifecycleError("invalid collected run")
-        if entry["outcome"] == "completed":
-            entries.append(entry)
+        if ((collection == "discarded") != (outcome == "stopped")
+                or (collection == "prepared" and outcome is not None)):
+            raise LifecycleError("inconsistent run outcome and collection")
+    return runs
+
+
+def verified_runs(retention, manifest, seen, tick):
+    """After consumer(lock=True) and frozen_check, return render_group_sheet kwargs per run."""
+    runs = verified_ledger(retention, manifest, seen)
+    store = retention.store
+    folder = r.store_folder(manifest["assessment"])
+
+    def load(entry):
+        return collect._published(f"{store}/{folder}/runs/{entry['run']}", manifest, entry, store, seen, tick)
+
+    return grouped_runs(store, manifest, seen, tick, runs, load)
+
+
+def grouped_runs(store, manifest, seen, tick, runs, load):
+    """Use a verified ledger and load each completed publication exactly once."""
+    kind = manifest["assessment"]
+    entries = [e for e in runs if e["collection"] == "collected" and e["outcome"] == "completed"]
     if not entries:
         return []
 
@@ -104,7 +123,7 @@ def verified_runs(retention, manifest, seen, tick):
     result = []
     for entry in sorted(entries, key=lambda e: e["run"]):
         name = entry["run"]
-        data = collect._published(f"{store}/{folder}/runs/{name}", manifest, entry, store, seen, tick)
+        data = load(entry)
         local = _definitions(data.get(posixpath.join(stage, "stage-4-notes.md"), b""))
         outputs = {match[1]: content.decode() for path, content in data.items()
                    if posixpath.dirname(path) == posixpath.join(work, "findings")
@@ -133,17 +152,23 @@ def read_review(store, seen, item):
         raise LifecycleError(f"invalid group sheet {folder}/{name}: {exc}") from exc
 
 
-def publish(a, retention, manifest, seen, today):
+def retention_guard(a, retention, seen, today):
     kind, store = a.assessment, retention.store
 
     def tick(full=False):
         if (today or r.today_utc()) > r.as_day(retention.record["delete_by"]):
-            raise LifecycleError("retention expired during grouping")
+            raise LifecycleError("retention expired during processing")
         if full:
             current = r.require_retention(retention.root, a.decisions, store, today, assessment=kind)
-            if current.record != retention.record or r.copy_target_refusal(retention, current.root, seen, "during grouping"):
+            if current.record != retention.record or r.copy_target_refusal(retention, current.root, seen, "during processing"):
                 raise LifecycleError("leave, repository or store changed")
 
+    return tick
+
+
+def publish(a, retention, manifest, seen, today):
+    kind, store = a.assessment, retention.store
+    tick = retention_guard(a, retention, seen, today)
     sheets = {item["run"] + ".md": render_group_sheet(**item)
               for item in verified_runs(retention, manifest, seen, tick)}
     if not sheets:

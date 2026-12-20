@@ -57,6 +57,11 @@ assert score["models"] == {"reference": {"X": 2, "Y": 1}, "replay": {"X": 1, "Y"
 assert score["new"] == dict(y="supported", z="unsupported", w="not_reviewed")
 assert score["new_count"] == 3 and score["new_decisions"] == dict(supported=1, unsupported=1, not_reviewed=1)
 assert score["refuted_repeated"] == ["e"] and score["refuted_repeated_count"] == 1
+for status in ("uncertain", "unavailable"):
+    excluded = single(replace(frozen, eligibility=dict(eligibility, e=status)), run)
+    assert excluded["reference"]["refuted"] == 2
+    assert excluded["refuted_repeated"] == [] and excluded["refuted_repeated_count"] == 0
+    assert excluded["agreement"] == score["agreement"]
 assert score["would_ask"] == 2 and score["asked_again"] == 1
 assert score["would_check"] == {"new": 2, "not new": 1, "comparability unknown": 1}
 
