@@ -252,18 +252,28 @@ valid empty catalogs, and matches present only in the other type's catalog.
 
 **3.4b.2b Integrate comparison with collected outputs (M).** Read the outputs of 3.4a
 and the frozen inputs at the shared questions path and the type's own paths. Pass the
-contents to 3.4b.2a, run 3.4b.1 and publish the comparison results for 3.5.
+contents to 3.4b.2a, run 3.4b.1 and publish the comparison results for 3.5b.
 Use the ledger for the outcome even when notes disagree.
-*Done when:* the 3.4b.1 cases pass through collection for all three fixtures. Test exact,
+*Done when:* the 3.4b.1 and 3.4b.2a cases pass through collection for all three fixtures. Test exact,
 incomplete and unreadable SRE inputs in `sre/stage-3-gap.md`. A check found only in the
 other type's catalog is new. Confirm cross-type re-asks and new IDs against the shared
 questions file. Compare context findings with the manifest by original ID. Record changed
 or dropped context, including an edit naming the SRE model, without reclassification.
 
-**3.5 Offline runner smoke test (S).** Exercise snapshot → verify → eligibility → prepare →
-preflight → stub run → collect with the real command interfaces.
-*Done when:* observability, SRE and combined fixtures reproduce expected outcomes, per-type
-ledger entries and cleanup without network access. Keep the full report checks in 5.6.
+**3.5a Offline runner smoke test through launch (S).** Exercise snapshot → verify →
+eligibility → prepare → launch through the real command interfaces. Substitute only the
+site adapter in test code. Use real preflight, per-run attestation, locks and the watchdog.
+*Done when:* observability, SRE and combined fixtures run offline with a synthetic worker.
+Check type isolation, expected outcomes including blocked, ledger and preflight records,
+output paths and worker termination. Let 3.5b continue from the finished workspace before
+test cleanup. This part depends on 3.2c and can run alongside 3.4b.2b.
+
+**3.5b Offline smoke test through collection and comparison (S).** Extend the 3.5a flow
+through the real collect command with the comparison from 3.4b.2b.
+*Done when:* all three fixtures reproduce expected outcomes, per-type ledger entries,
+published outputs and comparison results without network access. Verify blocked outcomes,
+type isolation, collection status, workspace removal and worker termination. Preserve the
+collected input contract for 4.2b. Keep the full report checks in 5.6.
 
 ## Epic 4. Comparison
 
@@ -291,7 +301,7 @@ with "model differs" where it applies, and an `E-` id from the other type's cata
 defines that the input also defines, is `unresolved:` and joins nothing.
 
 **4.2b Integrate grouping with collected runs (S).** Use the verified 2.6 index for reference-local IDs. Extend the 2.4 frozen gate in `group`.
-Use the ledger and collected outputs from 3.5 with the 4.2a module. Publish deterministic
+Use the ledger and collected outputs from 3.5b with the 4.2a module. Publish deterministic
 groups separately by type, run and arm for 4.3b.
 *Done when:* missing or changed frozen inputs refuse. All three fixtures reproduce 4.2a's
 shapes, flags, provenance decisions and accounting under input reordering.
@@ -440,19 +450,20 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#194](https://github.com/bogomazov-us/observability-assessment/issues/194) · 3.2a Runner environment isolation | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b | Merged · [#197](https://github.com/bogomazov-us/observability-assessment/pull/197) |
 | [#195](https://github.com/bogomazov-us/observability-assessment/issues/195) · 3.2b Prepared workspace integrity | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b | Merged · [#198](https://github.com/bogomazov-us/observability-assessment/pull/198) |
 | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c Integrate preflight with launch | [#147](https://github.com/bogomazov-us/observability-assessment/issues/147) · 3.1, [#149](https://github.com/bogomazov-us/observability-assessment/issues/149) · 1.2b, [#194](https://github.com/bogomazov-us/observability-assessment/issues/194) · 3.2a, [#195](https://github.com/bogomazov-us/observability-assessment/issues/195) · 3.2b | Merged · [#199](https://github.com/bogomazov-us/observability-assessment/pull/199) |
-| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c, [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b | In progress |
+| [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a Collection | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c, [#148](https://github.com/bogomazov-us/observability-assessment/issues/148) · 3.3b | Merged · [#202](https://github.com/bogomazov-us/observability-assessment/pull/202) |
 | [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 Comparison engine | 5.4, 5.5 | Merged · [#183](https://github.com/bogomazov-us/observability-assessment/pull/183) |
-| [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a Parse comparison inputs | [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 | In progress |
-| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1, [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a | Waiting |
-| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5 Runner smoke test | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b | Waiting |
+| [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a Parse comparison inputs | [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1 | Merged · [#203](https://github.com/bogomazov-us/observability-assessment/pull/203) |
+| [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b Comparison integration | [#151](https://github.com/bogomazov-us/observability-assessment/issues/151) · 3.4a, [#180](https://github.com/bogomazov-us/observability-assessment/issues/180) · 3.4b.1, [#200](https://github.com/bogomazov-us/observability-assessment/issues/200) · 3.4b.2a | In progress |
+| [#204](https://github.com/bogomazov-us/observability-assessment/issues/204) · 3.5a Offline runner through launch | [#150](https://github.com/bogomazov-us/observability-assessment/issues/150) · 3.2c | In progress |
+| [#153](https://github.com/bogomazov-us/observability-assessment/issues/153) · 3.5b Offline collection and comparison | [#152](https://github.com/bogomazov-us/observability-assessment/issues/152) · 3.4b.2b, [#204](https://github.com/bogomazov-us/observability-assessment/issues/204) · 3.5a | Waiting |
 | [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a Grouping algorithm | 4.1 | Merged · [#173](https://github.com/bogomazov-us/observability-assessment/pull/173) |
-| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 2.6, 4.1, 3.5, 4.2a | Waiting |
+| [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b Group collected runs | 2.4, 2.6, 4.1, 3.5b, 4.2a | Waiting |
 | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a Adjudication engine | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1, [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a | Merged · [#184](https://github.com/bogomazov-us/observability-assessment/pull/184) |
 | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b Sheet integration | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b, [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Waiting |
 | [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a Report engine | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Merged · [#189](https://github.com/bogomazov-us/observability-assessment/pull/189) |
 | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b Report integration | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b, [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a | Waiting |
 | [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b | Waiting |
-| [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6 Full offline cycle | 5.1, 3.5 | Waiting |
+| [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6 Full offline cycle | 5.1, 3.5b | Waiting |
 | [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a Method and SOW | [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 | Merged · [#188](https://github.com/bogomazov-us/observability-assessment/pull/188) |
 | [#159](https://github.com/bogomazov-us/observability-assessment/issues/159) · 5.3b Final documentation verification | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2, [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a | Waiting |
 | [#160](https://github.com/bogomazov-us/observability-assessment/issues/160) · 0.24.0 | All stories in epics 1–5 merged, CI green | Explicit tag approval required |
