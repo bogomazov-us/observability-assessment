@@ -12,7 +12,9 @@ import contextlib
 import datetime
 import io
 import hashlib
+import json
 import random
+import runpy
 import shutil
 from unittest.mock import patch
 import subprocess
@@ -88,6 +90,37 @@ def split_catalogue(repo):
         assert build.main() == 0
 
 
+metrics = runpy.run_path("tools/harness-metrics.py")["main"]
+
+
+def measure(paths, as_json=True, refused=False):
+    out, err = io.StringIO(), io.StringIO()
+    argv = ["harness-metrics.py", *map(str, paths)] + (["--json"] if as_json else [])
+    with patch.object(sys, "argv", argv), patch.object(replay, "today_utc", return_value=datetime.date(2027, 7, 15)):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = metrics()
+    assert ("verification failed" in err.getvalue()) == refused, err.getvalue()
+    assert not refused or rc == 1
+    for secret in ("-runner", "-store", "S-01 E-999", "private-canary", "candidate-1"):
+        assert secret not in out.getvalue() + err.getvalue(), secret
+    return out.getvalue()
+
+
+def check_measures(states, before, types):
+    text = measure(states, False)
+    body, sep, section = text.partition("\nReplay\n")
+    assert body == before[0] and sep, (body, before[0])
+    data = json.loads(measure(states))
+    results = data.pop("replay")
+    assert json.dumps(data, indent=2, sort_keys=True) + "\n" == before[1]
+    assert set(results) == set(types)
+    for kind in types:
+        assert section.count("replay." + kind) == 1
+        assert results[kind]["reported"]
+        assert results[kind]["arms"]["candidate"]["outcomes"]["completed"] >= 1
+    return results
+
+
 def exercise(kind, decision, historical=False):
     repo = Path(sys.argv[1]).resolve() / ("historical" if historical else kind)
     store = repo.with_name(repo.name + "-store")
@@ -95,6 +128,9 @@ def exercise(kind, decision, historical=False):
         split_catalogue(repo)
     else:
         subprocess.run(["bash", fx / "build.sh", "--engagement", kind, repo], check=True)
+    types = replay.TYPES if kind == "combined" else (kind,)
+    states = [repo / "assessment" / replay.TYPE_DIRS[t] / replay.STATE_NAME for t in types]
+    before = measure(states, False), measure(states)
     (repo / "replay").mkdir(exist_ok=True)
     store.mkdir()
     save(repo / "replay/retention.yml", dict(
@@ -110,6 +146,9 @@ def exercise(kind, decision, historical=False):
         for assessment, other in (("observability", "sre"), ("sre", "observability")):
             text = (store / replay.store_folder(assessment) / "report.md").read_text()
             assert f"Assessment type — {assessment}" in text and f"Assessment type — {other}" not in text
+        sections = check_measures(states, before, types)
+        assert json.loads(measure(states[:1]))["replay"] == sections
+        assert json.loads(measure(states[1:]))["replay"] == sections
         # A collision across passes changes neither the observability index nor its verification.
         obs = load(repo / replay.MANIFESTS["observability"])
         sre = load(repo / replay.MANIFESTS["sre"])
@@ -129,6 +168,14 @@ def exercise(kind, decision, historical=False):
         assert replay.reference_evidence_ids(str(store), "observability", obs, {}) == (left, None)
     else:
         check_side(repo, store, kind, historical)
+        if kind == "sre":
+            result = check_measures(states, before, types)[kind]
+            if historical:
+                assert result["arms"]["candidate"]["median"] is None
+                assert result["arms"]["candidate"]["outcomes"]["stopped"] == 1
+            manifest = repo / replay.MANIFESTS[kind]
+            save(manifest, dict(load(manifest), manifest=2, decision_ref="private-canary"))
+            assert "replay" not in json.loads(measure(states, refused=True))
 
 
 # Headings, citations, code examples and table rows in other sections.
@@ -428,6 +475,9 @@ def check_side(repo, store, kind, historical=False):
         path.write_text(expected[name])
     report = stage / "report.md"
     assert results() == (load(ledger)["runs"], None)
+    state = repo / "assessment" / replay.TYPE_DIRS[t] / replay.STATE_NAME
+    pending = json.loads(measure([state]))["replay"][t]
+    assert not pending["reported"] and pending["arms"]["candidate"]["outcomes"]["completed"]
     command("report")
     blank_report = report.read_bytes()
     assert report.stat().st_mode & 0o777 == 0o600
@@ -479,7 +529,10 @@ def check_side(repo, store, kind, historical=False):
         assert "Median agreement 16.67%" in md and "Agreement range 0.00% to 33.33%" in md
         assert "candidate minus baseline) — +16.67 percentage points" in md
     assert results()[1]["arms"]["candidate"]["runs"]["candidate-1"]["sample"]["share"] == .5
+    score = json.loads(measure([state]))["replay"][t]["arms"]["candidate"]["runs"][0]
+    assert score["sample"]["share"] == .5 and score["agreement"] == (1 / 6 if combined else 1 / 3)
     target.write_text(expected["candidate-1"])
+    assert t not in json.loads(measure([state], refused=True)).get("replay", {})
     try:
         results()
     except replay_group.LifecycleError as exc:
