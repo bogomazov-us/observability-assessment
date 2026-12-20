@@ -324,13 +324,13 @@ or duplicate decisions. Preserve unreviewed cells. Check deterministic results a
 isolation across sides, types and runs. Leave scoring to 4.4a.
 
 **4.3b Integrate the adjudication sheet (S).** Use 4.3a with the verified groups from
-4.2b.2. Render the sheet and read back decisions and sample membership for 4.4b.
+4.2b.2. Render the sheet and read back decisions and sample membership for 4.4b.2.
 *Done when:* cells of each kind, unreviewed entries and sampled IDs and counts round-trip
 for both types and the combined fixture. Keep types, arms and runs separate. Refuse
 invalid or duplicate decisions and verify the three-cell merge through the sheet.
 
 **4.4a Report engine (M).** Compute FR15 from 4.3a reviews and explicit metadata in
-`tools/replay_report.py`. Document the in-memory inputs and outputs for 4.4b.
+`tools/replay_report.py`. Document the in-memory inputs and outputs for 4.4b.1 and 4.4b.2.
 *Done when:* synthetic tests cover the reference and replay counts, agreement with
 "not measured" (supplied findings outside the
 denominator and listed apart), sample share and lower bound, per arm
@@ -339,9 +339,16 @@ without a baseline arm. Test stopped runs, differences of medians, new findings,
 refuted claims, would ask and would check. Test the supplied, context, unresolved and
 per-type cases below before connecting the engine to files.
 
-**4.4b Report integration (M).** Read validated decisions and samples from 4.3b, run ledgers
-and comparison outputs. Use 4.4a to render and publish per-type reports for 5.1.
-*Done when:* each case has a fixture and an expected report; supplied findings kept, changed
+**4.4b.1 Report Markdown (S).** Render 4.4a results in memory in
+`tools/replay_report_markdown.py`. Document the API for 4.4b.2.
+*Done when:* tests with real engine output cover both types, all FR15 fields and the grouping
+threshold, including historical, sampled and unmeasured cases. Reordering preserves the output.
+Preserve text safely and keep supplied, context and unresolved findings separate. Describe
+model counts without inference. Leave scoring unchanged.
+
+**4.4b.2 Report integration (M).** Read validated decisions and samples from 4.3b, run ledgers
+and comparison outputs. Use 4.4a and 4.4b.1 to render and publish per-type reports for 5.1.
+*Done when:* each FR15 case from 4.4a has a fixture and an expected report; supplied findings kept, changed
 and dropped are each tested, including a changed supplied finding left alone in its group, which
 is not counted as new; stopped runs are counted beside blocked and failed ones; the report never
 states significance; the report names its type, and the combined fixture gives two reports with
@@ -470,8 +477,9 @@ in order: 5.4 → 1.1 → 2.1 → 2.2 → 1.1 follow-up → 5.5 → 2.5 → 2.3 
 | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a Adjudication engine | [#145](https://github.com/bogomazov-us/observability-assessment/issues/145) · 4.1, [#168](https://github.com/bogomazov-us/observability-assessment/issues/168) · 4.2a | Merged · [#184](https://github.com/bogomazov-us/observability-assessment/pull/184) |
 | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b Sheet integration | [#154](https://github.com/bogomazov-us/observability-assessment/issues/154) · 4.2b.2, [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Waiting |
 | [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a Report engine | [#181](https://github.com/bogomazov-us/observability-assessment/issues/181) · 4.3a | Merged · [#189](https://github.com/bogomazov-us/observability-assessment/pull/189) |
-| [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b Report integration | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b, [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a | Waiting |
-| [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b | Waiting |
+| [#212](https://github.com/bogomazov-us/observability-assessment/issues/212) · 4.4b.1 Report Markdown | [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a | [Live status](https://github.com/orgs/bogomazov-us/projects/1/views/2) |
+| [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b.2 Report integration | [#155](https://github.com/bogomazov-us/observability-assessment/issues/155) · 4.3b, [#185](https://github.com/bogomazov-us/observability-assessment/issues/185) · 4.4a, [#212](https://github.com/bogomazov-us/observability-assessment/issues/212) · 4.4b.1 | Waiting |
+| [#157](https://github.com/bogomazov-us/observability-assessment/issues/157) · 5.1 Measures | [#156](https://github.com/bogomazov-us/observability-assessment/issues/156) · 4.4b.2 | Waiting |
 | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6 Full offline cycle | 5.1, 3.5b | Waiting |
 | [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a Method and SOW | [#144](https://github.com/bogomazov-us/observability-assessment/issues/144) · 1.2a, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2 | Merged · [#188](https://github.com/bogomazov-us/observability-assessment/pull/188) |
 | [#159](https://github.com/bogomazov-us/observability-assessment/issues/159) · 5.3b Final documentation verification | [#158](https://github.com/bogomazov-us/observability-assessment/issues/158) · 5.6, [#146](https://github.com/bogomazov-us/observability-assessment/issues/146) · 5.2, [#186](https://github.com/bogomazov-us/observability-assessment/issues/186) · 5.3a | Waiting |
