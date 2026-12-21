@@ -90,6 +90,29 @@ assert compare_questions(*question_inputs(frozen, frozen, before, before)) == ()
 assert compare_questions(*question_inputs(frozen, run, before, after)) == (
     QuestionEvent("Q-17", "Still waiting?", True), QuestionEvent("Q-24", "Next?", False))
 
+annotated = frozen + """
+| Q | Question | Answer | Decision |
+|---|---|---|---|
+| Q-17 (re-ask) | Still waiting? | | |
+| Q-24 | Next? | | |
+"""
+assert compare_questions(*question_inputs(frozen, annotated, before, after)) == (
+    QuestionEvent("Q-17", "Still waiting?", True), QuestionEvent("Q-24", "Next?", False))
+for invalid in ("Q-23 (re-ask)", "Q-24 (re-ask)", "Q-17 (unknown)", "Q-17 (re-ask) extra"):
+    try:
+        question_inputs(frozen, annotated.replace("Q-17 (re-ask)", invalid), before, after)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(invalid)
+bad = frozen.replace("Q-17", "Q-17 (re-ask)")
+try:
+    question_inputs(bad, bad, before, before)
+except ValueError:
+    pass
+else:
+    raise AssertionError("accepted an annotation inside the frozen register")
+
 notes = r"""## Would check
 
 | Kind | Source | Query or path | Purpose |
@@ -97,6 +120,17 @@ notes = r"""## Would check
 | query | **logs** | `count(x) \| sort` | count errors |
 | code read | repo | src/a.py | find retries |
 """
+numbered = notes.replace("## Would check", "## 6. Would check")
+assert would_checks(numbered) == would_checks(notes)
+assert would_checks(numbered + notes) == would_checks(notes) * 2
+assert not would_checks("```md\n" + numbered + "```\n")
+assert not would_checks(numbered.replace("Would check", "Would check later"))
+try:
+    would_checks(numbered.replace("Purpose", "Other"))
+except ValueError:
+    pass
+else:
+    raise AssertionError("bad numbered table was skipped")
 checks = would_checks(notes)
 assert would_checks(notes.replace("count errors |", "count errors")) == checks
 assert would_checks("\n".join(line.strip("|") for line in notes.splitlines())) == checks

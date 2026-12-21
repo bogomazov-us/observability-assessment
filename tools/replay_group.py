@@ -9,6 +9,7 @@ import yaml
 import recordcheck
 import replay as r
 import replay_collect as collect
+from replay_comparison_inputs import sre_gap_ids
 import replay_lifecycle as life
 from replay_findings import FindingReader
 from replay_group_sheet import parse_group_sheet, render_group_sheet
@@ -111,7 +112,9 @@ def grouped_runs(store, manifest, seen, tick, runs, load):
     if bad:
         raise LifecycleError(str(bad))
     sre = kind == "sre"
-    input_ids = _definitions(frozen("inventory.md" if sre else "scan.md")) | _definitions(frozen("stage-3-gap.md"))
+    gap = frozen("stage-3-gap.md")
+    input_ids = _definitions(frozen("inventory.md" if sre else "scan.md")) | _definitions(gap)
+    gap_ids = sre_gap_ids(gap.decode()) if sre else set()
     if not sre:
         for name in ("inventory.md", "stage-2-notes.md"):
             if posixpath.join(stage, name) in snapshot:
@@ -129,7 +132,8 @@ def grouped_runs(store, manifest, seen, tick, runs, load):
                    if posixpath.dirname(path) == posixpath.join(work, "findings")
                    and (match := r.FINDING.fullmatch(posixpath.basename(path)))}
         found = reader.run(outputs)
-        groups = group_findings(kind, reference, found, input_ids=input_ids, reference_ids=reference_ids, run_ids=local)
+        groups = group_findings(kind, reference, found, input_ids=input_ids, reference_ids=reference_ids,
+                                run_ids=local, gap_ids=gap_ids)
         result.append(dict(assessment=kind, run=name, arm=entry["arm"], groups=groups,
                            reference=texts, replay={fid: outputs[fid] for fid in found},
                            eligibility=eligibility, verdicts=verdicts, supplied_ids=set(manifest["input"]["supplied"])))

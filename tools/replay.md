@@ -862,7 +862,15 @@ The command uses the selected type's frozen input catalogues, including both
 `inventory.md` and `scan.md` for observability when present, the
 verified `reference-evidence.yml` and each run's own stage 4 catalogue. Equal local IDs
 in different catalogues do not identify shared evidence. Context findings stay out of
-the sheet. Supplied findings keep their original IDs.
+the sheet. Supplied findings keep their original IDs. Cite frozen evidence by ID
+without defining it again in the run catalogue. If an ID is defined in both, its
+provenance is unresolved and it cannot connect the findings, even for the same gap.
+
+For SRE, two findings sharing an input evidence ID also join when both cite
+the same single `G-` ID in **What we see** and the frozen stage 3 report defines
+it in a gap heading or a gap table with a dimension column. A gap alone never
+joins findings. Competing candidates stay visible together for human review.
+A parenthetical explanation after an SRE dimension number leaves the number intact.
 
 Replay reads the dimension after `**Model:**` first. For older SRE findings, it also recognizes
 `Moves SRE dimension 6. **Model:** sre` in the same **What follows** paragraph when the
@@ -1333,6 +1341,13 @@ locations of the following files.
 | `context` | Status by original context finding ID. A model edit changes the status and leaves the ID and class intact. |
 | `would_ask` | Events in first mention order, each with `qid`, `wording` and boolean `asked_again`. An open ID from either type counts once. Register wording takes priority over a state mention. New IDs follow the shared sequence. |
 | `would_check` | One classification per Would check row in notes order, including repeats. Missing notes produce an empty list. |
+
+An appended question row may use `Q-02 (re-ask)` only if `Q-02` is open in the
+frozen register. The event uses the original ID. The collector reads both
+`## Would check` and numbered headings such as `## 6. Would check` with the
+same four required columns. Keep one controller version throughout a comparison.
+A changed parser can produce a different receipt for the same files. Verification
+refuses that difference, so finish older comparisons with the original version.
 
 Checks use the frozen `scan.md` and `stage-3-gap.md` for observability, or
 `sre/inventory.md` and `sre/stage-3-gap.md` for SRE. An exact match on kind,

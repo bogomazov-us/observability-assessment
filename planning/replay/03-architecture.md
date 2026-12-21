@@ -617,14 +617,17 @@ leaves them out of the evidence set: every finding has its `E-` set (RC04), and 
 one rule over one kind of id. A `T-` row is the target a finding is measured against, closer to
 the unit than to evidence of what is.
 
-**Edges.** A replay finding R and a reference finding C are joined when either holds:
+**Edges.** A replay finding R and a reference finding C are joined when any rule holds:
 
 1. they share a unit id (a function, or for SRE a service) and at least one `E-` id; or
-2. the Jaccard index of their `E-` sets is 0.5 or more (two empty sets do not occur, see above).
+2. the Jaccard index of their `E-` sets is 0.5 or more (two empty sets do not occur, see above), or
+3. for SRE from 0.24.2, both cite the same single gap in **What we see**, defined in the
+   frozen stage 3 gap report, and share at least one input `E-` id. This adds candidates
+   to review when the service id is absent. It never discards other edges.
 
 So the same unit with no shared evidence is not joined, and different units with the same
 evidence are (and flagged). The 0.5 is an initial heuristic, recorded in every report, to be
-calibrated on the fixtures and the pilot. Both rules and the 0.5 hold for both types; each type's
+calibrated on the fixtures and the pilot. The first two rules and the 0.5 hold for both types; each type's
 report records the threshold it used, and a calibration of one type changes only that type's.
 
 **Groups** are the connected components of the graph, built in full before anything is

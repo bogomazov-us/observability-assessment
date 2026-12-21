@@ -82,7 +82,8 @@ def check_accounting(groups, reference, replay):
 
 
 def group_findings(assessment: str, reference: Mapping[str, "Finding"], replay: Mapping[str, "Finding"],
-                   *, input_ids: Set[str], reference_ids: Set[str], run_ids: Set[str]) -> tuple[Group, ...]:
+                   *, input_ids: Set[str], reference_ids: Set[str], run_ids: Set[str],
+                   gap_ids: Set[str] = frozenset()) -> tuple[Group, ...]:
     """Build the entire graph before classifying components, in stable finding-id order."""
     if assessment not in ("observability", "sre"):
         raise ValueError("unknown assessment")
@@ -102,7 +103,11 @@ def group_findings(assessment: str, reference: Mapping[str, "Finding"], replay: 
             if not shared:  # also isolates every malformed finding on either side
                 continue
             # Rule 1: same unit and evidence. Rule 2: Jaccard >= 1/2, including ties.
-            if c.units & r.units or 2 * len(shared) >= len(evidence[left] | evidence[right]):
+            # SRE: a common, unambiguous stage 3 gap can also identify the subject.
+            # Preserve competing edges for review, including splits. Never join on G alone.
+            same_gap = (assessment == "sre" and len(c.gaps) == 1 and c.gaps == r.gaps
+                        and c.gaps <= gap_ids)
+            if same_gap or c.units & r.units or 2 * len(shared) >= len(evidence[left] | evidence[right]):
                 edges[left].add(right)
                 edges[right].add(left)
 
