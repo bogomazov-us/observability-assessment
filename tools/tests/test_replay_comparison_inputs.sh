@@ -176,6 +176,12 @@ assert not would_checks(bold.replace("Would check.", "Would check later."))
 assert not would_checks("~~~md\n" + bold + "~~~\n")
 assert not would_checks("**Would check.**\n## Other\n" + notes.partition("\n")[2])
 assert would_checks(bold + "\n**Other.** More notes.\n" + notes.partition("\n")[2]) == checks
+for indent in ("", " ", "  ", "   "):
+    for boundary in ("## Other", "**Other**: details", "**Example.** Use `a | b` for the following."):
+        assert would_checks(indent + bold + "\n" + indent + boundary + "\n" + notes.partition("\n")[2]) == checks
+    assert would_checks(indent + numbered + "\n" + indent + "## Other\n" + notes.partition("\n")[2]) == checks
+bare = "\n".join(line.strip("|") for line in bold.splitlines())
+assert would_checks(bare.replace(" query |", " **query** |").replace(" Kind |", " **Kind** |")) == checks
 for bad in (bold.replace("Purpose", "Other"), bold.replace("count errors |", "|"),
             bold.replace("|---|---|---|---|", "|---|---|---|")):
     try:

@@ -198,7 +198,7 @@ def _check(fields, command=None):
 
 def _check_sections(notes):
     """Keep heading sections intact and recognize bold labels in other sections."""
-    for section in re.split(r"(?m)^#{1,6} +", "\n".join(_visible(notes))):
+    for section in re.split(r"(?m)^ {0,3}#{1,6}[ \t]+", "\n".join(_visible(notes))):
         title, _, body = section.partition("\n")
         if re.fullmatch(r"(?:[0-9]+\.[ \t]+)?would check", title.strip(), re.I):
             yield body
@@ -207,16 +207,13 @@ def _check_sections(notes):
         # Stop at the next label. Bold first cells in pipe tables are data.
         block = None
         for line in section.splitlines():
-            if re.match(r"^\*\*would check\.\*\*(?:[ \t]|$)", line, re.I):
+            label = re.match(r"^ {0,3}\*\*([^*]+)\*\*(?=[ \t.:]|$)(?![ \t]*\|)", line)
+            if label:
                 if block is not None:
                     yield "\n".join(block)
-                block = []
+                block = [] if label[1].lower() == "would check." else None
             elif block is not None:
-                if "|" not in line and re.match(r"^\*\*[^*]+\*\*", line):
-                    yield "\n".join(block)
-                    block = None
-                else:
-                    block.append(line)
+                block.append(line)
         if block is not None:
             yield "\n".join(block)
 
