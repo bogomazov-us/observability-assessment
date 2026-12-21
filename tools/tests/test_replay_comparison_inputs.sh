@@ -113,6 +113,39 @@ except ValueError:
 else:
     raise AssertionError("accepted an annotation inside the frozen register")
 
+# A legacy answer can describe progress while explicitly leaving the question open.
+partial = frozen.replace("pending review", "Open; partial: one region checked")
+expected = (QuestionEvent("Q-17", "Still waiting?", True), QuestionEvent("Q-24", "Next?", False))
+for label in ("re-ask", "re-ask, 2024-02-29", "re-asked 2025-01-12, SRE stage 4"):
+    batch = annotated[len(frozen):].replace("(re-ask)", f"({label})")
+    assert compare_questions(*question_inputs(partial, partial + batch, before, after)) == expected
+assert compare_questions(*question_inputs(partial, partial + run[len(frozen):], before, after)) == expected
+
+for closed in (partial.replace("checked | |", "checked | D-02 |"),
+               partial.replace("checked | |", "checked | _D-02_ |"),
+               partial.replace("checked | |", "checked | see __D-02__ |"),
+               frozen.replace("pending review", "partial: no open items"),
+               frozen.replace("pending review", "open; partial:"),
+               frozen.replace("pending review", "withdrawn; partial: obsolete"),
+               frozen.replace("pending review", "opened last week")):
+    assert not question_inputs(closed, closed, before, before)[0]["Q-17"]
+    try:
+        compare_questions(*question_inputs(closed, closed + annotated[len(frozen):], before, after))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("reopened a closed question")
+
+for invalid in ("Q-17 (re-ask, 2025-02-29)", "Q-17 (re-asked 2025-01-12, SRE stage 4) extra",
+                "Q-17 (re-asked yesterday, SRE stage 4)", "Q-17 (re-ask, 2024-02-29, answered)",
+                "Q-23 (re-ask, 2024-02-29)", "Q-24 (re-asked 2025-01-12, SRE stage 4)"):
+    try:
+        question_inputs(frozen, annotated.replace("Q-17 (re-ask)", invalid), before, after)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(invalid)
+
 notes = r"""## Would check
 
 | Kind | Source | Query or path | Purpose |
