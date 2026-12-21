@@ -165,6 +165,25 @@ except ValueError:
 else:
     raise AssertionError("bad numbered table was skipped")
 checks = would_checks(notes)
+bold = notes.replace("## Would check", "**Would check.** These checks need read access.")
+assert would_checks("## Next steps\n\n" + bold) == checks
+assert would_checks(bold.replace("**Would check.** These checks need read access.", "**Would check.**")) == checks
+assert would_checks(bold + numbered + bold) == checks * 3
+assert would_checks(bold.replace("| query |", "| **query** |")) == checks
+assert would_checks("\n".join(line.strip("|") for line in bold.splitlines())) == checks
+assert not would_checks("See " + bold)
+assert not would_checks(bold.replace("Would check.", "Would check later."))
+assert not would_checks("~~~md\n" + bold + "~~~\n")
+assert not would_checks("**Would check.**\n## Other\n" + notes.partition("\n")[2])
+assert would_checks(bold + "\n**Other.** More notes.\n" + notes.partition("\n")[2]) == checks
+for bad in (bold.replace("Purpose", "Other"), bold.replace("count errors |", "|"),
+            bold.replace("|---|---|---|---|", "|---|---|---|")):
+    try:
+        would_checks(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("malformed bold Would check table was skipped")
 assert would_checks(notes.replace("count errors |", "count errors")) == checks
 assert would_checks("\n".join(line.strip("|") for line in notes.splitlines())) == checks
 assert checks == (Check("query", "logs", "count(x) | sort", "count errors"),

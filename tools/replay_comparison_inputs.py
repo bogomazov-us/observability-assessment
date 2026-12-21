@@ -196,13 +196,35 @@ def _check(fields, command=None):
     return Check(kind, source, query or command, purpose)
 
 
-def would_checks(notes):
-    """Read only the run's Would check section in row order."""
-    checks = []
+def _check_sections(notes):
+    """Keep heading sections intact and recognize bold labels in other sections."""
     for section in re.split(r"(?m)^#{1,6} +", "\n".join(_visible(notes))):
         title, _, body = section.partition("\n")
-        if not re.fullmatch(r"(?:[0-9]+\.[ \t]+)?would check", title.strip(), re.I):
+        if re.fullmatch(r"(?:[0-9]+\.[ \t]+)?would check", title.strip(), re.I):
+            yield body
             continue
+        # A bold label starts a paragraph, not a mention inside a sentence.
+        # Stop at the next label. Bold first cells in pipe tables are data.
+        block = None
+        for line in section.splitlines():
+            if re.match(r"^\*\*would check\.\*\*(?:[ \t]|$)", line, re.I):
+                if block is not None:
+                    yield "\n".join(block)
+                block = []
+            elif block is not None:
+                if "|" not in line and re.match(r"^\*\*[^*]+\*\*", line):
+                    yield "\n".join(block)
+                    block = None
+                else:
+                    block.append(line)
+        if block is not None:
+            yield "\n".join(block)
+
+
+def would_checks(notes):
+    """Read only the run's Would check sections in row order."""
+    checks = []
+    for body in _check_sections(notes):
         columns = {"kind", "source", "query or path", "purpose"}
         tables = list(_rows(body.splitlines(), columns))
         if "|" in body and not tables:
