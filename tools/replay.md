@@ -1343,7 +1343,14 @@ locations of the following files.
 | `would_check` | One classification per Would check row in notes order, including repeats. Missing notes produce an empty list. |
 
 An appended question row may use `Q-02 (re-ask)` only if `Q-02` is open in the
-frozen register. The event uses the original ID. The collector reads both
+frozen register. Replay also accepts `Q-02 (re-ask, 2024-02-29)` and
+`Q-02 (re-asked 2024-02-29, SRE stage 4)` with a valid calendar date.
+The event keeps the original ID and the wording from the appended row.
+An Answer such as `open; partial: one region checked` leaves the question
+open unless the Decision cell references a decision. A partial answer
+without the explicit open marker does not qualify.
+
+The collector reads both
 `## Would check` and numbered headings such as `## 6. Would check` with the
 same four required columns. Keep one controller version throughout a comparison.
 A changed parser can produce a different receipt for the same files. Verification

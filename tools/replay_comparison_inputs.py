@@ -17,6 +17,7 @@ Use None for unavailable text. Missing or unreadable selected catalogs give
 None for that assessment, a present empty Evidence catalog gives ().
 """
 import re
+from datetime import date
 from textwrap import dedent
 
 import yaml
@@ -97,6 +98,25 @@ def _state(text):
     return asks
 
 
+_REASK = re.compile(
+    r"(Q-[0-9]+)\s+\((?:re-ask|re-ask, (?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})"
+    r"|re-asked (?P<stage_date>[0-9]{4}-[0-9]{2}-[0-9]{2}), SRE stage 4)\)"
+)
+
+
+def _reask_id(label, line):
+    match = _REASK.fullmatch(label or "")
+    if not match:
+        return None
+    stamp = match["date"] or match["stage_date"]
+    if stamp:
+        try:
+            date.fromisoformat(stamp)
+        except ValueError as exc:
+            raise ValueError(f"Invalid re-ask date at line {line}") from exc
+    return match[1]
+
+
 def question_inputs(frozen_register, run_register, frozen_state, run_state):
     """Return (shared open flags, appended asks, additional state mentions).
 
@@ -114,9 +134,9 @@ def question_inputs(frozen_register, run_register, frozen_state, run_state):
             raise ValueError(f"Malformed question batch at line {start}")
         for n, row in rows:
             qid = _plain(row["q"])
-            annotated = re.fullmatch(r"(Q-[0-9]+)\s+\(re-ask\)", qid or "")
+            annotated = _reask_id(qid, n)
             if annotated:
-                qid = annotated[1]
+                qid = annotated
                 if n <= boundary or not shared.get(qid):
                     raise ValueError(f"Invalid re-ask at line {n}")
             if not re.fullmatch(r"Q-[0-9]+", qid or "") or not row["question"]:
@@ -128,10 +148,13 @@ def question_inputs(frozen_register, run_register, frozen_state, run_state):
             if qid in shared:
                 raise ValueError(f"Duplicate frozen question {qid}")
             answer = re.sub(r'[*_`"“”]', "", row["answer"]).strip()
+            # Markdown emphasis can put a word character (_) next to the decision ID.
+            decision = row["decision"].replace("_", " ")
             shared[qid] = bool(
-                not re.search(r"\bD-\d+\b", row["decision"])
+                not re.search(r"\bD-\d+\b", decision)
                 and (not answer or recordcheck.is_placeholder(answer)
-                     or recordcheck.OPEN_ANSWER.fullmatch(answer))
+                     or recordcheck.OPEN_ANSWER.fullmatch(answer)
+                     or re.fullmatch(r"open\s*;\s*partial:\s*\S.*", answer, re.I))
             )
     if not shared and not re.search(r"(?im)^#+ .*owner questions", frozen_register):
         raise ValueError("Unreadable frozen question register")

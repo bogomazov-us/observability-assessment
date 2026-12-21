@@ -5,6 +5,13 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+## 0.24.3 — 2026-12-21
+
+- [Replay](tools/replay.md) recognizes questions explicitly left open with a
+  partial answer and accepts two dated labels for asking again. A recorded
+  decision still closes the question. Keep the original controller for any
+  comparison already in progress.
+
 ## 0.24.2 — 2026-12-20
 
 - **[Replay](tools/replay.md)** counts checks under numbered Would check headings
