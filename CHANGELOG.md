@@ -5,6 +5,17 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+## 0.24.2 — 2026-12-20
+
+- **[Replay](tools/replay.md)** counts checks under numbered Would check headings
+  and accepts a re-ask label on an open question. SRE comparisons keep dimension
+  numbers followed by a parenthetical note. Shared input evidence and a single
+  matching stage 3 gap can bring additional SRE candidates into the same review group.
+  Replay instructions clarify how to cite frozen evidence without redefining it.
+- Finish existing collections and reviews with their original controller version.
+  Recomputed receipts and review sheets can differ under these rules. Replay
+  refuses mismatches and leaves published records intact.
+
 ## 0.24.1 — 2026-12-20
 
 - **[Replay](tools/replay.md)** accepts a custom facts ledger with `snapshot --facts PATH`,

@@ -606,6 +606,14 @@ assert parse_finding(facts).units == {"J1.1", "J2.3"}
 assert not parse_finding(facts, frozenset()).units
 assert not parse_finding("**What we see.** S-99 E-101", services).units
 assert not parse_finding("**What we see.** B-01 T-01 G-01 E-102", services).units
+for version in (2, 3):
+    key = parse_finding(f"**Model:** sre, dimension 4 (model version {version})").dimension
+    assert key == f"dimension 4, model version {version}"
+for suffix in (" (scope note)", " (primary). A related dimension 7 is outside scope.", " (another dimension 7 is out of scope)."):
+    assert parse_finding("**Model:** sre, dimension 4" + suffix).dimension == "dimension 4"
+assert parse_finding("**Model:** sre, dimension 6, model version 3 (note)").dimension == "dimension 6, model version 3"
+for bad in ("dimension 6 (note", "dimension 6 (note) extra", "dimension 6 or 3 (note)"):
+    assert parse_finding("**Model:** sre, " + bad).dimension is None
 legacy = "**What follows.** Test recovery. Moves SRE dimension 6. **Model:** sre"
 assert parse_finding(legacy).dimension == "dimension 6"
 assert parse_finding(legacy.replace(". **Model:", ".\n**Model:")).dimension == "dimension 6"

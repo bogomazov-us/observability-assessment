@@ -23,6 +23,7 @@ class Finding:
     severity: str | None
     dimension: str | None
     model: str | None
+    gaps: frozenset[str] = frozenset()
 
     @property
     def malformed(self):
@@ -44,7 +45,7 @@ def service_ids(catalogue):
     return frozenset(ids)
 
 
-def dimension_ref(tail):
+def dimension_ref(tail, *, sre=False):
     """Comparison key after the Model name, independent of Markdown decoration.
 
     templates/finding.md gives an observability id or a versioned number.
@@ -54,6 +55,17 @@ def dimension_ref(tail):
     # End at a field label, not at emphasis around the dimension itself.
     paragraph = re.split(r"\n\s*\n|·|\*\*[^*\n]+:\*\*|\n\*\*[^*\n]+\.\*\* ", tail, maxsplit=1)[0]
     plain = " ".join(paragraph.replace("**", "").replace("`", "").split()).strip(" .,;")
+    # SRE drafts often explain a secondary dimension after the primary one.
+    # Keep the version part of the key. Never guess from prose alone.
+    if sre:
+        annotated = re.fullmatch(r"(dimension [0-9]+(?:,? model version [0-9]+)?) \(([^()]+)\)(?:\. .+)?",
+                                 plain, re.I)
+        if annotated:
+            label, note = annotated.groups()
+            if re.fullmatch(r"model version [0-9]+", note, re.I):
+                plain = f"{label}, {note}"
+            elif not re.search(r"\bmodel version\b", note, re.I):
+                plain = label
     number = re.fullmatch(r"dimension (\d+)(?:,? *model version (\d+))?", plain, re.I)
     if number:
         version = f", model version {number[2]}" if number[2] else ""
@@ -77,7 +89,7 @@ def parse_finding(text, services=None):
     severity = next((recordcheck.finding_severity(line) for line in lines
                      if line.startswith("**Severity:**")), None)
     model = recordcheck.finding_model(text)
-    dimension = dimension_ref(text[model.end():]) if model else None
+    dimension = dimension_ref(text[model.end():], sre=model[1].lower() == "sre") if model else None
     if (model and dimension is None and model[1].lower() == "sre"
             and re.match(r"(?:$|[\s.,;·])", text[model.end():])):
         # Older SRE findings put the number in the last sentence before Model.
@@ -89,8 +101,9 @@ def parse_finding(text, services=None):
             moves = re.search(r"(?:^|[.!?] )Moves SRE dimension ([0-9]+)\.$", body)
             if moves:
                 dimension = f"dimension {moves[1]}"
+    gaps = frozenset(re.findall(rf"\bG-{recordcheck.ID}\b", seen or ""))
     return Finding(units, unknown, evidence, severity[1] if severity else None,
-                   dimension, model[1].lower() if model else None)
+                   dimension, model[1].lower() if model else None, gaps)
 
 
 class FindingReader:

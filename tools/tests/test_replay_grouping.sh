@@ -20,6 +20,26 @@ assert fixture["reference_catalog"]["E-401"] == fixture["run_catalog"]["E-401"]
 assert fixture["reference_catalog"]["E-402"] == fixture["run_catalog"]["E-403"]
 
 
+from replay_comparison_inputs import sre_gap_ids
+
+gaps = sre_gap_ids("""## Gap rows
+| ID | Dimension |
+|---|---|
+| G-01 | availability |
+### G-02 Recovery
+See G-03
+```
+### G-04 Example
+```
+""")
+assert gaps == {"G-01", "G-02"}
+assert sre_gap_ids(r"""| ID | Dimension | Current |
+|---|---|---|
+| G-05 | recovery | east \| west |
+| G-06 | recovery | east | west |
+""") == {"G-05"}
+
+
 def rejects(groups, left, right):
     try:
         check_accounting(groups, left, right)
@@ -61,6 +81,28 @@ def exercise(t):
         assert qualify({"E-100", "E-101", "E-402", "E-999"}, {"E-100", "E-101"},
                        {"E-101", "E-402"}, side) == {
             "input:E-100", f"unresolved:{side}:E-101", f"{side}:E-402", f"unresolved:{side}:E-999"}
+    # A weak service match must not hide a second candidate for the same frozen gap.
+    source = {"F-001": parse("**What we see.** J1.1 S-01 G-01 E-101 E-102")}
+    def anchored(body, extra=None):
+        right = {"F-002": parse("**What we see.** " + body), **(extra or {})}
+        return group_findings(t, source, right, input_ids={"E-101", "E-102"}, reference_ids=set(),
+                              run_ids={"E-401"}, gap_ids=gaps)
+    claim = "G-01 E-101 E-401"
+    assert anchored(claim)[0].shape == ("one_to_one" if services else "missing")
+    rival = {"F-003": parse("**What we see.** J1.1 S-01 E-102 E-401")}
+    assert anchored(claim, rival)[0].shape == ("split" if services else "one_to_one")
+    for other in ("G-01 E-401", "G-02 E-101 E-401", "G-01 G-02 E-101 E-401",
+                  "E-101 E-401\n\n**Links.** G-01"):
+        assert anchored(other)[0].shape == "missing"
+    # Redefining an input in the run catalogue makes it unresolved even for an exact gap.
+    collision = group_findings(t, source, {"F-002": parse("**What we see.** G-01 E-101")},
+                               input_ids={"E-101", "E-102"}, reference_ids=set(), run_ids={"E-101"},
+                               gap_ids=gaps)
+    assert [g.shape for g in collision] == ["missing", "new"]
+    assert collision[1].flags == ("unresolved_evidence",)
+    assert group(source, {"F-002": parse("**What we see.** " + claim)}, ["E-101", "E-102"],
+                 run=["E-401"])[0].shape == "missing"
+
     own = {"F-001": parse("**What we see.** J1.1 S-01 E-101")}
     collision = group(own, own, ["E-101"], run=["E-101"])
     assert [(g.shape, g.flags) for g in collision] == [("missing", ()), ("new", ("unresolved_evidence",))]

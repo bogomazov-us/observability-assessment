@@ -44,6 +44,17 @@ def _visible(text):
     return lines
 
 
+def sre_gap_ids(text):
+    """SRE stage 3 headings and gap tables, never free text or examples."""
+    lines = _visible(text)
+    ids = {m[1] for line in lines if (m := re.match(rf"^#{{2,4}} (G-{recordcheck.ID})\b", line))}
+    for head, width, _, rows in recordcheck.batch_tables(lines):
+        if head and len(head) == width and head[0] in ("id", "gap") and "dimension" in head:
+            ids.update(row[0] for _, row in rows if len(row) == len(head)
+                       and re.fullmatch(rf"G-{recordcheck.ID}", row[0]))
+    return ids
+
+
 def _rows(lines, first):
     # Markdown permits either outer pipe to be absent. Normalize before
     # batch_tables so a missing pipe cannot silently terminate the table.
@@ -103,6 +114,11 @@ def question_inputs(frozen_register, run_register, frozen_state, run_state):
             raise ValueError(f"Malformed question batch at line {start}")
         for n, row in rows:
             qid = _plain(row["q"])
+            annotated = re.fullmatch(r"(Q-[0-9]+)\s+\(re-ask\)", qid or "")
+            if annotated:
+                qid = annotated[1]
+                if n <= boundary or not shared.get(qid):
+                    raise ValueError(f"Invalid re-ask at line {n}")
             if not re.fullmatch(r"Q-[0-9]+", qid or "") or not row["question"]:
                 raise ValueError(f"Malformed question at line {n}")
             seen.add(n)
@@ -162,7 +178,7 @@ def would_checks(notes):
     checks = []
     for section in re.split(r"(?m)^#{1,6} +", "\n".join(_visible(notes))):
         title, _, body = section.partition("\n")
-        if title.strip().lower() != "would check":
+        if not re.fullmatch(r"(?:[0-9]+\.[ \t]+)?would check", title.strip(), re.I):
             continue
         columns = {"kind", "source", "query or path", "purpose"}
         tables = list(_rows(body.splitlines(), columns))

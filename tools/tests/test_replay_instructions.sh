@@ -71,6 +71,7 @@ for kind, sub, flags in (("observability", "", ""), ("sre", "sre/", "--assessmen
                 assert part in text, (kind, label, part)
         assert not expected
         assert "| Kind | Source | Query or path | Purpose |" in doc
+        assert "Cite frozen evidence by its existing ID" in doc
         assert "re-ask event" in doc and "existing id" in doc and "highest" in doc
         for item in ("kit/sre/agent/reference/stage-4-reference.md",
                      "kit/tools/agent/reference/evidence-sources.md", "delivery pipeline",

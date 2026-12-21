@@ -34,6 +34,12 @@ ${systems}
 | Kind | Source | Query or path | Purpose |
 |---|---|---|---|
 
+## Evidence catalogue
+
+Cite frozen evidence by its existing ID in the findings. Reserve catalogue rows
+and headings in stage 4 notes for new evidence only. Redefining an input ID in
+the run makes its origin ambiguous and prevents matching on that ID.
+
 ## Open questions
 
 Use the shared questions file for both types. Allocate a new `Q-` id after the highest
