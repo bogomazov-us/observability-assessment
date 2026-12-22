@@ -5,6 +5,9 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- [SRE gap hints](tools/replay_gap_hints.py) show where a finding cites
+  an input gap outside the paragraph used for grouping. The Python helper
+  preserves the boundary used for agreement reports.
 - [Replay alternative matches](tools/replay_alternatives.py) can suggest other
   findings within one run for a reviewer to compare. The offline Python helper
   retains ties and leaves the original groups and decisions unchanged.
