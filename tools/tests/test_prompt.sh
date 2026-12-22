@@ -128,6 +128,21 @@ grep -qF "the \`id\` fields and \`na_criteria\` that belong to the observability
 # types included, appends its open questions to owner-questions.md as one batch; no count
 flat() { tr -s ' \n' ' ' < "$1"; }  # the text on one line, so a phrase may wrap
 sect() { awk -v h="## $2" '$0 == h { f = 1; next } f && /^## / { exit } f' "$1" | tr -s ' \n' ' '; }
+# Check the assembled SRE task even when refreshing the goldens. Weak substitutes
+# (a smoke test, a boot or a firing alarm) must be explicitly ruled out.
+closure="$(sect "$T/sre4.md" "Closing criterion")"
+for condition in \
+  'confirmed scope, owner and observable pass conditions' \
+  'missing requirements as open owner questions' \
+  'a smoke test alone cannot establish the SLO' \
+  'journey results from every required location over the full SLO window' \
+  'distinguish restore from empty-store startup. Neither proves service recovery' \
+  'successful user journeys, elapsed time against RTO and data loss against RPO' \
+  'for each store, require evidence that both missed and failed backups alert the accountable responder' \
+  'A firing alarm alone cannot prove delivery'; do
+  [[ "$closure" == *"$condition"* ]] && pass "sre stage 4: $condition" || fail "sre stage 4 missing: $condition"
+done
+
 for p in s1 s2 s3 s4 s5 s6 sre1 sre2 sre3 sre4 sre5 sre6; do
   t="$(flat "$T/$p.md")"
   case "$t" in *'the files the stage names under "Output" and `owner-questions.md`;'*) ;; *) false ;; esac \

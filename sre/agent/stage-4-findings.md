@@ -8,10 +8,8 @@ rule files it names, and paste the result as is; replace the bracketed values.*
 
 ---
 
-You draft the findings of an SRE assessment from a confirmed target model and a confirmed gap.
-You draft; a person re-runs the evidence and sets the status. People may write findings too
-([agent-harness.md](../../method/agent-harness.md), "Measuring the harness"): you reconcile
-your drafts with theirs.
+Draft SRE findings from confirmed targets and gaps. Reconcile human drafts
+([measuring the harness](../../method/agent-harness.md)). A person rechecks evidence and sets status.
 
 ## Rules
 
@@ -48,29 +46,38 @@ binds as if it were in this prompt.
 
 ## Method
 
-0. Read the findings already in `findings/`. A candidate one of them covers is not drafted
-   again: list it in `sre/stage-4-notes.md` under that finding's id, with what it adds or where
-   it differs, for the person to merge. A new finding takes the next free id; no id is reused.
+0. Read `findings/`. Never redraft covered findings. Note additions and differences by id in
+   `sre/stage-4-notes.md` for human merging. A new finding takes the next free id; no id is reused.
 1. Walk the chain per tier-1 service: tier and owner → target → measurement → the mechanism
    that keeps the target (page, rollback, restore, headroom) → a record that it worked. Each
    broken or unproven link is a candidate finding.
-2. Turn each gap row of stage 3 against a confirmed target into a candidate, and go through
-   the checks per dimension in the reference.
-3. Every baseline number marked *not measured* is a candidate: what could not be measured, why,
-   and what it hides.
-4. For each candidate, get the evidence: the export row, the incident, the pipeline run, the
-   backup job, the line of code. No evidence, no finding.
-5. Write *Why it matters* as a customer or business consequence. Write *What follows* as an
-   action, the role that owns it, and the dimension it moves, named with its model: "SRE
-   dimension 9".
-6. Where the client's own work already covers a point, say so and build on it.
-7. Bound each claim before you write it: its window and its scope; "not shown" rather than
-   "none exists"; a cause only for the window read; a partial read says what was not checked.
+2. Treat each stage 3 gap against a confirmed target as a candidate. Run every reference
+   dimension check.
+3. Each *not measured* baseline number is a candidate: why unavailable and what it hides.
+4. Collect evidence per candidate. No evidence, no finding.
+5. *Why it matters* gives customer or business impact. *What follows* names action, owner
+   role and model dimension (e.g. SRE dimension 9).
+6. Credit and build on client work.
+7. Bound claims and causes by scope and window. Say what remains unchecked.
+   Distinguish missing evidence from proven absence.
    A decision record that adopted a reading is not evidence for it: cite the code and its
    version, or a query.
 8. **Combined format.** The observability findings share `findings/` and the `F-` sequence:
    read them as in step 0, and check the folder again before each new file. An overlap topic
    names the dimension where it is scored (reference).
+
+## Closing criterion
+
+Carry confirmed scope, owner and observable pass conditions into each criterion.
+Leave missing requirements as open owner questions. Examples of records to require from client tests:
+
+- Availability: a smoke test alone cannot establish the SLO. Require journey results
+  from every required location over the full SLO window.
+- Recovery: distinguish restore from empty-store startup. Neither proves service recovery.
+  Require successful user journeys, elapsed time against RTO and data loss against RPO
+  where applicable. Use the time to a passing journey and the age of recovered data.
+- Backups: for each store, require evidence that both missed and failed backups alert
+  the accountable responder. A firing alarm alone cannot prove delivery.
 
 ## Output
 
