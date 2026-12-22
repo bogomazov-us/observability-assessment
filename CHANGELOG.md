@@ -5,6 +5,9 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- [Replay link explanations](tools/replay_grouping.py) show which evidence,
+  service or function, and gap checks accepted or rejected an individual pair.
+
 - [SRE gap hints](tools/replay_gap_hints.py) show where a finding cites
   an input gap outside the paragraph used for grouping. The Python helper
   preserves the boundary used for agreement reports.
