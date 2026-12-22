@@ -5,6 +5,10 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- [Replay alternative matches](tools/replay_alternatives.py) can suggest other
+  findings within one run for a reviewer to compare. The offline Python helper
+  retains ties and leaves the original groups and decisions unchanged.
+
 ## 0.24.4 — 2026-12-21
 
 - [Replay](tools/replay.md) counts check tables introduced by the bold label
