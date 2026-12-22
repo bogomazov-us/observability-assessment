@@ -46,8 +46,9 @@ binds as if it were in this prompt.
 
 ## Method
 
-0. Read `findings/`. Never redraft covered findings. Note additions and differences by id in
-   `sre/stage-4-notes.md` for human merging. A new finding takes the next free id; no id is reused.
+0. Before assigning ids, reconcile candidates against `findings/` and one another
+   (reference, Reconciliation). Preserve existing files. Record overlaps and uncertainties
+   in `sre/stage-4-notes.md` for human review. A new finding takes the next free id; no id is reused.
 1. Walk the chain per tier-1 service: tier and owner → target → measurement → the mechanism
    that keeps the target (page, rollback, restore, headroom) → a record that it worked. Each
    broken or unproven link is a candidate finding.

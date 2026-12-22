@@ -1,8 +1,38 @@
 # SRE stage 4 reference — findings
 
 *Reference for [SRE stage 4](../stage-4-findings.md). `prompt.sh --assessment sre 4` does not
-append it; the prompt names it, and the agent reads it before steps 2, 5 and 8 and the Output. A
+append it; the prompt names it, and the agent reads it before steps 0, 2, 5 and 8 and the Output. A
 rule here binds as if it were in the prompt.*
+
+## Reconciliation
+
+Use only stage inputs and your current drafts. Compare the service, scope, target, failure
+mode, accountable role, remedy and observable closing test. Shared words, evidence or a gap
+id alone cannot establish a duplicate. Check combinations of findings as well as pairs.
+
+- **Duplicate.** Keep one draft for the same claim and fix. Carry forward every supporting
+  `E-` and gap link, its scope and limits, and every material pass condition. For a finding
+  already on file, put the proposed additions under its id in the notes for a person to
+  merge. Keep its id, text and verdict intact. Never copy that verdict onto new work.
+- **Partial overlap.** Record the shared part once. Keep a separate candidate for a distinct
+  risk or independently actionable remainder. Preserve distinct owners, failure modes and
+  remedies wherever merging would hide work. Link related findings by id.
+- **New risk.** Keep it even if another finding cites the same source. If the boundary is
+  uncertain, show both alternatives and their evidence in the notes for human review
+  before assigning a new id. Never silently discard a claim.
+
+Recheck the folder before writing. Verify the resulting findings against the template,
+catalogue and gaps. Trace each source claim to a retained finding or a note and check
+the closing conditions again. A format check cannot establish semantic coverage.
+
+### Fictional worked example
+
+An existing orders restore finding cites the ticket log. A second read of the same gap
+adds an audit export and a recovery time requirement. Cite both reads and the additional
+condition under the existing id in the notes. A proposal also covers missing backup pages.
+Separate that part: operations must prove delivery, while the database team owns restore.
+Combine two drafts about the same missed page, keeping both the job record and the
+paging export. An independent risk of expired signing keys still gets its own finding.
 
 ## Checks per dimension
 
