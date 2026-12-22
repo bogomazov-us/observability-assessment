@@ -941,6 +941,69 @@ There is no automatic import or score change. Identical exports are reusable.
 The command refuses changed exports or a changed run set. Finish all intended
 runs first and keep earlier exports with their key under retention.
 
+**Compare two rounds of review.** This optional offline path reads the original
+group decisions and a verified schema-1 queue. It writes separate private files
+in the same stage directory. Use one plan per frozen series. Keep the original
+receipts, key, queue, group sheets and reports intact. Finish the original
+adjudication before preparation. A blank original row yields a lower bound.
+
+1. Run `review-queue` first, selecting the original receipt format as above.
+   Before either reviewer starts, run
+   `python3 tools/replay.py review-report --repo DIR --assessment sre --phase prepare --sample-per-stratum 2 --budget-minutes 120`.
+   Replace both example thresholds with your predeclared positive integers.
+   The private `review-plan-v2.json` lists randomly keyed cases and opaque
+   task IDs. The file's SHA256 binds the answers to these settings and prior
+   inputs. Record it independently before the review. Retain the original bytes.
+2. Two reviewers independently use the screened packet and task list.
+   Give each the plan digest, no key or previous answers. Record their
+   `review-a.json` and `review-b.json` in the stage directory with owner-only
+   permissions (0600). All submissions are utf-8 JSON objects. For example,
+   replace the digest, task ID and peer below and include every plan task.
+
+   ~~~json
+   {
+     "binding": "SHA256 of review-plan-v2.json",
+     "answers": {
+       "TASK": {
+         "decision": "partial", "novelty": null, "uncertain": true,
+         "peers": ["CASE/F-003"], "rationale": "The alert has no delivery test."
+       }
+     }
+   }
+   ~~~
+
+   Use a decision from the task's choices. For reference tasks, novelty is
+   null. Cite Replay peers for equivalent, partial and claim_repeated, otherwise
+   use an empty list. For Replay tasks cite references and follow the
+   [novelty rubric](../planning/replay/novelty.md). The case prefix always
+   comes from the same task. A format review stays separate from support.
+3. Run `review-report` with the same repository and assessment and only
+   `--phase select`. Inspect every ID in `review-selection-v2.json` under
+   `sample.required`. This includes disagreements, controls and a deterministic
+   sample of confident and uncertain agreements. See [audit](../planning/replay/audit.md).
+   Check the full text including closure conditions. Measure active human time
+   across the review. The operator records `review-signoff.json` (0600) with
+   `binding` set to the SHA256 of the selection file, `resolutions` using the
+   same ID-to-answer structure for all inspected rows, `minutes` as a number
+   or null if unmeasured, and `signed_off` true only upon explicit acceptance
+   of the resolutions and remaining consensus. These files record an operator
+   attestation. They cannot prove reviewer identity or independence.
+4. Run the same command with `--phase finalize`. Only now does the tool write
+   `review-report-v2.json`, including the private mapping and audit trail.
+   Repeating a phase with identical inputs is safe. A changed published
+   result is refused. Keep the report, submissions and working copies under
+   the engagement retention policy.
+
+Within each arm, compare `before` and `after` for the same saved outputs.
+Compare arms separately within a review round. The [coverage rubric](../planning/replay/coverage.md)
+defines agreement, detection and incomplete reviews. The range gives minimum and
+maximum rates. Subtract the minimum from the maximum for the spread. The
+`automatic` counts describe original group shapes, including ambiguous groups.
+Support, novelty and format counts describe the second review. Human inspection
+shares are per run and arm. Minutes and the strict budget check apply to the
+whole review. Unmeasured time has no pass verdict. This path does not replace
+the original report or change the harness measures.
+
 **Publish a Replay report.** Finish collection for every run of the selected type,
 then run the corresponding command after reviewing the group sheets.
 

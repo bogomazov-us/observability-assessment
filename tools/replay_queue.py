@@ -62,7 +62,7 @@ def _case(item, review, left, right, catalogues):
     }
 
 
-def _cases(retention, manifest, seen, tick, legacy):
+def _cases(retention, manifest, seen, tick, legacy, *, observe=None):
     store = retention.store
     folder = r.store_folder(manifest["assessment"])
     runs = group.verified_ledger(retention, manifest, seen)
@@ -89,6 +89,8 @@ def _cases(retention, manifest, seen, tick, legacy):
         tick()
         name = item["run"]
         review = group.read_review(store, seen, item)
+        if observe:
+            observe(item, review, next(e for e in runs if e["run"] == name))
         cases[name] = _case(item, review, *details[name])
     return cases
 

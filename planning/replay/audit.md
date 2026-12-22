@@ -9,7 +9,10 @@ It is independent of queue serialization and does not modify the original packet
 1. Register the time budget, the `sha256-v1` rule, a nonempty string seed
    and a positive integer `per_stratum` before either reviewer starts.
    Preserve that declaration and use it unchanged for selection and sign-off.
-2. Use `replay_audit.blind_ids(count)` to generate fresh random labels. Persist
+2. The CLI derives stable task labels from the queue's random case codes and
+   uses the SHA-256 digest of the plan file as the seed. Register that digest
+   with the rule and thresholds. For a standalone in-memory audit you can
+   use `replay_audit.blind_ids(count)` to generate fresh labels. Persist
    the mapping privately, shuffle the presentation independently of run order
    and give both reviewers the same labels. This helper takes only a count.
    The operator separately checks permitted text for identifiers and leakage.
@@ -17,6 +20,9 @@ It is independent of queue serialization and does not modify the original packet
    audit output or another reviewer's answers in a blind handoff.
 3. Freeze the complete set of opaque task IDs and its control subset. Each
    independent reviewer returns a dictionary keyed by exactly these task IDs.
+   The CLI requires inspection of every unsupplied reference task with uncertain
+   eligibility. The coverage calculation counts only confirmed or resolved
+   members of that set as controls, so those two totals can differ.
 
 Each answer contains exactly five fields. Use `decision` for a review choice
 (or `format` for a format check), `novelty` for duplicate, overlap, new,

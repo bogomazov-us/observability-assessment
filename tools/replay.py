@@ -40,7 +40,7 @@
         changed or extra file refuses. No git history and no source path is read; nothing is
         written
 
-    tools/replay.py eligibility|prepare|group|review-queue|report [--assessment observability|sre] [--repo DIR]
+    tools/replay.py eligibility|prepare|group|review-queue|review-report|report [--assessment observability|sre] [--repo DIR]
                                               [--decisions FILE]
         story 2.4, D10, FR7; each after the retention check for the type and verify_store().
         eligibility writes the type's eligibility sheet (STORE[/sre]/stage-4/eligibility.yml) from
@@ -4744,6 +4744,11 @@ def cmd_group_or_report(a, today=None):
             for refusal in out:
                 print(refusal, file=sys.stderr)
             return 1
+        if a.cmd == "review-report":
+            import replay_second
+            name = replay_second.publish(a, retention, m, seen, today)
+            print(f"review-report: {store_folder(a.assessment)}/{name}")
+            return 0
         if a.cmd == "review-queue":
             import replay_queue
             count = replay_queue.publish(a, retention, m, seen, today)
@@ -7223,12 +7228,17 @@ def main(argv=None, today=None):
                                    "first prepare; with --arm, make a run's workspace and append it to the run ledger"),
                        ("group", "verify the freeze and group completed, collected runs for adjudication"),
                        ("review-queue", "prepare a private second review from verified collections"),
+                       ("review-report", "audit and report a private second review"),
                        ("report", "publish the selected assessment’s Replay report from verified decisions")):
         c = sub.add_parser(name, help=what)
         c.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
         c.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
         c.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE,
                        help=f"the assessment type (default: {DEFAULT_TYPE})")
+        if name == "review-report":
+            c.add_argument("--phase", choices=("prepare", "select", "finalize"), required=True)
+            c.add_argument("--sample-per-stratum", type=int)
+            c.add_argument("--budget-minutes", type=int)
         if name == "review-queue":
             c.add_argument("--receipt-format", choices=("current", "0.24.3"), default="current",
                            help="original controller receipt format for the entire assessment (default: current)")
@@ -7290,7 +7300,7 @@ def main(argv=None, today=None):
         a.kit = KIT
     if a.cmd in ("eligibility", "prepare"):
         return {"eligibility": cmd_eligibility, "prepare": cmd_prepare}[a.cmd](a, today)
-    if a.cmd in ("group", "report", "review-queue"):
+    if a.cmd in ("group", "report", "review-queue", "review-report"):
         return cmd_group_or_report(a, today)
     if a.cmd in ("stop", "launch", "collect"):
         sys.modules.setdefault("replay", sys.modules[__name__])
