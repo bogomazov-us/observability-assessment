@@ -5,6 +5,8 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- [Replay link explanations](tools/replay_grouping.py) show which evidence,
+  service or function, and gap checks accepted or rejected an individual pair.
 - [Replay composite suggestions](tools/replay_composites.py) show how a finding
   could be split or merged. Each fragment retains its own text or gap hints
   and original membership for review.
