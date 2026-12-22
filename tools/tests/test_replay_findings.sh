@@ -501,6 +501,66 @@ def check_side(repo, store, kind, historical=False):
     assert mapping["seed"] not in queue.read_text()
     assert before == {name: (groups / (name + ".md")).read_bytes() for name in verified}
     assert report.read_bytes() == blank_report
+    if sre and not historical:
+        def submit(name, data):
+            path = stage / name
+            path.write_text(json.dumps(data))
+            path.chmod(0o600)
+
+        def refused(phase, reason):
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                assert replay.main(["review-report", "--repo", str(repo), "--assessment", t,
+                                    "--phase", phase], today=datetime.date(2027, 7, 15)) == 1
+            assert reason in errors.getvalue(), errors.getvalue()
+
+        def digest(name):
+            return hashlib.sha256((stage / name).read_bytes()).hexdigest()
+
+        command("review-report", "--phase", "prepare", "--sample-per-stratum", "1", "--budget-minutes", "60")
+        plan = "review-plan-v2.json"
+        audit = stage / "review-report-v2.json"
+        assert all(name not in (stage / plan).read_text() for name in verified)
+        answers = {}
+        for task_id, task in load(stage / plan)["tasks"].items():
+            ref = task["side"] == "reference"
+            choice = ("different" if "different" in task["choices"] else "claim_not_repeated") if ref else task["choices"][0]
+            answers[task_id] = dict(decision=choice, novelty=None if ref else "unclear",
+                                    peers=[], rationale="No match in fixture", uncertain=False)
+        task_id = next(k for k, row in answers.items() if row["decision"] == "different")
+        invalid = {**answers, task_id: dict(answers[task_id], decision="partial", peers=["wrong/F-001"])}
+        submit("review-a.json", dict(binding=digest(plan), answers=invalid))
+        submit("review-b.json", dict(binding=digest(plan), answers=answers))
+        refused("select", "invalid reference peers")
+        for letter in ("a", "b"):
+            submit(f"review-{letter}.json", dict(binding=digest(plan), answers=answers))
+        command("review-report", "--phase", "select")
+        sample = "review-selection-v2.json"
+        required = load(stage / sample)["sample"]["required"]
+        sign = dict(binding=digest(sample), resolutions={i: answers[i] for i in required},
+                    minutes=None, signed_off=False)
+        submit("review-signoff.json", sign)
+        refused("finalize", "human sign-off required")
+        assert not audit.exists()
+        submit("review-signoff.json", dict(sign, signed_off=True))
+        command("review-report", "--phase", "finalize")
+        command("review-report", "--phase", "finalize")
+        revised = json.loads(audit.read_bytes())
+        assert revised["audit"]["within_budget"] is None and revised["runs"] == mapping["runs"]
+        assert revised["arms"]["candidate"]["after"]["detection"]["median"] == 0
+        assert revised["arms"]["candidate"]["before"]["incomplete_runs"]
+        candidate = revised["arms"]["candidate"]
+        assert candidate["groups"] == sum(row["groups"] for row in candidate["runs"].values())
+        assert candidate["ambiguous_share"] == candidate["automatic"].get("ambiguous", 0) / candidate["groups"]
+        assert audit.stat().st_mode & 0o777 == 0o600
+        assert before == {name: (groups / (name + ".md")).read_bytes() for name in verified}
+        assert report.read_bytes() == blank_report
+        original = audit.read_bytes()
+        submit("review-signoff.json", dict(sign, signed_off=True, minutes=20))
+        refused("finalize", "earlier review preserved")
+        assert audit.read_bytes() == original
+        submit("review-signoff.json", dict(sign, signed_off=True))
+        submit("review-a.json", dict(binding="stale", answers=answers))
+        refused("finalize", "wrong review binding")
     original_queue = queue.read_bytes()
     original_key = key.read_bytes()
     queue.unlink()

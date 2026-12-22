@@ -5,6 +5,22 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+## 0.26.0 — 2026-12-22
+
+- The [SRE findings prompt](sre/agent/stage-4-findings.md) preserves
+  the agreed scope and pass conditions for availability, recovery and
+  backup alerts. It checks for repeated claims before assigning new IDs
+  and keeps separate actions when owners or failure modes differ.
+- [Replay](tools/replay.md) adds an optional offline `review-report`
+  workflow. Two reviewers assess the same blinded tasks. A person resolves
+  disagreements, checks controls and samples agreements before sign-off.
+  The audit distinguishes inspected rows from accepted consensus and records
+  human time or an explicit missing measurement.
+- The separate v2 report compares two reviews of the same retained runs.
+  It shows detection alongside strict agreement and separates support from
+  novelty. The original report, decisions and schema-1 queue stay unchanged.
+  Existing users can continue with the original reporting workflow.
+
 ## 0.25.0 — 2026-12-22
 
 - [Replay](tools/replay.md) adds an offline `review-queue` command for a
