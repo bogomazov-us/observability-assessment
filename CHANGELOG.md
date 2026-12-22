@@ -5,22 +5,21 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
-- [Replay review queue](tools/replay.md) prepares a separate, blinded packet
-  for a second human review, including potential duplicates and link diagnostics.
-  Original group decisions and comparison receipts stay unchanged.
+## 0.25.0 — 2026-12-22
 
-- [Replay link explanations](tools/replay_grouping.py) show which evidence,
-  service or function, and gap checks accepted or rejected an individual pair.
-- [Replay composite suggestions](tools/replay_composites.py) show how a finding
-  could be split or merged. Each fragment retains its own text or gap hints
-  and original membership for review.
-
-- [SRE gap hints](tools/replay_gap_hints.py) show where a finding cites
-  an input gap outside the paragraph used for grouping. The Python helper
-  preserves the boundary used for agreement reports.
-- [Replay alternative matches](tools/replay_alternatives.py) can suggest other
-  findings within one run for a reviewer to compare. The offline Python helper
-  retains ties and leaves the original groups and decisions unchanged.
+- [Replay](tools/replay.md) adds an offline `review-queue` command for a
+  second human review of completed runs. It checks the frozen inputs, stored
+  outputs and original group sheets, then writes a separate packet and a
+  private key. Check free text for identifiers before sharing a blind copy.
+  Earlier answers, receipts and scores stay unchanged.
+- Reviewers can inspect alternative matches outside the original group,
+  compare several fragments together and check whether a new finding
+  overlaps an existing one. Each link explains the strict evidence, service
+  or function, and gap checks. Additional SRE gap citations include their
+  section and line. Suggestions never award agreement.
+- For a collection made entirely with controller 0.24.3, use
+  `review-queue --receipt-format 0.24.3` to verify its original receipts.
+  The default remains the current format. No model call is required.
 
 ## 0.24.4 — 2026-12-21
 
