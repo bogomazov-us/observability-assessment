@@ -5,6 +5,10 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- [SRE gap hints](tools/replay_gap_hints.py) show where a finding cites
+  an input gap outside the paragraph used for grouping. The Python helper
+  preserves the boundary used for agreement reports.
+
 ## 0.24.4 — 2026-12-21
 
 - [Replay](tools/replay.md) counts check tables introduced by the bold label
