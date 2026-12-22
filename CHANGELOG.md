@@ -5,6 +5,10 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- [Replay review queue](tools/replay.md) prepares a separate, blinded packet
+  for a second human review, including potential duplicates and link diagnostics.
+  Original group decisions and comparison receipts stay unchanged.
+
 - [Replay link explanations](tools/replay_grouping.py) show which evidence,
   service or function, and gap checks accepted or rejected an individual pair.
 - [Replay composite suggestions](tools/replay_composites.py) show how a finding

@@ -40,7 +40,7 @@
         changed or extra file refuses. No git history and no source path is read; nothing is
         written
 
-    tools/replay.py eligibility|prepare|group|report [--assessment observability|sre] [--repo DIR]
+    tools/replay.py eligibility|prepare|group|review-queue|report [--assessment observability|sre] [--repo DIR]
                                               [--decisions FILE]
         story 2.4, D10, FR7; each after the retention check for the type and verify_store().
         eligibility writes the type's eligibility sheet (STORE[/sre]/stage-4/eligibility.yml) from
@@ -51,6 +51,7 @@
         its first run freezes both hashes in the manifest (frozen), and a later run refuses a
         change. group writes groups/RUN-ID.md for completed, collected runs. It refuses before the freeze or when
         either file changed since, or the frozen rows, the record and the sheet disagree.
+        review-queue verifies completed collections and sheets for separate human review.
         report reads those decisions and writes the selected type’s stage-4/report.md.
 
     tools/replay.py prepare --arm baseline|candidate --kit-commit C --runner DIR [--kit DIR] ...
@@ -4743,6 +4744,11 @@ def cmd_group_or_report(a, today=None):
             for refusal in out:
                 print(refusal, file=sys.stderr)
             return 1
+        if a.cmd == "review-queue":
+            import replay_queue
+            count = replay_queue.publish(a, retention, m, seen, today)
+            print(f"review-queue: {count} run(s) — {store_folder(a.assessment)}/review-queue.json")
+            return 0
         if a.cmd == "report":
             import replay_reporting
             replay_reporting.publish(a, retention, m, seen, today)
@@ -7216,12 +7222,16 @@ def main(argv=None, today=None):
                        ("prepare", "check the filled sheet and record, and freeze their hashes in the manifest at the "
                                    "first prepare; with --arm, make a run's workspace and append it to the run ledger"),
                        ("group", "verify the freeze and group completed, collected runs for adjudication"),
+                       ("review-queue", "prepare a private second review from verified collections"),
                        ("report", "publish the selected assessment’s Replay report from verified decisions")):
         c = sub.add_parser(name, help=what)
         c.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
         c.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
         c.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE,
                        help=f"the assessment type (default: {DEFAULT_TYPE})")
+        if name == "review-queue":
+            c.add_argument("--receipt-format", choices=("current", "0.24.3"), default="current",
+                           help="original controller receipt format for the entire assessment (default: current)")
         if name == "prepare":
             c.add_argument("--arm", choices=ARMS, help="make a run of this arm: its workspace and its ledger entry")
             c.add_argument("--kit-commit", metavar="C", help="with --arm: the kit commit the run uses (required)")
@@ -7280,7 +7290,7 @@ def main(argv=None, today=None):
         a.kit = KIT
     if a.cmd in ("eligibility", "prepare"):
         return {"eligibility": cmd_eligibility, "prepare": cmd_prepare}[a.cmd](a, today)
-    if a.cmd in ("group", "report"):
+    if a.cmd in ("group", "report", "review-queue"):
         return cmd_group_or_report(a, today)
     if a.cmd in ("stop", "launch", "collect"):
         sys.modules.setdefault("replay", sys.modules[__name__])

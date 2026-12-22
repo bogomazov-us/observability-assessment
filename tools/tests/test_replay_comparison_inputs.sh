@@ -169,6 +169,9 @@ bold = notes.replace("## Would check", "**Would check.** These checks need read 
 assert would_checks("## Next steps\n\n" + bold) == checks
 assert would_checks(bold.replace("**Would check.** These checks need read access.", "**Would check.**")) == checks
 assert would_checks(bold + numbered + bold) == checks * 3
+assert not would_checks(bold, legacy=True)
+assert would_checks(numbered, legacy=True) == checks
+assert not would_checks("  " + numbered, legacy=True)
 assert would_checks(bold.replace("| query |", "| **query** |")) == checks
 assert would_checks("\n".join(line.strip("|") for line in bold.splitlines())) == checks
 assert not would_checks("See " + bold)

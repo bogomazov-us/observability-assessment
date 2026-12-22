@@ -480,10 +480,48 @@ def check_side(repo, store, kind, historical=False):
     assert not pending["reported"] and pending["arms"]["candidate"]["outcomes"]["completed"]
     command("report")
     blank_report = report.read_bytes()
+    queue, key = stage / "review-queue.json", stage / "review-key.json"
+    before = {name: (groups / (name + ".md")).read_bytes() for name in verified}
+    command("review-queue")
+    packet, mapping = json.loads(queue.read_bytes()), json.loads(key.read_bytes())
+    assert queue.stat().st_mode & 0o777 == key.stat().st_mode & 0o777 == 0o600
+    assert sorted(mapping["runs"].values()) == sorted(verified)
+    assert mapping["packet_sha256"] == hashlib.sha256(queue.read_bytes()).hexdigest()
+    assert set(packet["cases"]) == set(mapping["runs"])
+    for code, case in packet["cases"].items():
+        item = verified[mapping["runs"][code]]
+        assert set(case["findings"]["reference"]) == set(item["reference"])
+        assert set(case["findings"]["replay"]) == set(item["replay"])
+        assert all(row["decision"] is None for row in case["tasks"])
+        assert all(row["reference"] in item["reference"] and row["replay"] in item["replay"]
+                   for row in case["links"])
+        assert all("accepted" in row["strict_link"] for row in case["links"])
+        assert "run" not in case and "arm" not in case
+    assert all(name not in queue.read_text() for name in verified)
+    assert mapping["seed"] not in queue.read_text()
+    assert before == {name: (groups / (name + ".md")).read_bytes() for name in verified}
+    assert report.read_bytes() == blank_report
+    original_queue = queue.read_bytes()
+    original_key = key.read_bytes()
+    queue.unlink()
+    queue.symlink_to(report)
+    refuse("unsafe review file", "review-queue")
+    queue.unlink()
+    command("review-queue")
+    assert queue.read_bytes() == original_queue
+    queue.write_bytes(b"human copy")
+    refuse("review queue differs", "review-queue")
+    assert queue.read_bytes() == b"human copy"
+    queue.write_bytes(original_queue)
+    key.write_bytes(b"invalid")
+    refuse("invalid review key", "review-queue")
+    key.write_bytes(original_key)
+    command("review-queue")
     assert report.stat().st_mode & 0o777 == 0o600
     assert results()[1]["arms"]["candidate"]["median"] == 0
     target.write_text(expected["candidate-1"] + "edited outside the decision cells")
     refuse("invalid group sheet", "report")
+    refuse("invalid group sheet", "review-queue")
     assert report.read_bytes() == blank_report
     target.write_text(expected["candidate-1"])
     ledger.rename(ledger.with_suffix(".aside"))
@@ -507,6 +545,8 @@ def check_side(repo, store, kind, historical=False):
     target.write_text("".join(lines))
     command("report")
     md = report.read_text()
+    command("review-queue")
+    assert queue.read_bytes() == original_queue and key.read_bytes() == original_key
     assert "Sample share 50.00% among 2 eligible" in md, md
     assert "significan" not in md and "descriptive only" in md
     assert "Sample size 2" in md and "Agreement lower bound over all eligible " + (
@@ -524,6 +564,7 @@ def check_side(repo, store, kind, historical=False):
         saved = receipt.read_bytes()
         receipt.write_bytes(saved + b" ")
         refuse("publication or workspace changed", "report")
+        refuse("publication or workspace changed", "review-queue")
         receipt.write_bytes(saved)
     if not sre:
         assert "Median agreement 16.67%" in md and "Agreement range 0.00% to 33.33%" in md
@@ -558,6 +599,7 @@ def check_side(repo, store, kind, historical=False):
         extra = dict(run="candidate-3", arm="candidate", outcome="completed")
         workspace = prepare_stub(extra, "candidate-1")
         refuse("unfinished or inconsistent run", "report")
+        refuse("unfinished or inconsistent run", "review-queue")
         findings = workspace / "assessment/findings"
         for path in findings.glob("F-*.md"):
             path.unlink()

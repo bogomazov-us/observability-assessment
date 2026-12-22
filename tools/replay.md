@@ -895,6 +895,52 @@ records the sample size and each selected finding by assessment, run, side and I
 Review each reference in a merge separately. A new replay finding can have the
 same ID as a reference and has its own decision.
 
+**Prepare a second review.** After collection and grouping, run
+`python3 tools/replay.py review-queue --repo DIR --assessment sre` or select
+`observability`. This offline step checks retention, the freeze, the ledger,
+every collected publication and the existing group sheets. It refuses unfinished
+runs. It never launches the model or changes a finding, receipt, group or report.
+
+Use the current format by default. Only when the entire collection was produced
+by the 0.24.3 controller, add `--receipt-format 0.24.3`. That mode recomputes
+the complete receipt with the older heading-only Would check parser. The
+flag selects the controller format independently of the Kit versions under
+comparison. No attempt is made to guess it or retry a failed verification.
+
+Two private files live beside the group directory in the assessment store.
+
+- Keep `review-key.json` with the coordinator. It maps opaque case codes to
+  runs and binds the generated packet to its digest. Never share it with a
+  blind reviewer.
+- `review-queue.json` contains one case per completed run in random code order.
+  It omits run labels and previous answers, and masks common arm and version
+  markers. Before handing a copy to an authorized reviewer, check free text
+  for identifying details. This is confidential material, including extracted
+  terms. Apply the same retention and deletion rules to every copy.
+
+Read each case in isolation. In `tasks`, check each reference and review
+the support for each new finding. When `check_novelty` is true, inspect the
+suggested links before calling the finding new. A false flag only means the
+search proposed no duplicate. Also inspect malformed findings under `groups`.
+They may have links without a decision row.
+
+Start with links marked `review_first`. These combine lexical similarity
+with a shared verified gap for SRE or a shared function for observability.
+This is a reading order, not a threshold. Other links remain available.
+
+Each link records the original component relationship, lexical terms where
+available, shared gap locations and the strict pair checks. A strict edge and
+membership in a larger component are distinct. Use `composites` to compare
+several fragments together. Alternatives include the top three lexical
+candidates per reference with ties, plus verified shared gap hints. Neither
+a suggestion nor a shared gap establishes agreement.
+
+Record decisions and rationale in a separate working copy using the case code,
+side and finding ID. The operator reconciles these answers with the private key.
+There is no automatic import or score change. Identical exports are reusable.
+The command refuses changed exports or a changed run set. Finish all intended
+runs first and keep earlier exports with their key under retention.
+
 **Publish a Replay report.** Finish collection for every run of the selected type,
 then run the corresponding command after reviewing the group sheets.
 
