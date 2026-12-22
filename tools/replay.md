@@ -1350,9 +1350,13 @@ An Answer such as `open; partial: one region checked` leaves the question
 open unless the Decision cell references a decision. A partial answer
 without the explicit open marker does not qualify.
 
-The collector reads both
-`## Would check` and numbered headings such as `## 6. Would check` with the
-same four required columns. Keep one controller version throughout a comparison.
+The collector reads `## Would check` and numbered headings such as
+`## 6. Would check`. Elsewhere in the notes, a line starting with
+`**Would check.**` can introduce the same four-column table. Explanatory
+text may follow the label on that line. The next heading or bold paragraph
+label ends the block. Fenced examples and inline mentions do not start a block.
+
+Keep one controller version throughout a comparison.
 A changed parser can produce a different receipt for the same files. Verification
 refuses that difference, so finish older comparisons with the original version.
 

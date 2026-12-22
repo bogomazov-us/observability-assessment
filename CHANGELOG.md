@@ -5,6 +5,12 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+## 0.24.4 — 2026-12-21
+
+- [Replay](tools/replay.md) counts check tables introduced by the bold label
+  `**Would check.**`, including when a sentence follows the label. Use one
+  controller version throughout a comparison since the recorded counts can change.
+
 ## 0.24.3 — 2026-12-21
 
 - [Replay](tools/replay.md) recognizes questions explicitly left open with a
