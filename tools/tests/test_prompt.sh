@@ -128,6 +128,17 @@ grep -qF "the \`id\` fields and \`na_criteria\` that belong to the observability
 # types included, appends its open questions to owner-questions.md as one batch; no count
 flat() { tr -s ' \n' ' ' < "$1"; }  # the text on one line, so a phrase may wrap
 sect() { awk -v h="## $2" '$0 == h { f = 1; next } f && /^## / { exit } f' "$1" | tr -s ' \n' ' '; }
+# The reference is read separately. Keep step 0 and the worked cases in sync.
+method="$(sect "$T/sre4.md" Method)"
+[[ "$method" == *'Before assigning ids, reconcile candidates against `findings/` and one another (reference, Reconciliation). Preserve existing files.'* ]] \
+  && pass "SRE reconciles before allocating ids" || fail "missing SRE reconciliation step"
+reconcile="$(sect sre/agent/reference/stage-4-reference.md Reconciliation)"
+for rule in 'every material pass condition' 'Keep its id, text and verdict intact' \
+  'Preserve distinct owners, failure modes and remedies' 'for human review before assigning' \
+  'Combine two drafts about the same missed page' 'An independent risk of expired signing keys'; do
+  [[ "$reconcile" == *"$rule"* ]] && pass "SRE reconciliation: $rule" || fail "missing: $rule"
+done
+
 # Check the assembled SRE task even when refreshing the goldens. Weak substitutes
 # (a smoke test, a boot or a firing alarm) must be explicitly ruled out.
 closure="$(sect "$T/sre4.md" "Closing criterion")"

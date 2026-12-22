@@ -34,6 +34,59 @@ done
 grep -q "D-21" "$fx/sre/owner-questions.md" && [ "$(grep -c '| D-21 |$' "$fx/sre/owner-questions.md")" -eq 2 ] \
   && ok "one D- id may cover a batch of findings (sre fixture)" || ko "sre fixture: D-21 not shared"
 
+# Expected records after the SRE stage 4 reconciliation example. A duplicate
+# restore stays in the notes. The partial overlap contributes only the paging
+# risk, with both drafts' evidence. Key expiry needs a separate remedy.
+d="$T/reconciled"
+cp -R "$fx/sre" "$d"
+cat >> "$d/catalog.md" <<'EOF'
+| E-111 | Orders backup job | 2027-07-02 | Missed | One job |
+| E-112 | Paging export | 2027-07-02 | No matching page | One shift |
+| E-113 | Signing key audit | 2027-07-02 | Key expired | One key |
+EOF
+cat >> "$d/gaps.md" <<'EOF'
+
+## G-15 — missed backup page
+Evidence E-111 and E-112.
+
+## G-16 — expired key
+Evidence E-113.
+EOF
+draft() {
+  cat > "$d/findings/$1.md" <<EOF
+# $1 · $2
+
+| Status | Date | Source | Evidence level |
+|---|---|---|---|
+| assumption | 2027-07-02 | export | tenant |
+
+**Severity:** P2, because $3 · **Decision:** proposed · **Implementation:** absent · **Verification:** untested.
+
+**What we see.** $2 ($4). Gap $5.
+
+**Confidence and limits.** Low, only one sample was checked.
+
+**Why it matters.** $3
+
+**What follows.** $6 **Model:** sre
+
+**Closing criterion.** $7
+
+**Links.** $8
+EOF
+}
+draft F-015 "Missed orders backup without a recorded page" "Recovery could lose orders." \
+  "E-111, E-112" G-15 "Test paging. Owner: operations." "A missed job reaches the responder." F-011
+draft F-016 "Expired signing key" "Orders could fail." E-113 G-16 \
+  "Rotate the key. Owner: identity lead." "A signed order verifies." G-16
+full "$d"
+[ "$code" -eq 0 ] && ok "SRE reconciled findings resolve" || ko "SRE reconciliation: $out"
+# A lost catalog entry from the second draft must fail.
+perl -ni -e 'print unless /E-112/' "$d/catalog.md"
+full "$d"
+[ "$code" -eq 1 ] && grep -q 'RC05.*E-112' <<<"$out" \
+  && ok "SRE second draft needs its evidence" || ko "SRE lost evidence: $out"
+
 run "$tool" findings "$fx"/sre/findings/F-*.md
 [ $code -eq 0 ] && grep -q "note: D- references not verifiable" <<<"$out" \
   && grep -q "note: confirmed findings: the decision behind the verdict is not verifiable" <<<"$out" \
