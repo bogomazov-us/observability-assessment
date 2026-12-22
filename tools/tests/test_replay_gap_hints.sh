@@ -83,6 +83,12 @@ assert sre_gap_hints("**Links:** G-01.\n~~~\nG-02", gaps) == (
 for marker in ("1. Example:", "2) **Example:**", "- **Example:**", "- Example:", "+ *Example:*"):
     listing = f"**Links.**\n{marker} G-01\n  G-003\n- G-02"
     assert sre_gap_hints(listing, gaps) == (GapHint("G-02", "Links", 4, False),)
+assert not sre_gap_hints("**Example.** *Links:* G-01", gaps)
+for nested in ("  - G-01", "  **What we see.** G-01", "  ## Links", "  1. *Links:* G-01"):
+    listing = f"**Links.**\n- Example:\n{nested}\n- G-02"
+    assert sre_gap_hints(listing, gaps) == (GapHint("G-02", "Links", 4, False),)
+assert sre_gap_hints("**Links.**\n1. Example:\n\n   - G-01\n2. G-02", gaps) == (
+    GapHint("G-02", "Links", 5, False),)
 for fence in ("```", "~~~"):
     block = f"**Links.**\n{fence}\nG-01\n    {fence}\nG-02\n   {fence}\nG-003"
     assert sre_gap_hints(block, gaps) == (GapHint("G-003", "Links", 7, False),)

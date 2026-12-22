@@ -56,7 +56,8 @@ def _prose(lines):
                 parts.append(before)
             if sep:
                 comment = not comment
-        yield number, " ".join(parts).strip()
+        prose = " ".join(parts)
+        yield number, len(prose) - len(prose.lstrip()), prose.strip()
 
 
 def sre_gap_hints(text: str, gap_ids: Set[str]) -> tuple[GapHint, ...]:
@@ -76,20 +77,23 @@ def sre_gap_hints(text: str, gap_ids: Set[str]) -> tuple[GapHint, ...]:
                      if not line.strip() or line.startswith("**")), len(lines) + 1)
     strict_ids = set(_GAP.findall(seen or ""))
     example_level = None
-    example_item = False
+    example_indent = None
     result, section = [], None
-    for number, line in _prose(lines):
+    for number, indent, line in _prose(lines):
+        # Nested labels, headings and lists belong to the example. A sibling
+        # item uses the section that was active before the example.
+        if example_indent is not None:
+            if not line or indent > example_indent:
+                continue
+            example_indent = None
         heading = _HEADING.match(line)
         if example_level:
             if not heading or len(heading[1]) > example_level:
                 continue
             example_level = None
         item = _LIST.match(line)
-        if item:
-            example_item = bool(_EXAMPLE.match(line[item.end():]))
-        elif heading or not line or line.startswith("**"):
-            example_item = False
-        if example_item:
+        if item and _EXAMPLE.match(line[item.end():]):
+            example_indent = indent
             continue
         if heading:
             name = heading[2].strip().rstrip(".:")
@@ -100,6 +104,9 @@ def sre_gap_hints(text: str, gap_ids: Set[str]) -> tuple[GapHint, ...]:
         label = _LABEL.match(line)
         if label:
             name = label[1].strip().rstrip(".:")
+            if _EXAMPLE.match(name):
+                section = None
+                continue
             section = name if name in _SECTIONS else None
             line = line[label.end():].strip()
         if _EXAMPLE.match(line):
