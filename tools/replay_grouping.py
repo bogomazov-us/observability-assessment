@@ -36,6 +36,97 @@ def qualify(citations, inputs, local, side):
     return frozenset(identity(e) for e in citations)
 
 
+def _gap_status(assessment, left, right, gap_ids):
+    if assessment != "sre":
+        return "not_applicable"
+    if not left or not right:
+        return "missing"
+    if len(left) != 1 or len(right) != 1:
+        return "ambiguous"
+    if left != right:
+        return "different"
+    return "shared" if left <= gap_ids else "unknown"
+
+
+@dataclass(frozen=True)
+class _Checks:
+    shared: frozenset[str]
+    union: frozenset[str]
+    units: frozenset[str]
+    gap_status: str
+
+    @property
+    def threshold_met(self):
+        # Jaccard >= 1/2, including ties. An empty union has no overlap.
+        return bool(self.union) and 2 * len(self.shared) >= len(self.union)
+
+    @property
+    def accepted(self):
+        # A common unit or unambiguous stage 3 gap still requires input evidence.
+        return bool(self.shared) and (bool(self.units) or self.gap_status == "shared" or self.threshold_met)
+
+
+def _checks(assessment, reference, replay, left, right, gap_ids):
+    return _Checks(left & right, left | right, reference.units & replay.units,
+                   _gap_status(assessment, reference.gaps, replay.gaps, gap_ids))
+
+
+def explain_link(assessment: str, reference: "Finding", replay: "Finding",
+                 *, input_ids: Set[str], reference_ids: Set[str], run_ids: Set[str],
+                 gap_ids: Set[str] = frozenset()) -> dict:
+    """Trace one direct edge, independent of transitive component membership.
+
+    Pass two strict findings and the same catalogues as group_findings. Gaps
+    come only from What we see, never from supplemental review hints. The
+    shared and union lists give the exact Jaccard numerator and denominator
+    by length. Reasons list failed checks only for a rejected edge.
+    """
+    if assessment not in ("observability", "sre"):
+        raise ValueError("unknown assessment")
+
+    def details(finding, qualified, local):
+        return {
+            "malformed": finding.malformed,
+            "evidence": sorted(qualified),
+            "undefined_evidence": sorted(finding.evidence - input_ids - local),
+            "ambiguous_evidence": sorted(finding.evidence & input_ids & local),
+            "units": sorted(finding.units),
+            "unknown_services": sorted(finding.unknown_services),
+            "gaps": sorted(finding.gaps),
+            "unknown_gaps": sorted(finding.gaps - gap_ids) if assessment == "sre" else [],
+        }
+
+    left = qualify(reference.evidence, input_ids, reference_ids, "reference")
+    right = qualify(replay.evidence, input_ids, run_ids, "run")
+    checks = _checks(assessment, reference, replay, left, right, gap_ids)
+    reasons = []
+    if not checks.accepted:
+        if reference.malformed:
+            reasons.append("malformed_reference")
+        if replay.malformed:
+            reasons.append("malformed_replay")
+        if not checks.shared:
+            reasons.append("no_shared_input_evidence")
+        if not checks.units:
+            reasons.append("no_shared_unit")
+        if checks.gap_status not in ("shared", "not_applicable"):
+            reasons.append(f"gap_{checks.gap_status}")
+        if not checks.threshold_met:
+            reasons.append("insufficient_overlap")
+    return {
+        "accepted": checks.accepted,
+        "reasons": reasons,
+        "reference": details(reference, left, reference_ids),
+        "replay": details(replay, right, run_ids),
+        "shared_evidence": sorted(checks.shared),
+        "union_evidence": sorted(checks.union),
+        "shared_units": sorted(checks.units),
+        "gap_status": checks.gap_status,
+        "same_gap": checks.gap_status == "shared",
+        "threshold_met": checks.threshold_met,
+    }
+
+
 def _shape(left, right, malformed):
     if malformed:
         return "malformed"
@@ -99,15 +190,8 @@ def group_findings(assessment: str, reference: Mapping[str, "Finding"], replay: 
         left = ("reference", cid)
         for rid, r in replay.items():
             right = ("run", rid)
-            shared = evidence[left] & evidence[right]
-            if not shared:  # also isolates every malformed finding on either side
-                continue
-            # Rule 1: same unit and evidence. Rule 2: Jaccard >= 1/2, including ties.
-            # SRE: a common, unambiguous stage 3 gap can also identify the subject.
-            # Preserve competing edges for review, including splits. Never join on G alone.
-            same_gap = (assessment == "sre" and len(c.gaps) == 1 and c.gaps == r.gaps
-                        and c.gaps <= gap_ids)
-            if same_gap or c.units & r.units or 2 * len(shared) >= len(evidence[left] | evidence[right]):
+            # Preserve competing edges for review, including splits.
+            if _checks(assessment, c, r, evidence[left], evidence[right], gap_ids).accepted:
                 edges[left].add(right)
                 edges[right].add(left)
 
