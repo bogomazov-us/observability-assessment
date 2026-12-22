@@ -196,12 +196,15 @@ def _check(fields, command=None):
     return Check(kind, source, query or command, purpose)
 
 
-def _check_sections(notes):
+def _check_sections(notes, legacy):
     """Keep heading sections intact and recognize bold labels in other sections."""
-    for section in re.split(r"(?m)^ {0,3}#{1,6}[ \t]+", "\n".join(_visible(notes))):
+    heading = r"(?m)^#{1,6} +" if legacy else r"(?m)^ {0,3}#{1,6}[ \t]+"
+    for section in re.split(heading, "\n".join(_visible(notes))):
         title, _, body = section.partition("\n")
         if re.fullmatch(r"(?:[0-9]+\.[ \t]+)?would check", title.strip(), re.I):
             yield body
+            continue
+        if legacy:
             continue
         # A bold label starts a paragraph, not a mention inside a sentence.
         # Stop at the next label. Bold first cells in pipe tables are data.
@@ -218,10 +221,10 @@ def _check_sections(notes):
             yield "\n".join(block)
 
 
-def would_checks(notes):
+def would_checks(notes, *, legacy=False):
     """Read only the run's Would check sections in row order."""
     checks = []
-    for body in _check_sections(notes):
+    for body in _check_sections(notes, legacy):
         columns = {"kind", "source", "query or path", "purpose"}
         tables = list(_rows(body.splitlines(), columns))
         if "|" in body and not tables:

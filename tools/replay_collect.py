@@ -117,7 +117,7 @@ def _outputs(manifest, expected, files, folders, seen, tick, entry):
     return data
 
 
-def _compare(manifest, data, kind, store, seen, tick):
+def _compare(manifest, data, kind, store, seen, tick, *, legacy=False):
     """Compare only the checked run bytes and the selected snapshot."""
     work, _ = r.workspace_layout(manifest, kind)
     state = manifest["state"]
@@ -146,7 +146,7 @@ def _compare(manifest, data, kind, store, seen, tick):
     try:
         questions = inputs.question_inputs(shared, data[register].decode(), original, data[state].decode())
         events = comparison.compare_questions(*questions)
-        checks = inputs.would_checks(data.get(notes, b"").decode())
+        checks = inputs.would_checks(data.get(notes, b"").decode(), legacy=legacy)
     except (ValueError, RecursionError, OverflowError):
         raise LifecycleError("invalid comparison questions, state or notes") from None
 
@@ -158,8 +158,8 @@ def _compare(manifest, data, kind, store, seen, tick):
     return [asdict(event) for event in events], comparison.compare_checks(kind, checks, catalogs)
 
 
-def _receipt(manifest, data, entry, workspace_id, store, seen, tick):
-    asks, checks = _compare(manifest, data, entry["assessment"], store, seen, tick)
+def _receipt(manifest, data, entry, workspace_id, store, seen, tick, *, legacy=False):
+    asks, checks = _compare(manifest, data, entry["assessment"], store, seen, tick, legacy=legacy)
     hashes = {p: r.sha256(value) for p, value in data.items()}
     statuses, context = {}, {}
     for item in manifest["snapshot"]["files"]:
@@ -224,7 +224,7 @@ def _published(final, manifest, entry, store, seen, tick, workspace_id=None):
     return verified_publication(final, manifest, entry, store, seen, tick, workspace_id)[0]
 
 
-def verified_publication(final, manifest, entry, store, seen, tick, workspace_id=None):
+def verified_publication(final, manifest, entry, store, seen, tick, workspace_id=None, *, legacy=False):
     """Return output bytes and their verified, recomputed comparison receipt."""
     files, folders = _scan(final, seen, tick)
     receipt = files.pop("collection.json", None)
@@ -242,7 +242,7 @@ def verified_publication(final, manifest, entry, store, seen, tick, workspace_id
     for path, ident in files.items():
         tick()
         data[path] = _read(final, path, seen, ident)
-    if saved != _receipt(manifest, data, entry, workspace_id, store, seen, tick):
+    if saved != _receipt(manifest, data, entry, workspace_id, store, seen, tick, legacy=legacy):
         raise LifecycleError("publication or workspace changed")
     return data, json.loads(saved)
 

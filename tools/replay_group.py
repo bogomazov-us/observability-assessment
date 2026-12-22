@@ -79,7 +79,7 @@ def verified_runs(retention, manifest, seen, tick):
     return grouped_runs(store, manifest, seen, tick, runs, load)
 
 
-def grouped_runs(store, manifest, seen, tick, runs, load):
+def grouped_runs(store, manifest, seen, tick, runs, load, *, inspect_run=None):
     """Use a verified ledger and load each completed publication exactly once."""
     kind = manifest["assessment"]
     entries = [e for e in runs if e["collection"] == "collected" and e["outcome"] == "completed"]
@@ -134,6 +134,9 @@ def grouped_runs(store, manifest, seen, tick, runs, load):
         found = reader.run(outputs)
         groups = group_findings(kind, reference, found, input_ids=input_ids, reference_ids=reference_ids,
                                 run_ids=local, gap_ids=gap_ids)
+        if inspect_run is not None:
+            inspect_run(name, reference, found, input_ids=input_ids, reference_ids=reference_ids,
+                        run_ids=local, gap_ids=gap_ids)
         result.append(dict(assessment=kind, run=name, arm=entry["arm"], groups=groups,
                            reference=texts, replay={fid: outputs[fid] for fid in found},
                            eligibility=eligibility, verdicts=verdicts, supplied_ids=set(manifest["input"]["supplied"])))
