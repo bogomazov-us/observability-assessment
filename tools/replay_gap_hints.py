@@ -27,16 +27,19 @@ class GapHint:
 _SECTIONS = ("Severity", "What we see", "Confidence and limits", "Why it matters",
              "What follows", "Closing criterion", "Links", "Gaps")
 _LABEL = re.compile(r"^\*\*([^*]+?)\*\*")
+_COMPACT = re.compile(r"(?<!\*)\*(" + "|".join(_SECTIONS) + r"|Limits):\*(?!\*)")
+_LIST = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+)")
 _GAP = re.compile(r"(?<![\w-])G-[0-9]{2,4}(?![\w-]|\.\d)")
-_EXAMPLE = re.compile(r"^(?:[-*+]\s+)?(?:examples?\b|for example\b|e\.g\.)", re.I)
+_EXAMPLE = re.compile(r"^\*{0,2}(?:examples?\b|for example\b|e\.g\.)", re.I)
 
 
 def _prose(lines):
     """Mask examples and HTML comments without shifting source locations."""
     fence, comment = None, False
     for number, line in enumerate(lines, 1):
-        marker = recordcheck.FENCE.match(line)
+        indented = line.startswith(("    ", "\t"))
+        marker = None if indented else recordcheck.FENCE.match(line)
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = None
@@ -44,7 +47,7 @@ def _prose(lines):
         if marker and not comment:
             fence = marker[1]
             continue
-        if line.startswith(("    ", "\t")) or line.lstrip().startswith(">"):
+        if not comment and (indented or line.lstrip().startswith(">")):
             continue
         parts = []
         while line:
@@ -59,7 +62,7 @@ def _prose(lines):
 def sre_gap_hints(text: str, gap_ids: Set[str]) -> tuple[GapHint, ...]:
     """Return one hit per ID and one-based line, in reading order.
 
-    Read labelled finding sections and their wrapped paragraphs and lists.
+    Read labelled finding sections, compact italic labels, wrapped paragraphs and lists.
     Skip fenced, indented and quoted examples. An unknown heading or bold
     label ends the current section. A repeated ID retains each source line.
     strict marks citations in the first What we see paragraph consumed by
@@ -73,6 +76,7 @@ def sre_gap_hints(text: str, gap_ids: Set[str]) -> tuple[GapHint, ...]:
                      if not line.strip() or line.startswith("**")), len(lines) + 1)
     strict_ids = set(_GAP.findall(seen or ""))
     example_level = None
+    example_item = False
     result, section = [], None
     for number, line in _prose(lines):
         heading = _HEADING.match(line)
@@ -80,24 +84,36 @@ def sre_gap_hints(text: str, gap_ids: Set[str]) -> tuple[GapHint, ...]:
             if not heading or len(heading[1]) > example_level:
                 continue
             example_level = None
-        label = _LABEL.match(line)
+        item = _LIST.match(line)
+        if item:
+            example_item = bool(_EXAMPLE.match(line[item.end():]))
+        elif heading or not line or line.startswith("**"):
+            example_item = False
+        if example_item:
+            continue
         if heading:
             name = heading[2].strip().rstrip(".:")
             section = name if name in _SECTIONS else None
             if _EXAMPLE.match(name):
                 example_level = len(heading[1])
             continue
+        label = _LABEL.match(line)
         if label:
             name = label[1].strip().rstrip(".:")
             section = name if name in _SECTIONS else None
             line = line[label.end():].strip()
-        if not section:
-            continue
         if _EXAMPLE.match(line):
             section = None
             continue
-        for gap in dict.fromkeys(_GAP.findall(line)):
-            if gap in gap_ids:
-                strict = bool(start and start <= number < stop and gap in strict_ids)
-                result.append(GapHint(gap, section, number, strict))
+        # A compact record can put multiple fields on the same line.
+        emitted = set()
+        for index, part in enumerate(_COMPACT.split(line)):
+            if index % 2:
+                section = "Confidence and limits" if part == "Limits" else part
+            elif section and not _EXAMPLE.match(part.strip()):
+                for gap in _GAP.findall(part):
+                    if gap in gap_ids and gap not in emitted:
+                        strict = bool(start and start <= number < stop and gap in strict_ids)
+                        result.append(GapHint(gap, section, number, strict))
+                        emitted.add(gap)
     return tuple(result)

@@ -80,6 +80,26 @@ G-003
 assert sre_gap_hints("**Links:** G-01.\n~~~\nG-02", gaps) == (
     GapHint("G-01", "Links", 1, False),)
 
+for marker in ("1. Example:", "2) **Example:**", "- **Example:**", "- Example:", "+ *Example:*"):
+    listing = f"**Links.**\n{marker} G-01\n  G-003\n- G-02"
+    assert sre_gap_hints(listing, gaps) == (GapHint("G-02", "Links", 4, False),)
+for fence in ("```", "~~~"):
+    block = f"**Links.**\n{fence}\nG-01\n    {fence}\nG-02\n   {fence}\nG-003"
+    assert sre_gap_hints(block, gaps) == (GapHint("G-003", "Links", 7, False),)
+assert sre_gap_hints("**Links.** <!--\n    -->\nG-01", gaps) == (
+    GapHint("G-01", "Links", 3, False),)
+# Compact italic labels like those in sre/example/worked-example.md.
+compact = """Record. *What we see:* G-01. *Limits:* G-02.
+*Closing criterion:* G-003. *Links:*
+G-1234."""
+assert sre_gap_hints(compact, gaps) == (
+    GapHint("G-01", "What we see", 1, False),
+    GapHint("G-02", "Confidence and limits", 1, False),
+    GapHint("G-003", "Closing criterion", 2, False),
+    GapHint("G-1234", "Links", 3, False),
+)
+assert not parse_finding(compact, set()).gaps
+
 # One common input ID and no common unit. A hint cannot activate the
 # same-gap exception, even when the other side cites that gap strictly.
 left = "**What we see.** E-101 E-102 G-01"
