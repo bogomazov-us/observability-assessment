@@ -439,6 +439,26 @@ finding counts, the reviewed share, the person's hours (NFR4) and every harness 
 the report compares results with the predeclared criteria and records a reuse decision,
 and the store is purged on its date.
 
+## Replay 0.25.0 review queue
+
+Keep the original grouping and report reproducible. A suggestion gives a reviewer another
+pair to inspect. It cannot establish common evidence, change a decision or award agreement.
+Use synthetic data for development. The engagement owner keeps all review material in the
+authorized store, including suggestions, extracted terms and the key to a blind review.
+
+| Story | Depends on | Acceptance check |
+| --- | --- | --- |
+| [4.5 Alternative matches](https://github.com/bogomazov-us/observability-assessment/issues/229) | #154 | Rank other groups within one run, including isolated findings. Explain the matches and retain ties. |
+| [4.6 Additional gap citations](https://github.com/bogomazov-us/observability-assessment/issues/230) | #145 | Locate valid SRE gap IDs by section and distinguish citations inside the current extraction boundary. |
+| [4.7 Composite matches](https://github.com/bogomazov-us/observability-assessment/issues/231) | #229, #230 | Show multiple fragments together with their provenance. Keep competing links visible. |
+| [4.8 Rejected links](https://github.com/bogomazov-us/observability-assessment/issues/232) | #229, #230 | Trace the strict evidence, service, overlap and gap checks for each proposed link. |
+| [4.9 Novelty review](https://github.com/bogomazov-us/observability-assessment/issues/233) | #231, #232 | Validate the run and retention before building a separate queue. Include possible duplicates among new findings and preserve the original records. |
+| [Release 0.25.0](https://github.com/bogomazov-us/observability-assessment/issues/234) | #233 | Verify the complete offline path and compatibility with earlier reports before tagging. |
+| [6.2 Repeat blind review](https://github.com/bogomazov-us/observability-assessment/issues/235) | #234 | Use verified retained outputs without another generation. Hide arms and earlier decisions, include controls, time the review and report both sets of results separately. |
+
+The pilot follow-up starts from an authorized retained collection. It must happen before
+expiry. Closing the earlier pilot after its deletion check is a separate obligation.
+
 ## Delivery tracker
 
 Check the [live board](https://github.com/orgs/bogomazov-us/projects/1/views/2) before starting work.
