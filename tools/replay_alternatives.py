@@ -33,8 +33,14 @@ class Alternative:
 
 
 # Keep substantive prose. Template fields repeat even across unrelated findings.
-_LABEL = re.compile(r"^\*\*([^*]+?)\*\*")
 _PROSE = {"what we see", "why it matters", "closing criterion"}
+_LABELS = _PROSE | {"links", "confidence and limits", "limits", "severity", "implementation",
+                    "model", "verification", "decision", "what follows"}
+_NAMES = "|".join(sorted(_LABELS))
+_LABEL = re.compile(rf"\*{{1,2}}({_NAMES})[.:]?\*{{1,2}}|^#{{1,6}}\s+({_NAMES})[.:]?\s*$", re.I)
+# Compact SRE examples put status and metadata after a bold finding title.
+_COMPACT = re.compile(r"^\*\*(F-\d+\b[^*]*)\*\*\s+(?:confirmed|assumption|disputed|"
+                      r"refuted|inconclusive|resolved)\b", re.I)
 _STOP = set("""
     about after agent also and are assessment been before but can could evidence
     finding findings for from has have into level model not only should status
@@ -49,20 +55,29 @@ def _words(text):
     keep = True
     for raw in text.splitlines():
         line = raw.strip()
-        if line.startswith("|"):
+        if not line or line.startswith("#"):
+            keep = True
+        if not line or line.startswith("|"):
             continue
-        label = _LABEL.match(line)
-        if label:
-            name = label[1].rstrip(".:").casefold()
-            if name in _PROSE or name in {"links", "confidence and limits",
-                                          "severity", "implementation", "model",
-                                          "verification", "decision", "what follows"}:
-                keep = name in _PROSE
-                line = line[label.end():]
+        title = _COMPACT.match(line)
+        if title:
+            yield from _tokens(title[1])
+            keep = False
+            line = line[title.end():]
+        start = 0
+        for label in _LABEL.finditer(line):
+            if keep:
+                yield from _tokens(line[start:label.start()])
+            keep = (label[1] or label[2]).casefold() in _PROSE
+            start = label.end()
         if keep:
-            for word in re.findall(r"\b[^\W\d_]{3,}\b", line.casefold()):
-                if word not in _STOP:
-                    yield word
+            yield from _tokens(line[start:])
+
+
+def _tokens(text):
+    for word in re.findall(r"\b[^\W\d_]{3,}\b", text.casefold()):
+        if word not in _STOP:
+            yield word
 
 
 def _vectors(documents):

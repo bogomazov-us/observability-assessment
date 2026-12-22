@@ -67,6 +67,20 @@ assert not compare(schema, schema)
 assert not compare(schema + "\n", "")
 assert not compare("No archive snapshots", "No archive inventory")
 assert not compare("Storage quota exhausted", "Frontend navigation")
+for layout in ("*What we see:* E-01. *Why it matters:*",
+               "## What we see\nE-01\n## Closing criterion",
+               "**What we see.** E-01 **Why it matters.**"):
+    assert not compare("# F-001 Disk\n" + layout,
+                       "# F-002 Clock\n" + layout.replace("E-01", "E-02"))
+plain = "Restore archive snapshots"
+for layout in ("**Severity:** P2\n\n", "*Limits:* Other notes. *Why it matters:* ",
+               "## Severity\nP2\n## What we see\n"):
+    assert compare(layout + plain, plain)[0].similarity == 1
+compact = ("**F-011 · Disk.** confirmed, 2027-06-22, tenant · P2: missing check · "
+           "Model: sre, dimension 6 · proposed, absent, untested. *What we see:* E-01. "
+           "*Limits:* Unknown. *Why it matters:* ")
+assert not compare(compact, compact.replace("Disk", "Clock"))
+assert compare(compact + plain, plain)[0].terms == ("archive", "restore", "snapshots")
 observed = schema.replace("E-001", "Archive snapshots E-001")
 assert compare(observed, "Snapshots archive")[0].similarity == 1
 assert compare("restore backup", "restore backup")[0].terms == ("backup", "restore")
