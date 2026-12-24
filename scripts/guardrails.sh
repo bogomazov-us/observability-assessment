@@ -61,11 +61,19 @@ fi
 bad=0
 for f in "${TRACKED[@]}"; do
   case "$f" in
-    *.md|*.sh|*.css|*.yml|*.py|*.pl|LICENSE|LICENSE-CODE|.gitignore|.gitattributes|requirements.txt|ruff.toml) ;;
-    *) echo "  unexpected file: $f"; bad=1 ;;
+    .github/readme/maturity.png) expected=9e2c42458b2eb124a0ad6bc7a168498e287f516984cb4d591d6c83203f5f25b2 ;;
+    .github/readme/report.png) expected=90dd06755245b2a01846627172ce99b26114d787b2c85f858443a38f71f880fe ;;
+    .github/readme/roadmap.png) expected=f98f6d62c38884a8a6998c1aa5f3626865cd07bc8cc4409147b149076de48cc7 ;;
+    .github/readme/walkthrough.gif) expected=353e4b273e2e0d261c6cf801810608d358e2e1757f57a9cf6caf5fe866aecda1 ;;
+    *.md|*.sh|*.css|*.yml|*.py|*.pl|LICENSE|LICENSE-CODE|.gitignore|.gitattributes|requirements.txt|ruff.toml) continue ;;
+    *) echo "  unexpected file: $f"; bad=1; continue ;;
   esac
+  # Binary previews cannot be checked as text. Accept only the reviewed synthetic bytes.
+  if [ ! -f "$f" ] || [ -L "$f" ] || [ "$(shasum -a 256 < "$f" | cut -d ' ' -f1)" != "$expected" ]; then
+    echo "  unreviewed README preview: $f"; bad=1
+  fi
 done
-[ $bad -eq 0 ] && ok "only text sources tracked" || fail "unexpected files (binaries, captures, client documents?)"
+[ $bad -eq 0 ] && ok "only text sources and reviewed README previews tracked" || fail "unexpected files (binaries, captures, client documents?)"
 
 # 4. Every Markdown file is in the build, every build file exists
 miss=0

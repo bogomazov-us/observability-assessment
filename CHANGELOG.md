@@ -5,6 +5,9 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- The [README](./README.md) walks through the fictional checkout assessment and shows
+  the report, maturity profile and five-week roadmap.
+
 ## 0.26.0 — 2026-12-22
 
 - The [SRE findings prompt](sre/agent/stage-4-findings.md) preserves
