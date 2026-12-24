@@ -64,7 +64,7 @@ for f in "${TRACKED[@]}"; do
     .github/readme/maturity.png) expected=9e2c42458b2eb124a0ad6bc7a168498e287f516984cb4d591d6c83203f5f25b2 ;;
     .github/readme/report.png) expected=90dd06755245b2a01846627172ce99b26114d787b2c85f858443a38f71f880fe ;;
     .github/readme/roadmap.png) expected=f98f6d62c38884a8a6998c1aa5f3626865cd07bc8cc4409147b149076de48cc7 ;;
-    .github/readme/walkthrough.gif) expected=353e4b273e2e0d261c6cf801810608d358e2e1757f57a9cf6caf5fe866aecda1 ;;
+    .github/readme/walkthrough.gif) expected=939bb77afdd202cd03ad9c8b8de21976f05c19695df4c811d8e6772f7e733528 ;;
     *.md|*.sh|*.css|*.yml|*.py|*.pl|LICENSE|LICENSE-CODE|.gitignore|.gitattributes|requirements.txt|ruff.toml) continue ;;
     *) echo "  unexpected file: $f"; bad=1; continue ;;
   esac
