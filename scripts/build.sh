@@ -74,7 +74,10 @@ for f in "${KIT_FILES[@]}"; do
   # not leave its heading alone on a portrait page.
   wide="$(perl -ne '$c=!$c if /^\s*```/; if (!$c && /^\|.*\|\s*$/) { $n=()=/\|/g; $w=1 if $n-1>6 } END { print $w?1:0 }' "$f")"
   [ "$wide" = 1 ] && printf '<div class="landscape">\n\n' >> "$TMP/kit.md"
-  perl -pe 's/\[([^\]]+)\]\((?!https?:)[^)]*\)/$1/g;
+  # The PDF includes the worked example in full. Drop standalone README previews
+  # before flattening relative links so their alt text does not appear as !text.
+  perl -pe 's{^!\[[^\]]+\]\(\./\.github/readme/[a-z]+\.(?:gif|png)\)\s*$}{} if $ARGV =~ m{(?:^|/)README\.md$};
+    s/\[([^\]]+)\]\((?!https?:)[^)]*\)/$1/g;
     if (/^\s*```/) { $c = !$c } elsif (!$c && /^(#{1,6}) /) { $l = length($1) + '"$demote"'; $l = 6 if $l > 6; s/^#+/"#" x $l/e }' "$f" >> "$TMP/kit.md"
   [ "$wide" = 1 ] && printf '\n\n</div>\n' >> "$TMP/kit.md"
   printf '\n\n' >> "$TMP/kit.md"

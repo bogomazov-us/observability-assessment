@@ -5,7 +5,14 @@
 | Ivan Bogomazov · [bogomazov.us](https://bogomazov.us) | 0.26.0 | [CC BY 4.0](./LICENSE) · code [Apache 2.0](./LICENSE-CODE) |
 
 An open kit for finding out what your monitoring and your reliability practice actually do, and
-what to fix first. Two assessment types, observability and SRE, on one method:
+what to fix first.
+
+![Six stages at fictional Larkfield Grocer, from a dashboard counting page views to a plan to test the order success rate](./.github/readme/walkthrough.gif)
+
+In the [worked example](./example/worked-example.md), checkout shows 99.6% success.
+A cached confirmation page counts as a sale. How many orders actually went through?
+
+Two assessment types, observability and SRE, on one method:
 
 - **Observability assessment.** Does each business function (sign-in, search, checkout) tell you
   when it fails for a customer, and who is told? 15 dimensions, two of them optional
@@ -46,6 +53,25 @@ From the kit's fictional example, an online grocer:
 > the status after a timeout and alert on failed and unknown attempts. *Owner:* checkout tech lead.
 
 Every finding has a source, a date, a severity, an owner and a test that closes it.
+
+## From finding to fix
+
+**Report.** The [three checkout findings](./example/worked-example.md#findings) lead to a
+[request for the sponsor](./example/worked-example.md#the-report) to approve the checkout
+target and allocate two developers at half time for two weeks.
+
+![Report requesting a checkout SLO target and two half-time developers to address timeouts and payments without orders](./.github/readme/report.png)
+
+**Maturity profile.** The [evidence for each level](./example/worked-example.md#maturity-profile-extract)
+shows what blocks progress. The team can reconstruct order outcomes only by hand.
+
+![SLOs score 1. The other four scored dimensions reach 2. Error semantics partially reaches 3 and blocks progress along with business outcome data and SLOs.](./.github/readme/maturity.png)
+
+**Roadmap.** The [five-week plan](./example/worked-example.md#roadmap-with-effort) assigns each
+change to an owner. One [acceptance test](./example/worked-example.md#acceptance-evidence)
+simulates 20 payment timeouts with no authorisation and expects 20 failures and zero refusals.
+
+![Set the target, spend two weeks on timeouts and reconciliation, then validate the dashboard and test escalation.](./.github/readme/roadmap.png)
 
 ## Try it in a minute
 
