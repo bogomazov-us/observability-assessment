@@ -34,6 +34,12 @@ folder, the state file or `prompt.sh N`, use the row of the stage's type.
 
 ## How a stage runs
 
+For an original stage 4 with Replay enabled, the person first commits stage 3 acceptance
+and inputs, then inserts `--replay .` before `4` in the prompt command from this repository.
+In combined work, prepare both prompts before starting either type. Wait for the verified
+checkpoint before any model call, state change, log, finding, report or review. On refusal,
+stop without logging and hand the reason to the person. See `__KIT__/method/agent-replay.md`.
+
 1. The person starts a stage, never the agent. The stage prompt is printed by
    `bash __KIT__/tools/agent/prompt.sh N`: the stage file and the rule files every stage
    shares. Where the agent tool loads skills, the person may start it as the skill

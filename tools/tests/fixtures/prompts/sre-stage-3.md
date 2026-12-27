@@ -1,7 +1,7 @@
 # SRE stage 3 — gap
 
-*Task prompt. Assemble it with `tools/agent/prompt.sh --assessment sre 3`, which appends the
-rule files it names, and paste the result as is; replace the bracketed values.*
+*Assemble `tools/agent/prompt.sh --assessment sre 3`. Replace bracketed values.
+Replay requires committed stage 3 acceptance before any stage 4 work.*
 
 **Mode:** approvals throughout; auto mode is not allowed
 ([agent mode](../../tools/agent/README.md#agent-mode)).

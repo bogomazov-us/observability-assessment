@@ -9,6 +9,8 @@ See [Runner lifecycle](#runner-lifecycle) for the required site adapter.
 
 ```
 tools/replay.py retention [--repo DIR] [--decisions FILE] [--store PATH]
+tools/replay.py checkpoint [--assessment observability|sre] [--repo DIR]
+                           [--decisions FILE] [--state PATH] [--facts PATH]
 tools/replay.py snapshot [--assessment observability|sre] --input-commit A --reference-commit B
                          --reason-input TEXT --reason-reference TEXT [--supplied IDS] [--repo DIR]
                          [--decisions FILE] [--state PATH] [--facts PATH]
@@ -32,6 +34,27 @@ root is git's top level (`git rev-parse --show-toplevel`), not `DIR` itself. It 
 it does not (`file: RULE message`, on standard error), 2 on a usage error. `--decisions` is the
 decision register, `decisions.md` at the root by default. `--store` is the store a command is
 about to use: it must be the recorded one. Needs git, Python 3.10+ and PyYAML; no network.
+
+## Checkpoint
+
+For the original assessment, opt into the [operator checklist](../method/agent-replay.md#before-the-original-stage-4)
+with `tools/agent/prompt.sh [--assessment sre] --replay DIR 4`. It runs `checkpoint`
+before printing the prompt. Ordinary prompt assembly and isolated Replay runs are
+unchanged. For custom paths, pass `--state PATH`, `--facts PATH` and
+`--decisions FILE` as needed between `--replay DIR` and `4`, as for `snapshot`.
+
+After checking permission, the tool reads HEAD, verifies the stage gate against the
+committed register and applies the snapshot input checks, including RS04 and RS05.
+A combined assessment requires permission for both types and both states to pass. The index
+and working tree must be clean, including untracked files and ignored stage 4
+outputs. Keep the repository exclusive during the check and handoff.
+
+The only new file is `replay-checkpoint.yml` in the worktree’s local Git directory
+(`git rev-parse --absolute-git-dir`), outside the index. Under `scopes`, each assessment
+has its own `state`, full `commit` and `tree`. Repeating the
+command checks again and preserves an identical record. A different record blocks
+the start. The checkpoint grants no additional permission. Later snapshot checks,
+including supplied finding declarations or attribution and reference history, still apply.
 
 ## The record
 

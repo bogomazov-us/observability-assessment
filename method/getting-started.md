@@ -113,6 +113,8 @@ The person, per stage (agent's side: its [rules](../tools/agent/rules/)):
    register and `engagement-state.yml`; commits on the assessment branch.
 2. **Start:** by name (`prompt.sh N`, or the skill `oa-stage-N-…`), with the inputs the prompt
    lists. The agent checks the gate first and names a missing input instead of substituting it.
+   For a Replay-enabled stage 4, complete the [checkpoint checklist](agent-replay.md#before-the-original-stage-4)
+   before submitting anything to a model, including a skill invocation.
 3. **While it runs:** reads `progress/stage-N.md`, not the transcript.
 4. **Hand-over:** receives the draft, what could not be cited and the open owner questions as
    one batch; sends the questions (`templates/owner-questions.md`) and records each answer in

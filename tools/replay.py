@@ -131,7 +131,7 @@ except ImportError:  # no flock on this system: every command that publishes ref
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recordcheck  # noqa: E402
 from stagegate import STAGES, Report, canon, confirmation_gaps, is_placeholder, is_text, parse_decisions  # noqa: E402
-from stagegate import read_state, register_lookup, stages_by_number  # noqa: E402
+from stagegate import gate, read_state, register_lookup, stages_by_number  # noqa: E402
 
 RECORD = os.path.join("replay", "retention.yml")
 REGISTER = "decisions.md"
@@ -809,6 +809,34 @@ def check_boundaries(repo, input_rev, reference_rev, reason_input, reason_refere
     return Boundaries(root, state, a, b, reason_input.strip(), reason_reference.strip(), path, merges, checks), []
 
 
+def check_input_stages(g, a, checks, out):
+    where = f"{g.state}@{g.name(a)}"
+    # At the input: stages 1 to 3 confirmed, stage 4 not. Status only: whether stage 4's
+    # drafting had begun is the snapshot's file-by-file check (story 2.2).
+    stages, why = g.stages(a)
+    if stages is None:
+        out.append(Refusal(where, "RB06", f"the input's state cannot be read: {why}"))
+    else:
+        bad = False
+        for n in range(1, REPLAYED):
+            s = stages[n]
+            if status(s) != "confirmed":
+                out.append(Refusal(where, "RB07", f"at the input, stage {n} ({STAGES[n]}) is {status(s)}, not "
+                                                   "confirmed: the input comes after stages 1 to 3 are confirmed"))
+                bad = True
+            elif confirmation_gaps(s):
+                out.append(Refusal(where, "RB07", f"at the input, stage {n} ({STAGES[n]}) is marked confirmed, but "
+                                                   f"its confirmation lacks {', '.join(confirmation_gaps(s))}"))
+                bad = True
+        if not bad:
+            checks.append(("RB07", "at the input, stages 1 to 3 are confirmed"))
+        if status(stages[REPLAYED]) == "confirmed":
+            out.append(Refusal(where, "RB08", f"at the input, stage {REPLAYED} is already confirmed: the input "
+                                               f"comes before stage {REPLAYED} began"))
+        else:
+            checks.append(("RB08", f"at the input, stage {REPLAYED} is {status(stages[REPLAYED])}, not confirmed"))
+
+
 def walk(g, a, b, out):
     """The checks between input a and reference b, refusals appended to out: (checks that held,
     the first-parent path, the merges on it). Raises HistoryError."""
@@ -836,30 +864,7 @@ def walk(g, a, b, out):
         out.append(Refusal("snapshot", "RB03", f"the commits are unrelated: neither {g.name(a)} nor {g.name(b)} "
                                                 "is an ancestor of the other"))
 
-    # At the input: stages 1 to 3 confirmed, stage 4 not. Status only: whether stage 4's
-    # drafting had begun is the snapshot's file-by-file check (story 2.2).
-    stages, why = g.stages(a)
-    if stages is None:
-        out.append(Refusal(at(a), "RB06", f"the input's state cannot be read: {why}"))
-    else:
-        bad = False
-        for n in range(1, REPLAYED):
-            s = stages[n]
-            if status(s) != "confirmed":
-                out.append(Refusal(at(a), "RB07", f"at the input, stage {n} ({STAGES[n]}) is {status(s)}, not "
-                                                   "confirmed: the input comes after stages 1 to 3 are confirmed"))
-                bad = True
-            elif confirmation_gaps(s):
-                out.append(Refusal(at(a), "RB07", f"at the input, stage {n} ({STAGES[n]}) is marked confirmed, but "
-                                                   f"its confirmation lacks {', '.join(confirmation_gaps(s))}"))
-                bad = True
-        if not bad:
-            checks.append(("RB07", "at the input, stages 1 to 3 are confirmed"))
-        if status(stages[REPLAYED]) == "confirmed":
-            out.append(Refusal(at(a), "RB08", f"at the input, stage {REPLAYED} is already confirmed: the input "
-                                               f"comes before stage {REPLAYED} began"))
-        else:
-            checks.append(("RB08", f"at the input, stage {REPLAYED} is {status(stages[REPLAYED])}, not confirmed"))
+    check_input_stages(g, a, checks, out)
 
     # At the reference: stage 4 confirmed.
     stages, why = g.stages(b)
@@ -1269,6 +1274,12 @@ def state_type(doc):
     return DEFAULT_TYPE
 
 
+def boundary_points(held):
+    yield held.input, "input"
+    if held.reference is not None:
+        yield held.reference, "reference"
+
+
 def combined_markers(g, held, assessment, work):
     """Whether the engagement is combined at the input and at the reference: ((input,
     reference), refusals). The type's own state file declares it (scope.combined), and the
@@ -1280,7 +1291,7 @@ def combined_markers(g, held, assessment, work):
     turns a combined engagement into one of a single type."""
     companion = posixpath.join(work, TYPE_DIRS[OTHER[assessment]], STATE_NAME)
     out, found = [], []
-    for sha, label in ((held.input, "input"), (held.reference, "reference")):
+    for sha, label in boundary_points(held):
         doc = g.doc(sha)
         where = f"{held.state}@{g.name(sha)}"
         scope = doc.get("scope") if isinstance(doc, dict) else None
@@ -1341,7 +1352,7 @@ def check_layout(g, held, assessment):
         checks.append(("RS22", f"the state file {held.state} is in the {assessment} type's folder"))
     work = posixpath.dirname(folder) if assessment == "sre" else folder
     agreed = True
-    for sha, label in ((held.input, "input"), (held.reference, "reference")):
+    for sha, label in boundary_points(held):
         kind = state_type(g.doc(sha))
         if kind != assessment:
             agreed = False
@@ -1869,7 +1880,7 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
 
     n_out = len(out)
     at_a = read_tree(g, a, "input", out)
-    at_b = read_tree(g, b, "reference", out)
+    at_b = read_tree(g, b, "reference", out) if b is not None else None
     unsafe_found = {x.rule for x in out[n_out:]}
     facts = lay["facts"]
     if facts != LAYOUTS[assessment]["facts"] and at_a is not None:
@@ -2046,6 +2057,11 @@ def plan_snapshot(g, held, register, declared, assessment, lay, work, combined=(
                 files.append([p, c, at_a[p], extra])
         if not late:
             checks.append(("RS04", f"no stage {REPLAYED} output at the input ({len(at_a)} files classified)"))
+
+    # Before the original run there is no reference or attribution decision yet.
+    if b is None:
+        collisions([f[0] for f in files], "snapshot", out)
+        return None, out
 
     # Each finding's creation commit, from the reference's first-parent history, which holds the
     # input's (the input is on it): the first commit where the path is present.
@@ -3463,6 +3479,106 @@ def copy_target_refusal(retention, root, seen, when):
     return None
 
 
+CHECKPOINT = "replay-checkpoint.yml"
+
+
+def checkpoint_clean(g, sha, work=None):
+    # No optional index refresh. Include ignored output files, but leave unrelated
+    # scratch directories alone.
+    flags = g.read("ls-files", "-v", "-z").split("\0")
+    if any(row and (row[0].islower() or row[0] == "S") for row in flags):
+        raise HistoryError("cannot verify a working tree with assume-unchanged or skip-worktree entries")
+    changes = g.read("--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                     "--no-renames").split("\0")
+    if any(changes):
+        raise HistoryError("uncommitted changes: inspect git status. If drafting has not begun, commit the "
+                           "accepted stage 3 state, decision and inputs by path, then retry. If stage 4 began "
+                           "without a clean boundary, record the Replay limitation and preserve all work.")
+    if work is None:
+        return
+    ignored = g.read("--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard",
+                     "-z", "--", work or ".")
+    for path in ignored.split("\0"):
+        if path and any(matches(posixpath.relpath(path, work or "."), pattern)
+                        for layout in LAYOUTS.values() for pattern in layout["stage_4_work"]):
+            raise HistoryError("RS04 ignored stage 4 output: preserve it and document the Replay limitation")
+    if g.resolve("HEAD") != sha:
+        raise HistoryError("HEAD changed while checking the input, retry before starting stage 4")
+
+
+def checkpoint_locked(a, retention, seen):
+    """Validate every participating state against the same HEAD before one write."""
+    root = retention.root
+    state = a.state or STATES[a.assessment]
+    register = decisions_path(root, a.decisions)
+    if not is_git_path(state) or not register or (a.facts is not None and not is_git_path(a.facts)):
+        raise HistoryError("use repository-relative state and facts paths and an in-repository decision register")
+    g = Git(root, state)
+    sha = g.resolve("HEAD")
+    why = g.incomplete()
+    if why or not sha:
+        raise HistoryError(why or "commit the accepted stage 3 inputs before starting stage 4")
+    checkpoint_clean(g, sha)
+    local, _, why = read_control(root, RECORD, seen)
+    code, committed, _ = g.run_bytes("cat-file", "blob", f"{sha}:{RECORD}")
+    if why or code or local != committed:
+        raise HistoryError(f"commit the current {RECORD} before starting stage 4")
+    tree = g.read("rev-parse", "--verify", sha + "^{tree}").strip()
+    scopes = {}
+    pending = [(a.assessment, state)]
+    while pending:
+        kind, path = pending.pop()
+        source = Git(root, path)
+        held = Boundaries(root, path, sha, None, None, None, [], [], [])
+        lay, work, out, _ = check_layout(source, held, kind)
+        check_input_stages(source, sha, [], out)
+        if not out:
+            combined, out = combined_markers(source, held, kind, work)
+        if not out and combined[0] and not retention.shared_context:
+            raise HistoryError("RS25 combined assessment requires permission for shared context")
+        if not out and combined[0]:
+            refusal = type_refusal(retention.record, OTHER[kind], RECORD)
+            if refusal:
+                raise HistoryError(str(refusal))
+        if not out:
+            if a.facts is not None:
+                lay = dict(lay, facts=a.facts)
+            _, out = plan_snapshot(source, held, register, None, kind, lay, work, (combined[0], False))
+        if out:
+            for refusal in out:
+                print(refusal, file=sys.stderr)
+            raise HistoryError("commit stage 3 acceptance and its inputs separately before starting stage 4. "
+                               "If drafting already began without a clean input, document the Replay limitation. "
+                               "Never delete outputs or rewrite history.")
+        decisions = parse_decisions(source.read("show", f"{sha}:{register}"))
+        if decisions is None:
+            raise HistoryError("the committed decision register cannot be read")
+        rep = Report(path)
+        blocked = gate(source.doc(sha), REPLAYED, rep, decisions, decisions.conflicts)
+        if blocked or rep.errors:
+            raise HistoryError("\n".join(blocked + rep.errors))
+        ref = source.stages(sha)[0][REPLAYED - 1]["decision_ref"]
+        resolution = register_lookup(ref, decisions)
+        if resolution != "one":
+            raise HistoryError(f"{path}: stage 3 decision {ref} is {resolution} in the committed register")
+        scopes[kind] = {"state": path, "commit": sha, "tree": tree}
+        if combined[0] and OTHER[kind] not in scopes:
+            pending.append((OTHER[kind], posixpath.join(work, TYPE_DIRS[OTHER[kind]], STATE_NAME)))
+    text = yaml.safe_dump({"scopes": scopes}, sort_keys=True)
+    # Per-worktree private metadata, outside the index even under git add -A.
+    git_dir = g.read("rev-parse", "--absolute-git-dir").rstrip("\n")
+    old, _, why = read_control(git_dir, CHECKPOINT, seen)
+    if why or (old is not None and old != text.encode()):
+        raise HistoryError(why or f"{CHECKPOINT} differs from this input. Preserve it and investigate.")
+    checkpoint_clean(g, sha, work)
+    if old is None:
+        left = publish_control(git_dir, CHECKPOINT, text, None, 0o600, seen, folder="")
+        if left:
+            print(leftovers_note(left), file=sys.stderr)
+    print(f"checkpoint verified for {', '.join(sorted(scopes))}: {sha} (tree {tree})")
+    return 0
+
+
 def cmd_snapshot(a, today=None):
     """snapshot: the retention check, then the engagement's lock (RS29 when it cannot be taken),
     held while the other type's manifest is read (its frozen records, RS24) and the snapshot is
@@ -3482,6 +3598,15 @@ def cmd_snapshot(a, today=None):
         if why:
             print(Refusal("snapshot", "RS29", why), file=sys.stderr)
             return 1
+        if a.cmd == "checkpoint":
+            try:
+                return checkpoint_locked(a, retention, seen)
+            except (HistoryError, OSError, UnicodeError) as exc:
+                print(f"checkpoint blocked: {exc}", file=sys.stderr)
+                return 1
+            except PublishError as exc:
+                print(f"checkpoint blocked: {publish_failure(exc)}", file=sys.stderr)
+                return 1
         return snapshot_locked(a, today, retention, seen)
     finally:
         release(lock)
@@ -7199,6 +7324,12 @@ def main(argv=None, today=None):
     r.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
     r.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
     r.add_argument("--store", metavar="PATH", help="the store a command will use: must be the recorded one")
+    cp = sub.add_parser("checkpoint", help="verify and record the clean input before the original stage 4")
+    cp.add_argument("--repo", default=".", metavar="DIR")
+    cp.add_argument("--assessment", choices=TYPES, default=DEFAULT_TYPE)
+    cp.add_argument("--decisions", metavar="FILE")
+    cp.add_argument("--state", metavar="PATH")
+    cp.add_argument("--facts", metavar="PATH")
     sn = sub.add_parser("snapshot", help="check the boundaries and write the snapshot, the reference and the manifest")
     sn.add_argument("--repo", default=".", metavar="DIR", help="a folder of the engagement repository (default: .)")
     sn.add_argument("--decisions", metavar="FILE", help="the decision register (default: ROOT/decisions.md)")
@@ -7288,7 +7419,7 @@ def main(argv=None, today=None):
     if not os.path.isdir(a.repo):
         print(f"replay.py: {a.repo} is not a folder", file=sys.stderr)
         return 2
-    if a.cmd == "snapshot":
+    if a.cmd in ("checkpoint", "snapshot"):
         return cmd_snapshot(a, today)
     if a.cmd == "verify":
         return cmd_verify(a, today)
