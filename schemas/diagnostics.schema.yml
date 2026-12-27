@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# Overlay for observability-spec.yml. Omitted facts are gaps during assessment.
+$schema: http://json-schema.org/draft-07/schema#
+title: Diagnostic coverage in an observability specification
+type: object
+properties:
+  journeys:
+    type: array
+    items:
+      type: object
+      properties:
+        functions:
+          type: array
+          items:
+            type: object
+            properties:
+              service: {type: string}
+              critical: {type: boolean}
+  diagnostics:
+    type: object
+    additionalProperties: false
+    required: [version]
+    properties:
+      version: {type: integer, const: 1}
+      as_of: {type: string, format: date}
+      max_age_days: {type: integer, minimum: 1}
+      chains:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [function]
+          properties:
+            function: {type: string, minLength: 1}
+            status: {enum: [proposed, confirmed]}
+            dependency: {type: string}
+            failure_code: {type: string}
+            failure_context: {type: string}
+            signal: {type: string}
+            sli:
+              type: object
+              additionalProperties: false
+              properties:
+                good: {type: string}
+                valid: {type: string}
+                window: {type: string, pattern: '^[1-9][0-9]*[smhd]$'}
+                min_volume: {type: integer, minimum: 1}
+                bad_percent_above: {type: number, minimum: 0, exclusiveMaximum: 100}
+            business_owner: {type: string}
+            technical_owner: {type: string}
+            on_call_owner: {type: string}
+            route: {type: string}
+            runbook: {type: string}
+            verification:
+              type: object
+              additionalProperties: false
+              properties:
+                checked_on: {type: string, format: date}
+                delivered: {type: boolean}
+                acknowledged: {type: boolean}
+                evidence: {type: string}

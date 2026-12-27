@@ -1,0 +1,44 @@
+# Fictional. The test supplies the runbook file beside this spec.
+glossary:
+  - {term: Booking, names: J1}
+  - {term: Hold, names: F1}
+  - {term: Suggest, names: F2}
+journeys:
+  - id: J1
+    name: Booking
+    functions:
+      - {id: F1, name: Hold, service: bookings, critical: true, requirement: journey step 1}
+      - {id: F2, name: Suggest, service: search, critical: false, requirement: journey step 2}
+signals:
+  - {function: F1, name: booking.hold.result, state: live, evidence: trace-12}
+  - {function: F2, name: search.suggest.result, state: to_build}
+taxonomy:
+  - {function: F1, code: HOLD_FAILED, class: failure}
+  - {function: F1, code: SLOT_TAKEN, class: expected}
+  - {function: F2, code: SEARCH_FAILED, class: failure}
+diagnostics:
+  version: 1
+  as_of: "2025-05-12"
+  max_age_days: 30
+  chains:
+    - function: F1
+      status: confirmed
+      dependency: slot store
+      failure_code: HOLD_FAILED
+      signal: booking.hold.result
+      sli:
+        good: holds created
+        valid: all hold requests except expected refusals
+        window: 10m
+        min_volume: 30
+        bad_percent_above: 5
+      business_owner: Booking product
+      technical_owner: Reservations team
+      on_call_owner: Reservations duty
+      route: reservations-primary
+      runbook: runbooks/hold.md
+      verification:
+        checked_on: "2025-05-10"
+        delivered: true
+        acknowledged: true
+        evidence: drill-07

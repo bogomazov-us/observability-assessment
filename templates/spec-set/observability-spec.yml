@@ -30,6 +30,9 @@ journeys:
     functions:
       - id: J1.1
         name: "[e.g. sign-in authenticate]"
+        # For diagnostic coverage classify every function, including non-critical ones.
+        # service: "[accountable service]"
+        # critical: true  # or false, agreed with the business owner
         route: "[POST /api/session]"
         # Checkable: the states that count (success / degraded / failure), the empty case and
         # the time bound, so that a browser or API assertion can decide it.
@@ -120,3 +123,33 @@ alerts:
     # proposed until owner, threshold and routing are agreed with the client; paging needs
     # confirmed here and on the SLO (SL018).
     status: proposed
+
+# Optional diagnostic snapshot. Omit unknown facts and use --diagnostics to see gaps.
+# One primary path per critical function. See tools/speclint.md, Diagnostic coverage.
+# diagnostics:
+#   version: 1
+#   as_of: "[YYYY-MM-DD]"
+#   max_age_days: 30  # example only, agree the freshness limit
+#   chains:
+#     - function: J1.1
+#       status: proposed
+#       dependency: "[component or dependency]"
+#       failure_code: "[taxonomy code for this function]"
+#       failure_context: "[context if the code is reused]"
+#       signal: "[signal name for this function]"
+#       sli:
+#         good: "[good events]"
+#         valid: "[eligible events]"
+#         window: 10m  # illustrative thresholds
+#         min_volume: 30
+#         bad_percent_above: 5
+#       business_owner: "[business role]"
+#       technical_owner: "[technical role]"
+#       on_call_owner: "[duty role]"
+#       route: "[notification route]"
+#       runbook: "[local path relative to this file]"
+#       verification:
+#         checked_on: "[YYYY-MM-DD]"
+#         delivered: false
+#         acknowledged: false
+#         evidence: "[delivery and acknowledgement test reference]"

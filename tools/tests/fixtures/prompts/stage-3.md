@@ -65,6 +65,7 @@ Read it before the step; it binds as if it were here.
    a function metric, alert on any step, unresolved outcome or missing feed. Check
    window, count and freshness against agreed rules. Flag unsupported green statuses
    and missing evidence. Separate proposals from observations.
+   Check response routing, runbooks and acknowledgement evidence per critical function.
 7. **Open questions carried.** Each answered from evidence or "not established".
 8. **Blind spots.** Each handed to the person for the risk register now.
 

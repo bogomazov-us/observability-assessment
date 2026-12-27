@@ -45,9 +45,9 @@ Read it before the step; it binds as if it were here.
    person a table; draft only after the owner has reconciled them.
 1. **Names first.** Keep the client's names for the `glossary`. Group each journey's captured
    calls into business functions, one per business step that can fail on its own.
-   For journey health in scope, map service → user goal and outcome → ordered functions
-   → metrics in stage notes. Cite decisions on critical functions and display thresholds.
-   Put unresolved choices in Open questions. Keep the schema unchanged.
+   For journey health, map service → user goal and outcome → ordered functions →
+   signals → SLIs → thresholds → owners in stage notes. Cite criticality and threshold
+   decisions. Record unknowns as open questions. Keep the schema unchanged.
 2. Confirm each function's route in code; note the service that handles it.
 3. Read each function's error path in code, refusals inside HTTP 200 included.
 4. Classify each row by the error class set in [records](../../method/records.md#status-sets).

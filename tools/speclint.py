@@ -13,6 +13,11 @@ import os
 import re
 import sys
 
+if __package__:
+    from . import diagnostics
+else:
+    import diagnostics
+
 try:
     import yaml
 except ImportError:  # pragma: no cover
@@ -68,12 +73,12 @@ PLACEHOLDER = re.compile(r"^\[[^\]]*\]$")
 # Known keys per section; anything else is a typo or an engagement's own field (prefix x_).
 COMMON = {"note", "source"}
 KNOWN = {
-    "(root)": {"spec", "glossary", "journeys", "taxonomy", "signals", "attempts", "slos", "alerts"},
+    "(root)": {"spec", "glossary", "journeys", "taxonomy", "signals", "attempts", "slos", "alerts", "diagnostics"},
     "glossary": {"term", "names", "means"},
     "spec": {"name", "version"},
     "journeys": {"id", "name", "success", "functions", "requirement"},
     "functions": {"id", "name", "route", "success", "requirement", "current", "severity",
-                  "service", "status"},
+                  "service", "status", "critical"},
     "taxonomy": {"function", "code", "context", "http", "class", "customer_sees", "user_impact", "confirmed_by",
                  "reconciliation", "status"},
     "signals": {"function", "name", "emitted_by", "attributes", "state", "evidence",
@@ -89,6 +94,8 @@ KNOWN = {
 
 class Linter:
     def __init__(self, path, check_files):
+        self.inventory = {}
+        self.signals = {}
         self.path = path
         self.check_files = check_files
         self.findings = []  # (severity, where, rule, message)
@@ -166,6 +173,7 @@ class Linter:
                     continue
                 self.unique(seen_ids, f["id"], fw)
                 functions[f["id"]] = fw
+                self.inventory[f["id"]] = (j.get("id"), f)
                 if not self.blank(j.get("id")):
                     journey_functions.setdefault(j["id"], []).append(f["id"])
                 if self.blank(f.get("requirement")):
@@ -192,7 +200,7 @@ class Linter:
         self.glossary(doc)
 
         # Signals.
-        signals_by_subject = {}
+        signals_by_subject = self.signals
         for sw, s in self.items(doc, "signals"):
             subj = s.get("function")
             if self.blank(subj) or subj not in subjects:
@@ -420,6 +428,9 @@ def main():
     ap.add_argument("--strict", action="store_true", help="warnings fail too")
     ap.add_argument("--check-files", action="store_true",
                     help="check that runbook paths exist, relative to the spec file")
+    ap.add_argument("--diagnostics", action="store_true", help="report critical function coverage and gaps")
+    ap.add_argument("--diagnostic-ready", action="store_true",
+                    help="report and require complete critical paths with local runbooks")
     args = ap.parse_args()
 
     try:
@@ -428,7 +439,7 @@ def main():
     except OSError as e:
         sys.stderr.write("speclint: %s\n" % e)
         return 2
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, ValueError, OverflowError) as e:
         sys.stderr.write("speclint: %s: not valid YAML: %s\n" % (args.spec, e))
         return 2
 
@@ -437,6 +448,22 @@ def main():
         lint.err("line %d" % line, "SL020", "key %r repeated in one mapping; only the last "
                  "value would be read" % key)
     lint.run(doc)
+    report = args.diagnostics or args.diagnostic_ready
+    if report or (isinstance(doc, dict) and "diagnostics" in doc):
+        score, gaps = "unknown", []
+        if not any(sev == "error" for sev, *_ in lint.findings):
+            try:
+                score, gaps = diagnostics.assess(doc, lint.inventory, lint.signals, args.spec,
+                                                 args.check_files, report)
+            except ValueError as exc:
+                lint.err("diagnostics", "SL024", str(exc))
+        if report:
+            print(f"diagnostic coverage: {score}")
+            for reason in gaps:
+                if args.diagnostic_ready:
+                    lint.err("diagnostics", "SL025", reason)
+                else:
+                    print(f"  gap: {reason}")
     for sev, where, rule, msg in lint.findings:
         print("%s: %s: %s %s: %s" % (args.spec, where or "(root)", rule, sev, msg))
     errors = sum(1 for f in lint.findings if f[0] == "error")

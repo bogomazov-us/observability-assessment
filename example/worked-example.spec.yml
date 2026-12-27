@@ -23,16 +23,22 @@ journeys:
     success: An order created and confirmed to the customer
     functions:
       - id: C1
+        service: checkout
+        critical: true
         name: Reserve delivery slot
         route: POST /api/slots/hold
         success: Slot held for 20 minutes
         requirement: worked-example.md, scope — the checkout functions, row C1
       - id: C2
+        service: checkout
+        critical: true
         name: Authorise payment
         route: POST /api/payments/authorise (to the payment provider)
         success: Authorisation approved
         requirement: worked-example.md, scope — the checkout functions, row C2
       - id: C3
+        service: checkout
+        critical: true
         name: Place order
         route: POST /api/orders
         success: Order created and confirmed to the customer
@@ -203,3 +209,52 @@ alerts:
     state: shadow
     owner: to decide with the client   # service team, platform SRE or operations centre
     status: proposed              # stays proposed until the owner is decided; no paging
+
+# Training overlay only. No owner has accepted a response rota or supplied a drill.
+# Leave as_of open until the diagnostic assessment date is recorded.
+diagnostics:
+  version: 1
+  max_age_days: 30
+  chains:
+    - function: C1
+      signal: checkout.slot.result
+      status: proposed
+      failure_code: timeout from slots
+      failure_context: read-back by attempt_id finds no hold
+      dependency: Slot service
+      sli:
+        good: hold confirmed
+        valid: eligible calls excluding expected refusals
+        window: 10m
+        min_volume: 50
+        bad_percent_above: 4
+      business_owner: Checkout lead
+      technical_owner: Delivery team
+    - function: C2
+      signal: checkout.payment.result
+      status: proposed
+      failure_code: PROVIDER_TIMEOUT
+      failure_context: provider status says not authorised
+      dependency: Payment provider
+      sli:
+        good: payment authorised
+        valid: eligible calls excluding expected refusals
+        window: 10m
+        min_volume: 50
+        bad_percent_above: 4
+      business_owner: Checkout lead
+      technical_owner: Payments team
+    - function: C3
+      signal: checkout.order.result
+      status: proposed
+      failure_code: timeout or no answer
+      failure_context: after C2 approved
+      dependency: Orders database
+      sli:
+        good: order recorded and confirmed
+        valid: eligible calls excluding expected refusals
+        window: 10m
+        min_volume: 50
+        bad_percent_above: 4
+      business_owner: Checkout lead
+      technical_owner: Orders team

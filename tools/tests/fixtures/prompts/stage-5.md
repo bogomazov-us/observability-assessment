@@ -50,6 +50,7 @@ with N = 5. The boundaries below are this stage's own and add to the common ones
    score only against the version 2 table, with `model_version: 2` and an `id` on every
    dimension. Never read a version 1 number against the version 2 table. A baseline without
    dimension 15 (older, or migrated): decide it by item 11, adding `id: ai_llm_systems`.
+   Report diagnostic coverage gaps separately. Never infer maturity from a percentage.
 2. For each dimension, read its levels in the model and find the highest level fully shown by
    evidence: a confirmed finding, an inventory row, a gap row, a query. A level shown for part
    of the scope is `partial`, with the coverage written out.

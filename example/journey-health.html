@@ -1,0 +1,1055 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+  <title>Larkfield Grocer · Diagnostic Traceability</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f3f5f1;
+      color: #133e35;
+      font:
+        15px/1.4 -apple-system,
+        BlinkMacSystemFont,
+        'Segoe UI',
+        sans-serif;
+    }
+    main {
+      max-width: 1210px;
+      margin: auto;
+      padding: 18px 24px 48px;
+    }
+    header,
+    .row,
+    .tag,
+    .options {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 16px;
+    }
+    header b {
+      font: 700 23px Georgia;
+      letter-spacing: -0.7px;
+    }
+    small,
+    footer {
+      color: #526a63;
+      font-size: 13px;
+    }
+    .options {
+      justify-content: start;
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      border-radius: 12px;
+      border: 1px solid #ccd9d1;
+      background: white;
+      cursor: pointer;
+      padding: 10px;
+    }
+    button:hover,
+    select:hover {
+      border-color: #115a44;
+    }
+    button:focus-visible,
+    summary:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #3083c6;
+      outline-offset: 2px;
+    }
+    select {
+      font-weight: 600;
+      padding: 8px 12px;
+      max-width: 100%;
+    }
+    .level {
+      display: grid;
+      grid-template-columns: 150px minmax(0, 1fr);
+      gap: 13px;
+      align-items: center;
+      margin-bottom: 34px;
+      position: relative;
+    }
+    .label {
+      font-size: 12px;
+      color: #526b62;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .label strong {
+      display: block;
+      font-size: 16px;
+      letter-spacing: 0;
+      color: #163c31;
+      margin-top: 3px;
+      text-transform: none;
+    }
+    .group {
+      display: grid;
+      grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+      gap: 12px;
+    }
+    .node {
+      position: relative;
+      text-align: left;
+      display: flex;
+      align-items: flex-start;
+      flex-direction: column;
+      padding: 13px 14px;
+      gap: 5px;
+      min-width: 0;
+    }
+    .node b {
+      font-size: 17px;
+      line-height: 1.25;
+    }
+    .node[aria-pressed='true'] {
+      border-color: #165c49;
+      box-shadow: inset 0 0 0 1.5px #165c49;
+      background: #fcfffc;
+    }
+    .node[aria-pressed='true']:after {
+      content: '';
+      position: absolute;
+      bottom: -6px;
+      width: 10px;
+      height: 10px;
+      left: calc(50% - 5px);
+      background: #165c49;
+      transform: rotate(45deg);
+    }
+    .node .row {
+      width: 100%;
+    }
+    .id {
+      font:
+        600 12px ui-monospace,
+        monospace;
+      color: #51695e;
+    }
+    .tag {
+      font-size: 12px;
+      font-weight: 650;
+      background: var(--bg);
+      color: var(--ink);
+      border-radius: 30px;
+      padding: 4px 9px;
+      gap: 6px;
+      width: fit-content;
+    }
+    .tag:before {
+      content: '';
+      width: 8px;
+      height: 8px;
+      background: var(--dot);
+      border-radius: 100%;
+    }
+    .s0 {
+      --ink: #0d6140;
+      --dot: #168958;
+      --bg: #dcf5e7;
+    }
+    .s1 {
+      --ink: #49596c;
+      --dot: #687c92;
+      --bg: #e8edf3;
+    }
+    .s2 {
+      --ink: #804905;
+      --dot: #c77800;
+      --bg: #ffedbe;
+    }
+    .s3 {
+      --ink: #982737;
+      --dot: #cd3443;
+      --bg: #ffe1de;
+    }
+    #service {
+      display: block;
+      border: 0;
+      background: #113f35;
+      color: #fff;
+      width: 100%;
+      padding: 18px 22px;
+      border-radius: 16px;
+      text-align: left;
+    }
+    #service b {
+      font: 700 28px Georgia;
+      letter-spacing: -0.6px;
+    }
+    #service p {
+      margin: 6px 0 0;
+      color: #e4f1eb;
+      font-size: 16px;
+    }
+    #service .tag {
+      font-size: 14px;
+    }
+    #chart {
+      position: relative;
+    }
+    svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    #metrics .node b {
+      font: 700 25px Georgia;
+    }
+    .tip {
+      margin-left: 163px;
+    }
+    section,
+    details {
+      padding: 16px 19px;
+      background: white;
+      border: 1px solid #d6e0d9;
+      border-radius: 14px;
+    }
+    p {
+      margin: 6px 0;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 650;
+    }
+    #proof {
+      margin-top: 5px;
+    }
+    details,
+    footer {
+      margin-top: 12px;
+    }
+    .key {
+      color: #185647;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .focus {
+      background: #e5f0e9;
+      padding: 7px 12px;
+      font-size: 13px;
+    }
+    #crumb {
+      font-size: 13px;
+      color: #416459;
+      line-height: 1.6;
+    }
+    .label span {
+      display: block;
+      font-size: 13px;
+      text-transform: none;
+      letter-spacing: 0;
+      margin-top: 4px;
+    }
+    #functions .node {
+      padding: 12px 10px;
+    }
+    #functions .node b {
+      font-size: 15px;
+    }
+    #functions .tag {
+      padding: 3px 7px;
+    }
+    #functions .node small {
+      font-size: 12px;
+    }
+    #functions .node:not(:last-child):before {
+      position: absolute;
+      content: '›';
+      right: -11px;
+      top: 38%;
+      color: #537665;
+      font-size: 20px;
+    }
+    @media (max-width: 1020px) {
+      .level {
+        grid-template-columns: 1fr;
+        gap: 8px;
+        margin-bottom: 20px;
+      }
+      .label strong,
+      .label span {
+        display: inline;
+        margin-left: 7px;
+      }
+      .label strong {
+        font-size: 15px;
+      }
+      .tip {
+        margin-left: 0;
+      }
+      svg {
+        display: none;
+      }
+      .node[aria-pressed='true']:after {
+        display: none;
+      }
+      .level:not(:first-of-type) .label:before {
+        content: '↓ ';
+        font-size: 16px;
+      }
+    }
+    @media (max-width: 780px) {
+      main {
+        padding: 12px;
+      }
+      header {
+        align-items: stretch;
+        gap: 12px;
+      }
+      header .options {
+        width: 100%;
+        justify-content: space-between;
+      }
+      .group {
+        grid-template-columns: 1fr;
+        gap: 6px;
+      }
+      .node,
+      #functions .node {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        padding: 10px 12px;
+        gap: 2px 10px;
+      }
+      .node .row {
+        grid-row: 1/3;
+        grid-column: 2;
+        flex-direction: column;
+        gap: 3px;
+        align-items: end;
+      }
+      .node b,
+      .node small,
+      .key {
+        grid-column: 1;
+      }
+      .node b {
+        font-size: 16px;
+      }
+      #functions .node:not(:last-child):before {
+        display: none;
+      }
+      #service b {
+        font-size: 23px;
+      }
+      #service {
+        padding: 16px;
+      }
+      .label span {
+        display: block;
+        margin-left: 0;
+      }
+      #metrics .node b {
+        font-size: 20px;
+      }
+      .level {
+        margin-bottom: 14px;
+      }
+      #metrics .node .row {
+        grid-row: 1/3;
+        grid-column: 1 / -1;
+        flex-direction: row;
+        align-items: center;
+      }
+      #metrics .node .id {
+        display: block;
+        font-size: 11px;
+      }
+      #metrics .node .tag {
+        font-size: 11px;
+      }
+      .node {
+        overflow-wrap: anywhere;
+      }
+      .tag {
+        white-space: nowrap;
+      }
+    }
+
+    #diagnostic-trace {
+      margin-top: 12px;
+    }
+    #diagnostic-trace h2 {
+      font: 700 21px Georgia;
+      margin: 16px 0 4px;
+    }
+    dl {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px 18px;
+      margin: 10px 0;
+      overflow-wrap: anywhere;
+    }
+    dt {
+      font-size: 12px;
+      color: #526b62;
+      font-weight: 650;
+    }
+    dd {
+      margin: 2px 0 0;
+    }
+    #response {
+      background: #e5f0e9;
+      border-radius: 10px;
+      margin: 0;
+      padding: 12px;
+    }
+    #response > div:last-child,
+    #diagnosis > div:nth-last-child(-n + 2) {
+      grid-column: 1/-1;
+    }
+    @media (max-width: 640px) {
+      dl {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div><b>Larkfield Grocer</b> <small>· Synthetic demo</small></div>
+      <div class="options">
+        <label for="scenario">Scenario</label
+        ><select id="scenario"></select
+        ><button class="focus" id="cause">Show cause ↓</button>
+      </div>
+    </header>
+    <div id="chart">
+      <div class="level">
+        <div class="label">01 · Service<strong>Store health</strong><span>Worst journey</span></div>
+        <button id="service"></button>
+      </div>
+      <div class="level">
+        <div class="label">
+          02 · User Journey<strong>Customer goal</strong><span>Select a journey</span>
+        </div>
+        <div class="group" id="journeys"></div>
+      </div>
+      <div class="level">
+        <div class="label">03 · Function<strong>Steps</strong><span id="fnLabel"></span></div>
+        <div class="group" id="functions"></div>
+      </div>
+      <div class="level">
+        <div class="label">04 · Metric<strong>Measurements</strong><span id="metricLabel"></span></div>
+        <div class="group" id="metrics"></div>
+      </div>
+      <svg aria-hidden="true" id="links"></svg>
+    </div>
+    <div class="tip">
+      <section aria-live="polite">
+        <div id="crumb"></div>
+        <p id="why"></p>
+        <small id="proof"></small>
+      </section>
+      <section id="diagnostic-trace" aria-label="Diagnostic trace">
+        <dl id="response"></dl>
+        <h2 id="trace-title"></h2>
+        <small
+          >Selected function · Counts alone cannot identify the cause. These checks and response roles
+          are illustrative.</small
+        >
+        <dl id="diagnosis"></dl>
+        <small
+          >Simulated handoff for an open P1 · Record receipt and acknowledgement within 5 minutes of
+          firing. If nobody accepts, escalate to the backup responder. No messages are sent.</small
+        >
+      </section>
+      <details>
+        <summary>How metrics determine service health</summary>
+        <p>
+          Each function has its own targets and thresholds. A reading exactly at the target is green. A
+          reading exactly at the red threshold is still amber. Each metric needs at least 50 calls in 10
+          minutes and data no more than two minutes old. Insufficient or stale data gives a grey status.
+        </p>
+        <p>
+          A function takes the worst status of its metrics. A journey combines its critical function with
+          open alerts from any step. A P1 makes the journey red. A P2 or an unresolved outcome makes it
+          at least amber. A problem with a supporting function remains visible on its card. A missing
+          alert feed rules out green.
+        </p>
+        <p>
+          The service takes the worst status across all three journeys. Red takes precedence over amber,
+          then grey, then green. Data gaps remain visible even during a P1. We never average success
+          rates across functions. This simulated view leaves the 28-day SLO unchanged.
+        </p>
+      </details>
+      <footer>
+        Synthetic data · Staging · 11:50–12:00 UTC · Updated at 11:59 UTC. Counts represent function
+        calls. One shopper may make several attempts.
+      </footer>
+    </div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      num = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 2 }),
+      pill = (s) => '<span class="tag s' + s + '">' + ['Green', 'Grey', 'Amber', 'Red'][s] + '</span>';
+    const journeys = [
+      [
+        'Buy groceries',
+        'From product search to an order number',
+        'C3',
+        [
+          [
+            'S2',
+            'Find product',
+            'Search results displayed',
+            'Catalogue',
+            1998,
+            2000,
+            0.6,
+            99.5,
+            98,
+            1,
+            2,
+          ],
+          ['B1', 'Add to basket', 'Item saved in basket', 'Basket', 597, 600, 0.4, 99, 97, 0.8, 1.6],
+          ['C1', 'Reserve delivery slot', 'Slot held for the shopper', 'Delivery', 220, 220, 0.75],
+          ['C2', 'Authorise payment', 'Payment approved', 'Payments', 210, 210, 1.2],
+          ['C3', 'Place order', 'Shopper receives an order number for a recorded order', 'Orders', 200, 200, 1.4],
+        ],
+      ],
+      [
+        'Reschedule delivery',
+        'From opening an order to securing a new slot',
+        'R3',
+        [
+          ['R1', 'Open order', 'Order found', 'Orders', 320, 320, 0.31],
+          ['R2', 'Find another slot', 'Available slots displayed', 'Delivery', 180, 180, 0.9],
+          [
+            'R3',
+            'Save change',
+            'New slot assigned to the order',
+            'Delivery',
+            119,
+            120,
+            0.8,
+            99,
+            97,
+            1.5,
+            3,
+          ],
+        ],
+      ],
+      [
+        'Cancel order',
+        'From selecting an order to confirming cancellation',
+        'X3',
+        [
+          ['X1', 'Check eligibility', 'Cancellation eligibility verified', 'Orders', 155, 155, 0.32],
+          ['X2', 'Release stock', 'Items returned to inventory', 'Warehouse', 110, 110, 0.7],
+          [
+            'X3',
+            'Confirm cancellation',
+            'Cancellation recorded and shown to the shopper',
+            'Orders',
+            100,
+            100,
+            0.6,
+            99,
+            95,
+            1,
+            2,
+          ],
+        ],
+      ],
+    ];
+    const cases = [
+      [
+        'Normal operation',
+        0,
+        'C3',
+        'All three journeys meet their targets. All alert feeds are available.',
+        {},
+      ],
+      [
+        'Checkout failure',
+        0,
+        'C3',
+        'Buy groceries → Place order → 196 of 200 calls succeeded. The success rate is 1 percentage point below the 99% target.',
+        { C3: [196, 200, 1.4] },
+      ],
+      [
+        'Slow search',
+        0,
+        'S2',
+        'Buy groceries → Search p90 reached 1.6 s. A P2 alert is open on S2.',
+        { S2: [1998, 2000, 1.6] },
+        'P2',
+      ],
+      [
+        'Basket failure',
+        0,
+        'B1',
+        'Buy groceries → 30 calls to add items to the basket failed. A P1 alert is open on B1.',
+        { B1: [570, 600, 0.4] },
+        'P1',
+      ],
+      [
+        'Slow rescheduling',
+        1,
+        'R3',
+        'Reschedule delivery → Saving the new slot took 3.4 s at p90, above the red threshold of 3 s.',
+        { R3: [119, 120, 3.4] },
+      ],
+      [
+        'Cancellation failure',
+        2,
+        'X3',
+        'Cancel order → 93 of 100 cancellations were confirmed. The other two journeys remain green.',
+        { X3: [93, 100, 0.6] },
+      ],
+      [
+        'Low traffic',
+        0,
+        'C3',
+        'Buy groceries → Only 49 calls to place an order. At least 50 are required.',
+        { C3: [49, 49, 1.4] },
+      ],
+      [
+        'P1 and missing data',
+        0,
+        'C2',
+        'Buy groceries → A P1 is open on payment authorisation (C2). Only 49 calls reached order placement (C3).',
+        { C2: [175, 210, 1.2], C3: [49, 49, 1.4] },
+        'P1',
+      ],
+      [
+        'Alert feed unavailable',
+        1,
+        'R3',
+        'Reschedule delivery → The alert feed is unavailable. All function metrics meet their targets.',
+        {},
+        'missing',
+      ],
+    ];
+    function model(i) {
+      const c = cases[i];
+      return journeys.map(([title, goal, key, items], k) => {
+        const alert = k === c[1] ? c[5] : null;
+        const rows = items.map(
+          ([id, name, outcome, owner, g, n, t, target = 99, low = 96, slow = 2, high = 4]) => {
+            if (c[4][id]) [g, n, t] = c[4][id];
+            const p = (100 * g) / n,
+              rate = n < 50 ? 1 : p < low ? 3 : p < target ? 2 : 0,
+              time = n < 50 ? 1 : t > high ? 3 : t > slow ? 2 : 0;
+            const metrics = [
+              [
+                'Success rate',
+                num(p) + '%',
+                'Target ≥ ' + num(target) + '% · Red < ' + num(low) + '%',
+                rate,
+                num(g) +
+                  ' of ' +
+                  num(n) +
+                  ' calls succeeded. ' +
+                  (n < 50
+                    ? 'Too few calls to assess the success rate.'
+                    : p < target
+                      ? 'The rate is ' +
+                        num(target - p) +
+                        ' percentage point' +
+                        (target - p === 1 ? '' : 's') +
+                        ' below target.'
+                      : 'Target met.'),
+              ],
+              [
+                'Response time · p90',
+                num(t) + ' s',
+                'Target ≤ ' + num(slow) + ' s · Red > ' + num(high) + ' s',
+                time,
+                n < 50
+                  ? 'Too few calls to assess latency.'
+                  : t > slow
+                    ? 'Response time exceeds the target by ' + num(t - slow) + ' s.'
+                    : 'Response time meets the target.',
+              ],
+              [
+                'Sample size',
+                num(n) + ' calls',
+                'Minimum 50 in 10 minutes',
+                n < 50 ? 1 : 0,
+                n < 50
+                  ? 'One more call is needed. Both metrics remain grey.'
+                  : 'The sample is large enough.',
+              ],
+            ];
+            return {
+              id,
+              name,
+              outcome,
+              owner,
+              g,
+              n,
+              metrics,
+              s: Math.max(rate, time),
+              focus: n < 50 ? 2 : time > rate ? 1 : 0,
+            };
+          },
+        );
+        const core = rows.find((r) => r.id === key);
+        return {
+          title,
+          goal,
+          key,
+          rows,
+          alert,
+          s: Math.max(core.s, { P1: 3, P2: 2, missing: 1 }[alert] || 0),
+        };
+      });
+    }
+    let active = 1,
+      j = 0,
+      f = 4,
+      m = 0;
+    function choose(i) {
+      active = i;
+      const c = cases[i];
+      selectJourney(c[1], c[2]);
+    }
+    function selectJourney(k, id) {
+      j = k;
+      const x = model(active)[j];
+      selectFunction(
+        x.rows.findIndex((r) => r.id === (id || (k === cases[active][1] ? cases[active][2] : x.key))),
+      );
+    }
+    function selectFunction(k) {
+      f = k;
+      m = model(active)[j].rows[f].focus;
+      draw();
+    }
+    function selectMetric(k) {
+      m = k;
+      draw();
+    }
+    function nodes(id, data, index, action) {
+      const root = $(id);
+      root.style.setProperty('--n', data.length);
+      root.innerHTML = data
+        .map(
+          ([code, s, name, desc], k) =>
+            '<button class="node" aria-pressed="' +
+            (k === index) +
+            '"><span class="row"><span class="id">' +
+            code +
+            '</span>' +
+            pill(s) +
+            '</span><b>' +
+            name +
+            '</b>' +
+            desc +
+            '</button>',
+        )
+        .join('');
+      [...root.children].forEach(
+        (n, k) =>
+          (n.onclick = () => {
+            action(k);
+            root.children[k].focus({ preventScroll: true });
+          }),
+      );
+    }
+    function lines() {
+      const svg = $('links'),
+        box = $('chart').getBoundingClientRect();
+      svg.innerHTML = '';
+      if (!svg.clientWidth) return;
+      let parent = $('service');
+      for (const id of ['journeys', 'functions', 'metrics']) {
+        const a = parent.getBoundingClientRect(),
+          x = a.left + a.width / 2 - box.left,
+          y = a.bottom - box.top;
+        for (const child of $(id).children) {
+          const b = child.getBoundingClientRect(),
+            u = b.left + b.width / 2 - box.left,
+            v = b.top - box.top,
+            mid = (y + v) / 2,
+            on = child.getAttribute('aria-pressed') === 'true';
+          const line = document.createElementNS(svg.namespaceURI, 'path');
+          line.setAttribute('d', 'M' + x + ' ' + y + ' V' + mid + ' H' + u + ' V' + v);
+          line.setAttribute('fill', 'none');
+          line.setAttribute('stroke', on ? '#14644c' : '#afc3ba');
+          line.setAttribute('stroke-width', on ? 2.5 : 1.3);
+          if (on) svg.append(line);
+          else svg.prepend(line);
+        }
+        parent = $(id).querySelector('[aria-pressed=true]');
+      }
+    }
+    // The example supplies aggregate counts only. These are checks to make, never inferred causes.
+    const traces = {
+      S2: [
+        'catalogue.search.result',
+        'Search lead',
+        'INDEX_SLOW',
+        'Search index',
+        'Compare search spans with index query duration. If index time is stable, inspect result rendering.',
+      ],
+      B1: [
+        'basket.add.result',
+        'Basket lead',
+        'WRITE_FAILED',
+        'Basket store',
+        'Match failed calls to basket writes. Read back the item count before retrying a write.',
+      ],
+      C1: [
+        'checkout.slot.result',
+        'Checkout lead',
+        'timeout from slots',
+        'Slot service',
+        'Read back the hold by attempt_id. No hold confirms failure. An existing hold allows checkout to continue. An unavailable read-back leaves the outcome ambiguous.',
+        'to_build',
+      ],
+      C2: [
+        'checkout.payment.result',
+        'Checkout lead',
+        'PROVIDER_TIMEOUT',
+        'Payment provider',
+        'Check the provider status for the operation. A confirmed absence of authorisation means failure. If status is unavailable, treat the payment as ambiguous and reconcile before retrying.',
+        'differs',
+      ],
+      C3: [
+        'checkout.order.result',
+        'Checkout lead',
+        'timeout or no answer',
+        'Orders database',
+        'After C2 approval, treat a missing C3 response as ambiguous. Look up the order by attempt_id and reconcile the payment hold before any retry.',
+        'to_build',
+      ],
+      R1: [
+        'delivery.order.result',
+        'Delivery lead',
+        'LOOKUP_FAILED',
+        'Order read model',
+        'Compare the order lookup with the order ledger. Check replication lag if the ledger contains a missing order.',
+      ],
+      R2: [
+        'delivery.slots.result',
+        'Delivery lead',
+        'LIST_TIMEOUT',
+        'Slot service',
+        'Compare list request duration with slot service spans. If the service answered in time, inspect the client timeout.',
+      ],
+      R3: [
+        'delivery.change.result',
+        'Delivery lead',
+        'SAVE_SLOW',
+        'Reservation store',
+        'Compare save spans with lock waits. Read back both slot assignments before repeating a change.',
+      ],
+      X1: [
+        'cancellation.eligibility.result',
+        'Returns lead',
+        'RULES_UNAVAILABLE',
+        'Policy service',
+        'Check the policy reply against the order state. Separate an explicit refusal from a missing decision.',
+      ],
+      X2: [
+        'cancellation.stock.result',
+        'Returns lead',
+        'RELEASE_PENDING',
+        'Inventory ledger',
+        'Match the release event to the inventory ledger. Check for a delayed acknowledgement before releasing again.',
+      ],
+      X3: [
+        'cancellation.confirm.result',
+        'Returns lead',
+        'CONFIRMATION_MISSING',
+        'Order ledger',
+        'Compare the cancellation record with the confirmation event. If the order is already cancelled, investigate delivery of the confirmation.',
+      ],
+    };
+    function address(row) {
+      const [signal, business, code, dependency, check, state = 'illustrative only'] = traces[row.id];
+      return {
+        signal,
+        business,
+        code,
+        dependency,
+        check,
+        state,
+        owner: row.owner + ' on-call',
+        route: row.owner + ' review queue',
+        book: 'RB-' + row.id + ' · ' + row.name,
+      };
+    }
+    function field(key, label, value) {
+      return '<div><dt>' + label + '</dt><dd data-field="' + key + '">' + value + '</dd></div>';
+    }
+    function trace(all, row, c) {
+      const a = address(row);
+      const source = all[c[1]],
+        driver = source.rows.find((x) => x.id === c[2]);
+      const feed = source.alert === 'missing';
+      const response = feed
+        ? {
+            owner: 'Monitoring on-call',
+            route: 'Monitoring review queue',
+            book: 'RB-Feed · Alert delivery',
+            check:
+              'Check the last alert heartbeat against the source log. Replay a test notification and verify receipt before trusting an empty feed.',
+          }
+        : address(driver);
+      const reason = feed
+        ? 'J' + (c[1] + 1) + ' · Missing alert feed'
+        : source.s === 0
+          ? 'No active incident'
+          : driver.id +
+            ' · ' +
+            (source.alert ? 'Open ' + source.alert : driver.metrics[driver.focus][0]);
+      const gap = all.flatMap((x) =>
+        x.rows.filter((r) => r.s === 1).map((r) => r.id + ' below sample floor'),
+      );
+      const check =
+        driver.s === 1
+          ? 'Compare incoming calls with exported results. Check the exporter heartbeat before concluding that traffic is low.'
+          : response.check;
+      $('response').innerHTML =
+        '<div><dt>Service status driver</dt><dd>' +
+        reason +
+        (gap.length ? ' · Incomplete data · ' + gap.join(', ') : feed ? ' · Incomplete data' : '') +
+        '</dd></div>' +
+        field('response_owner', 'Response owner', source.s ? response.owner : 'None required') +
+        field('response_route', 'Response route', source.s ? response.route : 'No notification') +
+        field(
+          'response_runbook',
+          'Response runbook',
+          source.s ? response.book + ' — ' + check : 'No action required',
+        );
+      $('trace-title').textContent = row.id + ' · ' + row.name;
+      $('diagnosis').innerHTML =
+        field('signal', 'Result signal', a.signal) +
+        field(
+          'sli',
+          'Success SLI · good / valid',
+          num(row.g) +
+            ' / ' +
+            num(row.n) +
+            ' · ' +
+            row.outcome +
+            ' / eligible calls excluding expected refusals',
+        ) +
+        field('window', 'Window', '10 min · ≥ 50 calls · age ≤ 2 min') +
+        field(
+          'thresholds',
+          'Thresholds',
+          'Success · ' + row.metrics[0][2] + '<br>p90 · ' + row.metrics[1][2],
+        ) +
+        field('failure_code', 'Example failure code', a.code) +
+        field('dependency', 'Suspected dependency', a.dependency + ' · unconfirmed') +
+        field('business_owner', 'Business owner', a.business) +
+        field('technical_owner', 'Technical owner', row.owner + ' team') +
+        field('on_call_owner', 'On-call owner', a.owner) +
+        field('route', 'Route', a.route + ' · simulation only') +
+        field('runbook', 'Runbook', a.book + ' — ' + a.check) +
+        field(
+          'evidence',
+          'Evidence',
+          'Synthetic counts · signal state in the example: ' + a.state + '. No live verification.',
+        );
+    }
+    function draw() {
+      const c = cases[active],
+        all = model(active),
+        cur = all[j],
+        r = cur.rows[f],
+        metric = r.metrics[m];
+      $('scenario').value = active;
+      $('service').innerHTML =
+        '<span class="row"><b>Online grocery store</b>' +
+        pill(Math.max(...all.map((x) => x.s))) +
+        '</span><p>' +
+        c[3] +
+        '</p>';
+      nodes(
+        'journeys',
+        all.map((x, k) => [
+          'J' + (k + 1),
+          x.s,
+          x.title,
+          '<small>' +
+            x.goal +
+            '</small><small>Critical function · ' +
+            x.key +
+            (x.alert ? ' · ' + (x.alert === 'missing' ? 'feed unavailable' : x.alert) : '') +
+            '</small>',
+        ]),
+        j,
+        selectJourney,
+      );
+      $('fnLabel').textContent = 'Journey J' + (j + 1) + ' · in order';
+      nodes(
+        'functions',
+        cur.rows.map((x) => [
+          x.id,
+          x.s,
+          x.name,
+          '<small>' +
+            x.outcome +
+            '</small>' +
+            (x.id === cur.key ? '<span class="key">Critical</span>' : '') +
+            (cur.alert && cur.alert !== 'missing' && x.id === c[2]
+              ? '<strong>Open ' + cur.alert + '</strong>'
+              : ''),
+        ]),
+        f,
+        selectFunction,
+      );
+      $('metricLabel').textContent = 'Function ' + r.id;
+      nodes(
+        'metrics',
+        r.metrics.map(([title, val, goal, s]) => [title, s, val, '<small>' + goal + '</small>']),
+        m,
+        selectMetric,
+      );
+      $('crumb').textContent = 'Store → ' + cur.title + ' → ' + r.name + ' → ' + metric[0];
+      $('why').textContent =
+        metric[4] +
+        ' ' +
+        (cur.alert === 'missing'
+          ? 'The journey is grey because the alert feed is unavailable.'
+          : cur.alert
+            ? 'An open ' + cur.alert + ' on ' + c[2] + ' affects this journey.'
+            : cur.key !== r.id
+              ? 'Function ' + cur.key + ' determines the journey status.'
+              : 'This function determines the journey status.');
+      $('proof').textContent =
+        r.owner +
+        ' team · ' +
+        r.id +
+        ' · ' +
+        [
+          'Check each call against the transaction log.',
+          'Check the 90th percentile of response times for the same sample.',
+          'Count distinct calls within the observation window.',
+        ][m] +
+        (r.id === 'C3' && m === 0
+          ? ' A confirmation page view alone cannot prove that an order was placed.'
+          : '');
+      trace(all, r, c);
+      lines();
+    }
+    $('scenario').innerHTML = cases
+      .map((c, k) => '<option value="' + k + '">' + c[0] + '</option>')
+      .join('');
+    $('scenario').onchange = (e) => choose(+e.target.value);
+    $('cause').onclick = $('service').onclick = () => choose(active);
+    window.onresize = lines;
+    choose(1);
+  </script>
+</html>

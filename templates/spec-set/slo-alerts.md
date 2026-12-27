@@ -44,11 +44,31 @@
 | [J1.1] | [successful ÷ valid attempts] | [failure + caller_defect + ambiguous + unknown] | [excluded / counted as good, and why] | [real users] | [~400 attempts per 5 min] | [99.5 %] | [0.5 % of valid attempts] | 28 days | [product owner] |
 | [J1.1 synthetic] | [passed ÷ run checks] | [failed checks] | not applicable | [synthetic] | [1 check per 5 min] | [99.9 %] | [8 failed checks] | 28 days | [operations] |
 
+## Response by function and alert
+
+Record the three roles separately even when one team covers several. Use the same function
+and alert IDs on the dashboard, in the notification and in the runbook. Record any missing
+assignment as an open decision with a due date. Keep the alert in shadow until its gate passes.
+
+| Field | Example for J1.1 failure burst |
+|---|---|
+| `business_owner` | [Product lead who signs the target and decides acceptable customer impact] |
+| `technical_owner` | [Service team that maintains the signal and fixes the function] |
+| `on_call_owner` | [Operations rota that takes the incident, primary and backup, hours covered] |
+| `route` | [Shadow review queue now, intended pager destination and independent fallback] |
+| `runbook` | [Accessible function runbook and section for this alert] |
+| Acknowledgement | [Primary accepts the incident in the incident log within 5 min of firing] |
+| Escalation | [If no acknowledgement at 5 min, page the backup. At 10 min without acceptance, call the duty manager.] |
+
+For each exercise, record the alert ID, route, firing and receipt times, who acknowledged
+and when, and evidence of the escalation handoff when the primary did not respond. Check
+that the responder could open the runbook. A delivery receipt alone leaves acceptance unknown.
+
 ## P1 alerts
 
-| Alert | Condition | Grouping | Notifies | Runbook | State |
-|---|---|---|---|---|---|
-| [J1.1 failure burst] | [bad ÷ valid above 5 % for 10 min, at least 30 attempts; caller_defect alone below 5 % → ticket to the owning team] | [per function] | [on-call rota] | `runbooks/<function>.md` | shadow / paging |
+| Alert | Condition | Grouping | On-call owner | Route | Runbook | State |
+|---|---|---|---|---|---|---|
+| [J1.1 failure burst] | [bad ÷ valid above 5 % for 10 min, at least 30 attempts; caller_defect alone below 5 % → ticket to the owning team] | [per function] | [operations rota] | [shadow review queue] | `runbooks/<function>.md` | shadow / paging |
 
 ## Burn-rate alerts
 

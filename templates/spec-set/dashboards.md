@@ -65,6 +65,21 @@ Never average colours or use a colour alone to page someone.
 | [J1.1 outcomes] | attempts by class (expected / failure / caller_defect / ambiguous / unknown / none) | [event query] |
 | [J1.1 telemetry health] | volume vs floor, missing attributes | [query] |
 
+### Trace one symptom to a responder
+
+For each function show its signal, SLI (good / valid), window, thresholds and evidence
+state. Link one example `failure_code` and its context to the suspected `dependency` and
+a check that could confirm or rule it out. A rate alone cannot identify the cause.
+
+| Function | Business owner | Technical owner | On-call owner | Route | Runbook |
+|---|---|---|---|---|---|
+| [J1.1] | [`business_owner`] | [`technical_owner`] | [`on_call_owner`] | [`route`] | [`runbook`, first check] |
+
+Keep the [response record](slo-alerts.md#response-by-function-and-alert) for the driving
+alert visible when someone opens another function. Show the affected step, responder,
+route, runbook, acknowledgement deadline and escalation if overdue. Flag incomplete inputs
+separately and identify who checks the feed.
+
 ## Daily health (operations)
 
 [Baselines with control limits; last day's firings; open noise items.]

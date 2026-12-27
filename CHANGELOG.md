@@ -5,6 +5,19 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+## 0.28.0 — 2026-12-27
+
+- **Diagnostic Traceability.** Follow a customer journey from a failing business function
+  to its signal, indicator, threshold, response owner and runbook. The
+  [interactive grocery store](./example/journey-health.html) works offline and shows nine
+  scenarios, including an open payment alert with too few order samples.
+- [Spec lint](./tools/speclint.md#diagnostic-coverage) measures verified critical paths
+  with `--diagnostics`. Use `--diagnostic-ready` to require a complete snapshot.
+  Existing specs can still be assessed without the optional diagnostic section.
+- The [worked example](./example/worked-example.md#diagnose-a-payment-timeout) distinguishes
+  a refusal from a timeout. The templates and Observability prompts separate ownership,
+  delivery and acknowledgement evidence from maturity scoring.
+
 ## 0.27.0 — 2026-12-27
 
 - Trace a service status through a customer journey and a business function to the

@@ -2,7 +2,15 @@
 
 *Spec-set skeleton for `runbooks/<function>.md`. One runbook per function with a P1 alert. Six sections, in this order.*
 
-**Alert:** [name] · **Owner:** [team] · **Last exercised:** YYYY-MM-DD
+**Alert:** [function and alert ID] · **Last exercised:** YYYY-MM-DD
+
+Match the [response record](../slo-alerts.md#response-by-function-and-alert).
+
+- `business_owner` — [who decides customer impact and approves trade-offs]
+- `technical_owner` — [who owns the signal and the fix]
+- `on_call_owner` — [primary and backup responders, rota and coverage hours]
+- `route` — [notification destination and independent delivery fallback]
+- `runbook` — [stable reference the responder can open from this alert]
 
 ## 1. What the customer sees
 
@@ -10,9 +18,11 @@
 
 ## 2. First five minutes
 
-1. [Open the function-detail dashboard: is it one class of error or all?]
-2. [Is a dependency down? Check its status tile.]
-3. [Declare or not: criteria.]
+1. Acknowledgement — [where to accept the incident, deadline from firing, evidence of receipt and acceptance].
+2. Escalation — [who contacts the backup when overdue, how, next deadline and who accepts the handoff].
+3. [Open the firing function. Verify signal freshness, SLI counts, window and threshold against the alert.]
+4. [Find the `failure_code` and context. Check the suspected `dependency` against an independent source. What rules it out?]
+5. [Incident declaration criteria and who informs the business owner.]
 
 ## 3. Mitigate
 
