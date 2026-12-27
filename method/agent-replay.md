@@ -50,6 +50,24 @@ and workspaces in the inventory, even for drafts. It checks both committed and w
 records. Original deliverables still belong in the package even if a snapshot contains
 identical copies. Never copy replay results into a deliverable.
 
+## Before the original stage 4
+
+- [ ] Confirm stage 3 and commit its state, decision, inputs and retention record by
+      path. In a combined assessment, do this for both types before either starts.
+      Leave stage 4 at `not_started` with no harness, agent, reviews or outputs.
+- [ ] Run `tools/agent/prompt.sh --replay DIR 4` for Observability or
+      `tools/agent/prompt.sh --assessment sre --replay DIR 4` for SRE. Use the
+      engagement root for DIR. Assemble all authorised prompts before either type
+      begins. Check success before sending any prompt to a model. Never pipe the
+      command into an agent or start a skill first.
+- [ ] On refusal stop before any state change, progress log, draft, report, review
+      or model call. If work has not begun, finish the separate stage 3 commit and
+      retry. If acceptance and drafting already landed together without an eligible
+      input, record the limitation in the private decision register. Preserve history
+      and outputs. Do not reconstruct a clean commit or claim Replay eligibility.
+- [ ] Keep [the checkpoint](../tools/replay.md#checkpoint) private. Use the recorded
+      commit for that type as `--input-commit` when the reference is confirmed.
+
 ## What to freeze
 
 Choose two commits for the selected type and record a reason for each. Take the

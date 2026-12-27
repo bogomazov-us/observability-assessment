@@ -5,6 +5,10 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+- For Replay-enabled assessments, `prompt.sh --replay DIR 4` verifies a clean,
+  committed stage 3 and records its commit and tree before issuing the first
+  findings prompt. Combined assessments check both types together.
+
 ## 0.28.0 — 2026-12-27
 
 - **Diagnostic Traceability.** Follow a customer journey from a failing business function
