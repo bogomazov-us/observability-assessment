@@ -61,7 +61,7 @@ fi
 bad=0
 for f in "${TRACKED[@]}"; do
   case "$f" in
-    .github/readme/journey.png) expected=4761ad43e4dfe29f65bf2703acb360415141c1697036b19f0c1e01a685ad92d4 ;;
+    .github/readme/journey.png) expected=ec1e1ffccd78cb0a429db06d09cb57ff23134f83356a03cc3ca9ab0629f9a165 ;;
     .github/readme/maturity.png) expected=9e2c42458b2eb124a0ad6bc7a168498e287f516984cb4d591d6c83203f5f25b2 ;;
     .github/readme/report.png) expected=90dd06755245b2a01846627172ce99b26114d787b2c85f858443a38f71f880fe ;;
     .github/readme/roadmap.png) expected=f98f6d62c38884a8a6998c1aa5f3626865cd07bc8cc4409147b149076de48cc7 ;;
