@@ -2,7 +2,7 @@
 
 | Author | Version | Licence |
 |---|---|---|
-| Ivan Bogomazov · [bogomazov.us](https://bogomazov.us) | 0.27.0 | [CC BY 4.0](./LICENSE) · code [Apache 2.0](./LICENSE-CODE) |
+| Ivan Bogomazov · [bogomazov.us](https://bogomazov.us) | 0.28.0 | [CC BY 4.0](./LICENSE) · code [Apache 2.0](./LICENSE-CODE) |
 
 An open kit for finding out what your monitoring and your reliability practice actually do, and
 what to fix first.
@@ -43,7 +43,9 @@ no AI.
 
 ## From service to metric
 
-**Service → User Journey → Function → Metric**
+**Every red light must come with an address.**
+
+Service → User journey → Business function → Signal → SLI → Threshold → Owner → Runbook
 
 A shopper wants to buy groceries, reschedule delivery or cancel an order. Each goal
 defines a journey. Search, basket and payment are steps in the purchase journey.
@@ -54,6 +56,21 @@ Each step has its own measurements and thresholds.
 In this [fictional store](./example/worked-example.md#from-a-service-to-a-metric), the order
 confirmation rate is 98% against a 99% goal. The other journeys stay green. The store
 is amber because placing the order is critical to completing a purchase.
+
+**[Download the interactive store diagram](./example/journey-health.html)**. On GitHub,
+choose **Download raw file** and open the saved HTML in a browser. It works offline.
+Select **P1 and missing data**, then inspect the payment signal, the response owner and
+the first runbook check. The payment alert stays visible when you inspect the order step.
+
+[Diagnostic coverage](./tools/speclint.md#diagnostic-coverage) counts the critical functions
+with a verified response path. Try it on the [checkout assessment](./example/worked-example.md#diagnose-a-payment-timeout).
+
+```sh
+python3 tools/speclint.py --diagnostics example/worked-example.spec.yml
+```
+
+The example reports **0/3**. It documents the gaps. None of the three signals has the
+evidence needed to rely on it during an incident.
 
 Use the [dashboard template](./templates/spec-set/dashboards.md) to define thresholds
 and see how missing data and open alerts affect each status. Check the result with the

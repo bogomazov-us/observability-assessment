@@ -12,6 +12,8 @@ example: `example/worked-example.spec.yml`.
 
 ```
 python3 tools/speclint.py docs/observability/observability-spec.yml
+python3 tools/speclint.py --diagnostics example/worked-example.spec.yml
+python3 tools/speclint.py --diagnostic-ready docs/observability/observability-spec.yml
 python3 tools/speclint.py --strict --check-files docs/observability/observability-spec.yml
 ```
 
@@ -40,8 +42,9 @@ relative to the spec file.
 | `attempts` | business attempt spanning several functions (optional) | functions, outcomes, ambiguous_after, reconciliation |
 | `slos` | SLI | subject (a function, an attempt or a journey), good, valid, bad, expected_refusals (treatment, reason), traffic, target, window, owner, status |
 | `alerts` | alert | slo, severity, condition, for, min_volume, grouping, notifies, runbook, delivery_test, state, owner, status |
+| `diagnostics` | optional assessment snapshot | version, as_of, max_age_days, chains |
 
-**Target and current state are kept apart.** Everything except `current` describes the target.
+**Target and current state are kept apart.** The diagnostic snapshot checks the target against evidence.
 `current` holds what exists today with its evidence from the inventory; `unknown` is a valid
 state and is never replaced by a guess. A function's `requirement` names where it comes from,
 and its id stays stable once confirmed.
@@ -53,6 +56,85 @@ proposed. Paging needs confirmed on both the alert and its SLO.
 Classes are the six of the error taxonomy: `expected`, `failure`, `caller_defect`, `ambiguous`,
 `unknown`, and `none` for a condition that looked like an error but the operation took effect
 (the worked example's slot read-back).
+
+## Diagnostic coverage
+
+Trace **Service → Journey → Function → Signal → SLI → Threshold → Owner → Runbook**.
+On each function in `journeys[].functions`, set `service` to the accountable service and
+`critical` to `true` or `false` with the business owner. Classification belongs to the
+inventory. Removing an unfinished chain cannot remove a critical function from scope.
+
+**Diagnostic coverage = confirmed complete critical functions / all critical functions.**
+For example, two complete paths and one missing path give 2/3. Count each function once.
+An unclassified function makes coverage unknown. An empty critical scope has no percentage.
+Neither can pass readiness. Review the inventory with the owner first. A linter cannot find
+a function absent from the inventory.
+
+- Ordinary lint accepts existing specs without `diagnostics`. When present, the block is
+  versioned and checked for shape, duplicates and broken references. Omit unavailable
+  details during assessment. A gap alone does not fail ordinary lint or `--strict`.
+- `--diagnostics` prints coverage and the reasons each critical path falls short.
+  Missing local runbooks count as gaps. With `--check-files` invalid supplied runbook
+  paths also fail lint.
+- `--diagnostic-ready` prints the report and requires every critical path to be complete,
+  including a runbook file inside the spec directory. This checks a snapshot as of
+  `as_of`. Update the date and recheck evidence before using it for a new review.
+
+### Version 1
+
+The optional [schema](../schemas/diagnostics.schema.yml) describes the diagnostic fields
+of the spec. The linter checks references, dates and readiness. For example, a fictional
+function `F1` under journey `J1` with `service: bookings` and `critical: true` could have
+this primary path.
+
+```yaml
+diagnostics:
+  version: 1
+  as_of: "2025-05-12"
+  max_age_days: 30
+  chains:
+    - function: F1
+      status: confirmed
+      dependency: slot store
+      failure_code: HOLD_FAILED
+      signal: booking.hold.result
+      sli:
+        good: holds created
+        valid: all hold requests except expected refusals
+        window: 10m
+        min_volume: 30
+        bad_percent_above: 5
+      business_owner: Booking product
+      technical_owner: Reservations team
+      on_call_owner: Reservations duty
+      route: reservations-primary
+      runbook: runbooks/hold.md
+      verification:
+        checked_on: "2025-05-10"
+        delivered: true
+        acknowledged: true
+        evidence: drill-07
+```
+
+Version 1 records one primary path per function. A covered path does not establish that
+all dependencies, failure modes or routes are covered. Choose the path during review.
+
+1. Name the service and the component or dependency implicated in the failure. Match
+   `failure_code` to a `taxonomy` row for that function with class `failure`, `ambiguous`
+   or `unknown`. Supply `failure_context` to disambiguate a reused code. Match `signal`
+   to one signal by function and name. It must be live with evidence.
+2. Define distinct good and valid event predicates for this function. Over a positive window in seconds,
+   minutes, hours or days, evaluate only when valid volume reaches the positive integer
+   `min_volume`. Trigger when `100 × (valid − good) / valid` exceeds `bad_percent_above`
+   (0 inclusive to 100 exclusive). An attempt-wide SLO cannot supply this diagnosis.
+3. Name all three accountable roles, the notification route and a relative runbook path.
+   Confirm the whole path with `status: confirmed` after review. The default is `proposed`.
+   Unknown values and template placeholders leave gaps.
+4. Record a test on this route, with an evidence reference for delivery and acknowledgement.
+   Both must be true. Use calendar dates (`YYYY-MM-DD`) with
+   `checked_on ≤ as_of ≤ today` (UTC). Age in days must be at most `max_age_days`,
+   a positive integer agreed for the assessment. The linter checks the record. Reviewers
+   verify the evidence and exercise the runbook.
 
 ## Rules
 
@@ -82,6 +164,8 @@ Classes are the six of the error taxonomy: `expected`, `failure`, `caller_defect
 | SL022 | A glossary term equals the `name` of the item it names | A renamed function breaks the chain from journey to owner without any reference failing | warning |
 | SL023 | No term defined twice (case and spacing ignored) | One word, one thing | error |
 | SL020 | No key repeated in one mapping | A YAML reader keeps the last value and drops the others silently; a second `good:` or `id:` would pass | error |
+| SL024 | Invalid diagnostic fields, version, duplicate chain or unresolved reference | Diagnostic coverage needs an unambiguous path | error |
+| SL025 | Incomplete critical path, unknown or empty scope with `--diagnostic-ready` | Diagnostic coverage requires verified paths | error |
 
 ## What it does not check
 

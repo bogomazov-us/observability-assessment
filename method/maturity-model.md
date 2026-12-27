@@ -5,6 +5,15 @@ The model scores **what the organisation can do**, not which technology it uses:
 that produces the capability counts (business events, structured logs, spans, database records).
 Report it as a profile, never as one number.
 
+## Diagnostic coverage alongside the profile
+
+Report [verified critical functions](../tools/speclint.md#diagnostic-coverage) as a
+fraction with scope, date, evidence and gaps. Use the records when judging function
+coverage, error semantics, service objectives and alert quality against their own
+criteria. A delivered notification alone says nothing about diagnosis. A missing
+drill leaves the response path unverified. Neither the percentage nor a clean lint
+run awards a maturity level. Keep the profile and scoring rules unchanged.
+
 ## Scoring rules
 
 1. **Scope first.** Write down the journeys and services in scope before scoring. "Tier-1" in

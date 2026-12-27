@@ -9,7 +9,8 @@
    output never goes into this repository. No screenshot from an engagement either, not even as
    a `data:` image inside Markdown: the text checks cannot read its pixels. A test image is a
    few synthetic pixels. The only exceptions are five README previews under
-   `.github/readme/` made from the fictional worked example. Review every frame and
+   `.github/readme/` and the self-contained `example/journey-health.html` demo.
+   Keep the demo offline and use fictional inputs only. Review every frame and
    its source data before updating the SHA-256 checksums in `scripts/guardrails.sh`.
 3. **Run the guardrails, the lint and the tool tests before every commit:** `scripts/guardrails.sh`
    (with the consistency check, `scripts/consistency.py`), `scripts/lint.sh`, `scripts/test-tools.sh`. The denylist (one term per line) lives in a private file

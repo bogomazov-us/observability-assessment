@@ -37,6 +37,24 @@ can change its status. Use the [dashboard rules](../templates/spec-set/dashboard
 [prove the path on stage](../templates/golden-journey-proof.md) when in scope. A proposed
 rule stays a design until demonstrated. A status by itself cannot confirm a finding.
 
+## A red light must come with an address
+
+For each critical business function, follow one failure from the customer-visible
+symptom to the responding team. Use the [payment example](../example/worked-example.md#diagnose-a-payment-timeout)
+to test whether a team can distinguish a business refusal, a dependency failure,
+an ambiguous write and missing telemetry. Trace the same operation and time range.
+Treat the dependency as a hypothesis until a trace or a status check supports it.
+
+Record the signal, the SLI numerator and denominator, the evaluation window,
+minimum volume and threshold. Identify who owns the business target, who can fix
+the implementation and who acknowledges an incident. Test the route and the first
+runbook step on stage. Keep unresolved decisions and untested handoffs in the report.
+
+Review the full critical inventory with its owner before measuring
+[diagnostic coverage](../tools/speclint.md#diagnostic-coverage). Keep unverified
+functions in the denominator. A finished assessment may show zero coverage.
+Use a separate readiness check before relying on any response path.
+
 ## Step by step
 
 Weeks are the [calendar](getting-started.md#3-calendar)'s, full format. A finding seen in any

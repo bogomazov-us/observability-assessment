@@ -59,6 +59,16 @@ data cannot tell us. Scope and method are in each chapter.]
 [The stage 5 profile; per dimension: Highlights / Keep an eye on / Lowlights. Combined
 format: a profile per type.]
 
+### Diagnostic traceability (Observability, when in scope)
+
+[As of date, agreed critical functions, verified count / total, unknown scope or
+no critical functions where applicable. Name the missing links, their owners and
+next checks. Separate observed service health from readiness to respond.]
+
+| Journey and function | Signal and SLI | Threshold and window | Failure and suspected dependency | Business / technical / on-call owners | Route, runbook and drill evidence | Gap and next check |
+|---|---|---|---|---|---|---|
+| [IDs] | [source, good / valid] | [limit, window, floor] | [code, context, dependency] | [roles] | [delivery, acknowledgement, date] | [action and owner] |
+
 ### Baseline numbers (SRE: required)
 [From `sre/baseline.md`, one row per `B-` id; a number the data cannot support reads
 *not measured* with the reason. Incidents per severity; time to detect and to recover;

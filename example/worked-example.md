@@ -250,6 +250,34 @@ meeting their goals. Apply each change separately.
 
 Record actual outcomes in the [golden journey proof](../templates/golden-journey-proof.md).
 
+## Diagnose a payment timeout
+
+In the [offline store diagram](journey-health.html), select **P1 and missing data**.
+The open alert belongs to C2. The sample shortfall belongs to C3. Follow the alert
+to Payments even if you open a different tile. The diagram simulates the route.
+The assessment still has an open decision on the actual rota.
+
+| Step | What to inspect |
+|---|---|
+| Customer and function | Buy groceries → C2 Authorise payment, handled by checkout |
+| Signal | `checkout.payment.result`, grouped by operation ID and outcome. The observed span still lacks the required error class and attempt ID. |
+| Indicator | Authorised calls / eligible calls, excluding expected refusals. Include unresolved calls in the denominator. |
+| Threshold | 175 of 210 in ten minutes gives 16.67% bad, above 4% with at least 50 calls. This is a proposed display rule. The P1 in the exercise is a separate input. |
+| Suspected dependency | Payment provider. Check the operation status before assigning a failure class. |
+| Handoff | The demo routes to Payments on-call. Record receipt and acknowledgement, escalate to backup after five minutes without acceptance and verify recovery. |
+
+A card refusal with a definite provider response is expected. A timeout with no
+authorisation is a failure. If the status lookup is unavailable, keep the outcome
+ambiguous and reconcile before any retry. A missing event calls for a telemetry
+check. A high error rate alone cannot identify the provider as the cause.
+
+For the [diagnostic exercise](../tools/speclint.md#diagnostic-coverage), treat all three
+checkout functions as critical to incident response. C3 alone drives the purchase tile
+when alerts are clear. These are separate decisions. The illustrative overlay adds
+no confirmed decisions to D-06. It leaves the observation date, rota, route, runbook
+and drill evidence open. Expect **0/3** with `--diagnostics` and a refusal with
+`--diagnostic-ready`. Neither changes the 28-day checkout objective or enables paging.
+
 ## Roadmap with effort
 
 | Milestone | Done when (demonstrated) | Accountable | Weeks |
