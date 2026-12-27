@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Reconcile Replay issues. Only the serialized Actions job may write the board."""
+"""Reconcile Replay and Diagnostic Traceability issues. Only the serialized Actions job may write the board."""
 import json
 import os
 import re
@@ -13,12 +13,12 @@ reviewDecision latestOpinionatedReviews(first:50) { nodes { state } pageInfo { h
 commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
 """
 QUERY = """
-query {
+query($cursor:String) {
   organization(login:"bogomazov-us") { projectV2(number:1) {
     id title closed
     status:field(name:"Status"){...on ProjectV2SingleSelectField{id options{id name}}}
     session:field(name:"Session ID"){...on ProjectV2Field{id}}
-    items(first:50){ pageInfo{hasNextPage} nodes {
+    items(first:50,after:$cursor){ pageInfo{hasNextPage endCursor} nodes {
       id
       status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{name}}
       session:fieldValueByName(name:"Session ID"){...on ProjectV2ItemFieldTextValue{text}}
@@ -115,16 +115,36 @@ def write(project, item, field, key, value):
 
 
 def replay_issue(issue):
-    """Only Replay issues in this repository on the configured project."""
+    """Only explicitly scoped stories from this repository on the configured project."""
     return bool(issue and issue.get("repository", {}).get("nameWithOwner") == REPO
-                and issue.get("title", "").startswith("[Replay "))
+                and (issue.get("title", "").startswith("[Replay ")
+                     or re.match(r"^\[DT-0[1-8]\] ", issue.get("title", ""))))
+
+
+def project_data():
+    """Collect all pages before writing any field, including a pending claim."""
+    data = api(QUERY)
+    project = data["organization"]["projectV2"]
+    items = project["items"]
+    seen = set()
+    while items["pageInfo"]["hasNextPage"]:
+        cursor = items["pageInfo"]["endCursor"]
+        if not cursor or cursor in seen:
+            raise RuntimeError("Invalid project cursor")
+        seen.add(cursor)
+        page = api(QUERY, cursor=cursor)["organization"]["projectV2"]
+        if page["id"] != project["id"] or page["closed"]:
+            raise RuntimeError("Project changed during sync")
+        items["nodes"].extend(page["items"]["nodes"])
+        items["pageInfo"] = page["items"]["pageInfo"]
+    return data
 
 
 def main():
     action = os.getenv("OPERATION") or "sync"
     target = int(os.getenv("ISSUE") or 0)
     session = os.getenv("SESSION_ID", "")
-    data = api(QUERY)
+    data = project_data()
     project = data["organization"]["projectV2"]
     if project["title"] != "Replay 0.24.0" or project["closed"]:
         raise RuntimeError("Unexpected or closed project")

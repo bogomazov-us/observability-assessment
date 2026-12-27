@@ -18,6 +18,34 @@ for number, story in [(143, "2.4"), (168, "4.2a"), (169, "3.3a"), (999, "7.1")]:
     assert not board["replay_issue"](dict(item, repository={"nameWithOwner": "other/repo"}))
 assert not board["replay_issue"](None)
 assert not board["replay_issue"]({})
+for title in ("[DT-01] First", "[DT-08] Integration"):
+    assert board["replay_issue"](dict(item, title=title))
+    assert not board["replay_issue"](dict(item, title=title, repository={"nameWithOwner":"other/repo"}))
+for title in ("DT-01", "[DT-00] X", "[DT-09] X", "[DT-01]other"):
+    assert not board["replay_issue"](dict(item, title=title))
+
+
+def page(rows, cursor):
+    items = dict(nodes=rows, pageInfo=dict(hasNextPage=bool(cursor), endCursor=cursor))
+    return {"organization":{"projectV2":dict(id="board", closed=False, items=items)}}
+
+
+fetch = board["project_data"]
+original = fetch.__globals__["api"]
+try:
+    fetch.__globals__["api"] = lambda q, cursor=None: (
+        page(list(range(50)), "next") if cursor is None else page(list(range(50,56)), None))
+    result = fetch()["organization"]["projectV2"]["items"]
+    assert board["nodes"](result) == list(range(56))
+    fetch.__globals__["api"] = lambda q, **kw: page([], "stuck")
+    try:
+        fetch()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("repeated cursor accepted")
+finally:
+    fetch.__globals__["api"] = original
 
 
 def connection(*items):
