@@ -2,6 +2,12 @@
 
 *Spec-set skeleton for `userjourneys.md`. Which journeys and functions are measured, and by what. One section per journey; one row per business function. A function is the smallest step the business would name when it fails.*
 
+Name the customer-facing service and the outcome the user wants. Group steps under
+that goal. Keep the implementation services in the route map. For each journey, record
+the critical function and its owner decision, or flag the choice as open. Link each
+function ID to its [dashboard metrics](dashboards.md), including the sample floor and
+freshness limit. Keep short-window display thresholds separate from SLO targets.
+
 ## J1 · [journey name]
 
 [One sentence: who does what, and what counts as success.]

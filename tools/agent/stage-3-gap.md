@@ -61,6 +61,10 @@ Read it before the step; it binds as if it were here.
 5. **Paging readiness.** Per alert, each part of the paging gate shown or not shown.
 6. **Telemetry health.** Per failure in stage 2's table: detecting signal live, and how it
    reads today.
+   For journey health in scope, trace each service and journey status to its cause:
+   a function metric, alert on any step, unresolved outcome or missing feed. Check
+   window, count and freshness against agreed rules. Flag unsupported green statuses
+   and missing evidence. Separate proposals from observations.
 7. **Open questions carried.** Each answered from evidence or "not established".
 8. **Blind spots.** Each handed to the person for the risk register now.
 
