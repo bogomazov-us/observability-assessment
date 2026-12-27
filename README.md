@@ -2,7 +2,7 @@
 
 | Author | Version | Licence |
 |---|---|---|
-| Ivan Bogomazov · [bogomazov.us](https://bogomazov.us) | 0.26.0 | [CC BY 4.0](./LICENSE) · code [Apache 2.0](./LICENSE-CODE) |
+| Ivan Bogomazov · [bogomazov.us](https://bogomazov.us) | 0.27.0 | [CC BY 4.0](./LICENSE) · code [Apache 2.0](./LICENSE-CODE) |
 
 An open kit for finding out what your monitoring and your reliability practice actually do, and
 what to fix first.
@@ -40,6 +40,24 @@ no AI.
 | A lead or consultant who runs assessments | [Getting started](./method/getting-started.md), then the [playbook](./method/playbook.md) | The method week by week, templates from intake to acceptance, review checklists |
 | An SRE or platform team checking itself | [SRE assessment](./sre/README.md) and its [maturity model](./sre/maturity-model.md) | A profile per dimension with the evidence each level needs |
 | Someone running it with an AI agent | [Agent setup](./tools/agent/setup.md) | Prompts for six stages, and scripts that check the recorded human confirmations |
+
+## From service to metric
+
+**Service → User Journey → Function → Metric**
+
+A shopper wants to buy groceries, reschedule delivery or cancel an order. Each goal
+defines a journey. Search, basket and payment are steps in the purchase journey.
+Each step has its own measurements and thresholds.
+
+![Online grocery store and Buy groceries are amber because Place order succeeds on 196 of 200 calls. Reschedule delivery and Cancel order are green.](./.github/readme/journey.png)
+
+In this [fictional store](./example/worked-example.md#from-a-service-to-a-metric), the order
+confirmation rate is 98% against a 99% goal. The other journeys stay green. The store
+is amber because placing the order is critical to completing a purchase.
+
+Use the [dashboard template](./templates/spec-set/dashboards.md) to define thresholds
+and see how missing data and open alerts affect each status. Check the result with the
+[journey acceptance scenarios](./templates/golden-journey-proof.md#journey-status-checks).
 
 ## What a finding looks like
 

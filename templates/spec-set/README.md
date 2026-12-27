@@ -14,7 +14,7 @@ function). The [worked example](../../example/worked-example.md) shows them fill
 | `slo-alerts.md` | What we promise and when we wake someone | product, operations | Rules; SLO table (good ÷ valid, rolling 28 days); P1 alerts with sample rules, grouping, playbook; suppression; synthetic alerts; hypercare; firing review; error-budget policy |
 | `instrumentation-contract.md` | What every story must emit | developers | Story template section; code rules; release check: controlled scenarios as test traffic, detector checks with volumes, notification delivery test, passive checks |
 | `synthetics.md` | What runs continuously | operations | Monitors, frequency, locations, test users |
-| `dashboards.md` | What people look at | everyone | Journeys, function detail (with telemetry health), daily health |
+| `dashboards.md` | What people look at | everyone | Service and user journey status, critical functions, metric thresholds, telemetry health, daily health |
 | `runbooks/<function>.md` | What to do when it fires | responder | Six sections: what the customer sees; first five minutes; mitigate; risky switches; customers left in an unknown state (reconciliation); close |
 
 The chain itself — functions, taxonomy, signals, SLOs, alerts, runbooks — is also kept as

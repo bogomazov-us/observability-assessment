@@ -186,6 +186,70 @@ P1 alert "checkout failures": bad attempts above 3 % of attempts for 10 minutes,
 stays there until its owner is decided with Larkfield and its
 [paging gate](../templates/spec-set/slo-alerts.md) is shown.
 
+## From a service to a metric
+
+**Service → User Journey → Function → Metric.** The service is the online grocery
+store as a customer experiences it. A journey starts with an intent and ends with
+a verifiable customer outcome. Functions are the steps the store performs. Each
+function has its own measures and thresholds. One function can use several backend
+services, and the same backend can serve several journeys.
+
+This synthetic [dashboard exercise](../templates/spec-set/dashboards.md) puts the
+checkout assessed under D-01 in a wider context. The diagram uses local journey labels.
+Its J1 starts at product search. In the [assessment spec](worked-example.spec.yml),
+J1 starts with a filled basket and covers C1–C3 only. The extra steps and journeys
+illustrate navigation and status rules. They add no findings.
+
+### Open the store, then choose a customer goal
+
+| User journey | Functions in order | Critical function | Customer outcome |
+|---|---|---|---|
+| J1 Buy groceries | S2 Find product → B1 Add to basket → C1 Reserve slot → C2 Authorise payment → C3 Place order | C3 | Customer receives an order number for a recorded order |
+| J2 Reschedule delivery | R1 Open order → R2 Find another slot → R3 Save change | R3 | The existing order shows the new delivery slot |
+| J3 Cancel order | X1 Check eligibility → X2 Release stock → X3 Confirm cancellation | X3 | The order is cancelled and the customer sees confirmation |
+
+### Open J1, then inspect C3
+
+At 12:00 UTC on stage, select labelled test traffic for the preceding ten minutes.
+The alert and outcome feeds are current and clear. Readings were updated at 11:59 UTC.
+All functions require at least 50 observations and a maximum data age of two minutes.
+
+| Function | Successful / valid | Goal | Red below | p90 (goal / red above) | Status |
+|---|---|---|---|---|---|
+| S2 Find product | 1998 / 2000 | 99.5% | 98% | 0.6 s (1 / 2 s) | green |
+| B1 Add to basket | 597 / 600 | 99% | 97% | 0.4 s (0.8 / 1.6 s) | green |
+| C1 Reserve slot | 220 / 220 | 99% | 96% | 0.75 s (2 / 4 s) | green |
+| C2 Authorise payment | 210 / 210 | 99% | 96% | 1.2 s (2 / 4 s) | green |
+| C3 Place order | 196 / 200 | 99% | 96% | 1.4 s (2 / 4 s) | amber |
+
+**Read down for diagnosis.** Store → J1 Buy groceries → C3 Place order → confirmation
+rate. Verify the four unconfirmed calls by operation ID against order records. Page views
+alone cannot prove success. Retries mean four calls need not represent four customers.
+
+**Read up for status.** The rate is 98%, one percentage point below goal. Latency and
+volume pass. The rate makes C3 amber. C3 is critical, so J1 is amber. J2 and J3 are
+green, leaving the store amber. No averaging across functions or journeys occurs.
+The proposed display thresholds leave the 28-day SLO and shadow alert unchanged.
+
+### Test the other branches
+
+Start with 200 successful C3 calls out of 200, healthy feeds and all other functions
+meeting their goals. Apply each change separately.
+
+| Change | Expected journey and store status | Reason |
+|---|---|---|
+| No change | all green | All required inputs are healthy |
+| S2 p90 reaches 1.6 s and an open P2 affects search | J1 amber | The P2 on a supporting function affects the journey |
+| B1 has 570 successes in 600 calls and an open P1 | J1 red | The P1 on B1 affects the journey |
+| C3 has 196 successes in 200 calls | J1 amber | The critical function misses its goal |
+| R3 p90 reaches 3.4 s | J2 red | The upper limit is 3 s |
+| X3 confirms 93 of 100 cancellations | J3 red | The lower limit is 95% |
+| Only 49 C3 calls, all successful | J1 grey | Below the sample floor |
+| The same 49 C3 calls and an open P1 on C2 | J1 red | P1 takes precedence and C3 stays grey |
+| The J2 alert feed is unavailable | J2 grey | No evidence that alerts are clear |
+
+Record actual outcomes in the [golden journey proof](../templates/golden-journey-proof.md).
+
 ## Roadmap with effort
 
 | Milestone | Done when (demonstrated) | Accountable | Weeks |

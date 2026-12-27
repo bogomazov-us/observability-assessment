@@ -34,6 +34,26 @@ the person it reaches. One row per scenario; a failure scenario is part of the p
 | 1 | [successful attempt] | [one attempt, outcome success, every function linked] | [query, window] | [E-NNN] | shown / not shown |
 | 2 | [a typed failure, reproduced on stage] | [error class, alert evaluates and fires, notification reaches the rota] | [query, window] | [E-NNN] | shown / not shown |
 
+## Journey status checks
+
+When the [dashboard roll-up](spec-set/dashboards.md) is in scope, add cases to the table
+above. Use isolated test signals on stage. Trace the customer-facing service through
+the journey to the function and metric, alert or missing feed behind the status.
+Include the query, window and count where applicable.
+Leave unrun cases marked **not shown**.
+
+- Check the sample floor, one fewer observation and a stale reading separately.
+- Test each direction at the goal, at the red boundary and just beyond that boundary.
+  Choose a sample size that can represent the thresholds exactly. For [C3 in the store example](../example/worked-example.md#from-a-service-to-a-metric), use 200
+  calls. Expect green at 198 successes, amber at 192 and red at 191.
+- With otherwise healthy data, test a missing alert feed, an unresolved outcome and a
+  P2 on a supporting function. Expect grey, amber and amber respectively.
+- With all other inputs healthy, combine an open P1 with a missing required metric
+  on the critical function. Expect red with a visible data gap. Clear the P1 and
+  expect grey until fresh healthy data returns. Verify both changes upstream.
+- With two affected journeys, verify that both reasons remain accessible and that a
+  healthy high-volume journey cannot hide a failing one.
+
 ## Demonstration
 
 | Demonstrated by | To | Date | Where (environment, recording) |

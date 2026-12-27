@@ -5,6 +5,18 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+## 0.27.0 — 2026-12-27
+
+- Trace a service status through a customer journey and a business function to the
+  metric or alert that explains it. The [worked example](./example/worked-example.md#from-a-service-to-a-metric)
+  covers purchases, delivery changes and cancellations at a fictional grocery store.
+- The [dashboard template](./templates/spec-set/dashboards.md) defines how to handle
+  threshold boundaries, low traffic, stale readings and open alerts. The
+  [stage checks](./templates/golden-journey-proof.md#journey-status-checks) cover
+  missing data during an incident and recovery afterwards.
+- Observability stage 2 maps customer goals to functions and measures. Stage 3 checks
+  dashboard claims against evidence when journey health is in scope.
+
 - The [README](./README.md) walks through the fictional checkout assessment and shows
   the report, maturity profile and five-week roadmap.
 

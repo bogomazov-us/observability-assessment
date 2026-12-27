@@ -20,6 +20,23 @@ How an assessment is actually run. Each step names its output and the template b
 6. **Build on the client's work.** Most clients already ran an investigation or have an internal
    tool. Position the assessment as building on it, or it is seen as a repeat. Boundary checklist: `templates/ai-ops-boundary.md`.
 
+## Can the team explain a journey status?
+
+Name the customer-facing service, then ask what a user can accomplish. For each
+goal, record the start, observable outcome, ordered functions and measures for each
+function. [Trace a grocery order](../example/worked-example.md#from-a-service-to-a-metric)
+from the service down to one failing metric and back up to the service status.
+
+During inventory, ask the dashboard owner to open a journey that changed status. Follow
+the status down to a function, a metric and the query for the same time window. Check the
+threshold decision, sample count and last update. Try a quiet window and a known failure.
+Record what the dashboard actually showed, including any gaps in telemetry.
+
+For the target model, agree which function decides each journey's outcome and which alerts
+can change its status. Use the [dashboard rules](../templates/spec-set/dashboards.md) and
+[prove the path on stage](../templates/golden-journey-proof.md) when in scope. A proposed
+rule stays a design until demonstrated. A status by itself cannot confirm a finding.
+
 ## Step by step
 
 Weeks are the [calendar](getting-started.md#3-calendar)'s, full format. A finding seen in any
