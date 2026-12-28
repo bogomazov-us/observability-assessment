@@ -5,9 +5,12 @@ GitHub are taken from the section of the tagged version.
 
 ## Unreleased
 
+## 0.28.1 — 2026-12-27
+
 - For Replay-enabled assessments, `prompt.sh --replay DIR 4` verifies a clean,
   committed stage 3 and records its commit and tree before issuing the first
-  findings prompt. Combined assessments check both types together.
+  findings prompt. Combined assessments check both types together. Prepare both
+  prompts before starting either type. See the [operator checklist](./method/agent-replay.md#before-the-original-stage-4).
 
 ## 0.28.0 — 2026-12-27
 
